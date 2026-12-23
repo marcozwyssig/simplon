@@ -974,3 +974,18 @@ def test_every_probe_container_ends_by_itself_within_its_timeout(shape):
     # assert
     assert float(argv[argv.index("--connect-timeout") + 1]) <= nexusproxy.CONTENT_PROBE_TIMEOUT_S
     assert float(argv[argv.index("-m") + 1]) == nexusproxy.CONTENT_PROBE_TIMEOUT_S
+
+
+def test_a_product_that_only_places_the_task_types_the_member_as_its_help_says():
+    """`<cli> support nexus <member>`, not `--member` (si#1332)."""
+    from simplon.manifest import catalogue
+    from simplon.manifest import load as manifest_mod
+    from simplon.tasks import taskgen
+    # arrange
+    text = 'product: demo\nsupport:\n  commands:\n    nexus: { task: "support:nexus" }\n'
+    loaded = manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
+    # act
+    rendered = taskgen.render(loaded, source="demo.yaml", product="demo")
+    # assert
+    [signature] = [line for line in rendered.splitlines() if "typer." in line and "member: " in line]
+    assert "typer.Argument(" in signature and "--member" not in signature

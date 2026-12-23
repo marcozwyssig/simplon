@@ -321,6 +321,63 @@ def test_a_closed_terminal_leaves_no_child_even_when_nothing_can_be_said_any_mor
             kill_if_alive(child)
 
 
+#: A kernel that gets the stop named by `SI1330_STOP` while `Popen` has not returned yet, the child already running.
+_STOPPED_AT_THE_START = """
+import os, signal, subprocess, time
+class Popen(subprocess.Popen):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        while not (os.path.exists(os.environ["SI739_PIDFILE"]) and open(os.environ["SI739_PIDFILE"]).read().strip()):
+            time.sleep(0.01)
+        signal.raise_signal(int(os.environ["SI1330_STOP"]))
+subprocess.Popen = Popen
+"""
+
+
+@pytest.mark.parametrize("stop", [signal.SIGHUP, signal.SIGTERM, signal.SIGINT], ids=lambda s: s.name)
+@pytest.mark.parametrize("code", [_KERNEL, _STREAMING_KERNEL], ids=["run", "run_stream"])
+def test_a_stop_while_the_child_is_being_started_leaves_no_child(tmp_path, code, stop):
+    """si#1330: the handlers used to be installed after the start, and a stop between the two left the child."""
+    # arrange
+    pidfile = tmp_path / "grandchild.pid"
+    kernel = subprocess.Popen([sys.executable, "-c", _STOPPED_AT_THE_START + code, *_SHELL],
+                              env={**_kernel_env(pidfile), "SI1330_STOP": str(int(stop))},
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    grandchild = 0
+    try:
+        # act
+        rc = kernel.wait(30)
+        grandchild = int(pidfile.read_text())
+
+        # assert: ended BY the signal, and nothing it had started is left
+        assert rc == -stop
+        assert _gone_within([grandchild], 2), "the stop came while the child was starting and never reached it"
+    finally:
+        if grandchild:
+            kill_if_alive(grandchild)
+
+
+@pytest.mark.parametrize("call", ["run(['/no/such/tool'])", "run_stream(['/no/such/tool'], print)"],
+                         ids=["run", "run_stream"])
+def test_a_stop_during_a_start_that_fails_still_ends_the_kernel(call):
+    # arrange: the handlers are in place by then, so the stop is only kept, and has to be delivered afterwards
+    code = f"""
+import signal, subprocess
+def refused(*args, **kwargs):
+    signal.raise_signal(signal.SIGTERM)
+    raise FileNotFoundError("no such tool")
+subprocess.Popen = refused
+from simplon.kernel import run as run_module
+run_module.{call}
+"""
+
+    # act
+    done = subprocess.run([sys.executable, "-c", code], env=_kernel_env("unused"), capture_output=True, timeout=30)
+
+    # assert
+    assert done.returncode == -signal.SIGTERM
+
+
 @pytest.mark.parametrize("code", [_KERNEL, _STREAMING_KERNEL], ids=["run", "run_stream"])
 def test_a_ctrl_c_typed_at_the_terminal_still_reaches_a_child_in_its_own_group(tmp_path, code):
     """Measured for si#739: the terminal sends Ctrl-C to its FOREGROUND group only, and a child in a group of

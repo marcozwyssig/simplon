@@ -315,6 +315,9 @@ class Suites:
     #: the product root; "" when the manifest names none. Only the derived gate's report upload reads it: the
     #: kernel has no task that writes logs yet (si#684), so the one who writes them says where.
     logs: str = ""
+    #: si#1324: the command that writes them, as the CLI types it (netctl's `monitor collect-logs`), which a derived
+    #: lab job runs after each test phase as well as where its aggregate places it; "" when the manifest names none.
+    logs_command: str = ""
 
     @property
     def outputs(self) -> tuple[str, ...]:
@@ -510,11 +513,16 @@ def declared(data: Mapping[str, object], source: str = "manifest") -> Suites:
         # so the typo has to fail here or it never fails at all.
         if not isinstance(entry, str) or not entry.strip():
             raise ValueError(f"{source}: '{SECTION}.report.merge' holds a non-path entry: {entry!r}")
+    logs = _str(section, "logs", f"{source}: '{SECTION}'")
+    logs_command = _str(section, "logs_command", f"{source}: '{SECTION}'")
+    if logs_command and not logs:
+        raise ValueError(f"{source}: '{SECTION}.logs_command' names the command that writes the logs, and nothing "
+                         f"says where it leaves them: add '{SECTION}.logs', the directory")
     return Suites(reports=reports, filtered_results=filtered, gates=gates,
                   merge=tuple(entry.strip() for entry in merge),
                   parent_suite=_str(report, "parent_suite", f"{source}: '{SECTION}.report'") or "Unit",
                   precondition=_str(section, "precondition", f"{source}: '{SECTION}'"),
-                  logs=_str(section, "logs", f"{source}: '{SECTION}'"))
+                  logs=logs, logs_command=logs_command)
 
 
 def config() -> Suites:

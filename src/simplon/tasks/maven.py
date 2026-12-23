@@ -14,7 +14,7 @@ Conan registry, so there was nothing to publish to and only a transport was poss
 registry - `release:conan`'s own comment lists the kinds GitHub serves, and Maven and Gradle are on it. So
 conan's reason does not apply here and the nuget shape is the one the evidence supports.
 
-WHY IT READS THE REGISTRY BACK, which nuget does not. `release:image` states the rule: "a push nobody
+WHY IT READS THE REGISTRY BACK. `release:image` states the rule: "a push nobody
 verifies is the same defect as a report nobody reads, and this project has shipped it twice". A `gradle
 publish` that exits 0 having uploaded nothing is exactly that shape - and it is reachable, because a Gradle
 build with no `maven-publish` plugin configured has no `publish` task work to do and does not fail for it.

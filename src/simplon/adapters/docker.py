@@ -154,6 +154,11 @@ def _daemon_reachable() -> bool:
     return run(["docker", "version"]).ok
 
 
+def reachable() -> bool:
+    """Whether the client reaches a daemon, for a caller that puts the diagnosis in its own words (si#1333)."""
+    return _daemon_reachable()
+
+
 def _sudo_prefix() -> list | None:
     """The privilege prefix for host mutations: [] when already root, ["sudo", "-n"] when
     passwordless sudo answers, None when this process has no way to escalate."""
@@ -905,7 +910,8 @@ def stopped_on_interrupt(name: str) -> Iterator[None]:
     A run that is cancelled must look cancelled - stopping the work is the fix, not hiding the cancel.
 
     SIGTERM is caught only when the process had the DEFAULT disposition and this is the main thread,
-    the only place `signal.signal` may be called. A process that installed its own handler (or ignores
+    the only place `signal.signal` may be called, or a handler that tidies up and then ends the process by the
+    same signal (`ends_the_process`, `modelstart`'s, si#1333), which gets the signal back after the removal. A process that installed its own handler (or ignores
     the signal) keeps it: whatever exception that handler raises still unwinds through here.
 
     WHAT THIS CANNOT DO: SIGKILL. No process sees its own SIGKILL, so the container outlives a client
@@ -918,9 +924,10 @@ def stopped_on_interrupt(name: str) -> Iterator[None]:
     def _terminate(signum: int, frame: object) -> None:
         raise _Terminated()
 
+    previous = signal.getsignal(signal.SIGTERM) if hasattr(signal, "SIGTERM") else None
     catch_term = (threading.current_thread() is threading.main_thread()
                   and hasattr(signal, "SIGTERM")
-                  and signal.getsignal(signal.SIGTERM) == signal.SIG_DFL)
+                  and (previous == signal.SIG_DFL or getattr(previous, "ends_the_process", False)))
     if catch_term:
         signal.signal(signal.SIGTERM, _terminate)
     try:
@@ -928,13 +935,13 @@ def stopped_on_interrupt(name: str) -> Iterator[None]:
     except BaseException as abandoned:
         remove(name)
         if isinstance(abandoned, _Terminated):
-            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            signal.signal(signal.SIGTERM, previous)
             catch_term = False
             os.kill(os.getpid(), signal.SIGTERM)
         raise
     finally:
         if catch_term:
-            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            signal.signal(signal.SIGTERM, previous)
 
 
 def remove(name: str) -> bool:

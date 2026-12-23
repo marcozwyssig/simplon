@@ -1386,6 +1386,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("testrun", "declared", "'{SECTION}.report' must be a mapping"): DIAGNOSIS,
     ("testrun", "declared", "must be a list of result dirs"): DIAGNOSIS,
     ("testrun", "declared", "holds a non-path entry"): DIAGNOSIS,
+    # si#1324: the command that collects the logs, without the directory it leaves them in, or misspelt.
+    ("testrun", "declared", "names the command that writes the logs"): DIAGNOSIS,
+    ("cipipeline", "_logs", "names no command of the manifest"): DIAGNOSIS,
 
     # --- the six modules the population was short by (si#53) -----------------------------------------
     #
@@ -1673,6 +1676,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("workflowgen", "_check_path", "must be under '{DIRECTORY}/'"): DIAGNOSIS,
     ("workflowgen", "_check_path", "must end in .yml or .yaml"): DIAGNOSIS,
     ("workflowgen", "_reject_duplicate_paths", "one file has one owner"): DIAGNOSIS,
+    # si#1334: the job would be red at its first start, since the machine runs no Linux container and the launcher
+    # reads the model with one. Goes when such a cell is handed the manifest (si#456, M2.4).
+    ("workflowgen", "_refuse_a_machine_without_the_start", "cannot run a Linux container"): DIAGNOSIS,
     # si#292. `ref: '#v1'` has no reading: the `#` is the CLI's separator between repo and ref, so a
     # value carrying it would reach `marketplace add` as `o/r##v1`. Refused rather than stripped,
     # because a value silently edited before use is one the manifest no longer describes.

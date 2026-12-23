@@ -17,6 +17,98 @@ package simplon.pipeline
 // can carry.
 enum Area { ci cd support }
 
+// --- what every written thing of a manifest is made of (si#1219) ----------------------------------------------
+//
+// A product's model is the source of its manifest (si#456): simplon/templates/delivery/manifest.firnt writes the YAML
+// from it, and src/firn/templates/writer.firnt generates that template, and the exporter's table, from the classes
+// below. THE CONVENTIONS THE GENERATOR READS:
+//   - a property's name is the manifest's key, and a property is written where the model says one;
+//   - a resource's name is its key in the mapping it stands in, unless `key` says another: a name firn cannot spell
+//     (`python/simplon`), or two things of one name under one owner (a group `release` beside data `release`);
+//   - a Composition of many is a mapping by that key, or a list where its range is a ListEntry;
+//   - `entry` holds the keys no property of the class names. A class that knows what its own keys hold narrows it.
+Keyed typeOf firn.core.Class extends firn.core.NamedResource {
+  modifier = firn.core.InheritanceModifier.Abstract
+  property key typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property entry typeOf firn.core.Composition {
+    range = simplon.pipeline.Value
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+}
+
+// What an empty Value is: `{}`, `[]` or `null`. An enum, so a misspelt word is firn's E200.
+enum Empty { map list null }
+
+// A value of any shape: text, number, flag, a list of texts (`texts`) or of anything (`item`), a mapping (`entry`), or
+// `empty`. At most one of them; a class extending this one may write its own properties instead, for a section that
+// is a scalar (`merge: auto`) in one product and a mapping in another. Two shapes would generate a manifest that says
+// one key twice, so firn refuses them here, with the resource's name; a plain Value with no shape is refused too.
+Value typeOf firn.core.Class extends simplon.pipeline.Keyed {
+  property text typeOf firn.core.Attribute {
+    range = firn.core.TextLiteral
+    subjectCardinality = 0..1
+  }
+  property number typeOf firn.core.Attribute {
+    range = firn.core.IntegerLiteral
+    subjectCardinality = 0..1
+  }
+  property flag typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+  property texts typeOf firn.core.Attribute {
+    range = firn.core.TextLiteral
+    subjectCardinality = 0..N
+  }
+  property item typeOf firn.core.Composition {
+    range = simplon.pipeline.Value
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+  property empty typeOf firn.core.Association {
+    range = simplon.pipeline.Empty
+    subjectCardinality = 0..1
+    objectCardinality = 0..N
+  }
+  aspect typeOf firn.core.validation.ValidationAspectImplementation {
+    comment = "A value has one shape."
+    implements = firn.core.ResourceValidationAspect
+    validationStrategy = firn.core.validation.strategy.impl.ConditionValidationStrategy
+    inconsistencyType = firn.core.validation.InconsistencyType.Error
+    message = "'${self.fullName()}' is not one value: write exactly one of text, number, flag, texts, item, entry and empty"
+    property typeOf firn.core.validation.StatementSpecification {
+      propertyDefinition = firn.core.validation.strategy.impl.ConditionValidationStrategy.PropertyToValidate
+      property = firn.core.Resource.typeOf
+    }
+    property typeOf firn.core.validation.ConditionSpecification {
+      propertyDefinition = firn.core.validation.strategy.impl.ConditionValidationStrategy.Expression1
+      condition = "${((self.text).count() > 0 then 1 else 0) add ((self.number).count() > 0 then 1 else 0) add ((self.flag).count() > 0 then 1 else 0) add ((self.texts).count() > 0 then 1 else 0) add ((self.item).count() > 0 then 1 else 0) add ((self.entry).count() > 0 then 1 else 0) add ((self.empty).count() > 0 then 1 else 0) add ((self.typeOf().fullName() == \"simplon.pipeline.Value\" and (self.text union self.number union self.flag union self.texts union self.item union self.entry union self.empty).count() == 0) then 2 else 0)}"
+    }
+    property typeOf firn.core.validation.OperatorSpecification {
+      propertyDefinition = firn.core.validation.strategy.impl.ConditionValidationStrategy.Operator
+      operator = firn.core.validation.ConditionalOperator.LessEqual
+    }
+    property typeOf firn.core.validation.ConditionSpecification {
+      propertyDefinition = firn.core.validation.strategy.impl.ConditionValidationStrategy.Expression2
+      condition = 1
+    }
+  }
+}
+
+// An element of a list rather than of a mapping (`suites: gates:`). Its `name:` is the resource's name, or `name`
+// where firn cannot spell it; an anonymous element without `name` has no `name:` key.
+ListEntry typeOf firn.core.Class extends simplon.pipeline.Keyed {
+  modifier = firn.core.InheritanceModifier.Abstract
+  property name typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+}
+
 ArtifactKind typeOf firn.core.Class extends firn.core.NamedResource {
   allowRoot = true
   property refines typeOf firn.core.Association {
@@ -60,7 +152,7 @@ Registry typeOf firn.core.Class extends firn.core.NamedResource {
 // receives the bound artifact's NAME at run time, if any, and the keys that port NEEDS on the entry it
 // reads (si#344 B2's requiredness, which belongs to the reader: `build:nuget-config` needs a registry only,
 // `release:nuget` an image and a project too). Since si#344 C.1 the port IS the reader; B2's separate reader class is gone.
-Port typeOf firn.core.Class extends firn.core.NamedResource {
+Port typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property accepts typeOf firn.core.Association {
     range = simplon.pipeline.ArtifactKind
     subjectCardinality = 1..1
@@ -94,12 +186,8 @@ Port typeOf firn.core.Class extends firn.core.NamedResource {
 
 // A task's `key` is its coordinate, and a task without one is firn's E004 (si#400 part 4, decision 4): two
 // tasks on one coordinate, or one on none, could not be told apart. A diagnosis, and it binds the catalogue too.
-Task typeOf firn.core.Class extends firn.core.NamedResource {
+Task typeOf firn.core.Class extends simplon.pipeline.Keyed {
   allowRoot = true
-  property key typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
-    subjectCardinality = 1..1
-  }
   property body typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
@@ -131,6 +219,12 @@ Task typeOf firn.core.Class extends firn.core.NamedResource {
 // spelling of `body`), these, then Task's compositions, `input` and `output`.
 CatalogueTask typeOf firn.core.Class extends simplon.pipeline.Task {
   allowRoot = true
+  // Required here and optional on every other keyed thing (si#400 part 4, decision 4): a coordinate holds a `:`,
+  // which no name can, so a catalogue task without a key would have none.
+  property key typeOf firn.core.Attribute extends simplon.pipeline.Keyed.key {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
   property help typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 1..1
@@ -232,6 +326,63 @@ TaskParam typeOf firn.core.Class extends firn.core.NamedResource {
   }
 }
 
+// A task the PRODUCT declares, one entry of the manifest's `tasks:` (si#1219): the body and the ports of Task, `body`
+// written as `impl:`, and what a command inherits from its task. A CatalogueTask says more and needs more, so this is
+// a class beside it. Its name is its key, so `key` is needed only where firn cannot spell the name.
+ProductTask typeOf firn.core.Class extends simplon.pipeline.Task {
+  allowRoot = true
+  property help typeOf firn.core.Attribute {
+    range = firn.core.TextLiteral
+    subjectCardinality = 0..1
+  }
+  property passthrough_args typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+  property params typeOf firn.core.Composition {
+    range = simplon.pipeline.ParamPresentation
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+  property unattended typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+  property publishes typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+  property token typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property after_all typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// One `params:` entry a product writes, on its own task or on a command: how a body parameter is presented. TaskParam
+// is the catalogue's, whose `key` and `help` are required and which carries `required`, no key of a manifest.
+ParamPresentation typeOf firn.core.Class extends simplon.pipeline.Keyed {
+  property help typeOf firn.core.Attribute {
+    range = firn.core.TextLiteral
+    subjectCardinality = 0..1
+  }
+  property short typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property metavar typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property argument typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+}
+
 // A group of the catalogue's command tree (si#561): what catalogue.yaml writes under `groups:`. `phase` is the
 // namespace kind si#562 reads: true on the five phases of the delivery loop, absent on `support`, the group that
 // supports them (si#34), and on the areas. `env_first` is said on the area (`cd`) and handed down by the loader.
@@ -288,11 +439,7 @@ CatalogueCommand typeOf firn.core.Class extends firn.core.NamedResource {
   }
 }
 
-Artifact typeOf firn.core.Class extends firn.core.NamedResource {
-  property key typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
-    subjectCardinality = 0..1
-  }
+Artifact typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property path typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
@@ -313,14 +460,10 @@ Artifact typeOf firn.core.Class extends firn.core.NamedResource {
 // a command (`_CommandSpecModel`) is a property of this class or of one of its kinds, spelt as the manifest writes
 // it, and src/tests/test_firn_manifest_coverage.py is red on a key with none. `help`, `hidden`, `unattended` and
 // `ci` are every kind's; a key only one kind may carry is that kind's.
-Command typeOf firn.core.Class extends firn.core.NamedResource {
+Command typeOf firn.core.Class extends simplon.pipeline.Keyed {
   modifier = firn.core.InheritanceModifier.Abstract
-  property key typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
-    subjectCardinality = 0..1
-  }
   property help typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
+    range = firn.core.TextLiteral
     subjectCardinality = 0..1
   }
   // netctl#1277: listed in no `--help`, still invocable.
@@ -348,17 +491,13 @@ Command typeOf firn.core.Class extends firn.core.NamedResource {
 // property's name IS the manifest's key, and templates/command.firnt generates the dataclasses of
 // simplon/model/command.py from these classes, a field per property. A Composition of CiParam or CiEnv entries
 // is a mapping there, its entry's name the key (`Mapping[str, str | EnvValue]`, `Mapping[str, str]`).
-CiSection typeOf firn.core.Class extends firn.core.NamedResource {
+CiSection typeOf firn.core.Class extends simplon.pipeline.Keyed {
   modifier = firn.core.InheritanceModifier.Abstract
 }
 
 // One `ci: params:` entry (si#863), by the parameter's name: a scalar's text, or the variable `{ env: NAME }`
 // names. Exactly one of the two.
-CiParam typeOf firn.core.Class extends firn.core.NamedResource {
-  property value typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
-    subjectCardinality = 0..1
-  }
+CiParam typeOf firn.core.Class extends simplon.pipeline.Value {
   property env typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
@@ -366,12 +505,7 @@ CiParam typeOf firn.core.Class extends firn.core.NamedResource {
 }
 
 // One `ci: env:` literal (si#861, si#1018), by the variable's name: its value as GitHub reads it, a string.
-CiEnv typeOf firn.core.Class extends firn.core.NamedResource {
-  property value typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
-    subjectCardinality = 1..1
-  }
-}
+CiEnv typeOf firn.core.Class extends simplon.pipeline.Value {}
 
 // A leaf's `ci:` (si#858, si#860, si#863, si#1018): how a derived CI runs one leaf. `skip` is the reason it stays
 // out of the derived CI. `cadence` is `nightly`, `manual` or a five-field cron; beside `skip` it is `tag` alone
@@ -423,7 +557,7 @@ CiVariant typeOf firn.core.Class extends simplon.pipeline.CiSection {
 // pull request label that start the gated members' workflow, at least one of the two. `synchronize` (si#1058):
 // `false` takes GitHub's `synchronize` off the gate's pull request events, so a push to the pull request starts no
 // run of the gate; unwritten (None) the gate runs on it, as si#861 made it.
-CiGate typeOf firn.core.Class extends firn.core.NamedResource {
+CiGate typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property paths typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..N
@@ -493,7 +627,7 @@ CiMatrix typeOf firn.core.Class extends simplon.pipeline.CiSection {
 
 // The machine a release job runs on (si#862) or a gate's gated job (si#1049), `runner:` under a release or gate
 // aggregate's `ci:`: a runner kind and the labels `runners.resolve` accepted for it.
-CiRunner typeOf firn.core.Class extends firn.core.NamedResource {
+CiRunner typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property kind typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 1..1
@@ -528,25 +662,31 @@ CiRelease typeOf firn.core.Class extends simplon.pipeline.CiSection {
 }
 
 // What a command's `env:` passes (si#492): the names its `toolchain:run` line hands on BY NAME.
-CommandEnv typeOf firn.core.Class extends firn.core.NamedResource {
+CommandEnv typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property pass typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..N
   }
 }
 
-// One `with:` pin of a command, by the parameter's name (si#400): the value the body is handed.
-CommandWith typeOf firn.core.Class extends firn.core.NamedResource {
-  property value typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
-    subjectCardinality = 0..1
+// One port of a command and the artifacts bound to it (si#1219): `produces: { directory: dist }` is
+// `output directory { artifact = ... }`. `evidence` is written as a list, every other port as one name unless it
+// binds several. `produces` and `consumes` of a TaskCommand name the artifacts without the port, which is all the
+// one-way export says; a manifest needs the port.
+Binding typeOf firn.core.Class extends simplon.pipeline.Keyed {
+  property artifact typeOf firn.core.Association {
+    range = simplon.pipeline.Artifact
+    subjectCardinality = 1..N
+    objectCardinality = 0..N
   }
 }
 
 TaskCommand typeOf firn.core.Class extends simplon.pipeline.Command {
+  // Absent on a command that refines one the catalogue places (`help:`, `with:`) and leaves its task. A command
+  // with neither a task nor a plan is the loader's to refuse, which alone knows what the catalogue places.
   property task typeOf firn.core.Association {
     range = simplon.pipeline.Task
-    subjectCardinality = 1..1
+    subjectCardinality = 0..1
     objectCardinality = 0..N
   }
   property consumes typeOf firn.core.Association {
@@ -559,19 +699,35 @@ TaskCommand typeOf firn.core.Class extends simplon.pipeline.Command {
     subjectCardinality = 0..N
     objectCardinality = 0..N
   }
+  // The ports this command binds, written as `consumes:` and `produces:`.
+  property input typeOf firn.core.Composition {
+    range = simplon.pipeline.Binding
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+  property output typeOf firn.core.Composition {
+    range = simplon.pipeline.Binding
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+  property ci typeOf firn.core.Composition extends simplon.pipeline.Command.ci {
+    range = simplon.pipeline.CiVariant
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
   // A product task's body, `module:attribute` (si#400): the model's `Task.body`, as the manifest spells it.
   property impl typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
   }
   property with typeOf firn.core.Composition {
-    range = simplon.pipeline.CommandWith
+    range = simplon.pipeline.Value
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }
   // How the body's parameters are presented (netctl#1437), as a catalogue task's `params` are.
   property params typeOf firn.core.Composition {
-    range = simplon.pipeline.TaskParam
+    range = simplon.pipeline.ParamPresentation
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }
@@ -649,7 +805,7 @@ TestResult typeOf firn.core.Class extends simplon.pipeline.Artifact {
     range = simplon.pipeline.Artifact
     subjectCardinality = 0..N
     objectCardinality = 0..N
-    selector = "self.-produces.consumes"
+    selector = "self.-produces.consumes union self.-artifact.-output.input.artifact"
   }
 }
 
@@ -657,9 +813,11 @@ TestResult typeOf firn.core.Class extends simplon.pipeline.Artifact {
 // property is now the manifest's key. The four flags shape how the plan runs (`AggregateCommand` in
 // simplon/model/command.py says how).
 AggregateCommand typeOf firn.core.Class extends simplon.pipeline.Command {
+  // 0..N since si#1219: a plan whose members the manifest spells in another form than the writer's is an `entry`.
+  // The loader refuses a command that plans nothing.
   property depends_on typeOf firn.core.Association {
     range = simplon.pipeline.Command
-    subjectCardinality = 1..N
+    subjectCardinality = 0..N
     objectCardinality = 0..N
   }
   property passes typeOf firn.core.Attribute {
@@ -678,11 +836,16 @@ AggregateCommand typeOf firn.core.Class extends simplon.pipeline.Command {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
+  property ci typeOf firn.core.Composition extends simplon.pipeline.Command.ci {
+    range = simplon.pipeline.CiMatrix
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
   property produced typeOf firn.core.SelectorRelation {
     range = simplon.pipeline.Artifact
     subjectCardinality = 0..N
     objectCardinality = 0..N
-    selector = "self.depends_on.produces"
+    selector = "self.depends_on.produces union self.depends_on.output.artifact"
   }
 }
 
@@ -692,14 +855,25 @@ Release typeOf firn.core.Class extends simplon.pipeline.Artifact {
     range = simplon.pipeline.Artifact
     subjectCardinality = 0..N
     objectCardinality = 0..N
-    selector = "self.owner().depends_on.consumes"
+    selector = "self.owner().depends_on.consumes union self.-artifact.-output.depends_on.consumes union self.-artifact.-output.depends_on.input.artifact"
   }
 }
 
 ReleaseCommand typeOf firn.core.Class extends simplon.pipeline.AggregateCommand {
   property release typeOf firn.core.Composition {
     range = simplon.pipeline.Release
-    subjectCardinality = 1..1
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
+  // The bundle by reference (si#1219), `output release { artifact = ... }`: the Product owns it like any artifact.
+  property output typeOf firn.core.Composition {
+    range = simplon.pipeline.Binding
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+  property ci typeOf firn.core.Composition extends simplon.pipeline.Command.ci {
+    range = simplon.pipeline.CiRelease
+    subjectCardinality = 0..1
     objectCardinality = 0..1
   }
 }
@@ -708,12 +882,8 @@ ReleaseCommand typeOf firn.core.Class extends simplon.pipeline.AggregateCommand 
 // the backend that deploys it, the carrier and stack it is deployed onto, the compose document's repository, the
 // values the deployment is given (`required`, `optional`, `secret`, si#877), the code base a rollout hands it
 // (`deploys`), the directories made on its carrier and the dev servers it runs (`servers`, si#881).
-Environment typeOf firn.core.Class extends firn.core.NamedResource {
+Environment typeOf firn.core.Class extends simplon.pipeline.Keyed {
   allowRoot = true
-  property key typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
-    subjectCardinality = 0..1
-  }
   property next typeOf firn.core.Association {
     range = simplon.pipeline.Environment
     subjectCardinality = 0..1
@@ -783,7 +953,7 @@ Environment typeOf firn.core.Class extends firn.core.NamedResource {
 // One `servers:` entry of an environment (si#881, si#934), by the server's name: every key
 // `devservers.parse_servers` reads. `argv` and `prepare` are one word each, the program first; `cwd` is a plain
 // relative path under the product root; `port` is checked free before the start.
-Server typeOf firn.core.Class extends firn.core.NamedResource {
+Server typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property argv typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 1..N
@@ -819,7 +989,7 @@ Server typeOf firn.core.Class extends firn.core.NamedResource {
 
 // A server's `env:`: the names passed through from the caller (`pass`, as a command's `env:` passes them). The
 // literal `NAME: value` entries beside `pass` are not modelled: firn has no form for "the rest of the keys".
-ServerEnv typeOf firn.core.Class extends firn.core.NamedResource {
+ServerEnv typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property pass typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..N
@@ -827,7 +997,7 @@ ServerEnv typeOf firn.core.Class extends firn.core.NamedResource {
 }
 
 // A server's `ready:` (si#934): the URL that must answer 200 once the server started.
-ServerReady typeOf firn.core.Class extends firn.core.NamedResource {
+ServerReady typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property http typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 1..1
@@ -835,7 +1005,7 @@ ServerReady typeOf firn.core.Class extends firn.core.NamedResource {
 }
 
 // A server's `venv:` (si#881): its own venv directory and the requirements installed into it, both under `cwd`.
-ServerVenv typeOf firn.core.Class extends firn.core.NamedResource {
+ServerVenv typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property path typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 1..1
@@ -848,7 +1018,7 @@ ServerVenv typeOf firn.core.Class extends firn.core.NamedResource {
 
 // `container:` of an environment (si#880): `docker run -d --name <name> -p <port>... -v <volume>...`, then the
 // health gate for `health_budget_s` seconds. `ports` and `volumes` are handed to docker as written.
-EnvironmentContainer typeOf firn.core.Class extends firn.core.NamedResource {
+EnvironmentContainer typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property name typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 1..1
@@ -868,7 +1038,7 @@ EnvironmentContainer typeOf firn.core.Class extends firn.core.NamedResource {
 }
 
 // Where an environment's compose document is pulled from (`environments._repository`).
-EnvironmentRepository typeOf firn.core.Class extends firn.core.NamedResource {
+EnvironmentRepository typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property url typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
@@ -888,7 +1058,7 @@ EnvironmentRepository typeOf firn.core.Class extends firn.core.NamedResource {
 }
 
 // One directory made on an environment's carrier (`environments._directories`).
-EnvironmentDirectory typeOf firn.core.Class extends firn.core.NamedResource {
+EnvironmentDirectory typeOf firn.core.Class extends simplon.pipeline.ListEntry {
   property path typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
@@ -913,19 +1083,37 @@ Deploy typeOf firn.core.Class extends simplon.pipeline.TaskCommand {
   }
 }
 
-Group typeOf firn.core.Class extends firn.core.NamedResource {
+Group typeOf firn.core.Class extends simplon.pipeline.Keyed {
   allowRoot = true
-  property key typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
+  property help typeOf firn.core.Attribute {
+    range = firn.core.TextLiteral
     subjectCardinality = 0..1
   }
+  // Said by the property that holds the group (`ci`, `cd`, `support`); written only by the one-way export.
   property area typeOf firn.core.Association {
     range = simplon.pipeline.Area
-    subjectCardinality = 1..1
+    subjectCardinality = 0..1
     objectCardinality = 0..N
   }
   property command typeOf firn.core.Composition {
     range = simplon.pipeline.Command
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+  // The three kinds of command, each with a concrete range, so an author writes no `typeOf` (si#1219): `run` runs a
+  // task, `plan` plans other commands, `bundle` is the release aggregate. All three are commands of the group.
+  property run typeOf firn.core.Composition extends simplon.pipeline.Group.command {
+    range = simplon.pipeline.TaskCommand
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+  property plan typeOf firn.core.Composition extends simplon.pipeline.Group.command {
+    range = simplon.pipeline.AggregateCommand
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+  property bundle typeOf firn.core.Composition extends simplon.pipeline.Group.command {
+    range = simplon.pipeline.ReleaseCommand
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }

@@ -1,0 +1,172 @@
+"""The git route against a REAL Portainer and a repository it clones (si#1337).
+
+A stack created from `main` and deployed again with another `ref:` ran `main` again while the kernel reported
+the new one. What each call takes is Portainer's to say, so this asks it: the pinned portainer-ce, on this
+machine's Docker, cloning over HTTP from a repository with two branches that `git http-backend` serves here.
+
+LIMITS: one Portainer version. 2.27.0 and 2.33.0 were measured by hand on 2026-12-23 (both ignore a changed url
+and compose file on an existing stack); `test_portainer_git.py` pins that as a stub. The server listens on the
+default bridge's gateway, so a Docker whose bridge is not on this machine skips. AAA throughout.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import subprocess
+import threading
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from conftest import docker_is_usable
+from portainerlab import docker, running_portainer
+from simplon.adapters import portainer
+from simplon.manifest.environments import Repository
+
+pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run Portainer on")
+
+READER = ("reader", "e2e-pat")
+IDENTITY = {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER")
+            for what, value in (("NAME", "e2e"), ("EMAIL", "e2e@example.invalid"))}
+
+
+class _Git(BaseHTTPRequestHandler):
+    """`git http-backend` over HTTP; `/private*` wants READER."""
+    root = ""
+
+    def _serve(self) -> None:
+        path, _, query = self.path.partition("?")
+        wanted = "Basic " + base64.b64encode(":".join(READER).encode()).decode()
+        if path.startswith("/private") and self.headers.get("Authorization") != wanted:
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="e2e"')
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        length = self.headers.get("Content-Length") or "0"
+        answer = subprocess.run(["git", "http-backend"], input=self.rfile.read(int(length)), capture_output=True, env={
+            **os.environ, "GIT_PROJECT_ROOT": self.root, "GIT_HTTP_EXPORT_ALL": "1", "PATH_INFO": path,
+            "QUERY_STRING": query, "REQUEST_METHOD": self.command, "CONTENT_LENGTH": length,
+            "CONTENT_TYPE": self.headers.get("Content-Type", ""),
+            "HTTP_CONTENT_ENCODING": self.headers.get("Content-Encoding", "")}, timeout=60).stdout
+        head, _, body = answer.partition(b"\r\n\r\n")
+        headers = dict(line.split(": ", 1) for line in head.decode().splitlines())
+        self.send_response(int(headers.pop("Status", "200").split()[0]))
+        for name, value in headers.items():
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_POST = _serve
+
+    def log_message(self, *args) -> None:
+        pass
+
+
+def _compose(mark: str) -> str:
+    return (f'services:\n  app:\n    image: alpine:3.20\n    command: [sleep, "100000"]\n'
+            f'    environment: {{ MARK: "{mark}" }}\n')
+
+
+@pytest.fixture(scope="module")
+def repositories(tmp_path_factory):
+    """The base URL of three repositories - `app`, `moved`, `private` - each with branches `main` and `next` and the
+    files `docker-compose.yml` and `other.yml`, every one marked with where it came from."""
+    root = tmp_path_factory.mktemp("git")
+    for name in ("app", "moved", "private"):
+        work = root / f"{name}.git"
+        work.mkdir()
+
+        def git(*args: str) -> None:
+            subprocess.run(["git", *args], cwd=work, check=True, capture_output=True, timeout=60,
+                           env={**os.environ, **IDENTITY})
+        git("init", "-q", "-b", "main")
+        for branch in ("main", "next"):
+            if branch != "main":
+                git("checkout", "-q", "-b", branch)
+            for file in ("docker-compose.yml", "other.yml"):
+                (work / file).write_text(_compose(f"{name}/{branch}/{file}"))
+            git("add", ".")
+            git("commit", "-q", "-m", branch)
+        git("checkout", "-q", "main")
+    gateway = docker("network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}").strip()
+    handler = type("Served", (_Git,), {"root": str(root)})
+    try:
+        server = ThreadingHTTPServer((gateway, 0), handler)
+    except OSError as error:
+        pytest.skip(f"the Docker bridge's gateway {gateway} is not an address of this machine: {error}")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://{gateway}:{server.server_address[1]}"
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture(scope="module")
+def lab(repositories):
+    docker("pull", "-q", "alpine:3.20")
+    prefix = f"si1337e2e{uuid.uuid4().hex[:6]}"
+    stacks = [f"{prefix}{which}" for which in ("ref", "moved", "private")]
+    with running_portainer(prefix, stacks) as (url, token, endpoint):
+        yield {name[len(prefix):]: portainer.PortainerTarget(url=url, token=token, endpoint_id=endpoint, stack_name=name)
+               for name in stacks}
+
+
+def _mark(target: portainer.PortainerTarget) -> str:
+    """What the running container was deployed from, asked of Docker and not of Portainer."""
+    [running] = docker("ps", "-q", "--filter", f"label=com.docker.compose.project={target.stack_name}").split()
+    env = json.loads(docker("inspect", running, "--format", "{{json .Config.Env}}"))
+    return next(entry.removeprefix("MARK=") for entry in env if entry.startswith("MARK="))
+
+
+def test_a_changed_ref_is_what_an_existing_stack_runs_and_what_the_message_names(lab, repositories) -> None:
+    # arrange
+    target, app = lab["ref"], Repository(f"{repositories}/app.git")
+    created = portainer.deploy_from_repository(target, app)
+    assert _mark(target) == "app/main/docker-compose.yml" and "(refs/heads/main at " in created
+
+    # act
+    moved = portainer.deploy_from_repository(target, app._replace(ref="next"))
+
+    # assert
+    assert _mark(target) == "app/next/docker-compose.yml"
+    assert "redeployed" in moved and "(refs/heads/next at " in moved
+
+
+def test_a_ref_that_does_not_exist_is_refused_with_portainers_reason(lab, repositories) -> None:
+    # act / assert
+    with pytest.raises(portainer.PortainerError, match="reference not found"):
+        portainer.deploy_from_repository(lab["ref"], Repository(f"{repositories}/app.git", ref="nowhere"))
+
+
+def test_a_changed_url_and_compose_file_reach_an_existing_stack(lab, repositories) -> None:
+    # arrange
+    target = lab["moved"]
+    portainer.deploy_from_repository(target, Repository(f"{repositories}/app.git"))
+
+    # act
+    message = portainer.deploy_from_repository(target, Repository(f"{repositories}/moved.git", "next", "other.yml"))
+
+    # assert
+    assert _mark(target) == "moved/next/other.yml"
+    assert f"from {repositories}/moved (refs/heads/next at " in message and message.endswith("other.yml")
+
+
+def test_moving_a_stack_to_a_private_repository_stores_no_credential(lab, repositories) -> None:
+    """The credential goes with the deployment: the clone works, and afterwards Portainer holds none to clone with
+    (it keeps only the one a stack is CREATED with)."""
+    # arrange
+    target = lab["private"]
+    portainer.deploy_from_repository(target, Repository(f"{repositories}/app.git"))
+    private = Repository(f"{repositories}/private.git", "next")
+
+    # act
+    portainer.deploy_from_repository(target, private, credential=READER)
+
+    # assert
+    assert _mark(target) == "private/next/docker-compose.yml"
+    assert not portainer.find_stack(target)["GitConfig"].get("Authentication")
+    with pytest.raises(portainer.PortainerError, match="authentication required"):
+        portainer.deploy_from_repository(target, private)

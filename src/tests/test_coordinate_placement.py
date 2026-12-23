@@ -526,7 +526,8 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
     since si#916 simplon places `test:wheel`, `release:pypi` and `release:pin-pr` on itself
     (17 + 21 = 38). si#1194 moved the six `support:ci-*` to `runner:*` and bound the `runner` namespace to the
     nested group `support runner` (`treeform.NAMESPACE_SHELVES`), so the rule still rules on all six, now
-    against that shelf (38)."""
+    against that shelf (38). Since si#1272 simplon places `build:m2-library`, `build:maven-pack`, `test:maven` and
+    `release:maven`, and the catalogue `support:model-show` (si#1333) and `support:model-migrate` (si#1219)."""
     # arrange
     calls = []
     original = treeform.check_coordinate_placement
@@ -541,4 +542,4 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
         manifest_mod.load((ROOT / "simplon.yaml").read_text(), catalogue=catalogue_mod.load())
 
     # assert
-    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 22]
+    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 28]

@@ -40,3 +40,10 @@ REGISTRY_LOGIN = 120.0
 
 #: One `docker pull` of a product's image.
 DOCKER_PULL = 900.0
+
+#: firn turning a product's model into its manifest, at the start of every command of such a product (si#1333).
+#: Measured under 1 s for the largest model there is; a start is waited for by a person, so far below DOCKER_PULL.
+FIRN_START = 60.0
+
+#: The pull of the firn image before a first start: 41 MB, 5 s measured. Waited for like the start itself.
+FIRN_PULL = 300.0

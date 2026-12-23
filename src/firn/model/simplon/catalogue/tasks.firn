@@ -534,6 +534,16 @@ test_manifest_model typeOf simplon.pipeline.CatalogueTask {
     key = "timeout"
     help = "seconds firn may run (default 900); a run past it is red and its container removed"
   }
+  // si#1272: the jar `build:m2-library` wrote, for a product whose own firn project builds on it.
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    help = "the simplon-m2 library to validate against instead of the installed kernel's metamodel, red with both versions named when it is not that kernel's (normally bound with `consumes:`)"
+  }
+  input library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.file
+    param = "library"
+    needs = simplon.vocabulary.artifact.f_path
+  }
 }
 
 test_walk typeOf simplon.pipeline.CatalogueTask {
@@ -687,6 +697,7 @@ support_nexus typeOf simplon.pipeline.CatalogueTask {
   params p_member typeOf simplon.pipeline.TaskParam {
     key = "member"
     help = "the action to run; omit to list them"
+    argument = true
   }
 }
 
@@ -1978,6 +1989,43 @@ build_model_binary typeOf simplon.pipeline.CatalogueTask {
 // build that built nothing is not green. An image older than firn-builder v0.27.1, whose firn has no `--only`,
 // or whose tag does not read as vX.Y.Z, is refused by name before anything runs; a firn-workspace.toml that
 // does not list editor is firn's own E535, and the build names its rc 2.
+// si#1272: a second firn project builds on the M2 through a jar on its classpath (firn docs/05 §4), since a
+// dependency in firn.toml can only be a path (E106).
+build_m2_library typeOf simplon.pipeline.CatalogueTask {
+  key = "build:m2-library"
+  body = "simplon.tasks.m2library:build"
+  help = "Write simplon's metamodel as a firn library jar"
+  details = "The installed kernel's own metamodel under its version, for a firn project that builds on it. The same kernel and firn give the same bytes."
+  unattended = true
+  params p_image typeOf simplon.pipeline.TaskParam {
+    key = "image"
+    required = true
+    help = "the pinned firn image"
+  }
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    required = true
+    help = "the file artifact to write the jar to (normally bound with `produces:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "simplon's own release only: the tag vX.Y.Z whose version X.Y.Z the library gets; in any other product it changes nothing, and the version is the installed kernel's"
+  }
+  params p_network typeOf simplon.pipeline.TaskParam {
+    key = "network"
+    help = "the docker network firn runs on (default 'none')"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
+  output library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.file
+    param = "library"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
+
 build_editor_binary typeOf simplon.pipeline.CatalogueTask {
   key = "build:editor-binary"
   body = "simplon.tasks.firnaggregate:build"
@@ -2281,10 +2329,8 @@ release_asset typeOf simplon.pipeline.CatalogueTask {
 // registry, the SDK image, the project and the tag, so a command declared here would die on its first
 // line in a product that publishes nothing.
 //
-// THE TOKEN NEVER REACHES A COMMAND LINE, and that is measured rather than careful: an api key alone
-// does not authenticate against a feed that wants an Authorization header, the `<apikeys>` config
-// section cannot hold one on Linux at all, and a push against a source that already carries
-// credentials needs no key. See src/simplon/tasks/nuget.py for the transcripts.
+// THE TOKEN NEVER REACHES A COMMAND LINE: a pack and a restore read it from an env file, and the kernel sends the
+// package itself (si#1340). See src/simplon/tasks/nuget.py for the measurements.
 // si#344 C.3: PACK AND PUSH ARE TWO TASKS, so the package exists between them and a test can consume it.
 // The release rule (spec C.3) asks for a test result about what a release publishes, and a package that
 // first existed inside its own push could not have one. `build:nuget-pack` writes it to the entry's
@@ -2393,7 +2439,7 @@ release_nuget typeOf simplon.pipeline.CatalogueTask {
   input nuget typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.nuget
     param = "name"
-    needs = simplon.vocabulary.artifact.f_registry, simplon.vocabulary.nuget.f_image, simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.artifact.f_registry, simplon.vocabulary.artifact.f_path
   }
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
@@ -2457,7 +2503,7 @@ release_conan typeOf simplon.pipeline.CatalogueTask {
 // possible. For Maven there is a registry (see that same comment's list), so conan's reason does not
 // reach here.
 //
-// IT READS THE REGISTRY BACK, which nuget does not, because a `gradle publish` with no `maven-publish`
+// IT READS THE REGISTRY BACK, because a `gradle publish` with no `maven-publish`
 // publication configured has NO WORK TO DO AND DOES NOT FAIL FOR IT - a green publish that uploaded
 // nothing. That is `release:image`'s rule ("a push nobody verifies is the same defect as a report nobody
 // reads") meeting a tool that really can exit 0 having done nothing. The verification has three
@@ -3359,6 +3405,16 @@ support_migrate typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// The manifest a start works with, for a reviewer and for tools that have no launcher (si#1333): with a firn
+// model in place of the YAML there is no such file in the checkout.
+support_model_show typeOf simplon.pipeline.CatalogueTask {
+  key = "support:model-show"
+  body = "simplon.tasks.manifestmodel:show"
+  help = "Print the manifest"
+  details = "As YAML on stdout: the file, or what firn makes of the product's model."
+  unattended = true
+}
+
 support_model typeOf simplon.pipeline.CatalogueTask {
   key = "support:model"
   body = "simplon.tasks.manifestmodel:model"
@@ -3368,6 +3424,20 @@ support_model typeOf simplon.pipeline.CatalogueTask {
     key = "output"
     help = "the .firn file to write (default: <output>/model/<product>.firn)"
     argument = true
+  }
+}
+
+// The YAML manifest as the product's own delivery model, once per product (si#1219). `support:model` above exports the
+// merged tree one way; this one carries what the product wrote, comments included, and removes the YAML.
+support_model_migrate typeOf simplon.pipeline.CatalogueTask {
+  key = "support:model-migrate"
+  body = "simplon.tasks.modelmigrate:migrate"
+  help = "Replace the hand-written manifest with a firn model"
+  details = "Writes `delivery/model/<product>.firn`, comments included, and removes `<product>.yaml`. firn first generates the manifest from the model: where the two differ, the first difference is named and nothing is written."
+  unattended = true
+  params p_image typeOf simplon.pipeline.TaskParam {
+    key = "image"
+    help = "the pinned firn image (default: the kernel's)"
   }
 }
 

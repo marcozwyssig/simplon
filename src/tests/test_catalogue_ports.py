@@ -85,8 +85,11 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         "release:github-publish": (P("github-release", "output", "github-release", "", ()),),
         "test:nuget": (P("nuget", "input", "nuget", "name", ("image", "path")),
                        P("test-result", "output", "test-result", "results", ("path",))),   # si#1315
-        "release:nuget": (P("nuget", "input", "nuget", "name", ("registry", "image", "path")), EVIDENCE),
+        "release:nuget": (P("nuget", "input", "nuget", "name", ("registry", "path")), EVIDENCE),
         "release:open-vsx": (P("vsix", "input", "vsix", "name", ("path", "image", "extension")), EVIDENCE),
+        # si#1272: the metamodel's jar, written by one task and validated against by the other
+        "build:m2-library": (P("library", "output", "file", "library", ("path",)),),
+        "test:manifest-model": (P("library", "input", "file", "library", ("path",)),),
         "build:maven-pack": (P("maven", "output", "maven", "name", ("image", "group", "modules", "path")),),
         "test:maven": (P("maven", "input", "maven", "name", ("group", "modules", "path")),
                        P("test-result", "output", "test-result", "results", ("path",))),   # si#1239
@@ -210,7 +213,7 @@ def test_the_kinds_page_lists_every_port_the_module_has():
     import re
     from pathlib import Path
     page = (Path(__file__).resolve().parents[1] / "site" / "content" / "with-what" / "kinds.md").read_text()
-    row = re.compile(r"^\| `([a-z-]+:[a-z-]+)` \| `([a-z-]+)` \| (input|output) \| `([a-z-]+)` \| (`[a-z_]+`|) \|$", re.M)
+    row = re.compile(r"^\| `([a-z-]+:[a-z0-9-]+)` \| `([a-z-]+)` \| (input|output) \| `([a-z-]+)` \| (`[a-z_]+`|) \|$", re.M)
 
     # act
     listed = {(c, n, d, a, b.strip("`")) for c, n, d, a, b in row.findall(page)}

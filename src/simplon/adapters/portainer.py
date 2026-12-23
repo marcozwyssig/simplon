@@ -229,7 +229,7 @@ def _request(target: PortainerTarget, method: str, path: str, body: dict | None 
                 request, timeout=_TIMEOUT_S, context=_context(target)) as response:
             payload = response.read()
     except urllib.error.HTTPError as error:
-        detail = error.read().decode(errors="replace")[:400]
+        detail = _shown(error.read().decode(errors="replace"))[:400]
         raise PortainerError(f"Portainer answered {error.code} to {method} {path}: {detail}")
     except OSError as error:
         raise PortainerError(f"Portainer unreachable at {target.url}: {error}") from error
@@ -481,7 +481,7 @@ def check_registry_access(target: PortainerTarget, repository: "Repository",
     compose = _compose_text(repository)
     if compose is None:
         log.warn(f"registry check did not run: {repository.compose} is not in this checkout, so the "
-                 f"images Portainer will pull from {repository.url} could not be read here")
+                 f"images Portainer will pull from {_shown(repository.url)} could not be read here")
         return
     images, unresolved = stack_images(compose, values)
     for image in unresolved:
@@ -551,6 +551,28 @@ def _repository_url(url: str) -> str:
     return url if "://" in url else f"https://{url}"
 
 
+#: What follows `://`, or stands at the start of a text without a scheme, up to a blank or a quote, with an `@` in it.
+_WITH_AT = re.compile(r'(?:(?<=://)|^(?![a-zA-Z][\w+.-]*://))[^\s"]*@[^\s"]*')
+
+
+def _shown(text: str) -> str:
+    """`text`, a repository url or a sentence of Portainer's that quotes one, without a url's `user:password@`
+    (si#1337). Every message that names a repository goes through here.
+
+    ONLY WHAT READS ONE WAY IS SHOWN. Before the last `@` stands a user with or without a password, or, with a `/`
+    and no `:`, a path. Anything else is not shown at all: what is left of it could be a part of the password, or a
+    host that is not the one contacted. `host:8443/path@ref` pays for that rule."""
+    def safe(found: "re.Match[str]") -> str:
+        before, _, after = found[0].rpartition("@")
+        if not any(mark in before for mark in "/?#\\"):
+            return after
+        first, _, rest = found[0].partition("/")
+        if not any(mark in found[0] for mark in ":?#\\"):
+            return f"{first.rpartition('@')[2]}/{rest}"
+        return "<unreadable address>"
+    return _WITH_AT.sub(safe, text)
+
+
 def _reference(ref: str) -> str:
     """The full git reference Portainer wants, from the branch name a manifest writes.
 
@@ -582,14 +604,17 @@ def deploy_from_repository(target: PortainerTarget, repository: "Repository",
     """Create the stack from its repository, or redeploy the one that is there. Returns what happened.
 
     THE TWO CALLS ARE NOT THE SAME CALL with a different verb, which is why this is not `deploy`'s shape
-    with a URL swapped in. Creating takes the whole description - where the repository is, which
-    reference, which file in it. Redeploying takes none of that: Portainer already holds it, and
-    `PUT /stacks/{id}/git/redeploy` means "clone that again". Sending the description twice would put a
-    second copy of it in Portainer's database, where nothing compares it with the manifest.
+    with a URL swapped in. Creating takes the whole description - where the repository is, which reference,
+    which file in it. Redeploying takes the REFERENCE: MEASURED (si#1337) on Portainer 2.27.0, 2.33.0 and
+    2.45.0, `PUT /stacks/{id}/git/redeploy` clones the reference it is sent; a url or a compose file sent with
+    it was ignored behind a 200 (tried on 2.45.0). Sent no reference, 2.45 clones the stored one and the older two the
+    repository's default branch. So the reference goes with every call, and `_described` moves the rest.
 
-    The credential is sent with EVERY deployment rather than stored in Portainer (owner decision,
-    2026-09-15), so a stack somebody opens in the Portainer UI carries no usable read access to the
-    source repository.
+    THE ANSWER NAMES WHAT PORTAINER REPORTS, never what was asked for, and the two differing is red.
+
+    The credential is sent with every deployment. Portainer keeps the one a stack is CREATED with, measured on all
+    three versions; the redeploy stores none, and `_described` takes a kept one off the stack. That is accepted
+    (owner decision, 2026-12-23).
     """
     payload_env = [{"name": name, "value": value}
                    for name, value in sorted((env_vars or {}).items())]
@@ -608,22 +633,104 @@ def deploy_from_repository(target: PortainerTarget, repository: "Repository",
                 **_authentication(credential),
             },
         )
-        _settled(target, find_stack(target), f"created from {repository.url} ({repository.ref})")
-        return f"stack {target.stack_name} created from {repository.url} ({repository.ref})"
-    stack_id = existing["Id"]
+        return _deployed(target, repository, "created")
+    _described(target, existing, repository)
     _request(
         target,
         "PUT",
-        f"/stacks/{stack_id}/git/redeploy?endpointId={target.endpoint_id}",
+        f"/stacks/{existing['Id']}/git/redeploy?endpointId={target.endpoint_id}",
         {
+            "repositoryReferenceName": _reference(repository.ref),
             "env": payload_env,
             "prune": True,
             "pullImage": True,
             **_authentication(credential),
         },
     )
-    _settled(target, find_stack(target), f"redeployed from {repository.url} ({repository.ref})")
-    return f"stack {target.stack_name} redeployed from {repository.url} ({repository.ref})"
+    return _deployed(target, repository, "redeployed")
+
+
+def _same_url(one: str, other: str) -> bool:
+    """Whether two URLs name one repository: scheme and host without case, port and path with it.
+
+    MEASURED (si#1337): 2.45.0 stores `HTTP://u:p@Git.Lab:80/Acme/App.git/` as `http://git.lab:80/Acme/App`, 2.27.0
+    and 2.33.0 as written but for the trailing `/`, and none of the three changes the case of the path. So a url's
+    `user:password@` is left out as well: compared, it would differ on 2.45.0 at every deployment. A url that two
+    readers could take for two hosts, or that is none, is the same only as itself.
+    """
+    def bare(url: str) -> object:
+        try:
+            parts = urllib.parse.urlsplit(url)
+            host, port = parts.hostname, parts.port
+        except ValueError:
+            return url
+        if not host or any(mark in url for mark in "?#\\"):
+            return url
+        return parts.scheme, host, port, parts.path.rstrip("/").removesuffix(".git")
+    return bare(one) == bare(other)
+
+
+def _held_elsewhere(stack: dict, repository: "Repository") -> str:
+    """The url or compose file Portainer holds for a git stack where it is not the manifest's, or "" where both
+    are (or the stack is no git stack, which Portainer's redeploy refuses itself)."""
+    held = stack.get("GitConfig") or {}
+    if not held:
+        return ""
+    wrong = []
+    if not _same_url(str(held.get("URL") or ""), _repository_url(repository.url)):
+        wrong.append(f"url {_shown(str(held.get('URL')))} (the manifest names {_shown(repository.url)})")
+    if held.get("ConfigFilePath") != repository.compose:
+        wrong.append(f"compose file {held.get('ConfigFilePath')} (the manifest names {repository.compose})")
+    return " and ".join(wrong)
+
+
+def _described(target: PortainerTarget, stack: dict, repository: "Repository") -> None:
+    """Move an existing stack to the url and compose file the manifest names, or refuse (si#1337).
+
+    `POST /stacks/{id}/git` takes both on Portainer 2.45.0. 2.27.0 and 2.33.0 answer the same 200 and keep the
+    old ones, so the stack is READ BACK before anything is deployed. The call replaces the stack's stored
+    variables and reference too: it is sent the ones Portainer holds, so a refusal leaves them as they were, and
+    the redeploy brings the new. `repositoryAuthentication: false` stores no credential for the new address and
+    takes a stored one off the stack; leaving the field out made 2.45 refuse the call on a private stack.
+    """
+    if not _held_elsewhere(stack, repository):
+        return
+    held = stack["GitConfig"]
+    _request(
+        target,
+        "POST",
+        f"/stacks/{stack['Id']}/git?endpointId={target.endpoint_id}",
+        {
+            "repositoryURL": _repository_url(repository.url),
+            "configFilePath": repository.compose,
+            "repositoryReferenceName": held.get("ReferenceName") or "",
+            "repositoryAuthentication": False,
+            "env": stack.get("Env") or [],
+            "prune": True,
+        },
+    )
+    still = _held_elsewhere(find_stack(target) or {}, repository)
+    if still:
+        raise PortainerError(
+            f"stack {target.stack_name} exists with {still}, and this Portainer does not change that on an "
+            f"existing stack (2.45.0 does, 2.33.0 does not). Nothing was deployed. Update Portainer, or remove "
+            f"the stack (the command bound to `deploy:down`) and deploy it again")
+
+
+def _deployed(target: PortainerTarget, repository: "Repository", verb: str) -> str:
+    """What Portainer reports it deployed, once the stack has settled; red where that is not the manifest's."""
+    stack = _settled(target, find_stack(target), verb)
+    used = stack.get("GitConfig") or {}
+    if not used:
+        raise PortainerError(f"stack {target.stack_name} was {verb}, and Portainer reports no repository for it, so "
+                             f"this run cannot say what was deployed")
+    commit = str(used.get("ConfigHash") or "")[:12]
+    said = (f"stack {target.stack_name} {verb} from {_shown(str(used.get('URL')))} ({used.get('ReferenceName') or 'default branch'}"
+            f"{f' at {commit}' if commit else ''}), {used.get('ConfigFilePath')}")
+    if used.get("ReferenceName") != _reference(repository.ref) or _held_elsewhere(stack, repository):
+        raise PortainerError(f"{said}, and the manifest names {_shown(repository.url)} ({_reference(repository.ref)}), "
+                             f"{repository.compose}")
+    return said
 
 
 def _message(stack: dict) -> str:
@@ -634,7 +741,7 @@ def _message(stack: dict) -> str:
     a caller that invents a reason sends the reader looking for something that was never said.
     """
     said = [str(entry.get("Message") or "") for entry in (stack.get("DeploymentStatus") or [])]
-    return next((message for message in reversed(said) if message), "")
+    return _shown(next((message for message in reversed(said) if message), ""))
 
 
 def _settled(target: PortainerTarget, stack: "dict | None", what: str,
@@ -705,7 +812,7 @@ def describe(target: PortainerTarget) -> str:
         return (f"{target.stack_name}: not deployed on endpoint {target.endpoint_id} "
                 f"({target.url} carries: {_names(target) or 'no stacks'})")
     origin = existing.get("GitConfig") or {}
-    where = f" from {origin.get('URL')} ({origin.get('ReferenceName')})" if origin else ""
+    where = f" from {_shown(str(origin.get('URL')))} ({origin.get('ReferenceName')})" if origin else ""
     return f"{target.stack_name}: stack {existing.get('Id')} on endpoint {target.endpoint_id}{where}"
 
 
@@ -1129,7 +1236,7 @@ class PortainerBackend:
         target, repository = _target_for(env)
         if version.builds:
             raise ValueError(
-                f"environment '{env.name}' is deployed by Portainer, which clones {repository.url} "
+                f"environment '{env.name}' is deployed by Portainer, which clones {_shown(repository.url)} "
                 f"itself - so there is nothing on this machine for it to deploy. Publish the version and "
                 f"deploy that")
         values = {**stack_values(env), VERSION_VAR: version.tag}
@@ -1138,7 +1245,7 @@ class PortainerBackend:
         check_directories(target, env, create=bool(env.directories) and not _built_by_kernel(env),
                           values=values)
         check_registry_access(target, repository, values)
-        log.info(f"{env.stack} <- {repository.url} ({repository.ref}), {repository.compose}")
+        log.info(f"{env.stack} <- {_shown(repository.url)} ({repository.ref}), {repository.compose}")
         message = deploy_from_repository(target, repository, credential, env_vars=values)
         log.ok(f"{message}, {len(values)} value(s) incl. {VERSION_VAR}={version.tag}")
         check_stack_access(target, env)

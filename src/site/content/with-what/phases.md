@@ -370,15 +370,16 @@ once origin carries the tag. A question GitHub did not answer is red in each of 
 whether the tag is there*, because a push nobody verifies is the same defect as a report nobody reads.
 
 `release:nuget` had a false green of its own: `dotnet nuget push --skip-duplicate` answers a version that is taken with
-exit code 0. Since si#1315 it asks the feed before it pushes, and compares.
+exit code 0. Since si#1315 it asks the feed before it pushes, and compares, and since si#1340 it
+uploads the package itself and asks again afterwards.
 
 `release:nuget` and `release:conan` are two different answers to one question, and the difference is not
 this kernel's taste - it is what GitHub Packages serves. **`release:maven` is the third answer, and it lands on
 NuGet's side** (si#329): GitHub does serve a Maven registry, so there is somewhere to publish *to* and a
-transport would have been the weaker shape. What it adds beyond `release:nuget` is `release:image`'s rule -
+transport would have been the weaker shape. It follows `release:image`'s rule -
 it reads the coordinates back out of the registry - and the reason is specific to this tool: a
 `gradle publish` with no `maven-publish` publication configured has **no work to do and does not fail for
-it**, so a green publish that uploaded nothing is reachable here in a way it is not for `dotnet nuget push`.
+it**, so a green publish that uploaded nothing is reachable here.
 Its verification has three outcomes rather than two, because a `401` means the token may not look and is not
 the same answer as a missing jar.
 
@@ -659,6 +660,15 @@ support:
           with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1", network: none }
 ```
 
+`support:model-show` (`support model show`, si#1333) prints the manifest a start works with as YAML on stdout: the
+file, or what firn makes of the product's model
+([The manifest as a firn model](../../how/manifest/#the-manifest-as-a-firn-model)). Two commits compare by
+redirecting it.
+
+`support:model-migrate` (`support model migrate`, si#1219) replaces `<product>.yaml` with the firn model the product
+writes from then on, `delivery/model/<product>.firn`
+([From YAML to a firn model](../../how/manifest/#from-yaml-to-a-firn-model)). It is run once per product.
+
 `support:model` (`support manifest model <path>`, si#346) writes the validated manifest as a firn model,
 `package product.<product>`, and it writes only after the manifest has loaded: a manifest the kernel
 refuses leaves no file, so a model on disk is always one of a manifest that worked - a refused run leaves
@@ -675,7 +685,7 @@ model folder inside its own `simplon` target (E105), so the build copies them, a
 copy to the source byte for byte. `architecture` and `components` describe simplon's own code and do not
 ship. `test:manifest-model` (`test manifest-model`, which `support toolchain firn` scaffolds) uses them:
 it exports the manifest fresh, stages a firn project of its own below the output root, with the export and
-the M2 as a path dependency, and runs `firn validate` there in the product's pinned firn image. firn's rc
+the M2 as a path dependency (or, with `library`, the published `simplon-m2` jar on firn's classpath, si#1272), and runs `firn validate` there in the product's pinned firn image. firn's rc
 passes through, and the product's own `firn.toml` is not touched. simplon runs it on itself in `test all`
 and in CI. (The wheel's top level is still `simplon` only: `firn*` is excluded since si#378 and `site*`
 since si#344 B1, when the website moved to `src/site`, and `test_wheel` holds both.)

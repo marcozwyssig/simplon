@@ -909,6 +909,8 @@ DISK_CLEANUP = "disk-cleanup"
 EMULATION = "emulation"
 #: si#1130: the step a derived job runs first when the manifest pins an image on `REGISTRY_HOST` (`registry_pins`).
 REGISTRY_LOGIN = "registry-login"
+#: si#1135: its form that pulls and keeps no login (`REGISTRY_PULL_SCRIPT`).
+REGISTRY_PULL = "registry-pull"
 
 #: The step ids of the preparation steps. An `_`, never a `-`: a leaf's condition reads them in an expression,
 #: where `steps.prepare-docker` would be a subtraction.
@@ -916,7 +918,8 @@ PREPARE = {"sources": "prepare_sources", "docker": "prepare_docker", "disk": "pr
            "install": "prepare_install", "emulation": "prepare_emulation", "arch": "prepare_arch",
            "pull": "prepare_pull", "registry": "prepare_registry"}
 _PREPARES = {SOURCES: PREPARE["sources"], DOCKER_PREFLIGHT: PREPARE["docker"], DISK_PREFLIGHT: PREPARE["disk"],
-             INSTALL: PREPARE["install"], EMULATION: PREPARE["emulation"], REGISTRY_LOGIN: PREPARE["registry"]}
+             INSTALL: PREPARE["install"], EMULATION: PREPARE["emulation"], REGISTRY_LOGIN: PREPARE["registry"],
+             REGISTRY_PULL: PREPARE["registry"]}
 
 
 def _installs(count: int) -> list[str]:
@@ -1247,6 +1250,8 @@ def _phases(manifest: Manifest, data: Mapping[str, object], leaves: Sequence[Lea
     gates_of: dict[str, tuple[testrun.Gate, ...]] = {}
     own: dict[str, tuple[str, ...]] = {}  # the record a `test:gate` member clears itself
     for leaf in leaves:
+        if cfg and leaf.words == cfg.logs_command:
+            continue  # si#1324: it collects what the phases left, wherever it stands
         runs_gate = leaf.spec.task == testrun.GATE_COORDINATE
         named = leaf.spec.with_.get("name") or leaf.words.split()[-1]
         found = (declared if leaf.spec.task == ACCEPT_TASK else
@@ -1302,6 +1307,32 @@ PHASES_NOTE = ("si#1279: the results of {members} are uploaded right after the s
                "skipped. A job that meets its time limit in a step the runner does not end starts no later one, `always()` or not, "
                "and what is uploaded only at the end is lost with it.")
 PHASES_END_NOTE = " The uploads at the end stay."
+
+
+def _logs(manifest: Manifest, data: Mapping[str, object]) -> tuple[str, str]:
+    """si#1324: `suites: logs:` and `logs_command:`, both "" where the manifest names no such command."""
+    from simplon.tasks import testrun  # lazy, as in `_evidence`
+    cfg = testrun.declared(data) if data.get("suites") else None
+    if cfg is None or not cfg.logs_command:
+        return "", ""
+    if cfg.logs_command not in {_words(group, name) for group, specs in manifest.commands.items() for name in specs}:
+        raise ValueError(f"derived CI: `suites: logs_command: {cfg.logs_command}` names no command of the manifest, so "
+                         f"the logs would never be collected; it is written as the CLI types it, group and command")
+    return cfg.logs, cfg.logs_command
+
+
+#: si#1324: what a job says about the logs between its test members.
+LOGS_NOTE = ("si#1324: after each test member that was not skipped, `{command}` runs as well and `{logs}` is uploaded "
+             "under that member's name. The logs reach back to the start of the containers. A failure there is a "
+             "warning.")
+LOGS_ABSENT_NOTE = ("si#1324: no logs are uploaded between the test members: `{command}` (`suites: logs_command:`) is "
+                    "not a member of this job.")
+
+
+def _step_params(step: workflowschema.Step) -> dict[str, "str | EnvValue"]:
+    """A model step's `params`, as a declared step's `params:` holds them."""
+    return {param.param_name: EnvValue(param.param_env) if param.param_env else param.param_value
+            for param in step.params}
 
 
 def _phases_note(phases: Mapping[str, Phase], ends: bool) -> str:
@@ -2143,7 +2174,6 @@ the scopes its permissions grant and nothing more."""
 #: a later step finds each image already on the daemon (a pinned tag or digest is not pulled again). The render
 #: puts the job's docker preflight ahead of every model step, so docker is on PATH by then. A pull that fails is
 #: red, naming the image and the way out; the token reaches base64 over a pipe from bash's builtin printf.
-REGISTRY_PULL = "registry-pull"
 REGISTRY_PULL_NAME = "Pull the images this job runs from ghcr.io with the run's token, and keep no login"
 REGISTRY_PULL_SCRIPT = r"""set -euo pipefail
 if [ -z "${IMAGES//[[:space:]]/}" ]; then
@@ -2201,9 +2231,29 @@ no generated checkout persists it), so the step logs in, pulls exactly those ima
 before it ends: a docker config of its own under RUNNER_TEMP, removed on every way out of the step, and
 nothing exported to a later step. The later steps find the images on the daemon. A pull that fails is red
 here, named, with the way out. The token is this job's, with the scopes its permissions grant."""
+#: si#1334: the pull step's form for the image every launcher start of a product with a firn model runs. It stands
+#: before the first start, the docker preflight's included, so no preflight can have brought docker by then and the
+#: way out is another one. One step per job: the images the job's leaves run are pulled by it too.
+_PREFLIGHT_WAY_OUT = ("Place the docker preflight for this machine (runner:docker-preflight) or run the job where "
+                      "docker is installed")
+_START_WAY_OUT = ("Every start of the launcher runs a container to read this product's model, so the launcher cannot "
+                  "provide docker here: install docker on this runner, or run the job where it is installed")
+assert _PREFLIGHT_WAY_OUT in REGISTRY_PULL_SCRIPT
+START_PULL_SCRIPT = REGISTRY_PULL_SCRIPT.replace(_PREFLIGHT_WAY_OUT, _START_WAY_OUT)
+START_PULL_NOTE = """si#1334: this product's pipeline is a firn model, so every start of the launcher runs the firn image, and a
+private image pulls only with a login. So this stands before the job's first start: it logs in with the run's own
+token, pulls that image and any the job's leaves run from ghcr.io, and deletes the login before it ends (si#1135):
+a docker config of its own under RUNNER_TEMP, removed on every way out of the step, and nothing exported to a later
+step. The later steps find the images on the daemon. A pull that fails is red here, named, with the way out."""
+START_LOGIN_NOTE = """si#1334: this product's pipeline is a firn model, so every start of the launcher runs the firn image. It is
+asked for with the others here, before the job's first start."""
+#: The model parameter of a registry step that names one image it asks for.
+IMAGE_PARAM = "image"
 #: si#1130: why a derived workflow's token reads packages, which its file says (`_permissions_note`).
 PACKAGES_READ = ("the registry login step reads the images the manifest pins on ghcr.io with the run's token "
                  "(si#1130)")
+PACKAGES_READ_TO_START = ("the registry step reads the firn image every start of the launcher runs, and the images "
+                          "the manifest pins on ghcr.io, with the run's token (si#1130, si#1334)")
 
 
 def registry_pins(manifest: Manifest) -> tuple[str, ...]:
@@ -2218,7 +2268,7 @@ def registry_pins(manifest: Manifest) -> tuple[str, ...]:
     pins-only rule."""
     found = {image for members in manifest.commands.values() for spec in members.values()
              if isinstance(spec, TaskCommand) and isinstance(image := spec.with_.get("image"), str)
-             and image.split("/")[0].lower() == REGISTRY_HOST}
+             and on_registry_host(image)}
     return tuple(sorted(found))
 
 
@@ -2282,9 +2332,22 @@ def _registry_pull_step(pins: Sequence[str]) -> workflowgen.Step:
         "run": REGISTRY_PULL_SCRIPT})
 
 
-def _registry_login_step(pins: Sequence[str]) -> workflowgen.Step:
-    """The login step (`REGISTRY_LOGIN_SCRIPT`) for `pins`, a preparation step every later leaf waits for."""
-    return workflowgen.Step(note=REGISTRY_LOGIN_NOTE, verbatim={
+def start_pull_step(images: Sequence[str]) -> workflowgen.Step:
+    """The pull step before a job's first launcher start (si#1334), for a product with a firn model."""
+    pull = _registry_pull_step(images)
+    return pull._replace(note=START_PULL_NOTE, verbatim={**(pull.verbatim or {}), "run": START_PULL_SCRIPT})
+
+
+def on_registry_host(image: str) -> bool:
+    """Whether `image` lives on `REGISTRY_HOST`, the one registry the run's token is for."""
+    return image.split("/")[0].lower() == REGISTRY_HOST
+
+
+def _registry_login_step(pins: Sequence[str], *, start: bool = False) -> workflowgen.Step:
+    """The login step (`REGISTRY_LOGIN_SCRIPT`) for `pins`, a preparation step every later leaf waits for. `start`:
+    the image every launcher start runs is among them (si#1334), which the note then says."""
+    return workflowgen.Step(note=f"{REGISTRY_LOGIN_NOTE}\n{START_LOGIN_NOTE}" if start else REGISTRY_LOGIN_NOTE,
+                            verbatim={
         "name": REGISTRY_LOGIN_NAME, "id": PREPARE["registry"], "timeout-minutes": 5, "shell": "bash",
         "env": {_GITHUB_TOKEN: _SECRET.format(name=_GITHUB_TOKEN), "IMAGES": " ".join(pins)},
         "run": REGISTRY_LOGIN_SCRIPT})
@@ -2298,7 +2361,25 @@ def _login_pins(manifest: Manifest, data: Mapping[str, object], job: workflowsch
     return job_pins(manifest, data, job, named=platform)
 
 
-def _logged_in(derivation: Derivation, manifest: Manifest, data: Mapping[str, object]) -> Derivation:
+def _registry_step(manifest: Manifest, data: Mapping[str, object], job: workflowschema.Job,
+                   start_image: str) -> workflowschema.Step | None:
+    """The step that gives `job` its images on `REGISTRY_HOST`, None where it needs none.
+
+    si#1334: `start_image`, the image every launcher start of a product with a firn model runs, is one of them in
+    every job. A job that needs only that one pulls it and keeps no login (`REGISTRY_PULL`), as a login is kept no
+    longer than a job needs it (si#1135). It keeps one where it logs in already for the manifest's pins, or where
+    its machine may have no docker client yet to pull with (a runner kind the kernel's docker bootstrap serves):
+    the login step needs none."""
+    pins = _login_pins(manifest, data, job)
+    if not start_image:
+        return workflowschema.Step(kernel_step=REGISTRY_LOGIN) if pins else None
+    brings_docker = any(env.env_name == runners.BOOTSTRAP for env in job.runner.kind.env)
+    return workflowschema.Step(kernel_step=REGISTRY_LOGIN if pins or brings_docker else REGISTRY_PULL, params=(
+        workflowschema.StepParam(param_name=IMAGE_PARAM, param_value=start_image),))
+
+
+def _logged_in(derivation: Derivation, manifest: Manifest, data: Mapping[str, object],
+               start_image: str = "") -> Derivation:
     """`derivation` with the registry login first in every job that runs the product (si#1130) and pulls an image
     the manifest pins on `REGISTRY_HOST` that it does not build itself (`job_pins`, si#1153), and the workflow's
     token given `packages: read` beside the kernel's default `contents: read` where any job does; unchanged where
@@ -2313,18 +2394,22 @@ def _logged_in(derivation: Derivation, manifest: Manifest, data: Mapping[str, ob
     step. Narrower than the product's machine, which asks for every pin since a test suite pulls images no leaf
     names (si#1130). No platform cell of a reachable manifest runs such a suite (measured over the ten, 2026-12-17:
     firn's two host aggregates name no image, asbundle's `ci: platforms:` cells pin nothing on ghcr.io); the first
-    that pulls a private ghcr.io image none of its leaves names reopens this."""
-    login = workflowschema.Step(kernel_step=REGISTRY_LOGIN)
-    jobs = tuple(job if job.gate is not None or job.merge is not None
-                 or not _login_pins(manifest, data, job) else
-                 dataclasses.replace(job, step=(login, *job.step)) for job in derivation.model.job)
+    that pulls a private ghcr.io image none of its leaves names reopens this.
+
+    si#1334: with a `start_image` every such job has the step (`_registry_step`)."""
+    steps = {job.key: None if job.gate is not None or job.merge is not None
+             else _registry_step(manifest, data, job, start_image) for job in derivation.model.job}
+    jobs = tuple(job if (step := steps[job.key]) is None else
+                 dataclasses.replace(job, step=(step, *job.step)) for job in derivation.model.job)
     if all(new is old for new, old in zip(jobs, derivation.model.job)):
         return derivation
-    model = dataclasses.replace(derivation.model, job=jobs, permission=reading_packages(derivation.model.permission))
+    model = dataclasses.replace(derivation.model, job=jobs, permission=reading_packages(
+        derivation.model.permission, PACKAGES_READ_TO_START if start_image else PACKAGES_READ))
     return derivation._replace(model=model)
 
 
-def reading_packages(scopes: Sequence[workflowschema.Permission]) -> tuple[workflowschema.Permission, ...]:
+def reading_packages(scopes: Sequence[workflowschema.Permission], reason: str = PACKAGES_READ
+                     ) -> tuple[workflowschema.Permission, ...]:
     """`scopes` (the kernel's default `contents: read` where empty) with `packages: read` beside them, for a token a
     registry login step hands to docker (si#1130); a `packages:` scope that reads already is kept as it is."""
     scopes = tuple(scopes) or tuple(
@@ -2332,7 +2417,7 @@ def reading_packages(scopes: Sequence[workflowschema.Permission]) -> tuple[workf
         for scope, access in workflowgen._WORKFLOW_DEFAULT_PERMISSIONS.items())
     if any(scope.scope == "packages" and scope.access in ("read", "write") for scope in scopes):
         return scopes                           # review F6: a `packages: write` already there is kept, not downgraded
-    return (*scopes, workflowschema.Permission(scope="packages", access="read", reason=PACKAGES_READ))
+    return (*scopes, workflowschema.Permission(scope="packages", access="read", reason=reason))
 
 
 def _cell_job(manifest: Manifest, data: Mapping[str, object], leaf: Leaf, *, condition: str) -> workflowschema.Job:
@@ -2883,6 +2968,11 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
     # job and a matrix cell do not.
     archive = workflowgen.RELEASE_ARCHIVE if job.key == JOB else f"{workflowgen.RELEASE_ARCHIVE}-{job.key}"
     phases = _phases(manifest, data, leaves) if key != KEY and job.matrix is None else {}
+    # si#1324: and its logs, where the command that collects them is a member of the job.
+    logs, logs_command = _logs(manifest, data) if phases else ("", "")
+    collects = next((step for step in job.step if step.command is not None
+                     and words[id(step.command)] == logs_command), None)
+    logged = list(phases) if collects is not None else []
     # si#1113: a `before_all` leaf's first step carries an id, which the step saying its tolerated red reads; a
     # consumer of what it produces waits for that step, since it is the one that runs ahead of the consumer.
     leaf_ids = _leaf_ids(list(dict.fromkeys([*(leaf.words for leaf in leaves if leaf.spec.before_all),
@@ -2891,7 +2981,9 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
                                              *(maker for makers in producers.values() for maker in makers),
                                              *(member for members in stops.values() for member in members),
                                              *(name for line, phase in phases.items() if phase.paths
-                                               for name in (line, f"upload {line}"))])))
+                                               for name in (line, f"upload {line}")),
+                                             *(name for line in logged for name in (line, f"collect logs of {line}",
+                                                                             f"upload logs of {line}"))])))
 
     def gate(line: str) -> str:
         waits = list(dict.fromkeys([*ids, *(leaf_ids[maker] for maker in producers.get(line, ())),
@@ -2902,15 +2994,29 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
     by_spec = {id(leaf.spec): leaf for leaf in leaves}
     emulates = _emulates([by_spec[id(step.command)] for step in job.step if step.command is not None])
     pending = [line for line, phase in phases.items() if phase.paths]
-    artifact_names = _artifact_names(archive, pending)
+    artifact_names = _artifact_names(archive, [*pending, *(f"{line} logs" for line in logged)])
 
     def published(line: str) -> tuple[workflowgen.Step, ...]:
-        """The early upload of `line`'s results, once: a `before_all` member that is `after_all` too runs twice."""
-        if line not in pending:
-            return ()
-        pending.remove(line)
-        return workflowgen.phase_upload(line, artifact_names[line], phases[line].paths, leaf_ids[line],
-                                        leaf_ids[f"upload {line}"])
+        """The early uploads of `line`, its results and then the logs, each once: a `before_all` member that is
+        `after_all` too runs twice."""
+        out: tuple[workflowgen.Step, ...] = ()
+        if line in pending:
+            pending.remove(line)
+            out += workflowgen.phase_upload(line, artifact_names[line], phases[line].paths, leaf_ids[line],
+                                            leaf_ids[f"upload {line}"])
+        if line in logged:
+            logged.remove(line)
+            assert collects is not None
+            own: dict[str, object] = {}
+            if collects.timeout_minutes is not None:
+                own["timeout-minutes"] = collects.timeout_minutes
+            if collects.env:
+                own["env"] = {env.env_name: env.env_value for env in collects.env}
+            out += workflowgen.phase_logs(
+                line, artifact_names[f"{line} logs"], logs, leaf_ids[line],
+                workflowgen.Step(command=logs_command, modifiers=own, params=_step_params(collects)),
+                leaf_ids[f"collect logs of {line}"], leaf_ids[f"upload logs of {line}"])
+        return out
 
     steps: list[workflowgen.Step] = []
     first = True
@@ -2920,7 +3026,11 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
             steps.append(workflowgen.emulation_step(emulates, step_id=PREPARE["emulation"])._replace(
                 note=EMULATION_NOTE))
         elif step.kernel_step == REGISTRY_LOGIN:
-            steps.append(_registry_login_step(_login_pins(manifest, data, job)))
+            start = [param.param_value for param in step.params if param.param_name == IMAGE_PARAM]
+            steps.append(_registry_login_step(tuple(dict.fromkeys((*_login_pins(manifest, data, job), *start))),
+                                              start=bool(start)))
+        elif step.kernel_step == REGISTRY_PULL:
+            steps.append(start_pull_step([param.param_value for param in step.params]))
         elif _prepare_id(step.kernel_step):
             prepared = kernel[step.kernel_step]
             steps.append(prepared._replace(modifiers={"id": _prepare_id(step.kernel_step), **prepared.modifiers}))
@@ -2945,8 +3055,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
             spec = step.command
             assert isinstance(spec, TaskCommand)
             line = words[id(spec)]
-            params = {param.param_name: EnvValue(param.param_env) if param.param_env
-                      else param.param_value for param in step.params}
+            params = _step_params(step)
             if step.tolerated:
                 # si#1113: ahead of every other leaf, its red tolerated and said; `first` stays as it is, so the
                 # leaves after it read exactly as they would without it.
@@ -3077,6 +3186,9 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         said += "\n\n" + textwrap.fill(STOP_NOTE.format(members=", ".join(f"`{w}`" for w in stops)), width=95)
     if phases:
         said += "\n\n" + _phases_note(phases, any(step.kernel_step == REPORT_UPLOAD for step in job.step))
+        if logs_command:
+            said += "\n\n" + textwrap.fill((LOGS_NOTE if collects is not None else LOGS_ABSENT_NOTE).format(
+                command=logs_command, logs=logs), width=95, break_on_hyphens=False)
     note = "\n\n".join(part for part in (machine, *unplaced, gap, said) if part)
     # si#686: a gate's or a scheduled aggregate's job on a runner kind that is a platform cell (`ci: runner:
     # github-macos-arm64`): the cell's arch check, shell and launcher.
@@ -3090,7 +3202,8 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
 
 
 def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
-              read: "automerge.Reader | None" = None, root: "Path | None" = None) -> tuple[workflowgen.Workflow, ...]:
+              read: "automerge.Reader | None" = None, root: "Path | None" = None,
+              start_image: str | None = None) -> tuple[workflowgen.Workflow, ...]:
     """Every workflow `support github workflows` writes or checks: the declared ones, the derived ci.yml, and
     since si#860 a derived ci-nightly.yml, ci-manual.yml and ci-scheduled.yml where a leaf carries that cadence.
 
@@ -3120,9 +3233,16 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
     gate's workflow as written here, derived or declared, a hand-written one read by `read`
     (`automerge.read_declined` with the product root, handed in by the task body); `workflows: auto-merge:`
     switches it off.
+
+    si#1334: `start_image` is the image every launcher start of a product with a firn model runs
+    (`ProductContext.start_image`), None for a product on YAML, whose workflows it leaves as they are. A job that
+    starts the launcher then has the image before its first start: the derivations of this module place the step
+    themselves (`_logged_in`), because the job's leaves wait for it, and every other job - the release's, the
+    site's, a declared one - gets it from the renderer (`workflowgen.Workflow.start_image`).
     """
     from simplon.tasks import automerge  # it builds on this module's Derivation and gates
-    declared = _with_release(manifest, data, workflowgen.parse(data), product=product)
+    reached = start_image if start_image and on_registry_host(start_image) else ""
+    declared = _with_release(manifest, data, workflowgen.parse(data), product=product, start_image=reached)
     own = {workflow.key for workflow in declared}
     # si#861: every gate's members are ruled on whoever writes ci.yml, and a gate's file is derived unless the
     # product declares its key (the one switch rule).
@@ -3154,7 +3274,7 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
     derivations += _cadence_derivations(manifest, data, own)
     derivations += [derive_gate(manifest, data, run, called=run.path in called) for run in derived_gates]
     # si#1130: every one of them runs the product, so each logs in where the manifest pins an image on ghcr.io.
-    derivations = [_logged_in(derivation, manifest, data) for derivation in derivations]
+    derivations = [_logged_in(derivation, manifest, data, reached) for derivation in derivations]
     out = (*declared, *(to_workflow(derivation, manifest, data, product=product) for derivation in derivations))
     # si#995: `website: pages: push` derives pages.yml, unless the product declares `workflows: pages:` itself.
     from simplon.tasks import releasepipeline  # it builds on this module's runner and trigger readers
@@ -3172,11 +3292,11 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
     # si#1234: the derived release asks ci.yml's runs by file name, so a workflow must be there, written or on disk
     # under `root`.
     releasepipeline.refuse_a_release_no_ci_speaks_for(out, root)
-    return out
+    return tuple(dataclasses.replace(workflow, start_image=start_image) for workflow in out) if start_image else out
 
 
 def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequence[workflowgen.Workflow], *,
-                  product: str) -> tuple[workflowgen.Workflow, ...]:
+                  product: str, start_image: str = "") -> tuple[workflowgen.Workflow, ...]:
     """si#862: the declared workflows with the derived release.yml among them, where the manifest has a ReleaseCommand.
 
     `workflows: release:` is the one key the switch rule reads differently: its jobs are ADDED to the derived
@@ -3202,7 +3322,8 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
         if cells is None:
             return tuple(declared)
         return _among(declared, entry, releasecells.to_workflow(
-            releasecells.derive(manifest, data, entry, cells, nightlies=_nightlies(manifest, data, declared)),
+            releasecells.derive(manifest, data, entry, cells,
+                                nightlies=_nightlies(manifest, data, declared, start_image)),
             manifest, data, entry, cells, product=product))
     if entry is not None and not entry.generated:
         releasepipeline.refuse_ci_where_declined(manifest, entry)
@@ -3217,7 +3338,7 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
     releasepipeline.refuse_tag_leaves_nothing_runs(manifest, data)
     release = releasepipeline.to_workflow(
         releasepipeline.derive(manifest, data, entry, rollouts=tuple(w.path for w in rollouts),
-                               nightlies=_nightlies(manifest, data, declared)),
+                               nightlies=_nightlies(manifest, data, declared, start_image)),
         manifest, data, entry, product=product)
     started = {workflow.key: releasepipeline.started_by_the_release(workflow, release.path) for workflow in rollouts}
     return _among([started.get(workflow.key, workflow) for workflow in declared], entry, release)
@@ -3231,20 +3352,20 @@ def _among(declared: Sequence[workflowgen.Workflow], entry: workflowgen.Workflow
     return tuple(release if workflow.key == entry.key else workflow for workflow in declared)
 
 
-def _nightlies(manifest: Manifest, data: Mapping[str, object], declared: Sequence[workflowgen.Workflow]
-               ) -> tuple[tuple[str, Mapping[str, str]], ...]:
+def _nightlies(manifest: Manifest, data: Mapping[str, object], declared: Sequence[workflowgen.Workflow],
+               start_image: str = "") -> tuple[tuple[str, Mapping[str, str]], ...]:
     """si#1167 (Marco, 2026-12-14, option A): the nightlies a derived release runs before it publishes, with the token
     scopes each file's jobs ask for, which the calling job must grant (a called workflow can only lower them)."""
-    return tuple((run.path, _called_scopes(manifest, data, run))
+    return tuple((run.path, _called_scopes(manifest, data, run, start_image))
                  for run in nightly_runs(manifest, {workflow.key for workflow in declared}))
 
 
-def _called_scopes(manifest: Manifest, data: Mapping[str, object], run: GateRun) -> dict[str, str]:
+def _called_scopes(manifest: Manifest, data: Mapping[str, object], run: GateRun, start_image: str = "") -> dict[str, str]:
     """si#1167: every token scope the nightly of `run` asks for, at workflow and at job level, as `to_workflow` writes
     them - what release.yml's job that runs it must grant, since GitHub lets a called workflow lower its caller's
     scopes and never raise them."""
     from simplon.tasks import releasepipeline  # it builds on this module; `_raised` is the one raising rule
-    model = _logged_in(derive_gate(manifest, data, run, called=True), manifest, data).model
+    model = _logged_in(derive_gate(manifest, data, run, called=True), manifest, data, start_image).model
     base = ({p.scope: p.access for p in model.permission} if model.permission
             else dict(workflowgen._WORKFLOW_DEFAULT_PERMISSIONS))
     return releasepipeline._raised(base, *({p.scope: p.access for p in job.permission} for job in model.job))

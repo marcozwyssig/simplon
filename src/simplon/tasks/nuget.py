@@ -2,7 +2,7 @@
 
 WHY ALL THREE ARE THE KERNEL'S, AND WHY THEY ARE ONE MODULE. si#102 landed a uniform build that
 compiles a .NET solution in a container and runs the assembly; what it could not do was hand the result
-to anybody. Publishing is `dotnet pack` and `dotnet nuget push`, consuming is a source declaration and a
+to anybody. Publishing is `dotnet pack` and one upload, consuming is a source declaration and a
 credential, and neither is a product's own business: they are the same eight lines wherever a product
 publishes, and the one place a token can be got wrong. What stays the product's is DATA - which registry,
 which project, which tag - and all of it arrives through the manifest's `artifacts:` section, the
@@ -33,20 +33,36 @@ authenticates in: an Authorization header), in the .NET 9 SDK image:
     non-Windows platforms.` So an api key cannot be moved out of argv by putting it in the config, and a
     design that tried would have failed on every host this kernel runs on. Named here so the next reader
     does not spend the measurement again.
-  - `dotnet nuget push --source <named source>` with NO `--api-key` pushes successfully when the source
-    carries credentials, warning `No API Key was provided` and proceeding. So the token never has to be
-    an argv element, and this module never makes it one.
+  - `dotnet nuget push --source <named source>` with NO `--api-key` pushed successfully to that feed when the
+    source carried credentials. The feed read the whole package before it answered 401, which is why this
+    looked like proof for any feed and was none (HOW A PACKAGE IS SENT, below).
 
-The token reaches the container through `docker run --env-file`, a 0600 file in a temp directory removed
+The token reaches the container of a pack, a test and a restore through `docker run --env-file`, a 0600 file in a temp directory removed
 in a `finally` - not `-e GITHUB_TOKEN=<value>`, because that IS argv, readable in `docker inspect` and in
 the host's /proc. `githubpackages` states the same rule for `oras login` and `docker login`, where the
 answer is stdin; here the answer is a file, because docker offers no stdin for an environment.
 
-WHAT IS NOT PROVEN, said here rather than in a commit message nobody re-reads: the GitHub Packages
-endpoint itself. Every mechanism above is driven against a feed that authenticates the same way, but the
-machine this was built on carries a `gh` token without `read:packages`/`write:packages` and
-`gh auth refresh` needs an interactive device flow. That GitHub accepts a keyless push is inferred from
-the fourth measurement and is not measured.
+HOW A PACKAGE IS SENT (si#1340): BY THE KERNEL, IN ONE `PUT` THAT CARRIES THE CREDENTIAL. No container and no command
+line. Until then `dotnet nuget push` sent it, and firn's 20 MB package got no answer from GitHub Packages for 300 s.
+Measured 2026-12-23 with SDK 9.0 against a local feed that asks for authorization:
+
+  - `dotnet`'s first `PUT` carries the whole package and no credential, although the source has one: it is sent only
+    after a 401. A feed that reads the package and then answers 401 works. One that answers 401 at once without
+    reading, or not at all, held the push to its time limit, with 1.6 KB as with 20 MB.
+  - With `--api-key` every variant worked, but that is the token on a command line, so it is no way out.
+  - This module's `PUT` is accepted by all of them, with 20 MB (`tests/test_nuget_push.py`).
+
+The form is NuGet's own: `multipart/form-data`, whose first part is the package, to the `PackagePublish/2.0.0` address
+of the service index (learn.microsoft.com/nuget/api/package-publish-resource). The credential is the user and token of
+the generated `nuget.config`, as Basic: GitHub documents a push with exactly those, and its feed answers a request
+without one `401`, `www-authenticate: Basic realm="GitHub Package Registry"` (measured 2026-12-23, no token sent).
+The length is sent, not `Transfer-Encoding: chunked` as `dotnet` does: a GitHub engineer named chunked pushes as the
+cause of failing ones (github.com/orgs/community/discussions/24915), and `curl -X PUT -u user:token -F package=@file`
+is what users there report to work (github.com/NuGet/Home/issues/8580).
+
+WHAT IS NOT PROVEN: a push to GitHub's own endpoint. That firn's hang was the missing credential is a conclusion from
+its log, and that GitHub takes this `PUT` rests on the two reports above. Only a real release measures it, and the
+time a new version needs to appear there (`READ_BACK_WAITS`) as well.
 
 TWO FACTS INHERITED FROM si#102, both of which cost a measurement there:
 
@@ -69,7 +85,8 @@ answered 409 and exit code 0, so a release was green and the old package stayed.
   - TO THE FEED BY CONTENT (`differences`), because a pack is not reproducible byte for byte: two packs of one source,
     by `dotnet pack` and by `choco pack`, differ in the random name of the `.psmdcp`, in `_rels/.rels`, which names it,
     and in the zip times. The same content is done, other content is red, a missing package is pushed.
-  - WITHOUT `--skip-duplicate`, so a 409 is red.
+  - A 409 IS RED, and the feed is asked again after the push (`_read_back`, si#1340): a version it does not serve with
+    the tested content is not published.
 
 Measured against nuget.pkg.github.com on 2026-12-23: a GET of `download/<id>/<version>/<id>.<version>.nupkg` with a
 Bearer token answers 302 and then the file, 404 where there is none, 401 without a valid token; HEAD is 405. A 404
@@ -81,7 +98,9 @@ gets no exception here and counts like any other. Reopens when a foreign feed is
 """
 from __future__ import annotations
 
+import base64
 import hashlib
+import http.client
 import io
 import json
 import lzma
@@ -90,13 +109,17 @@ import re
 import shutil
 import stat
 import tempfile
+import time
+import urllib.error
+import urllib.request
+import uuid
 import zipfile
 import zlib
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any, NamedTuple
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from xml.etree import ElementTree
 from xml.sax.saxutils import quoteattr
 
@@ -367,7 +390,7 @@ def docker_argv(image: str, root: Path, env_file: Path | None, argv: list[str],
 def _contained(image: str, root: Path, env_file: Path, argv: list[str]) -> int:
     """Stream one dotnet line in a container that is named, labelled `simplon.run=<product>`, and
     removed if this run is interrupted (si#412) - `docker.stopped_on_interrupt` says why the client
-    dying is not enough. One helper because `pack`, `push` and `restore` start three such lines between them.
+    dying is not enough. One helper for `pack` and `restore`.
     """
     container, lifecycle = docker.lifecycle()
     with docker.stopped_on_interrupt(container):
@@ -384,19 +407,6 @@ def pack_argv(project: str, version: str, out: str) -> list[str]:
     """
     return ["dotnet", "pack", project, "-c", "Release", "-o", f"{WORKDIR}/{out}",
             f"-p:PackageVersion={version}"]
-
-
-def push_argv(source_name: str, package: str) -> list[str]:
-    """`dotnet nuget push` of ONE package (relative to the product root), with NO api key and no
-    `--skip-duplicate` (si#1315: it answers a version that is taken with exit code 0). Pure.
-
-    One file and not a glob (si#344 C.3): the directory may still hold an older version's package, and a
-    glob would push it beside this one. MEASURED, and the module head carries the transcript: `--api-key`
-    alone does not authenticate against a feed that wants an Authorization header (401), the `<apikeys>`
-    config section cannot hold one on Linux at all, and a push against a source that carries credentials
-    needs none.
-    """
-    return ["dotnet", "nuget", "push", f"{WORKDIR}/{package}", "--source", source_name]
 
 
 def packed(directory: Path, version: str) -> list[Path]:
@@ -490,11 +500,11 @@ def pack(name: str = "", tag: str = "") -> int:
 
 
 def _to_push(document: Mapping[str, Any], name: str,
-             tag: str) -> tuple[str, str, artifactschema.NugetEntry, str, str]:
-    """`release:nuget`'s manifest half, decided with nothing running (si#928)."""
-    registry, pinned, _ = _for_container(document, name, "release:nuget")
-    spec = _declared(document, name, "release:nuget")
-    return registry, pinned, spec, _source_name(spec, name), _version(spec, name, tag)
+             tag: str) -> tuple[str, str, str]:
+    """`release:nuget`'s manifest half, decided with nothing running (si#928): the registry, the `path:` and the
+    version. No image and no source name: no container and no `nuget.config` take part in a push (si#1340)."""
+    spec = _declared(document, name, PUSH_COORDINATE)
+    return _github_registry(spec, name), spec.path or "", _version(spec, name, tag)
 
 
 #: The coordinates of the push and of the test whose record it reads.
@@ -591,7 +601,7 @@ def read_package(reference: str, data: bytes, version: str) -> Package:
 
 def _packed_only(where: str, directory: Path, version: str, relative: str) -> list[Path] | None:
     """The packages of `version` in `directory`, or None, said, when another package lies beside them (si#1315): one of
-    another version was not packed by this run, and `dotnet nuget push` sends a `.snupkg` beside the package along."""
+    another version was not packed by this run, and GitHub's feed has no place for a `.snupkg`."""
     found = packed(directory, version)
     others = sorted(p.name for p in directory.iterdir()
                     if p.name.lower().endswith((".nupkg", ".snupkg")) and p not in found) if directory.is_dir() else []
@@ -646,6 +656,189 @@ def on_feed(registry: str, package: Package, version: str, token: str) -> tuple[
     return (DIFFERENT, "\n    ".join(differs)) if differs else (SAME, "")
 
 
+#: The service index's name for the address a package is pushed to.
+PUBLISH_TYPE = "PackagePublish/2.0.0"
+
+#: The seconds the feed may take without a sign of life: to take the next piece of the package, and to answer after the
+#: last one. Chosen, not measured.
+SILENCE = 120.0
+
+#: The slowest line a push is given time for, in bytes per second (half a megabit), on top of `SILENCE`. Chosen.
+SLOWEST = 64 * 1024
+
+#: The seconds an answer may take that a feed gave, or did not, before it stopped taking the package.
+LATE_ANSWER = 10.0
+
+#: The seconds before each repeat of the question whether a pushed version is there. Chosen, not measured.
+READ_BACK_WAITS = (2, 4, 8, 16, 30)
+
+
+def publish_address(index: bytes, registry: str) -> tuple[str, str]:
+    """`(the address packages are pushed to, "")` out of the feed's service `index`, or `("", why there is none)`.
+
+    THE TOKEN FOLLOWS THIS ADDRESS, so one that is not https on the registry's own host is no answer, whoever wrote it.
+    The slash at its end is what NuGet's client adds (measured). Pure."""
+    try:
+        resources = json.loads(index)["resources"]
+        found = next((str(each["@id"]) for each in resources
+                      if PUBLISH_TYPE in (each["@type"] if isinstance(each["@type"], list) else [each["@type"]])), "")
+        address = urlsplit(found)
+    except (ValueError, KeyError, TypeError) as unreadable:
+        return "", f"its service index is not readable ({type(unreadable).__name__})"
+    if not found:
+        return "", f"its service index names no {PUBLISH_TYPE} address"
+    host = githubpackages.registry_host(registry).lower()
+    if address.scheme != "https" or address.netloc.lower() not in (host, f"{host}:443"):
+        return "", (f"its service index names {address.scheme}://{address.hostname} for a push, and the token goes to "
+                    f"https://{host} only")
+    return address._replace(path=address.path.rstrip("/") + "/", fragment="").geturl(), ""
+
+
+def _publish_address(registry: str, token: str) -> tuple[str, str]:
+    """`publish_address` of the feed `registry` names, asked now."""
+    from simplon.tasks.maven import _get        # as in `on_feed`
+    status, index = _get(index_url(registry), token)
+    if 200 <= status < 300:
+        return publish_address(index, registry)
+    advice = "\n" + githubpackages.scope_advice() if status in (401, 403) else ""
+    return "", f"its service index answered {f'HTTP {status}' if status else 'nothing'}{advice}"
+
+
+class _Upload(http.client.HTTPSConnection):
+    """A connection that still reads the answer of a feed that stopped taking the package: the status says why it did,
+    and a plain connection reports the broken upload instead."""
+    reached = False
+    broken: OSError | None = None
+
+    def connect(self) -> None:
+        super().connect()
+        self.reached = True
+
+    def request(self, *args: Any, **kwargs: Any) -> None:
+        try:
+            super().request(*args, **kwargs)
+        except OSError as broken:
+            if not self.reached:
+                raise
+            self.broken = broken
+            self.sock.settimeout(LATE_ANSWER)
+
+    def getresponse(self) -> http.client.HTTPResponse:
+        try:
+            return super().getresponse()
+        except (OSError, http.client.HTTPException):
+            if self.broken is not None:
+                raise self.broken from None
+            raise
+
+
+class _UploadHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(_Upload, req)
+
+
+def push_limit(size: int) -> float:
+    """The seconds the upload of `size` bytes may take. Pure."""
+    return SILENCE + size / SLOWEST
+
+
+def _pieces(parts: Sequence[bytes], limit: float) -> Iterator[bytes]:
+    """`parts` in small pieces, so that nothing holds the package a second time; TimeoutError after `limit` seconds."""
+    end = time.monotonic() + limit
+    for part in parts:
+        for start in range(0, len(part), SLOWEST):
+            if time.monotonic() > end:
+                raise TimeoutError(f"the upload was not finished within {limit:.0f} s")
+            yield part[start:start + SLOWEST]
+
+
+def _in_short(answer: http.client.HTTPResponse | urllib.error.HTTPError) -> str:
+    """What the feed said beside its status, on one line: GitHub's `X-NuGet-Warning`, else the start of the body."""
+    said = answer.headers.get("X-NuGet-Warning") or ""
+    if not said:
+        try:
+            said = answer.read(2000).decode("utf-8", "replace")
+        except (OSError, http.client.HTTPException):
+            said = ""
+    return secrets.redact(" ".join(said.split()))[:300]
+
+
+def _put_package(address: str, data: bytes, user: str, token: str) -> tuple[int, str]:
+    """Send the package `data` in one `PUT` with the credential: the feed's status and what it said, or 0 and why there
+    was no answer. A redirect is not followed: its 3xx is the answer (urllib repeats no `PUT`)."""
+    credential = base64.b64encode(f"{user}:{token}".encode()).decode("ascii")
+    secrets.register(TOKEN_VAR, credential)     # the token in another spelling, which a feed's answer might repeat
+    boundary = uuid.uuid4().hex
+    parts = [(f"--{boundary}\r\nContent-Disposition: form-data; name=\"package\"; filename=\"package.nupkg\"\r\n"
+              "Content-Type: application/octet-stream\r\n\r\n").encode("ascii"), data, f"\r\n--{boundary}--\r\n".encode("ascii")]
+    request = urllib.request.Request(address, data=_pieces(parts, push_limit(len(data))), method="PUT")
+    request.add_unredirected_header("Authorization", f"Basic {credential}")
+    request.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
+    request.add_header("Content-Length", str(sum(map(len, parts))))
+    began = time.monotonic()
+    try:
+        with urllib.request.build_opener(_UploadHandler).open(request, timeout=SILENCE) as answer:
+            return int(answer.status), _in_short(answer)
+    except urllib.error.HTTPError as refused:
+        return int(refused.code), _in_short(refused)
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as lost:
+        reason = lost.reason if isinstance(lost, urllib.error.URLError) else lost
+        return 0, secrets.redact(f"after {time.monotonic() - began:.0f} s: {type(reason).__name__}: {reason}")
+
+
+def _not_taken(feed: str, package: Package, status: int, said: str) -> str:
+    """Why `package` was not published, and what to do about it. Pure but for the advice's look at the environment."""
+    if not status:
+        return (f"{feed} gave no answer to the upload of {package.reference} ({len(package.data)} bytes), {said}\n"
+                f"Whether it arrived is not known. Run it again: a version that is there with the tested content is done")
+    refused = f"{feed} did not take {package.reference}: HTTP {status}{f' ({said})' if said else ''}\n"
+    if status == 409:
+        return refused + ("It holds this version already, and a published version is not replaced. Run it again with a "
+                          "token that may read the feed, and the same content is done; for other content cut a new version")
+    if status in (401, 403):
+        return refused + "The usual cause is a token without the package scopes:\n" + githubpackages.scope_advice()
+    if 300 <= status < 400:
+        return refused + "That is a redirect, and neither the package nor the token is sent to another address"
+    return refused + "Nothing was published. The feed's answer above is all it said"
+
+
+def _read_back(registry: str, package: Package, version: str, token: str) -> tuple[str, str]:
+    """`on_feed` after the push, asked again while the feed does not have the version yet or gives no answer."""
+    for wait in (0, *READ_BACK_WAITS):
+        time.sleep(wait)
+        state, said = on_feed(registry, package, version, token)
+        if state not in (ABSENT, UNKNOWN):
+            break
+    return state, said
+
+
+def _publish(registry: str, address: str, package: Package, version: str, token: str) -> int:
+    """Send one package and hold the feed to it. The exit code: 0 only when the feed serves the tested content, or took
+    the package and the token may not look."""
+    feed = index_url(registry)
+    log.info(f"pushing {package.reference} ({len(package.data)} bytes) to {address}")
+    status, said = _put_package(address, package.data, owner(registry), token)
+    if not 200 <= status < 300:
+        log.error(_not_taken(feed, package, status, said))
+        return 1
+    state, said = _read_back(registry, package, version, token)
+    if state == SAME:
+        log.ok(f"{feed} holds {package.reference} with the tested content")
+        return 0
+    if state == MAY_NOT_READ:
+        log.warn(f"{feed} took {package.reference} (HTTP {status}), but the token may not read it back, so what it holds "
+                 f"is not verified: {said}\n" + githubpackages.scope_advice())
+        return 0
+    if state == DIFFERENT:
+        log.error(f"{feed} took {package.reference} (HTTP {status}) and serves other content than the tested package:\n"
+                  f"    {said}")
+        return 1
+    log.error(f"{feed} took {package.reference} (HTTP {status}), and {sum(READ_BACK_WAITS)} s later it "
+              + ("does not serve that version" if state == ABSENT else f"gives no answer about it: {said}")
+              + ". Run it again: a version that is there with the tested content is done")
+    return 1
+
+
 def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     """Push the package packed for this version to the GitHub feed `name` names, held to its test and to the feed
     (si#1315, the module head).
@@ -657,17 +850,14 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     A feed that gives no answer is red and nothing is pushed. A token that may not read (401, 403) is not a version
     that is taken (si#330): the real run warns and pushes, and a taken version is then the feed's 409, red.
 
-    ONE FEED: what is asked is `registry:`, and what `dotnet` pushes to is the source of the committed `nuget.config`, so
-    the two are held to be the same before anything else.
+    ONE FEED: what is asked and what is pushed to are both `registry:`'s; the committed `nuget.config` is not read.
 
-    `dry_run`: everything but the push. 401 and 403 are RED here, because a rehearsal that cannot tell what the real
-    run would meet is none (si#1284). It cannot rehearse the write.
+    `dry_run`: everything but the push, the question for the push address included. 401 and 403 are RED here, because a
+    rehearsal that cannot tell what the real run would meet is none (si#1284). It cannot rehearse the write.
     """
-    registry, pinned, spec, source_name, resolved = _to_push(context.current().manifest_data(), name, tag)
+    registry, out, resolved = _to_push(context.current().manifest_data(), name, tag)
+    feed = index_url(registry)
     root = context.current().root
-    _config_or_refuse(root, source_name)
-    _pushes_where_it_asks(root, source_name, index_url(registry))
-    out = spec.path or ""
     found = _packed_only(PUSH_COORDINATE, (root / out).resolve(), resolved, out)
     if found is None:
         return 1
@@ -684,9 +874,7 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
         log.error("nothing was pushed:\n  " + "\n  ".join(broken))
         return 1
 
-    docker.ensure_docker()
     token = githubpackages.token()
-    feed = index_url(registry)
     asked = [(package, *on_feed(registry, package, resolved, token)) for package in packages]
     differ = [f"{package.reference}\n    {said}" for package, state, said in asked if state == DIFFERENT]
     if differ:
@@ -709,30 +897,24 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
         log.warn(f"the token may not read {feed}, so whether it already holds {resolved} is not known:\n  "
                  + "\n  ".join(unread) + "\nPushing: the feed refuses a version that is taken")
     there = [package.reference for package, state, _ in asked if state == SAME]
-    missing = [package.reference for package, state, _ in asked if state != SAME]
+    missing = [package for package, state, _ in asked if state != SAME]
     if there:
         log.info(f"{feed} already holds {', '.join(there)} with the tested content")
     if not missing:
         log.ok(f"{resolved} is already at {feed} with the tested content: nothing to push")
         return 0
+    address, problem = _publish_address(registry, token)
+    if problem:
+        log.error(f"{feed} does not say where a package is pushed to, so nothing was pushed: {problem}")
+        return 1
     if dry_run:
-        log.ok(f"dry run: would push {', '.join(missing)} to {feed}, the tested bytes, and push nothing. The feed "
-               f"answered 404 and took the token for a search; whether the token may write there only the push shows")
+        log.ok(f"dry run: would push {', '.join(package.reference for package in missing)} to {address}, the tested bytes, "
+               f"and push nothing. The write itself is not rehearsed: whether the token may write there only the push shows")
         return 0
 
-    outputs.ensure_home()
-    with _env_file(token) as env_file:
-        for relative in missing:
-            log.info(f"pushing {Path(relative).name} to {feed}")
-            rc = _contained(pinned, root, env_file, push_argv(source_name, relative))
-            if rc != 0:
-                # The scope advice is a HINT tied to a host and a condition, never appended to every failure -
-                # image.py's rule, and the reason is that a push fails on a full disk and a dead network too.
-                log.error(f"dotnet nuget push to {registry} failed (rc={rc}; see output above)\n"
-                          "a 409 (Conflict) means the feed already holds this version and it could not be compared.\n"
-                          "if the registry refused it rather than the network, the usual cause is a token "
-                          "without the package scopes:\n" + githubpackages.scope_advice())
-                return rc
+    for package in missing:
+        if _publish(registry, address, package, resolved, token) != 0:
+            return 1
     log.ok(f"published {resolved} to {feed}")
     return 0
 
@@ -978,12 +1160,8 @@ def check(name: str = "", tag: str = "", timeout: int = DEFAULT_TIMEOUT, results
 # --- consuming ----------------------------------------------------------------------------------------
 
 def _for_container(document: Mapping[str, Any], name: str, coordinate: str) -> tuple[str, str, str]:
-    """The three things both container commands need: registry, pinned image, project. A missing one is
-    refused by `_declared`, from what the coordinate NEEDS (si#344 B2).
-
-    Shared by `push` and `restore` because the refusals are the ones a product hits FIRST, and two
-    copies of them are two wordings a reader would have to learn.
-    """
+    """The three things a restore's container needs: registry, pinned image, project. A missing one is
+    refused by `_declared`, from what the coordinate NEEDS (si#344 B2)."""
     spec = _declared(document, name, coordinate)
     registry = _github_registry(spec, name)
     image, project = spec.image or "", spec.project or ""
@@ -1003,23 +1181,6 @@ def _config_or_refuse(root: Path, source_name: str) -> None:
         raise ValueError(
             f"no {CONFIG_NAME} at the product root, so there is no source called '{source_name}' and no "
             f"credential to reach it with. Write one first: `build:nuget-config`")
-
-
-def _pushes_where_it_asks(root: Path, source_name: str, feed: str) -> None:
-    """The committed config's source `source_name` has to be `feed`, the one the manifest's `registry:` names: a file left
-    from an earlier `registry:` would have this version compared with one feed and pushed to another (si#1315)."""
-    try:
-        document = ElementTree.fromstring((root / CONFIG_NAME).read_bytes())
-    except ElementTree.ParseError as unreadable:
-        raise ValueError(f"{CONFIG_NAME} is not readable XML ({unreadable}), so whether its source '{source_name}' is "
-                         f"{feed} is not known. Write it again: `build:nuget-config`") from None
-    # The last one of a name counts, whatever its case, as NuGet reads it.
-    named = [str(each.get("value")) for each in document.iterfind("packageSources/add")
-             if str(each.get("key")).lower() == source_name.lower()]
-    if not named or named[-1].rstrip("/").lower() != feed.lower():
-        has = f"source '{source_name}' is {named[-1]}" if named else f"file has no source '{source_name}'"
-        raise ValueError(f"the {CONFIG_NAME} at the product root is not for the manifest's `registry:`: the {has}, and the "
-                         f"registry's feed is {feed}. Write it again: `build:nuget-config`")
 
 
 def _to_restore(document: Mapping[str, Any], name: str) -> tuple[str, str, str, str]:

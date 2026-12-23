@@ -23,8 +23,10 @@ from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 
+import yaml
+
 from simplon.kernel import log
-from simplon.manifest import context, launcherenv, layout
+from simplon.manifest import context, launcherenv, layout, yamlkeys
 from simplon.manifest.layout import validate_relative_dir
 
 #: Who a refusal below speaks for when the caller does not say: the route that existed first (si#407).
@@ -379,6 +381,25 @@ def launcher_orch_dir(name: str, target: Path, asked: str | None, *, who: str = 
     return current
 
 
+def _document(name: str, target: Path, who: str) -> tuple[object, Path]:
+    """The raw manifest of the product `name` at `target` and the file a person edits, or None for the document
+    when there is none. A firn model is a manifest too (si#1333): its text comes from the one start there is."""
+    path = target / f"{name}.yaml"
+    product = context.ProductContext(name=name, root=target, manifest_path=path)
+    try:
+        if product.from_model():
+            path = context.model_path(name, target) or path
+            return yaml.load(product.manifest_text(), Loader=yamlkeys.UniqueKeyLoader) or {}, path
+        if not path.is_file():
+            return None, path
+        with path.open(encoding="utf-8") as stream:
+            return yaml.load(stream, Loader=yamlkeys.UniqueKeyLoader) or {}, path
+    except context.ManifestUnreadable as unreadable:
+        raise ValueError(f"{who}: {unreadable}") from None
+    except yaml.YAMLError as exc:
+        raise ValueError(f"{who}: cannot read {path}: {exc}") from exc
+
+
 def launcher_env_pass(name: str, target: Path, *, who: str = INIT_ROUTE) -> tuple[str, ...]:
     """The names `<product>.yaml` at `target` passes through (its commands' `env: pass:`, si#492, and what
     the kernel derives for a `deploy:up`/`deploy:down`/`deploy:carrier` command, si#810/si#812), for the launchers
@@ -397,18 +418,7 @@ def _launcher_names(name: str, target: Path, reader: Callable[..., tuple[str, ..
                     who: str) -> tuple[str, ...]:
     """`reader` (`launcherenv.declared` or `left_out`) over `<product>.yaml` at `target`, with the deploy
     tasks' derivation; () when there is no manifest to read."""
-    import yaml
-
-    from simplon.manifest import yamlkeys
-
-    path = target / f"{name}.yaml"
-    if not path.is_file():
-        return ()
-    try:
-        with path.open(encoding="utf-8") as stream:
-            data = yaml.load(stream, Loader=yamlkeys.UniqueKeyLoader) or {}
-    except yaml.YAMLError as exc:
-        raise ValueError(f"{who}: cannot read {path}: {exc}") from exc
+    data, path = _document(name, target, who)
     if not isinstance(data, dict):
         return ()
     from simplon.tasks import deploy     # si#810/si#812: what the deploy tasks read, derived from the manifest
@@ -420,19 +430,9 @@ def launcher_estates_var(name: str, target: Path, *, who: str = INIT_ROUTE) -> s
     """The variable `<product>.yaml` at `target` names in `cd: estates: env_var:` (si#883), for the launchers
     to mount the operator's directory on the container route; "" when there is no manifest, no section or no
     variable. READ, never written; a broken section is refused with the loader's own sentence."""
-    import yaml
-
     from simplon.adapters import estates
-    from simplon.manifest import yamlkeys
 
-    path = target / f"{name}.yaml"
-    if not path.is_file():
-        return ""
-    try:
-        with path.open(encoding="utf-8") as stream:
-            data = yaml.load(stream, Loader=yamlkeys.UniqueKeyLoader) or {}
-    except yaml.YAMLError as exc:
-        raise ValueError(f"{who}: cannot read {path}: {exc}") from exc
+    data, path = _document(name, target, who)
     if not isinstance(data, dict):
         return ""
     spec = estates.declared(data)
@@ -453,22 +453,11 @@ def launcher_templated(name: str, target: Path, orch_dir: str | None = None, *, 
     the python import root the launchers name follows that shape, so a re-render has to learn it from the
     manifest rather than assume. READ, never written; no manifest, or one that does not declare it, is the
     pre-template shape, so such a product's launchers re-render byte for byte as before."""
-    import yaml
-
-    from simplon.manifest import yamlkeys
-
     if orch_dir is not None:
         for shape, templated in (("src/python", False), ("orchestrator", True)):
             if any((target / orch_dir / shape).rglob("*.py")):
                 return templated
-    path = target / f"{name}.yaml"
-    if not path.is_file():
-        return False
-    try:
-        with path.open(encoding="utf-8") as stream:
-            data = yaml.load(stream, Loader=yamlkeys.UniqueKeyLoader) or {}
-    except yaml.YAMLError as exc:
-        raise ValueError(f"{who}: cannot read {path}: {exc}") from exc
+    data, path = _document(name, target, who)
     return isinstance(data, dict) and layout.declared(data, str(path)).templated
 
 

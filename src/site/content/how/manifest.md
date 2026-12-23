@@ -29,6 +29,8 @@ website:                  # ... and any other product data section a catalogue t
 | declare the environments a product deploys to | [Environments](#environments) |
 | give a catalogue task its values | [Product data sections](#product-data-sections) |
 | find out whether a name is already taken | [The names the kernel has claimed](#the-names-the-kernel-has-claimed) |
+| write the manifest as a firn model instead of YAML | [The manifest as a firn model](#the-manifest-as-a-firn-model) |
+| replace the YAML with a firn model | [From YAML to a firn model](#from-yaml-to-a-firn-model) |
 | move an old flat manifest onto the tree | [The flat form](#the-flat-form-and-how-to-leave-it) |
 
 Two rules hold everywhere below, and most load errors are one of them: **a command never writes
@@ -40,6 +42,36 @@ exist**, so a product adds to a group and never rewrites its `help:` or its `env
 One YAML file per product. It declares what commands exist, what they run, what they are called and
 which of them take an environment - and the CLI is assembled from it, so there is no second place where
 any of that is also true.
+
+## The manifest as a firn model
+
+A product can write its manifest as a firn model instead of the YAML file (si#1333). The model is every `.firn`
+file below `delivery/model/`; `<product>.sh` then marks the product's root. **A product has one of the two:** with
+the YAML file and a model in one checkout every command is refused, and the message names both.
+
+Nothing generated is committed. Each run starts firn's docker image once, hands it the model together with the
+metamodel and the template this kernel ships, and works with the YAML it gets back; the commands a plan starts take
+the result of their run. So every command needs docker, `help` included, and the first one on a machine needs the
+network for the image. `support model show` prints the manifest, to read it or to compare two commits. A product on
+YAML starts no firn.
+
+**The firn version is the kernel's.** A product that needs another one names it in `delivery/firn.pin`, one line
+with a tag or a digest. Blank lines and `#` comments may stand around it, and a reference without a version, or
+with `latest`, is refused.
+
+| the start says | what to do |
+|---|---|
+| docker is missing | install it; on a CI runner `DELIVERY_DOCKER_BOOTSTRAP=1` lets the kernel bring it |
+| docker is installed but not running | start it |
+| the registry refused the pull | give the repository read access to the package, or log in |
+| the image does not exist | correct `delivery/firn.pin`, or delete it for the kernel's own |
+| the image is not on this machine and its registry is not reachable | start once with the network; later starts work without it |
+| the model is wrong | firn's own message follows, with the file and the line in the checkout |
+| firn gave no answer in time | the container was stopped; start again |
+| the file is not the manifest this run began with | start the command again |
+
+A start that fails is an error, and no earlier result is used in its place. A model changed while a run is going on
+does not change that run: it keeps the manifest it began with.
 
 ## The command tree
 
@@ -835,7 +867,7 @@ artifacts:
 Each kind's keys and their shapes are checked when the manifest loads - a list where a list belongs, a
 string or a number where a string does (`tag: 25` is the tag `25`) - and a key the kind does not take is
 refused by name, with the nearest key it does take, because otherwise it would be ignored without a word.
-What a task NEEDS it is told when it runs, all at once: `release:nuget` needs `registry`, `image` and
+What a task NEEDS it is told when it runs, all at once: `release:nuget` needs `registry` and
 `path`; `build:nuget-pack` needs `image`, `project` and `path`; `test:nuget` needs `image` and `path`; `build:nuget-config` only `registry`, so one entry
 can serve both. The refusal of an unknown key
 lists the keys the kind does take; your own code asks `simplon.manifest.artifactsection.is_a(kind, "image")` rather
@@ -951,6 +983,40 @@ multi-project included build's subprojects and fails on a build without `maven-p
 the build's name would be a second source beside `settings.gradle`. Reopen it if a product needs an included
 build's publications kept OUT of the staging path. Reading `settings.gradle(.kts)` in the kernel is rejected
 too: a Kotlin settings script computes its includes (firn's does), and Gradle answers the question itself.
+
+### The metamodel, for a firn project that builds on it
+
+simplon's metamodel (its packages `manifest`, `pipeline`, `vocabulary` and `catalogue`) is published with every release
+as a firn library, `info.zwyssig.simplon:simplon-m2` at the kernel's version, in the Maven registry of the simplon
+repository (si#1272). A firn project that extends it reads the jar on the classpath, `firn validate -cp <jar>` or
+Gradle's: `firn.toml` can name a dependency by path only (firn's E106).
+
+GitHub's Maven registry answers no reader without a token, for a public package too, so a build that fetches the jar
+needs one with `read:packages`, and the network. A container that runs firn with `network: none` reads a jar an earlier
+step fetched.
+
+`test:manifest-model` with the jar bound to `library` validates the manifest against it instead of the installed
+kernel's copy. The jar has to be the installed kernel's: another version is red with both versions named, and so is a
+jar of the same version whose files differ. A jar that is not there is red too, never skipped.
+
+```yaml
+artifacts:
+  m2: { kind: file, path: build/m2/simplon-m2.jar }
+ci:
+  build:
+    commands:
+      m2: { task: "build:m2-library", with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1" }, produces: { library: m2 } }
+  test:
+    commands:
+      manifest-model:
+        task: "test:manifest-model"
+        with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1" }
+        consumes: { library: m2 }
+```
+
+`build:m2-library` writes the same jar from the installed kernel, with no registry in between; simplon's own release
+publishes what it wrote. Without `library` the check stages the installed kernel's metamodel as before, so there the two
+are one version by construction.
 
 ### `tag_from:`: a tag the build computes
 
@@ -1777,15 +1843,14 @@ ci:
 `build:msi` (Chocolatey 2.8 is on the windows-2025 runner). The package is a plain **`kind: nuget`** entry, so the
 existing `release:nuget` pushes it to GitHub Packages in the release job: the package directory and the install
 test's record cross to that job through the hand-off, and a dry run rehearses the push. `release:nuget` needs the
-entry's `registry:`, `image:` (the pinned .NET SDK image it pushes with) and `path:`, and the committed
-`nuget.config` that `build:nuget-config` writes.
+entry's `registry:` and `path:`. Since si#1340 it needs no `image:` and no committed `nuget.config`; an entry that has
+them stays valid.
 
 ```yaml
 artifacts:
   firn-choco:
     kind: nuget
     registry: nuget.pkg.github.com/marcozwyssig
-    image: "mcr.microsoft.com/dotnet/sdk:9.0@sha256:<digest>"
     path: build/choco
   firn-choco-check: { kind: test-result, path: build/test/firn-choco.json }
 
@@ -3068,7 +3133,7 @@ any of them.
   workspace is left alone and makes the step red. What a job leaves outside the workspace (images, cache volumes, the
   runner's home) stays.
 - **The kernel's container builds run in a throwaway copy of the tree.** These are `build:maven-pack`,
-  `build:nuget-pack`, `build:vsix-pack`, `build:editor-binary` and `toolchain:run`. The copy holds everything the tree
+  `build:nuget-pack`, `build:vsix-pack`, `build:editor-binary`, `build:m2-library` and `toolchain:run`. The copy holds everything the tree
   holds, `.git` and what earlier steps built included. Only the declared output comes back: the entry's `path:`, the
   editor's `build/firn`, and for `toolchain:run` the artifact its command `produces:`. What git does not track at that
   path is not in the copy, and a command that changed nothing there is red. The workflow switches this on
@@ -3316,7 +3381,15 @@ ci:
   about the steps after it; the uploads at the end stay red on failure. The job's comment names every test member with
   no early upload, or only part of one, and why: it is no gate, it is `test:accept` (every gate in one step), its gate
   names no file it leaves, or another member may write the same path, so nothing says whose file it is. The failure list
-  and `suites: logs:` are written after the tests, so they are in the evidence upload alone. A cadence file
+  is written after the tests, so it is in the evidence upload alone. **The logs join the early uploads with `suites:
+  logs_command:`** (si#1324), the command that writes `suites: logs:`, as the CLI types it (`logs_command: test
+  collect-logs`): where it is a member of the job, it also runs after each test member that was not skipped, behind the
+  upload of that member's results and with the parameters and the environment of its own step, for at most 5 minutes
+  unless its `ci: timeout_minutes:` says otherwise, and the directory is uploaded as `<report name>-<command>-logs`.
+  Container logs reach back to the start of the container, so each of these archives holds the earlier ones' lines too.
+  A failure to collect or to upload there is a warning; after a failed collection the archive may hold an earlier
+  member's logs, and the warning says so. Without the key, or where the command is no member, the logs are in the
+  evidence upload alone. A cadence file
   (`ci-nightly.yml` and its siblings) has the early uploads too and, at the end, the HTML alone; ci.yml has no early
   upload. An `after_all` member (the report)
   stays in every run it ends, ci.yml included, as it is a verdict over each of them; a gate of only
@@ -3966,8 +4039,14 @@ one axis a product extends by registering an implementation.
 read access to it; the orchestrator does not. It is a block rather than a bare URL because the first real
 consumer's compose document is not at the repository root, and `compose:` is the only place that can say
 so. `credential_from:` names a PREFIX like every other credential here, and the credential is **sent with
-every deployment** rather than stored in Portainer - so a stack somebody opens in the Portainer UI carries
-no usable read access to your source.
+every deployment**. Portainer keeps the one a stack was created with, and a redeploy stores none (measured on
+2.27.0, 2.33.0 and 2.45.0). A changed `url:` or `compose:` takes a kept one off the stack.
+
+**A changed `repository:` reaches a stack that already exists** (si#1337). `deploy up` sends the `ref:` with
+every deployment. A changed `url:` or `compose:` is written to the stack first, which Portainer 2.45.0 takes;
+2.27.0 and 2.33.0 answer that call with success and keep the old value, so `deploy up` reads the stack back and
+refuses before it deploys anything. Then update Portainer, or remove the stack and deploy it again. The line
+`deploy up` ends with names the url, the reference, the commit and the file Portainer reports.
 
 **A private image on ghcr.io needs a registry entry in Portainer, and the kernel creates it.** Before the
 first write, `deploy up` asks ghcr.io anonymously whether each `ghcr.io/...` image in the compose document
@@ -3976,7 +4055,7 @@ through Portainer's API from two variables named after the carrier's `url_from:`
 means `PORTAINER_GHCR_USER` (the GitHub account) and `PORTAINER_GHCR_PASSWORD` (a token with
 `read:packages`) - and the deployment goes on (si#783). Without them the deployment is **refused** before
 anything is written, naming both variables; without the entry it would have been accepted and then failed
-at container start with `unauthorized`. Unlike the clone credential, this one **is stored in Portainer**:
+at container start with `unauthorized`. This one **is stored in Portainer** as well:
 Portainer pulls with it whenever it redeploys, so it has to be there. The token goes into that one request
 and nowhere else. Portainer CE has no GitHub registry type (CE 2.45.0 accepts types 1-7), so the entry is
 a custom registry with URL `ghcr.io`, which is also what to add by hand if you would rather not export the
@@ -4432,6 +4511,63 @@ wanted, and then the walk carries on: the refusals stay in the record and the ru
 why none of it raises. The sitting has a person's afternoon behind it, and a manifest typo must not throw
 it away.
 {{< /callout >}}
+
+## From YAML to a firn model
+
+`support model migrate` (si#1219) replaces `<product>.yaml` with `delivery/model/<product>.firn`. It runs firn on the new
+model first and compares: the same document, the same order of commands, artifacts and every list, the same loaded
+manifest, and as many comments as before. Then it writes the model and removes the YAML. Where the two differ it names
+the first difference and writes nothing. Commit the model, `delivery/.gitignore` and the removal; everything else below
+`delivery/` is the kernel's and ignored.
+
+```firn
+package product.myctl
+
+myctl typeOf simplon.manifest.Product {
+  ci build {
+    run wheel {
+      task = product.myctl.myctl.pack
+      output directory { artifact = product.myctl.myctl.dist }
+    }
+    plan all {
+      help = "Build everything"
+      depends_on = product.myctl.myctl.build.wheel
+    }
+  }
+  tasks pack {
+    body = "myctl.build:pack"
+    help = "Pack the files"
+    output directory { accepts = simplon.vocabulary.directory }
+  }
+  artifacts dist {
+    kind = simplon.vocabulary.directory
+    path = "build/dist"
+  }
+  data theme {
+    entry colour { text = "blue" }
+    entry sizes { texts = "s", "m" }
+  }
+}
+```
+
+| in the YAML | in the model |
+|---|---|
+| a group under `ci:` or `cd:`, and `support:` | `ci build { ... }`, `cd deploy { ... }`, `support support { ... }`; a group below it is a `group` |
+| a command with a `task:` | `run`; one that only plans others is a `plan`, and one that also `produces:` is a `bundle` |
+| `produces:` and `consumes:` | `output` and `input`, named after the port |
+| `depends_on:` | references to the commands; the bare word is written while it names one command, else the path |
+| a section the kernel reads | the section's own name, `suites { ... }` |
+| a section only the product reads | `data <name> { ... }` |
+| a key the metamodel has no property for | `entry <name> { ... }` |
+| a name firn cannot spell, or one used twice under one owner | any free name, with `key = "the/name"` |
+
+An `entry` and a `data` section hold one value: `text`, `number`, `flag`, `texts` (a list of texts), `item` (a list of
+anything), `entry` (a mapping) or `empty` (`map`, `list` or `null`). Two of them in one place are an error that names the
+place.
+
+**Comments are carried**, each above the entry it stood at; one behind a value moves above it. The migration lists the
+paragraphs that are still the text of `simplon init`, which describe the YAML: delete them by hand if they no longer
+help. Anchors are written out, because firn has none.
 
 ## The flat form, and how to leave it
 

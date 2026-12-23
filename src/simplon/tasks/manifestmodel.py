@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from simplon.adapters import fetch
@@ -20,6 +21,14 @@ def current() -> tuple[str, str]:
     checks exactly the text `model` writes."""
     name, mf, document = _load()
     return name, manifestmodel.export(mf, document, name, manifestmodel.KERNEL_SECTIONS)
+
+
+def show() -> int:
+    """`support model show` (si#1333): the manifest as YAML on stdout and nothing else, so two commits can be
+    compared by redirecting it. A product on YAML gets its file, one on a firn model what firn makes of it."""
+    text = context.current().manifest_text()
+    sys.stdout.write(text if text.endswith("\n") else f"{text}\n")
+    return 0
 
 
 def _write(path: Path, text: str) -> None:

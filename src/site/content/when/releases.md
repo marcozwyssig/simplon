@@ -23,6 +23,53 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.80.0
+
+This release closes M2.2 (the model as an interface). A product can write its manifest as a firn model instead of YAML.
+
+**What a product has to do:**
+
+- **Nothing changes for a product on YAML**, with one exception: a product that places `support:nexus` without `params:`
+  types `support nexus <member>` instead of `--member` (si#1332).
+- **A product that commits the model of `support manifest model`** writes it anew with that command (si#1219). The
+  metamodel changed: `CommandWith` is gone (`with` holds a `Value`), `Carriers.carrier` and `Workflows.workflow` are
+  `entry`, `Product.tasks` holds a `ProductTask`, and `Suites.gates` holds `SuiteGate`s.
+- **Do not move to a model yet when CI has macOS or Windows cells.** Such a workflow is refused at generation until
+  M2.4 (si#1334).
+
+**What changed in every release:**
+
+- **A product's manifest can be a firn model** (si#1219, part of si#456). `support model migrate` replaces
+  `<product>.yaml` with `delivery/model/<product>.firn`, comments included, once firn has made the same manifest of it.
+  Where the two differ it names the first difference and writes nothing.
+- **Such a product starts from its model** (si#1333). Every run starts firn's docker image once, and the commands of a
+  plan take the result of their run, so nothing generated is committed. Every command then needs docker, `help`
+  included. The kernel names the firn version; `delivery/firn.pin` names another one.
+- **`support model show` is new** (si#1333): it prints the manifest a start works with, from YAML or from a model.
+- **Each derived job of such a product gets the firn image before its first start** (si#1334). A refused read is red
+  and names the way out. Workflows of products on YAML do not change.
+- **simplon's metamodel is published as a firn library** (si#1272, requested by cleon-firn):
+  `info.zwyssig.simplon:simplon-m2` in this repository's Maven registry, at the kernel's version. It is read with firn's
+  `-cp`, and every reader needs a token with `read:packages`. `build:m2-library` is new and writes the same jar from the
+  installed kernel, and `test:manifest-model` takes it as `library` and is red when it is another kernel's.
+- **`release:nuget` sends the package itself, with the credential from the first byte** (si#1340, reported by firn).
+  `dotnet nuget push` sends the whole package without credentials first, and a feed that does not read that request held
+  the push until its time limit. The kernel makes one upload now, with a time limit that grows with the package, and
+  then asks the feed for the version: one that does not appear with the tested content is red. A push needs no `image:`,
+  no `nuget.config` and no docker any more; an entry that has them keeps working. `--dry-run` finds the push address
+  and says that the write itself is not rehearsed. A push to GitHub's own feed is measured only by a real release.
+- **`deploy up` on an existing Portainer stack deploys the `repository:` the manifest names** (si#1337, reported by
+  biz-cockpit). Until now a changed `ref:` ran the old one while the message named the new. A changed `url:` or
+  `compose:` is written to the stack first: Portainer 2.45.0 takes it, 2.27.0 and 2.33.0 do not, and there `deploy up`
+  refuses before deploying and says what to do. The closing line names what Portainer reports it used.
+- **A stop while a child process is being started no longer leaves it running** (si#1330).
+- **A derived lab job can publish the container logs of each test phase as it ends** (si#1324): `suites:
+  logs_command:` names the command that writes `suites: logs:`. Without the key nothing changes. The logs are published as
+  they are written, so check what they contain first.
+- The unit suite no longer carries a product context from one test into the next (si#1326).
+
+**Also in this release:** the kernel pins its own 0.79.0 image (#1342). si#1336 came out with 0.79.0 already.
+
 ## 0.79.0
 
 This release closes M2.1 (a product is its manifest).

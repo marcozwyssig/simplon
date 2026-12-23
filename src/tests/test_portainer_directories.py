@@ -24,7 +24,7 @@ from simplon.adapters import portainer
 from simplon.manifest import context, deployment, environments
 from simplon.tasks import carrier
 
-from conftest import Recorder
+from conftest import Recorder, git_config
 
 REPOSITORY = environments.Repository(url="github.com/acme/app", compose="docker-compose.yml")
 TARGET = portainer.PortainerTarget("https://portainer.local", "t", 3, "app-prod")
@@ -269,7 +269,7 @@ def _deploy(monkeypatch, daemon: FakeDaemon, directories: list, builds: bool = T
     on `_docker` for the same reason.
     """
     recorder = Recorder({"/stacks": [{"Name": "app-prod", "EndpointId": 3, "Id": 9,
-                                      "Status": portainer.STATUS_UP}]})
+                                      "Status": portainer.STATUS_UP, "GitConfig": git_config(REPOSITORY)}]})
     monkeypatch.setattr(portainer, "_request", recorder)
     monkeypatch.setattr(portainer, "_docker", daemon, raising=False)
     monkeypatch.setattr(portainer, "_target_for", lambda env: (TARGET, REPOSITORY))
@@ -646,7 +646,7 @@ def test_a_relative_path_around_a_variable_is_still_relative() -> None:
 def _deploy_templated(monkeypatch, daemon: FakeDaemon, directories: list, values: "dict[str, str]",
                       builds: bool = False, optional: "tuple[str, ...]" = ()) -> Recorder:
     recorder = Recorder({"/stacks": [{"Name": "app-prod", "EndpointId": 3, "Id": 9,
-                                      "Status": portainer.STATUS_UP}]})
+                                      "Status": portainer.STATUS_UP, "GitConfig": git_config(REPOSITORY)}]})
     for name in ("DATA_DIR", *optional):
         monkeypatch.delenv(name, raising=False)
     for name, value in values.items():

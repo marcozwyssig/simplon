@@ -219,6 +219,8 @@ PACKAGES = frozenset({"tasks"})
 #: measured field without that being a promise it broke.
 #: `manifestmodel` (si#346) is the bridge to firn's M1 model; nobody outside the kernel's own tooling
 #: has a reason to import it, so it is not promised.
+#: `deliverymodel`, `modelfiles`, `modelschema` and `starter` (si#1219) are the way between a product's YAML and its
+#: delivery model; a product uses `support model migrate` and writes the model, and imports none of them.
 #: `yamlkeys` (si#344 B2) is the loader both manifest seams parse with; a product reads its manifest
 #: through `context.manifest_data`, which uses it, and has no reason to import it. A netctl unit test
 #: imported it anyway (measured 2026-12-11); si#1089 kept it INTERNAL and told netctl to move off it,
@@ -237,8 +239,8 @@ PACKAGES = frozenset({"tasks"})
 #: `openvsx` (si#549) is `release:open-vsx`'s read-back; a product publishes through that task, not this module.
 #: `vsixregistry` (si#1122) reads a vsix entry's `open_vsx:` for the load and that task; a product writes the key.
 INTERNAL = frozenset({
-    "adapters.brew", "adapters.diskguard", "adapters.firnrelease", "adapters.gh", "adapters.github", "adapters.hostinstall", "adapters.nodetool", "adapters.openvsx", "adapters.oras", "adapters.pypi", "adapters.repofile", "adapters.systempackages", "adapters.treearchive", "adapters.uvtool", "cli.bootstrap", "cli.placeholder", "cli.product",
-    "manifest.catalogue", "manifest.clitaxonomy", "manifest.launcherenv", "manifest.manifestmodel", "manifest.merge", "manifest.ports", "manifest.runners", "manifest.sources", "manifest.vsixregistry", "model.automerge", "model.workflowschema",
+    "adapters.brew", "adapters.diskguard", "adapters.firnrelease", "adapters.gh", "adapters.github", "adapters.hostinstall", "adapters.modelstart", "adapters.nodetool", "adapters.openvsx", "adapters.oras", "adapters.pypi", "adapters.repofile", "adapters.systempackages", "adapters.treearchive", "adapters.uvtool", "cli.bootstrap", "cli.placeholder", "cli.product",
+    "manifest.catalogue", "manifest.clitaxonomy", "manifest.deliverymodel", "manifest.launcherenv", "manifest.manifestmodel", "manifest.merge", "manifest.modelfiles", "manifest.modelschema", "manifest.ports", "manifest.runners", "manifest.sources", "manifest.starter", "manifest.vsixregistry", "model.automerge", "model.workflowschema",
     "manifest.signatures", "manifest.taskkeys", "manifest.yamlkeys", "manifest.yamllines", "kernel.limits", "kernel.moved", "kernel.provenance", "kernel.runhost", "kernel.secrets", "kernel.steplog", "test_impls",
     "ui.clipboard",
 })

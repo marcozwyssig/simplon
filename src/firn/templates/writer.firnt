@@ -1,0 +1,502 @@
+template Writer {
+
+  // The way from a product's model to its manifest and back (si#1219), both generated from the classes of
+  // simplon.pipeline and simplon.manifest, so a property added to the M2 is written and read without a second edit:
+  //   - templates/delivery/manifest.firnt, the firn template a product's model is generated with. It ships in the
+  //     wheel, and `simplon.manifest.modelfiles` hands it to firn beside the M2;
+  //   - manifest/modelschema.py, the same classes as a Python table: how the exporter
+  //     (`simplon.manifest.deliverymodel`) knows which key of the YAML has a property of its own.
+  // The conventions both read stand at `Keyed` in pipeline.firn. What follows none is named here: the areas, the
+  // groups, and the associations (a task, a kind, a plan, the artifacts of a port), each written as a manifest spells it.
+  // How a property is written: the word both files dispatch on. A word of its own for each association.
+  function shape(p) {
+    if p.typeOf().name == "Attribute" {
+      if p.range.name == "IntegerLiteral" {
+        |number
+      }
+      if p.range.name == "BooleanLiteral" {
+        |flag
+      }
+      if p.range.name == "StringLiteral" or p.range.name == "TextLiteral" {
+        |text<<if p.subjectCardinality.name.endsWith("_N")>>s<<end>>
+      }
+    }
+    if p.typeOf().name == "Composition" {
+      if p.range.name == "Binding" {
+        |ports
+      }
+      if p.range.name != "Binding" and not p.subjectCardinality.name.endsWith("_N") {
+        |one
+      }
+      if p.range.name != "Binding" and p.subjectCardinality.name.endsWith("_N") {
+        if p.range.allSuperTypes().fullName() contains "simplon.pipeline.ListEntry" {
+          |list
+        }
+        if not (p.range.allSuperTypes().fullName() contains "simplon.pipeline.ListEntry") {
+          |map
+        }
+      }
+    }
+    if p.typeOf().name == "Association" {
+      if p.range.name == "ArtifactKind" {
+        |kind
+      }
+      if p.range.name == "Task" {
+        |task
+      }
+      if p.range.name == "Command" {
+        |plan
+      }
+      if p.range.name == "Artifact" {
+        |artifacts
+      }
+      if p.range.name == "Registry" {
+        |registry
+      }
+    }
+  }
+
+  // The key a property is written under: its name, but for the three the manifest calls otherwise.
+  function yamlKey(p) {
+    if p.fullName() == "simplon.pipeline.Task.body" {
+      |impl
+    }
+    if p.fullName() != "simplon.pipeline.Task.body" and p.range.name != "Binding" {
+      |${p.name}
+    }
+    if p.range.name == "Binding" and p.name == "input" {
+      |consumes
+    }
+    if p.range.name == "Binding" and p.name == "output" {
+      |produces
+    }
+  }
+
+  // The template lines that write property `p` of `x`.
+  function write(p) {
+    if p.fullName() == "simplon.pipeline.ReleaseCommand.release" {
+      |for v : x.release {
+      |  |produces: { release: ${"${"}@label("", v)} }
+      |}
+    }
+    if p.fullName() != "simplon.pipeline.ReleaseCommand.release" and p.typeOf().name == "Composition" and p.range.name != "Binding" {
+      if not p.subjectCardinality.name.endsWith("_N") {
+        |for v : x.${p.name} {
+        |  |${"${"}@pair${p.range.name}("${p.name}", v)}
+        |}
+      }
+      if p.subjectCardinality.name.endsWith("_N") {
+        |if x.${p.name} {
+        |  |${p.name}:
+        |  for v : x.${p.name} {
+        if p.range.allSuperTypes().fullName() contains "simplon.pipeline.ListEntry" {
+          |    |  - ${"${"}@item${p.range.name}(v)}
+        }
+        if not (p.range.allSuperTypes().fullName() contains "simplon.pipeline.ListEntry") {
+          |    |  ${"${"}@pair${p.range.name}("", v)}
+        }
+        |  }
+        |}
+      }
+    }
+    if p.range.name == "Binding" {
+      |if x.${p.name} {
+      |  |${@yamlKey(p)}:
+      |  for v : x.${p.name} {
+      |    |  ${"${"}@binding(v)}
+      |  }
+      |}
+    }
+    if p.typeOf().name == "Attribute" and not p.subjectCardinality.name.endsWith("_N") {
+      |for v : x.${p.name} {
+      if p.range.name == "StringLiteral" or p.range.name == "TextLiteral" {
+        |  |${@yamlKey(p)}: ${"${"}@quoted(v)}
+      }
+      if p.range.name == "IntegerLiteral" or p.range.name == "BooleanLiteral" {
+        |  |${@yamlKey(p)}: ${"${"}v}
+      }
+      |}
+    }
+    if p.typeOf().name == "Attribute" and p.subjectCardinality.name.endsWith("_N") {
+      |if x.${p.name} {
+      |  |${p.name}:
+      |  for v : x.${p.name} {
+      |    |  - ${"${"}@quoted(v)}
+      |  }
+      |}
+    }
+    if p.typeOf().name == "Association" and p.range.name == "ArtifactKind" {
+      |for v : x.${p.name} {
+      |  |${p.name}: ${"${"}v.name().replace("_", "-")}
+      |}
+    }
+    if p.typeOf().name == "Association" and p.range.name == "Registry" {
+      |for v : x.${p.name} {
+      |  |${p.name}: ${"${"}@quoted(v.host)}
+      |}
+    }
+    if p.typeOf().name == "Association" and p.range.name == "Task" {
+      |for v : x.${p.name} {
+      |  |${p.name}: ${"${"}@quoted(v.key else v.name())}
+      |}
+    }
+    if p.typeOf().name == "Association" and p.range.name == "Command" {
+      |if x.${p.name} {
+      |  |${p.name}:
+      |  for v : x.${p.name} {
+      |    |  - ${"${"}@member(v)}
+      |  }
+      |}
+    }
+    if p.typeOf().name == "Association" and p.range.name == "Artifact" {
+      |if x.${p.name} {
+      |  |${p.name}:
+      |  for v : x.${p.name} {
+      |    |  - ${"${"}@quoted(v.key else v.name())}
+      |  }
+      |}
+    }
+  }
+
+  file "templates/delivery/manifest.firnt" language kotlin {
+    |// GENERATED from the classes of simplon.pipeline and simplon.manifest by `./simplon.sh build model`
+    |// (src/firn/templates/writer.firnt, si#1219). Do not edit. It writes a product's manifest from its delivery model.
+    |//
+    |// ONE KEY PER SHAPE. A value that says two things is written as two keys of one name, which the loader refuses by
+    |// name (simplon.manifest.yamlkeys); firn's own check of a Value (E025) comes first.
+    |template Manifest {
+    |
+    |  // A text as a double-quoted YAML scalar on one line.
+    |  function quoted(t) {
+    |    |"${"${"}t.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")}"
+    |  }
+    |
+    |  // The key of an entry: bare where it is the resource's own name, which firn spells within YAML's plain keys, but
+    |  // for the words YAML 1.1 reads as a boolean or null.
+    |  function label(k, x) {
+    |    if k != "" {
+    |      |${"${"}k}
+    |    }
+    |    if k == "" and x.key {
+    |      |${"${"}@quoted(x.key)}
+    |    }
+    |    if k == "" and not x.key and ("|on|off|yes|no|true|false|null|".contains("|" + x.name().toLower() + "|") == true) {
+    |      |${"${"}@quoted(x.name())}
+    |    }
+    |    if k == "" and not x.key and ("|on|off|yes|no|true|false|null|".contains("|" + x.name().toLower() + "|") == false) {
+    |      |${"${"}x.name()}
+    |    }
+    |  }
+    |
+    |  // The shapes a Value has beside its entries, under key `k`.
+    |  function plain(k, x) {
+    |    for v : x.text {
+    |      |${"${"}@label(k, x)}: ${"${"}@quoted(v)}
+    |    }
+    |    for v : x.number {
+    |      |${"${"}@label(k, x)}: ${"${"}v}
+    |    }
+    |    for v : x.flag {
+    |      |${"${"}@label(k, x)}: ${"${"}v}
+    |    }
+    |    for v : x.empty {
+    |      |${"${"}@label(k, x)}: ${"${"}@nothing(v)}
+    |    }
+    |    if x.texts {
+    |      |${"${"}@label(k, x)}:
+    |      for v : x.texts {
+    |        |  - ${"${"}@quoted(v)}
+    |      }
+    |    }
+    |    if x.item {
+    |      |${"${"}@label(k, x)}:
+    |      for v : x.item {
+    |        |  - ${"${"}@bare(v)}
+    |      }
+    |    }
+    |  }
+    |
+    |  function nothing(v) {
+    |    if v.name() == "map" {
+    |      |{}
+    |    }
+    |    if v.name() == "list" {
+    |      |[]
+    |    }
+    |    if v.name() == "null" {
+    |      |null
+    |    }
+    |  }
+    |
+    |  // A Value without a key: an element of a list.
+    |  function bare(x) {
+    |    for v : x.text {
+    |      |${"${"}@quoted(v)}
+    |    }
+    |    for v : x.number {
+    |      |${"${"}v}
+    |    }
+    |    for v : x.flag {
+    |      |${"${"}v}
+    |    }
+    |    for v : x.empty {
+    |      |${"${"}@nothing(v)}
+    |    }
+    |    for v : x.texts {
+    |      |- ${"${"}@quoted(v)}
+    |    }
+    |    for v : x.item {
+    |      |- ${"${"}@bare(v)}
+    |    }
+    |    for v : x.entry {
+    |      |${"${"}@pairValue("", v)}
+    |    }
+    |  }
+    |
+    |  // One port and what is bound to it: `evidence` as a list, any other port as one name unless it binds several.
+    |  function binding(x) {
+    |    if (x.artifact.count() == 1) and (x.key else x.name()) != "evidence" {
+    |      |${"${"}@label("", x)}: ${"${"}@quoted(x.artifact.key else x.artifact.name())}
+    |    }
+    |    if (x.artifact.count() > 1) or (x.key else x.name()) == "evidence" {
+    |      |${"${"}@label("", x)}:
+    |      for v : x.artifact {
+    |        |  - ${"${"}@quoted(v.key else v.name())}
+    |      }
+    |    }
+    |  }
+    |
+    |  // A command as a plan or `ci: prepare:` names it: its group's path and its own word.
+    |  function path(x) {
+    |    for v : x.owner():Group {
+    |      |${"${"}@groupPath(v)} ${"${"}x.key else x.name()}
+    |    }
+    |  }
+    |
+    |  function groupPath(x) {
+    |    for v : x.owner():Group {
+    |      |${"${"}@groupPath(v)} ${"${"}x.key else x.name()}
+    |    }
+    |    if not x.owner():Group {
+    |      |${"${"}x.key else x.name()}
+    |    }
+    |  }
+    |
+    |  // A member of a plan: the bare word while it names one command, else the path (si#580). A word the catalogue
+    |  // places too gets the path, which always names one.
+    |  function member(x) {
+    |    for w : (x.key else x.name()) {
+    |      if `simplon.pipeline.Command`[(.key else .name()) == w].count() == 1 and not `simplon.pipeline.CatalogueCommand`[.name().replace("_", "-") == w] {
+    |        |"${"${"}w}"
+    |      }
+    |      if `simplon.pipeline.Command`[(.key else .name()) == w].count() > 1 or `simplon.pipeline.CatalogueCommand`[.name().replace("_", "-") == w] {
+    |        |"${"${"}@path(x)}"
+    |      }
+    |    }
+    |  }
+    |
+    |  // A group and all below it. The commands come in the order the model writes them, whichever of `run`, `plan` and
+    |  // `bundle` holds them.
+    |  function group(x) {
+    |    for v : x.help {
+    |      |help: ${"${"}@quoted(v)}
+    |    }
+    |    for v : x.entry {
+    |      |${"${"}@pairValue("", v)}
+    |    }
+    |    if `simplon.pipeline.Command`[.owner() == x] {
+    |      |commands:
+    |      for v : `simplon.pipeline.Command`[.owner() == x] {
+    |        for r : v:ReleaseCommand {
+    |          |  ${"${"}@pairReleaseCommand("", r)}
+    |        }
+    |        for r : v:AggregateCommand[not .:ReleaseCommand] {
+    |          |  ${"${"}@pairAggregateCommand("", r)}
+    |        }
+    |        for r : v:TaskCommand {
+    |          |  ${"${"}@pairTaskCommand("", r)}
+    |        }
+    |      }
+    |    }
+    |    if x.group {
+    |      |groups:
+    |      for v : x.group {
+    |        |  ${"${"}@pairGroup(v)}
+    |      }
+    |    }
+    |  }
+    |
+    |  function pairGroup(x) {
+    |    if (x.help union x.entry union x.group union `simplon.pipeline.Command`[.owner() == x]).count() > 0 {
+    |      |${"${"}@label("", x)}:
+    |      |  ${"${"}@group(x)}
+    |    }
+    |    if (x.help union x.entry union x.group union `simplon.pipeline.Command`[.owner() == x]).count() == 0 {
+    |      |${"${"}@label("", x)}: {}
+    |    }
+    |  }
+    for c : `firn.core.Class`[.allSuperTypes().fullName() contains "simplon.pipeline.Keyed"][not (.modifier.name == "Abstract")][.fullName() != "simplon.manifest.Product"][.fullName() != "simplon.pipeline.Group"][.fullName() != "simplon.pipeline.Binding"][.fullName() != "simplon.pipeline.CatalogueTask"][.fullName() != "simplon.pipeline.Deploy"] {
+      |
+      |  function record${c.name}(x) {
+      for p : (c.allSuperTypes().reverse() union c).property[.fullName().startsWith("simplon.") == true][.fullName().startsWith("simplon.pipeline.Keyed.") == false][.fullName().startsWith("simplon.pipeline.Value.") == false][.fullName().startsWith("simplon.pipeline.ListEntry.") == false][.typeOf().name != "SelectorRelation"][.name != "entry"][.name != "next"][.name != "needs"][.fullName() != "simplon.pipeline.Command.ci"][not (.fullName() == "simplon.pipeline.AggregateCommand.ci" and c.name == "ReleaseCommand")] {
+        |    ${@write(p)}
+      }
+      |    for v : x.entry {
+      if c.property[.name == "entry"] {
+        |      |${"${"}@pair${c.property[.name == "entry"].range.name}("", v)}
+      }
+      if not c.property[.name == "entry"] {
+        |      |${"${"}@pairValue("", v)}
+      }
+      |    }
+      |  }
+      if c.allSuperTypes().fullName() contains "simplon.pipeline.ListEntry" {
+        |
+        |  function item${c.name}(x) {
+        |    for v : x.name {
+        |      |name: ${"${"}@quoted(v)}
+        |    }
+        |    if not x.name and x.name().contains("$") == false {
+        |      |name: ${"${"}@quoted(x.name())}
+        |    }
+        |    if (x.entry<<for p : (c.allSuperTypes().reverse() union c).property[.fullName().startsWith("simplon.") == true][.fullName().startsWith("simplon.pipeline.Keyed.") == false][.fullName().startsWith("simplon.pipeline.Value.") == false][.fullName().startsWith("simplon.pipeline.ListEntry.") == false][.typeOf().name != "SelectorRelation"][.name != "entry"][.name != "next"][.name != "needs"][.fullName() != "simplon.pipeline.Command.ci"][not (.fullName() == "simplon.pipeline.AggregateCommand.ci" and c.name == "ReleaseCommand")]>> union x.${p.name}<<end>>).count() > 0 {
+        |      |${"${"}@record${c.name}(x)}
+        |    }
+        |    if (x.entry<<for p : (c.allSuperTypes().reverse() union c).property[.fullName().startsWith("simplon.") == true][.fullName().startsWith("simplon.pipeline.Keyed.") == false][.fullName().startsWith("simplon.pipeline.Value.") == false][.fullName().startsWith("simplon.pipeline.ListEntry.") == false][.typeOf().name != "SelectorRelation"][.name != "entry"][.name != "next"][.name != "needs"][.fullName() != "simplon.pipeline.Command.ci"][not (.fullName() == "simplon.pipeline.AggregateCommand.ci" and c.name == "ReleaseCommand")]>> union x.${p.name}<<end>>).count() == 0 and not x.name and x.name().contains("$") == true {
+        |      |{}
+        |    }
+        |  }
+      }
+      if not (c.allSuperTypes().fullName() contains "simplon.pipeline.ListEntry") {
+        |
+        |  function pair${c.name}(k, x) {
+        if (c.allSuperTypes() union c).fullName() contains "simplon.pipeline.Value" {
+          |    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+          |      |${"${"}@plain(k, x)}
+          |    }
+        }
+        |    if (x.entry<<for p : (c.allSuperTypes().reverse() union c).property[.fullName().startsWith("simplon.") == true][.fullName().startsWith("simplon.pipeline.Keyed.") == false][.fullName().startsWith("simplon.pipeline.Value.") == false][.fullName().startsWith("simplon.pipeline.ListEntry.") == false][.typeOf().name != "SelectorRelation"][.name != "entry"][.name != "next"][.name != "needs"][.fullName() != "simplon.pipeline.Command.ci"][not (.fullName() == "simplon.pipeline.AggregateCommand.ci" and c.name == "ReleaseCommand")]>> union x.${p.name}<<end>>).count() > 0 {
+        |      |${"${"}@label(k, x)}:
+        |      |  ${"${"}@record${c.name}(x)}
+        |    }
+        |    if (<<if (c.allSuperTypes() union c).fullName() contains "simplon.pipeline.Value">>x.text union x.number union x.flag union x.texts union x.item union x.empty union <<end>>x.entry<<for p : (c.allSuperTypes().reverse() union c).property[.fullName().startsWith("simplon.") == true][.fullName().startsWith("simplon.pipeline.Keyed.") == false][.fullName().startsWith("simplon.pipeline.Value.") == false][.fullName().startsWith("simplon.pipeline.ListEntry.") == false][.typeOf().name != "SelectorRelation"][.name != "entry"][.name != "next"][.name != "needs"][.fullName() != "simplon.pipeline.Command.ci"][not (.fullName() == "simplon.pipeline.AggregateCommand.ci" and c.name == "ReleaseCommand")]>> union x.${p.name}<<end>>).count() == 0 {
+        |      |${"${"}@label(k, x)}: {}
+        |    }
+        |  }
+      }
+    }
+    |
+    |  for p : `simplon.manifest.Product` {
+    |    file "manifest.yaml" language yaml {
+    |      |# GENERATED from the product's delivery model by the Simplon kernel. Do not edit: change the model.
+    |      |product: ${"${"}@quoted(p.key else p.name())}
+    |      if (p.ci union p.main_queue union p.trigger union p.prepare).count() > 0 {
+    |        |ci:
+    |        for v : p.main_queue {
+    |          |  main_queue: ${"${"}@quoted(v)}
+    |        }
+    |        for v : p.trigger {
+    |          |  trigger: ${"${"}@quoted(v)}
+    |        }
+    |        if p.prepare {
+    |          |  prepare:
+    |          for v : p.prepare {
+    |            |    - "${"${"}@path(v)}"
+    |          }
+    |        }
+    |        for v : p.ci {
+    |          |  ${"${"}@pairGroup(v)}
+    |        }
+    |      }
+    |      if (p.cd union p.default union p.environments union p.estates).count() > 0 {
+    |        |cd:
+    |        for v : p.default {
+    |          |  default: ${"${"}@quoted(v)}
+    |        }
+    |        if p.environments {
+    |          |  environments:
+    |          for v : p.environments {
+    |            |    ${"${"}@pairEnvironment("", v)}
+    |          }
+    |        }
+    |        for v : p.estates {
+    |          |  ${"${"}@pairEstates("estates", v)}
+    |        }
+    |        for v : p.cd {
+    |          |  ${"${"}@pairGroup(v)}
+    |        }
+    |      }
+    |      for v : p.support {
+    |        |${"${"}@pairGroup(v)}
+    |      }
+    for p : `firn.core.Class`[.fullName() == "simplon.manifest.Product"].property:Composition[.name != "ci"][.name != "cd"][.name != "support"][.name != "data"][.name != "environments"][.name != "estates"] {
+      if p.subjectCardinality.name.endsWith("_N") {
+        |      if p.${p.name} {
+        |        |${p.name}:
+        |        for v : p.${p.name} {
+        |          |  ${"${"}@pair${p.range.name}("", v)}
+        |        }
+        |      }
+      }
+      if not p.subjectCardinality.name.endsWith("_N") {
+        |      for v : p.${p.name} {
+        |        |${"${"}@pair${p.range.name}("${p.name}", v)}
+        |      }
+      }
+    }
+    |      for v : p.data {
+    |        |${"${"}@pairProductData("", v)}
+    |      }
+    |      for v : p.entry {
+    |        |${"${"}@pairValue("", v)}
+    |      }
+    |    }
+    |  }
+    |}
+  }
+
+  file "manifest/modelschema.py" language python {
+    |"""GENERATED from the classes of simplon.pipeline and simplon.manifest by `./simplon.sh build model` (si#1219).
+    |
+    |What each class of the M2 can say of a manifest, as `simplon.manifest.deliverymodel` reads it: which key has a
+    |property of its own, and in which shape. Do not edit: firn rewrites the whole file."""
+    |from typing import NamedTuple
+    |
+    |
+    |class Field(NamedTuple):
+    |    """One property: the manifest's key, the property's name, how it is written, its range, one line or any text."""
+    |
+    |    key: str
+    |    name: str
+    |    shape: str
+    |    range: str
+    |
+    |
+    |class Record(NamedTuple):
+    |    """One class: whether it may be a plain value instead, the class of its `entry`, and its fields in the order
+    |    the template writes them."""
+    |
+    |    value: bool
+    |    entry: str
+    |    fields: tuple[Field, ...]
+    |
+    |
+    |RECORDS: dict[str, Record] = {
+    for c : `firn.core.Class`[.allSuperTypes().fullName() contains "simplon.pipeline.Keyed"][not (.modifier.name == "Abstract")][.fullName() != "simplon.manifest.Product"][.fullName() != "simplon.pipeline.Group"][.fullName() != "simplon.pipeline.Binding"][.fullName() != "simplon.pipeline.CatalogueTask"][.fullName() != "simplon.pipeline.Deploy"] {
+      |    "${c.fullName()}": Record(${((c.allSuperTypes() union c).fullName() contains "simplon.pipeline.Value") then "True" else "False"}, "${c.property[.name == "entry"].range.fullName() else "simplon.pipeline.Value"}", (
+      for p : (c.allSuperTypes().reverse() union c).property[.fullName().startsWith("simplon.") == true][.fullName().startsWith("simplon.pipeline.Keyed.") == false][.fullName().startsWith("simplon.pipeline.Value.") == false][.fullName().startsWith("simplon.pipeline.ListEntry.") == false][.typeOf().name != "SelectorRelation"][.name != "entry"][.name != "next"][.name != "needs"][.fullName() != "simplon.pipeline.Command.ci"][not (.fullName() == "simplon.pipeline.AggregateCommand.ci" and c.name == "ReleaseCommand")] {
+        |        Field("${@yamlKey(p)}", "${p.name}", "${@shape(p)}", "${p.range.fullName()}"),
+      }
+      |    )),
+    }
+    |}
+    |
+    |#: The top-level sections, each a property of Product. The areas and what stands under them are not fields: a
+    |#: manifest nests them (`ci: build:`), the model does not.
+    |SECTIONS: tuple[Field, ...] = (
+    for p : `firn.core.Class`[.fullName() == "simplon.manifest.Product"].property:Composition[.name != "ci"][.name != "cd"][.name != "support"][.name != "data"][.name != "environments"][.name != "estates"] {
+      |    Field("${p.name}", "${p.name}", "${@shape(p)}", "${p.range.fullName()}"),
+    }
+    |)
+  }
+}

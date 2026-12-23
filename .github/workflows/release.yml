@@ -66,6 +66,7 @@ jobs:
     permissions:
       contents: write
       actions: read
+      packages: write
     timeout-minutes: 120
     # si#1311: this job can publish, so the kernel's container builds run in a throwaway copy of the
     # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
@@ -550,6 +551,67 @@ jobs:
       # installs and runs nothing of the checkout.
       - name: Provision the launcher before any step holds a token
         run: ./simplon.sh help
+      # si#1135 (Marco, option D): this job's leaves run images the manifest pins on ghcr.io, and a private
+      # one pulls only with a login. This job's token has write scopes, and no step here holds it otherwise (si#622:
+      # no generated checkout persists it), so the step logs in, pulls exactly those images and deletes the login
+      # before it ends: a docker config of its own under RUNNER_TEMP, removed on every way out of the step, and
+      # nothing exported to a later step. The later steps find the images on the daemon. A pull that fails is red
+      # here, named, with the way out. The token is this job's, with the scopes its permissions grant.
+      - name: Pull the images this job runs from ghcr.io with the run's token, and keep no login
+        id: prepare_registry
+        timeout-minutes: 30
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.27.1
+        run: |
+          set -euo pipefail
+          if [ -z "${IMAGES//[[:space:]]/}" ]; then
+            echo "::error::the step \"Pull the images this job runs from ghcr.io with the run's token, and keep no login\" was handed no image to pull: the kernel renders it only for a job whose leaves name an image the manifest pins on ghcr.io, so this is a defect of the generated workflow - regenerate it, and report it if it stays"
+            exit 1
+          fi
+          own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
+          config="$(mktemp -d "$RUNNER_TEMP/docker-pull-ghcr.XXXXXX")"
+          trap 'rm -rf "$config"' EXIT
+          chmod 700 "$config"
+          if [ -d "$own/contexts" ]; then
+            ln -s "$own/contexts" "$config/contexts"
+          fi
+          auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '
+          ')"
+          if command -v python3 >/dev/null 2>&1; then
+            (umask 077 && OWN="$own" AUTH="$auth" python3 - > "$config/config.json" <<'PY'
+          import json, os, sys
+          try:
+              with open(os.path.join(os.environ["OWN"], "config.json"), encoding="utf-8") as kept:
+                  runner = json.load(kept)
+          except (OSError, ValueError):
+              runner = {}
+          config = {key: runner[key] for key in ("currentContext", "proxies") if isinstance(runner, dict) and key in runner}
+          config["auths"] = {"ghcr.io": {"auth": os.environ["AUTH"]}}
+          json.dump(config, sys.stdout)
+          PY
+            )
+          else
+            (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}}
+          ' "$auth" > "$config/config.json")
+          fi
+          unset auth
+          if ! command -v docker >/dev/null 2>&1; then
+            echo "::error::no docker client on PATH, so this job cannot pull $IMAGES, which its steps run. Place the docker preflight for this machine (runner:docker-preflight) or run the job where docker is installed"
+            exit 1
+          fi
+          refused=0
+          for image in $IMAGES; do
+            if DOCKER_CONFIG="$config" docker pull --quiet "$image"; then
+              echo "$image: pulled with this run's token"
+              continue
+            fi
+            echo "::error::this run could not pull $image with its token (docker's words are above). Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+            refused=1
+          done
+          echo "the login is gone with $config: no later step of this job holds the run's token"
+          exit "$refused"
       - env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: exec ./simplon.sh release check -- "$RELEASE_VERSION"
@@ -570,6 +632,17 @@ jobs:
             exit 1
           }
       - run: exec ./simplon.sh release notes --tag "$RELEASE_VERSION"
+      - run: exec ./simplon.sh build m2-library --tag "$RELEASE_VERSION"
+      - run: exec ./simplon.sh build maven-pack --tag "$RELEASE_VERSION"
+      - run: exec ./simplon.sh test maven-m2 --tag "$RELEASE_VERSION"
+      - if: ${{ inputs.dry_run }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: exec ./simplon.sh release maven --tag "$RELEASE_VERSION" --dry-run
+      - if: ${{ !inputs.dry_run }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: exec ./simplon.sh release maven --tag "$RELEASE_VERSION"
       # si#1170 decision 8: the App token for `release tag`, for this repository alone, with contents: write
       # and workflows: write - only here; the tap's token keeps contents. It runs only when both secrets are set, and a
       # failed mint is red: the push never falls back to the run's token behind a broken secret.

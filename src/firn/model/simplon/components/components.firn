@@ -154,6 +154,18 @@ manifest typeOf simplon.architecture.Component {
   module m_manifest_manifestmodel typeOf simplon.architecture.Module {
     path = "manifest.manifestmodel"
   }
+  module m_manifest_modelfiles typeOf simplon.architecture.Module {
+    path = "manifest.modelfiles"
+  }
+  module m_manifest_modelschema typeOf simplon.architecture.Module {
+    path = "manifest.modelschema"
+  }
+  module m_manifest_deliverymodel typeOf simplon.architecture.Module {
+    path = "manifest.deliverymodel"
+  }
+  module m_manifest_starter typeOf simplon.architecture.Module {
+    path = "manifest.starter"
+  }
   module m_manifest_clitaxonomy typeOf simplon.architecture.Module {
     path = "manifest.clitaxonomy"
   }
@@ -252,6 +264,9 @@ adapters typeOf simplon.architecture.Component {
   }
   module m_adapters_linux typeOf simplon.architecture.Module {
     path = "adapters.linux"
+  }
+  module m_adapters_modelstart typeOf simplon.architecture.Module {
+    path = "adapters.modelstart"
   }
   module m_adapters_nexusproxy typeOf simplon.architecture.Module {
     path = "adapters.nexusproxy"
@@ -400,6 +415,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_firnaggregate typeOf simplon.architecture.Module {
     path = "tasks.firnaggregate"
   }
+  module m_tasks_m2library typeOf simplon.architecture.Module {
+    path = "tasks.m2library"
+  }
   module m_tasks_env typeOf simplon.architecture.Module {
     path = "tasks.env"
   }
@@ -447,6 +465,9 @@ tasks typeOf simplon.architecture.Component {
   }
   module m_tasks_manifestmodel typeOf simplon.architecture.Module {
     path = "tasks.manifestmodel"
+  }
+  module m_tasks_modelmigrate typeOf simplon.architecture.Module {
+    path = "tasks.modelmigrate"
   }
   module m_tasks_maven typeOf simplon.architecture.Module {
     path = "tasks.maven"
@@ -628,4 +649,13 @@ e_tasks___init typeOf simplon.architecture.Excluded {
 e_test_impls typeOf simplon.architecture.Excluded {
   path = "test_impls"
   reason = "Bodies for the generator tests, not part of any component; it imports `tasks.testrun`, and no module imports it."
+}
+
+// Every reader of the manifest asks `ProductContext`, a product's own code at import included, and there is no
+// layer above it by then that could have registered a way to start firn.
+x_the_start_from_a_model typeOf simplon.architecture.Exception {
+  importer = simplon.components.manifest.m_manifest_context
+  imported = simplon.components.adapters.m_adapters_modelstart
+  reason = "The manifest of a product on a firn model comes from firn's container, and starting one is an adapter's work. The import is inside the function, so a product on YAML never reaches it."
+  ticket = "si#1333"
 }

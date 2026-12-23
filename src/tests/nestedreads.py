@@ -525,7 +525,7 @@ class Property(NamedTuple):
 
 
 _CLASS = re.compile(r"^(\w+) typeOf firn\.core\.Class extends ([\w.]+) \{(|\n.*?^)\}", re.MULTILINE | re.DOTALL)
-_PROPERTY = re.compile(r"property (\w+) typeOf firn\.core\.(\w+) \{(.*?)\}", re.DOTALL)
+_PROPERTY = re.compile(r"property (\w+) typeOf firn\.core\.(\w+)(?: extends [\w.]+)? \{(.*?)\}", re.DOTALL)
 
 
 @functools.lru_cache(maxsize=None)
