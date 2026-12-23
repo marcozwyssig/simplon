@@ -1247,6 +1247,8 @@ def _phases(manifest: Manifest, data: Mapping[str, object], leaves: Sequence[Lea
     gates_of: dict[str, tuple[testrun.Gate, ...]] = {}
     own: dict[str, tuple[str, ...]] = {}  # the record a `test:gate` member clears itself
     for leaf in leaves:
+        if cfg and leaf.words == cfg.logs_command:
+            continue  # si#1324: it collects what the phases left, wherever it stands
         runs_gate = leaf.spec.task == testrun.GATE_COORDINATE
         named = leaf.spec.with_.get("name") or leaf.words.split()[-1]
         found = (declared if leaf.spec.task == ACCEPT_TASK else
@@ -1302,6 +1304,32 @@ PHASES_NOTE = ("si#1279: the results of {members} are uploaded right after the s
                "skipped. A job that meets its time limit in a step the runner does not end starts no later one, `always()` or not, "
                "and what is uploaded only at the end is lost with it.")
 PHASES_END_NOTE = " The uploads at the end stay."
+
+
+def _logs(manifest: Manifest, data: Mapping[str, object]) -> tuple[str, str]:
+    """si#1324: `suites: logs:` and `logs_command:`, both "" where the manifest names no such command."""
+    from simplon.tasks import testrun  # lazy, as in `_evidence`
+    cfg = testrun.declared(data) if data.get("suites") else None
+    if cfg is None or not cfg.logs_command:
+        return "", ""
+    if cfg.logs_command not in {_words(group, name) for group, specs in manifest.commands.items() for name in specs}:
+        raise ValueError(f"derived CI: `suites: logs_command: {cfg.logs_command}` names no command of the manifest, so "
+                         f"the logs would never be collected; it is written as the CLI types it, group and command")
+    return cfg.logs, cfg.logs_command
+
+
+#: si#1324: what a job says about the logs between its test members.
+LOGS_NOTE = ("si#1324: after each test member that was not skipped, `{command}` runs as well and `{logs}` is uploaded "
+             "under that member's name. The logs reach back to the start of the containers. A failure there is a "
+             "warning.")
+LOGS_ABSENT_NOTE = ("si#1324: no logs are uploaded between the test members: `{command}` (`suites: logs_command:`) is "
+                    "not a member of this job.")
+
+
+def _step_params(step: workflowschema.Step) -> dict[str, "str | EnvValue"]:
+    """A model step's `params`, as a declared step's `params:` holds them."""
+    return {param.param_name: EnvValue(param.param_env) if param.param_env else param.param_value
+            for param in step.params}
 
 
 def _phases_note(phases: Mapping[str, Phase], ends: bool) -> str:
@@ -2883,6 +2911,11 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
     # job and a matrix cell do not.
     archive = workflowgen.RELEASE_ARCHIVE if job.key == JOB else f"{workflowgen.RELEASE_ARCHIVE}-{job.key}"
     phases = _phases(manifest, data, leaves) if key != KEY and job.matrix is None else {}
+    # si#1324: and its logs, where the command that collects them is a member of the job.
+    logs, logs_command = _logs(manifest, data) if phases else ("", "")
+    collects = next((step for step in job.step if step.command is not None
+                     and words[id(step.command)] == logs_command), None)
+    logged = list(phases) if collects is not None else []
     # si#1113: a `before_all` leaf's first step carries an id, which the step saying its tolerated red reads; a
     # consumer of what it produces waits for that step, since it is the one that runs ahead of the consumer.
     leaf_ids = _leaf_ids(list(dict.fromkeys([*(leaf.words for leaf in leaves if leaf.spec.before_all),
@@ -2891,7 +2924,9 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
                                              *(maker for makers in producers.values() for maker in makers),
                                              *(member for members in stops.values() for member in members),
                                              *(name for line, phase in phases.items() if phase.paths
-                                               for name in (line, f"upload {line}"))])))
+                                               for name in (line, f"upload {line}")),
+                                             *(name for line in logged for name in (line, f"collect logs of {line}",
+                                                                             f"upload logs of {line}"))])))
 
     def gate(line: str) -> str:
         waits = list(dict.fromkeys([*ids, *(leaf_ids[maker] for maker in producers.get(line, ())),
@@ -2902,15 +2937,29 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
     by_spec = {id(leaf.spec): leaf for leaf in leaves}
     emulates = _emulates([by_spec[id(step.command)] for step in job.step if step.command is not None])
     pending = [line for line, phase in phases.items() if phase.paths]
-    artifact_names = _artifact_names(archive, pending)
+    artifact_names = _artifact_names(archive, [*pending, *(f"{line} logs" for line in logged)])
 
     def published(line: str) -> tuple[workflowgen.Step, ...]:
-        """The early upload of `line`'s results, once: a `before_all` member that is `after_all` too runs twice."""
-        if line not in pending:
-            return ()
-        pending.remove(line)
-        return workflowgen.phase_upload(line, artifact_names[line], phases[line].paths, leaf_ids[line],
-                                        leaf_ids[f"upload {line}"])
+        """The early uploads of `line`, its results and then the logs, each once: a `before_all` member that is
+        `after_all` too runs twice."""
+        out: tuple[workflowgen.Step, ...] = ()
+        if line in pending:
+            pending.remove(line)
+            out += workflowgen.phase_upload(line, artifact_names[line], phases[line].paths, leaf_ids[line],
+                                            leaf_ids[f"upload {line}"])
+        if line in logged:
+            logged.remove(line)
+            assert collects is not None
+            own: dict[str, object] = {}
+            if collects.timeout_minutes is not None:
+                own["timeout-minutes"] = collects.timeout_minutes
+            if collects.env:
+                own["env"] = {env.env_name: env.env_value for env in collects.env}
+            out += workflowgen.phase_logs(
+                line, artifact_names[f"{line} logs"], logs, leaf_ids[line],
+                workflowgen.Step(command=logs_command, modifiers=own, params=_step_params(collects)),
+                leaf_ids[f"collect logs of {line}"], leaf_ids[f"upload logs of {line}"])
+        return out
 
     steps: list[workflowgen.Step] = []
     first = True
@@ -2945,8 +2994,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
             spec = step.command
             assert isinstance(spec, TaskCommand)
             line = words[id(spec)]
-            params = {param.param_name: EnvValue(param.param_env) if param.param_env
-                      else param.param_value for param in step.params}
+            params = _step_params(step)
             if step.tolerated:
                 # si#1113: ahead of every other leaf, its red tolerated and said; `first` stays as it is, so the
                 # leaves after it read exactly as they would without it.
@@ -3077,6 +3125,9 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         said += "\n\n" + textwrap.fill(STOP_NOTE.format(members=", ".join(f"`{w}`" for w in stops)), width=95)
     if phases:
         said += "\n\n" + _phases_note(phases, any(step.kernel_step == REPORT_UPLOAD for step in job.step))
+        if logs_command:
+            said += "\n\n" + textwrap.fill((LOGS_NOTE if collects is not None else LOGS_ABSENT_NOTE).format(
+                command=logs_command, logs=logs), width=95, break_on_hyphens=False)
     note = "\n\n".join(part for part in (machine, *unplaced, gap, said) if part)
     # si#686: a gate's or a scheduled aggregate's job on a runner kind that is a platform cell (`ci: runner:
     # github-macos-arm64`): the cell's arch check, shell and launcher.

@@ -3316,7 +3316,15 @@ ci:
   about the steps after it; the uploads at the end stay red on failure. The job's comment names every test member with
   no early upload, or only part of one, and why: it is no gate, it is `test:accept` (every gate in one step), its gate
   names no file it leaves, or another member may write the same path, so nothing says whose file it is. The failure list
-  and `suites: logs:` are written after the tests, so they are in the evidence upload alone. A cadence file
+  is written after the tests, so it is in the evidence upload alone. **The logs join the early uploads with `suites:
+  logs_command:`** (si#1324), the command that writes `suites: logs:`, as the CLI types it (`logs_command: test
+  collect-logs`): where it is a member of the job, it also runs after each test member that was not skipped, behind the
+  upload of that member's results and with the parameters and the environment of its own step, for at most 5 minutes
+  unless its `ci: timeout_minutes:` says otherwise, and the directory is uploaded as `<report name>-<command>-logs`.
+  Container logs reach back to the start of the container, so each of these archives holds the earlier ones' lines too.
+  A failure to collect or to upload there is a warning; after a failed collection the archive may hold an earlier
+  member's logs, and the warning says so. Without the key, or where the command is no member, the logs are in the
+  evidence upload alone. A cadence file
   (`ci-nightly.yml` and its siblings) has the early uploads too and, at the end, the HTML alone; ci.yml has no early
   upload. An `after_all` member (the report)
   stays in every run it ends, ci.yml included, as it is a verdict over each of them; a gate of only
