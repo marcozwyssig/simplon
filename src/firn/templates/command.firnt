@@ -58,11 +58,11 @@ template Command {
     |
     |
     for c : `firn.core.Class`[.fullName().startsWith("simplon.pipeline.Ci") and .name != "CiParam" and .name != "CiEnv"] {
-      if c.extends.name == "NamedResource" {
+      if c.extends.name == "Keyed" or c.extends.name == "NamedResource" {
         |@dataclass(frozen=True, kw_only=True)
         |class ${c.name}:
       }
-      if c.extends.name != "NamedResource" {
+      if c.extends.name != "Keyed" and c.extends.name != "NamedResource" {
         |@dataclass(frozen=True, kw_only=True)
         |class ${c.name}(${c.extends.name}):
       }

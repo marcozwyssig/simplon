@@ -67,17 +67,22 @@ def test_a_failed_firn_run_says_what_firn_said(tmp_path):
 
 
 @needs_docker
-def test_a_task_without_a_key_is_refused_by_firn(demo):
-    # arrange: si#400 part 4, decision 4 - the coordinate is required, and firn says so, not the kernel
+def test_a_catalogue_task_without_a_key_is_refused_by_firn(demo):
+    # arrange: si#400 part 4, decision 4 - the coordinate is required, and firn says so, not the kernel.
+    # Of a CATALOGUE task since si#1219: a product's task is named by its resource, and its key is optional
     path = demo / "model" / "demo" / "demo.firn"
-    path.write_text(path.read_text().replace('  key = "save-image"\n', "", 1))
+    text = path.read_text().replace("SaveImage typeOf simplon.pipeline.Task {",
+                                    'SaveImage typeOf simplon.pipeline.CatalogueTask {\n  help = "Save it"', 1)
+    without = text.replace('  key = "save-image"\n', "", 1)
+    assert without != text
+    path.write_text(without)
 
     # act
     rc, out = firn_rc(demo, "validate")
 
     # assert
     assert rc == 1
-    assert "E004" in out and "simplon.pipeline.Task.key" in out
+    assert "E004" in out and "simplon.pipeline.CatalogueTask.key" in out
 
 
 @needs_docker

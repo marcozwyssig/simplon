@@ -659,6 +659,10 @@ support:
           with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1", network: none }
 ```
 
+`support:model-migrate` (`support model migrate`, si#1219) replaces `<product>.yaml` with the firn model the product
+writes from then on, `delivery/model/<product>.firn`
+([From YAML to a firn model](../../how/manifest/#from-yaml-to-a-firn-model)). It is run once per product.
+
 `support:model` (`support manifest model <path>`, si#346) writes the validated manifest as a firn model,
 `package product.<product>`, and it writes only after the manifest has loaded: a manifest the kernel
 refuses leaves no file, so a model on disk is always one of a manifest that worked - a refused run leaves

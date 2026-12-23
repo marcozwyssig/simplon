@@ -154,6 +154,18 @@ manifest typeOf simplon.architecture.Component {
   module m_manifest_manifestmodel typeOf simplon.architecture.Module {
     path = "manifest.manifestmodel"
   }
+  module m_manifest_modelfiles typeOf simplon.architecture.Module {
+    path = "manifest.modelfiles"
+  }
+  module m_manifest_modelschema typeOf simplon.architecture.Module {
+    path = "manifest.modelschema"
+  }
+  module m_manifest_deliverymodel typeOf simplon.architecture.Module {
+    path = "manifest.deliverymodel"
+  }
+  module m_manifest_starter typeOf simplon.architecture.Module {
+    path = "manifest.starter"
+  }
   module m_manifest_clitaxonomy typeOf simplon.architecture.Module {
     path = "manifest.clitaxonomy"
   }
@@ -447,6 +459,9 @@ tasks typeOf simplon.architecture.Component {
   }
   module m_tasks_manifestmodel typeOf simplon.architecture.Module {
     path = "tasks.manifestmodel"
+  }
+  module m_tasks_modelmigrate typeOf simplon.architecture.Module {
+    path = "tasks.modelmigrate"
   }
   module m_tasks_maven typeOf simplon.architecture.Module {
     path = "tasks.maven"

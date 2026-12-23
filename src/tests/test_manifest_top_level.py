@@ -130,6 +130,8 @@ MODULES: dict[str, tuple[str, ...]] = {
     # si#522: reads `layout`'s build root through `layout.declared` and hands the document on; no key of its own
     "tasks.manifestcheck": (),
     "tasks.manifestmodel": (),
+    # si#1219: hands the document to `layout.declared` and to the exporter, which carries every key; reads none
+    "tasks.modelmigrate": (),
     # si#936: fetches the document and hands it to `layout.declared` and `outputs.declared`; no key of its own
     "tasks.layoutreport": (),
     "tasks.generated": ("generated",),

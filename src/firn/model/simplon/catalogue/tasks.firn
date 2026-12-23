@@ -3371,6 +3371,20 @@ support_model typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// The YAML manifest as the product's own delivery model, once per product (si#1219). `support:model` above exports the
+// merged tree one way; this one carries what the product wrote, comments included, and removes the YAML.
+support_model_migrate typeOf simplon.pipeline.CatalogueTask {
+  key = "support:model-migrate"
+  body = "simplon.tasks.modelmigrate:migrate"
+  help = "Replace the hand-written manifest with a firn model"
+  details = "Writes `delivery/model/<product>.firn`, comments included, and removes `<product>.yaml`. firn first generates the manifest from the model: where the two differ, the first difference is named and nothing is written."
+  unattended = true
+  params p_image typeOf simplon.pipeline.TaskParam {
+    key = "image"
+    help = "the pinned firn image (default: the kernel's)"
+  }
+}
+
 // --- toolchain: a pinned image over the product tree (si#95) -----------------------------------------
 // A FAMILY, not a placement: si#34 would confine `build:toolchain` to `build`, and ctest / dotnet test /
 // gradle test belong under `test`. Declared and not placed, because a product with no compiled

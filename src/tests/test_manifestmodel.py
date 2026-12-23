@@ -95,7 +95,7 @@ def test_a_command_runs_the_task_its_task_names_and_the_task_carries_the_impl():
 
     # assert
     assert "task = product.demo.demo.t_wheel" in _block(out, "command wheel typeOf simplon.pipeline.TaskCommand {")
-    task = _block(out, "tasks t_wheel typeOf simplon.pipeline.Task {")
+    task = _block(out, "tasks t_wheel typeOf simplon.pipeline.ProductTask {")
     assert 'key = "wheel"' in task and 'body = "orchestrator.cli:build_wheel"' in task
 
 
@@ -463,7 +463,7 @@ def test_the_export_declares_no_task_on_a_catalogue_coordinate():
         out = manifestmodel.export(mf, yaml.safe_load(text), name, manifestmodel.KERNEL_SECTIONS)
 
         # assert
-        keys = re.findall(r'^\s+tasks \w+ typeOf simplon\.pipeline\.Task \{\n\s+key = "([^"]+)"', out, re.MULTILINE)
+        keys = re.findall(r'^\s+tasks \w+ typeOf simplon\.pipeline\.ProductTask \{\n\s+key = "([^"]+)"', out, re.MULTILINE)
         assert keys or name == "demo", name   # a pattern that matched nothing would pass on nothing
         assert [k for k in keys if ":" in k] == [], name
 
@@ -502,7 +502,7 @@ def test_a_product_tasks_ports_are_exported_on_its_task():
     out = _export(text)
 
     # assert
-    task = _block(out, "tasks t_pack typeOf simplon.pipeline.Task {")
+    task = _block(out, "tasks t_pack typeOf simplon.pipeline.ProductTask {")
     assert "output bundle typeOf simplon.pipeline.Port {" in task
     assert "accepts = simplon.vocabulary.directory" in task and 'param = "name"' in task
 
@@ -521,8 +521,8 @@ def test_two_product_tasks_on_one_impl_are_two_tasks_with_their_own_ports():
     out = _export(text)
 
     # assert
-    a = _block(out, "tasks t_pack_a typeOf simplon.pipeline.Task {")
-    b = _block(out, "tasks t_pack_b typeOf simplon.pipeline.Task {")
+    a = _block(out, "tasks t_pack_a typeOf simplon.pipeline.ProductTask {")
+    b = _block(out, "tasks t_pack_b typeOf simplon.pipeline.ProductTask {")
     assert 'key = "pack-a"' in a and 'body = "orchestrator.cli:pack"' in a and "output a typeOf" in a
     assert 'key = "pack-b"' in b and 'body = "orchestrator.cli:pack"' in b and "output b typeOf" in b
     assert "task = product.demo.demo.t_pack_b" in _block(out, "command pb typeOf simplon.pipeline.TaskCommand {")

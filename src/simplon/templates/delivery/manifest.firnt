@@ -1,0 +1,2451 @@
+// GENERATED from the classes of simplon.pipeline and simplon.manifest by `./simplon.sh build model`
+// (src/firn/templates/writer.firnt, si#1219). Do not edit. It writes a product's manifest from its delivery model.
+//
+// ONE KEY PER SHAPE. A value that says two things is written as two keys of one name, which the loader refuses by
+// name (simplon.manifest.yamlkeys); firn's own check of a Value (E025) comes first.
+template Manifest {
+
+  // A text as a double-quoted YAML scalar on one line.
+  function quoted(t) {
+    |"${t.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")}"
+  }
+
+  // The key of an entry: bare where it is the resource's own name, which firn spells within YAML's plain keys, but
+  // for the words YAML 1.1 reads as a boolean or null.
+  function label(k, x) {
+    if k != "" {
+      |${k}
+    }
+    if k == "" and x.key {
+      |${@quoted(x.key)}
+    }
+    if k == "" and not x.key and ("|on|off|yes|no|true|false|null|".contains("|" + x.name().toLower() + "|") == true) {
+      |${@quoted(x.name())}
+    }
+    if k == "" and not x.key and ("|on|off|yes|no|true|false|null|".contains("|" + x.name().toLower() + "|") == false) {
+      |${x.name()}
+    }
+  }
+
+  // The shapes a Value has beside its entries, under key `k`.
+  function plain(k, x) {
+    for v : x.text {
+      |${@label(k, x)}: ${@quoted(v)}
+    }
+    for v : x.number {
+      |${@label(k, x)}: ${v}
+    }
+    for v : x.flag {
+      |${@label(k, x)}: ${v}
+    }
+    for v : x.empty {
+      |${@label(k, x)}: ${@nothing(v)}
+    }
+    if x.texts {
+      |${@label(k, x)}:
+      for v : x.texts {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.item {
+      |${@label(k, x)}:
+      for v : x.item {
+        |  - ${@bare(v)}
+      }
+    }
+  }
+
+  function nothing(v) {
+    if v.name() == "map" {
+      |{}
+    }
+    if v.name() == "list" {
+      |[]
+    }
+    if v.name() == "null" {
+      |null
+    }
+  }
+
+  // A Value without a key: an element of a list.
+  function bare(x) {
+    for v : x.text {
+      |${@quoted(v)}
+    }
+    for v : x.number {
+      |${v}
+    }
+    for v : x.flag {
+      |${v}
+    }
+    for v : x.empty {
+      |${@nothing(v)}
+    }
+    for v : x.texts {
+      |- ${@quoted(v)}
+    }
+    for v : x.item {
+      |- ${@bare(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  // One port and what is bound to it: `evidence` as a list, any other port as one name unless it binds several.
+  function binding(x) {
+    if (x.artifact.count() == 1) and (x.key else x.name()) != "evidence" {
+      |${@label("", x)}: ${@quoted(x.artifact.key else x.artifact.name())}
+    }
+    if (x.artifact.count() > 1) or (x.key else x.name()) == "evidence" {
+      |${@label("", x)}:
+      for v : x.artifact {
+        |  - ${@quoted(v.key else v.name())}
+      }
+    }
+  }
+
+  // A command as a plan or `ci: prepare:` names it: its group's path and its own word.
+  function path(x) {
+    for v : x.owner():Group {
+      |${@groupPath(v)} ${x.key else x.name()}
+    }
+  }
+
+  function groupPath(x) {
+    for v : x.owner():Group {
+      |${@groupPath(v)} ${x.key else x.name()}
+    }
+    if not x.owner():Group {
+      |${x.key else x.name()}
+    }
+  }
+
+  // A member of a plan: the bare word while it names one command, else the path (si#580). A word the catalogue
+  // places too gets the path, which always names one.
+  function member(x) {
+    for w : (x.key else x.name()) {
+      if `simplon.pipeline.Command`[(.key else .name()) == w].count() == 1 and not `simplon.pipeline.CatalogueCommand`[.name().replace("_", "-") == w] {
+        |"${w}"
+      }
+      if `simplon.pipeline.Command`[(.key else .name()) == w].count() > 1 or `simplon.pipeline.CatalogueCommand`[.name().replace("_", "-") == w] {
+        |"${@path(x)}"
+      }
+    }
+  }
+
+  // A group and all below it. The commands come in the order the model writes them, whichever of `run`, `plan` and
+  // `bundle` holds them.
+  function group(x) {
+    for v : x.help {
+      |help: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+    if `simplon.pipeline.Command`[.owner() == x] {
+      |commands:
+      for v : `simplon.pipeline.Command`[.owner() == x] {
+        for r : v:ReleaseCommand {
+          |  ${@pairReleaseCommand("", r)}
+        }
+        for r : v:AggregateCommand[not .:ReleaseCommand] {
+          |  ${@pairAggregateCommand("", r)}
+        }
+        for r : v:TaskCommand {
+          |  ${@pairTaskCommand("", r)}
+        }
+      }
+    }
+    if x.group {
+      |groups:
+      for v : x.group {
+        |  ${@pairGroup(v)}
+      }
+    }
+  }
+
+  function pairGroup(x) {
+    if (x.help union x.entry union x.group union `simplon.pipeline.Command`[.owner() == x]).count() > 0 {
+      |${@label("", x)}:
+      |  ${@group(x)}
+    }
+    if (x.help union x.entry union x.group union `simplon.pipeline.Command`[.owner() == x]).count() == 0 {
+      |${@label("", x)}: {}
+    }
+  }
+
+  function recordProductData(x) {
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairProductData(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordProductData(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordAssets(x) {
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairAssets(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordAssets(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordBuild(x) {
+    if x.targets {
+      |targets:
+      for v : x.targets {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairBuild(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry union x.targets).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordBuild(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.targets).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordCarriers(x) {
+    for v : x.entry {
+      |${@pairCarrier("", v)}
+    }
+  }
+
+  function pairCarriers(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordCarriers(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordCarrier(x) {
+    for v : x.proxmox {
+      |${@pairCarrierProxmox("proxmox", v)}
+    }
+    for v : x.portainer {
+      |${@pairCarrierPortainer("portainer", v)}
+    }
+    for v : x.runner {
+      |${@pairCarrierRunner("runner", v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairCarrier(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry union x.proxmox union x.portainer union x.runner).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordCarrier(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.proxmox union x.portainer union x.runner).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordCarrierProxmox(x) {
+    for v : x.endpoint {
+      |endpoint: ${@quoted(v)}
+    }
+    for v : x.token_from {
+      |token_from: ${@quoted(v)}
+    }
+    for v : x.insecure {
+      |insecure: ${v}
+    }
+    for v : x.node {
+      |node: ${@quoted(v)}
+    }
+    for v : x.kind {
+      |kind: ${@quoted(v)}
+    }
+    for v : x.template {
+      |template: ${@quoted(v)}
+    }
+    for v : x.storage {
+      |storage: ${@quoted(v)}
+    }
+    for v : x.cores {
+      |cores: ${v}
+    }
+    for v : x.memory {
+      |memory: ${v}
+    }
+    for v : x.disk {
+      |disk: ${v}
+    }
+    for v : x.ssh_key {
+      |ssh_key: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairCarrierProxmox(k, x) {
+    if (x.entry union x.endpoint union x.token_from union x.insecure union x.node union x.kind union x.template union x.storage union x.cores union x.memory union x.disk union x.ssh_key).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordCarrierProxmox(x)}
+    }
+    if (x.entry union x.endpoint union x.token_from union x.insecure union x.node union x.kind union x.template union x.storage union x.cores union x.memory union x.disk union x.ssh_key).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordCarrierPortainer(x) {
+    for v : x.url_from {
+      |url_from: ${@quoted(v)}
+    }
+    for v : x.endpoint {
+      |endpoint: ${@quoted(v)}
+    }
+    for v : x.insecure {
+      |insecure: ${v}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairCarrierPortainer(k, x) {
+    if (x.entry union x.url_from union x.endpoint union x.insecure).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordCarrierPortainer(x)}
+    }
+    if (x.entry union x.url_from union x.endpoint union x.insecure).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordCarrierRunner(x) {
+    for v : x.repository {
+      |repository: ${@quoted(v)}
+    }
+    if x.labels {
+      |labels:
+      for v : x.labels {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.token_from {
+      |token_from: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairCarrierRunner(k, x) {
+    if (x.entry union x.repository union x.labels union x.token_from).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordCarrierRunner(x)}
+    }
+    if (x.entry union x.repository union x.labels union x.token_from).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordClaude(x) {
+    if x.marketplaces {
+      |marketplaces:
+      for v : x.marketplaces {
+        |  ${@pairClaudeMarketplace("", v)}
+      }
+    }
+    if x.plugins {
+      |plugins:
+      for v : x.plugins {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.requires {
+      |requires:
+      for v : x.requires {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.exclude {
+      |exclude:
+      for v : x.exclude {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.auto_install {
+      |auto_install: ${v}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairClaude(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry union x.marketplaces union x.plugins union x.requires union x.exclude union x.auto_install).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordClaude(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.marketplaces union x.plugins union x.requires union x.exclude union x.auto_install).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordClaudeMarketplace(x) {
+    for v : x.source {
+      |source: ${@quoted(v)}
+    }
+    for v : x.repo {
+      |repo: ${@quoted(v)}
+    }
+    for v : x.ref {
+      |ref: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairClaudeMarketplace(k, x) {
+    if (x.entry union x.source union x.repo union x.ref).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordClaudeMarketplace(x)}
+    }
+    if (x.entry union x.source union x.repo union x.ref).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordDeploy(x) {
+    for v : x.kind {
+      |kind: ${@quoted(v)}
+    }
+    for v : x.into {
+      |into: ${@quoted(v)}
+    }
+    for v : x.source {
+      |${@pairDeploySource("source", v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairDeploy(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry union x.kind union x.into union x.source).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordDeploy(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.kind union x.into union x.source).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordDeploySource(x) {
+    if x.artifacts {
+      |artifacts:
+      for v : x.artifacts {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairDeploySource(k, x) {
+    if (x.entry union x.artifacts).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordDeploySource(x)}
+    }
+    if (x.entry union x.artifacts).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordDoctoolchainVersion(x) {
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairDoctoolchainVersion(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordDoctoolchainVersion(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordEnvVar(x) {
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairEnvVar(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordEnvVar(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordGenerate(x) {
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairGenerate(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordGenerate(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordGenerated(x) {
+    for v : x.entry {
+      |${@pairGeneratedEntry("", v)}
+    }
+  }
+
+  function pairGenerated(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordGenerated(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordGeneratedEntry(x) {
+    for v : x.path {
+      |path: ${@quoted(v)}
+    }
+    for v : x.by {
+      |by: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairGeneratedEntry(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry union x.path union x.by).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordGeneratedEntry(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.path union x.by).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordGh(x) {
+    if x.extensions {
+      |extensions:
+      for v : x.extensions {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairGh(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry union x.extensions).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordGh(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.extensions).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordInstance(x) {
+    for v : x.env_var {
+      |env_var: ${@quoted(v)}
+    }
+    for v : x.default {
+      |default: ${@quoted(v)}
+    }
+    for v : x.max_id_len {
+      |max_id_len: ${v}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairInstance(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry union x.env_var union x.default union x.max_id_len).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordInstance(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.env_var union x.default union x.max_id_len).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordLabEgress(x) {
+    for v : x.isolation_env {
+      |isolation_env: ${@quoted(v)}
+    }
+    for v : x.harden_env {
+      |harden_env: ${@quoted(v)}
+    }
+    for v : x.rule_tag {
+      |rule_tag: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairLabEgress(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry union x.isolation_env union x.harden_env union x.rule_tag).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordLabEgress(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.isolation_env union x.harden_env union x.rule_tag).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordLayout(x) {
+    for v : x.build_root {
+      |build_root: ${@quoted(v)}
+    }
+    for v : x.template {
+      |template: ${@quoted(v)}
+    }
+    for v : x.tests {
+      |tests: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairLayout(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry union x.build_root union x.template union x.tests).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordLayout(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.build_root union x.template union x.tests).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordMerge(x) {
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairMerge(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordMerge(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordNexus(x) {
+    for v : x.http_port {
+      |http_port: ${v}
+    }
+    if x.proxy_repositories {
+      |proxy_repositories:
+      for v : x.proxy_repositories {
+        |  - ${@itemNexusRepository(v)}
+      }
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairNexus(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry union x.http_port union x.proxy_repositories).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordNexus(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.http_port union x.proxy_repositories).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordNexusRepository(x) {
+    for v : x.format {
+      |format: ${@quoted(v)}
+    }
+    for v : x.api {
+      |api: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function itemNexusRepository(x) {
+    for v : x.name {
+      |name: ${@quoted(v)}
+    }
+    if not x.name and x.name().contains("$") == false {
+      |name: ${@quoted(x.name())}
+    }
+    if (x.entry union x.format union x.api).count() > 0 {
+      |${@recordNexusRepository(x)}
+    }
+    if (x.entry union x.format union x.api).count() == 0 and not x.name and x.name().contains("$") == true {
+      |{}
+    }
+  }
+
+  function recordNode(x) {
+    for v : x.version {
+      |version: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairNode(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry union x.version).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordNode(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.version).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordOutput(x) {
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairOutput(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordOutput(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordReleases(x) {
+    for v : x.from {
+      |from: ${@quoted(v)}
+    }
+    for v : x.complete_from {
+      |complete_from: ${@quoted(v)}
+    }
+    for v : x.page {
+      |page: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairReleases(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry union x.from union x.complete_from union x.page).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordReleases(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.from union x.complete_from union x.page).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordRunner(x) {
+    for v : x.kind {
+      |kind: ${@quoted(v)}
+    }
+    if x.labels {
+      |labels:
+      for v : x.labels {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.python {
+      |python: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairRunner(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry union x.kind union x.labels union x.python).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordRunner(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.kind union x.labels union x.python).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordSources(x) {
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairSources(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordSources(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordSuites(x) {
+    if x.gates {
+      |gates:
+      for v : x.gates {
+        |  - ${@itemSuiteGate(v)}
+      }
+    }
+    for v : x.report {
+      |${@pairSuitesReport("report", v)}
+    }
+    for v : x.reports {
+      |reports: ${@quoted(v)}
+    }
+    for v : x.logs {
+      |logs: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairSuites(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry union x.gates union x.report union x.reports union x.logs).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordSuites(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.gates union x.report union x.reports union x.logs).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordSuiteGate(x) {
+    for v : x.suite {
+      |suite: ${@quoted(v)}
+    }
+    for v : x.command {
+      |command: ${@quoted(v)}
+    }
+    for v : x.junit {
+      |junit: ${@quoted(v)}
+    }
+    for v : x.results {
+      |results: ${@quoted(v)}
+    }
+    for v : x.results_from {
+      |results_from: ${@quoted(v)}
+    }
+    for v : x.args {
+      |args: ${v}
+    }
+    for v : x.announce {
+      |announce: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function itemSuiteGate(x) {
+    for v : x.name {
+      |name: ${@quoted(v)}
+    }
+    if not x.name and x.name().contains("$") == false {
+      |name: ${@quoted(x.name())}
+    }
+    if (x.entry union x.suite union x.command union x.junit union x.results union x.results_from union x.args union x.announce).count() > 0 {
+      |${@recordSuiteGate(x)}
+    }
+    if (x.entry union x.suite union x.command union x.junit union x.results union x.results_from union x.args union x.announce).count() == 0 and not x.name and x.name().contains("$") == true {
+      |{}
+    }
+  }
+
+  function recordSuitesReport(x) {
+    for v : x.merge {
+      |merge: ${v}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairSuitesReport(k, x) {
+    if (x.entry union x.merge).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordSuitesReport(x)}
+    }
+    if (x.entry union x.merge).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordSystemPackages(x) {
+    if x.apt {
+      |apt:
+      for v : x.apt {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.apk {
+      |apk:
+      for v : x.apk {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.brew {
+      |brew:
+      for v : x.brew {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairSystemPackages(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry union x.apt union x.apk union x.brew).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordSystemPackages(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.apt union x.apk union x.brew).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordToolchains(x) {
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairToolchains(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordToolchains(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordTracker(x) {
+    for v : x.kind {
+      |kind: ${@quoted(v)}
+    }
+    for v : x.repo {
+      |repo: ${@quoted(v)}
+    }
+    for v : x.title {
+      |title: ${@quoted(v)}
+    }
+    if x.labels {
+      |labels:
+      for v : x.labels {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.preamble {
+      |preamble: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairTracker(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry union x.kind union x.repo union x.title union x.labels union x.preamble).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordTracker(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.kind union x.repo union x.title union x.labels union x.preamble).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordWebsite(x) {
+    for v : x.pages {
+      |pages: ${@quoted(v)}
+    }
+    for v : x.by {
+      |by: ${@quoted(v)}
+    }
+    if x.include {
+      |include:
+      for v : x.include {
+        |  ${@pairWebsiteInclude("", v)}
+      }
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairWebsite(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry union x.pages union x.by union x.include).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordWebsite(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.pages union x.by union x.include).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordWebsiteInclude(x) {
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairWebsiteInclude(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordWebsiteInclude(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordWorkflows(x) {
+    for v : x.entry {
+      |${@pairDeclaredWorkflow("", v)}
+    }
+  }
+
+  function pairWorkflows(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordWorkflows(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordDeclaredWorkflow(x) {
+    for v : x.name {
+      |name: ${@quoted(v)}
+    }
+    for v : x.path {
+      |path: ${@quoted(v)}
+    }
+    for v : x.note {
+      |note: ${@quoted(v)}
+    }
+    for v : x.exception {
+      |exception: ${@quoted(v)}
+    }
+    for v : x.on {
+      |on: ${@quoted(v)}
+    }
+    for v : x.runs_on {
+      |runs_on: ${@quoted(v)}
+    }
+    if x.flow {
+      |flow:
+      for v : x.flow {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.jobs {
+      |jobs:
+      for v : x.jobs {
+        |  ${@pairDeclaredJob("", v)}
+      }
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairDeclaredWorkflow(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry union x.name union x.path union x.note union x.exception union x.on union x.runs_on union x.flow union x.jobs).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordDeclaredWorkflow(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.name union x.path union x.note union x.exception union x.on union x.runs_on union x.flow union x.jobs).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordDeclaredJob(x) {
+    for v : x.runs_on {
+      |runs_on: ${@quoted(v)}
+    }
+    for v : x.python {
+      |python: ${@quoted(v)}
+    }
+    for v : x.checkout {
+      |checkout: ${v}
+    }
+    for v : x.note {
+      |note: ${@quoted(v)}
+    }
+    if x.steps {
+      |steps:
+      for v : x.steps {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairDeclaredJob(k, x) {
+    if (x.entry union x.runs_on union x.python union x.checkout union x.note union x.steps).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordDeclaredJob(x)}
+    }
+    if (x.entry union x.runs_on union x.python union x.checkout union x.note union x.steps).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordTaxonomy(x) {
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairTaxonomy(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordTaxonomy(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordEstates(x) {
+    for v : x.env_var {
+      |env_var: ${@quoted(v)}
+    }
+    if x.paths {
+      |paths:
+      for v : x.paths {
+        |  ${@pairEstatePath("", v)}
+      }
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairEstates(k, x) {
+    if (x.entry union x.env_var union x.paths).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordEstates(x)}
+    }
+    if (x.entry union x.env_var union x.paths).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordEstatePath(x) {
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairEstatePath(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordEstatePath(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordValue(x) {
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairValue(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordValue(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordPort(x) {
+    for v : x.accepts {
+      |accepts: ${v.name().replace("_", "-")}
+    }
+    for v : x.param {
+      |param: ${@quoted(v)}
+    }
+    for v : x.verifies_against_evidence {
+      |verifies_against_evidence: ${v}
+    }
+    for v : x.compares_evidence {
+      |compares_evidence: ${v}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairPort(k, x) {
+    if (x.entry union x.accepts union x.param union x.verifies_against_evidence union x.compares_evidence).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordPort(x)}
+    }
+    if (x.entry union x.accepts union x.param union x.verifies_against_evidence union x.compares_evidence).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordTask(x) {
+    for v : x.body {
+      |impl: ${@quoted(v)}
+    }
+    if x.input {
+      |input:
+      for v : x.input {
+        |  ${@pairPort("", v)}
+      }
+    }
+    if x.output {
+      |output:
+      for v : x.output {
+        |  ${@pairPort("", v)}
+      }
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairTask(k, x) {
+    if (x.entry union x.body union x.input union x.output).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordTask(x)}
+    }
+    if (x.entry union x.body union x.input union x.output).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordProductTask(x) {
+    for v : x.body {
+      |impl: ${@quoted(v)}
+    }
+    if x.input {
+      |input:
+      for v : x.input {
+        |  ${@pairPort("", v)}
+      }
+    }
+    if x.output {
+      |output:
+      for v : x.output {
+        |  ${@pairPort("", v)}
+      }
+    }
+    for v : x.help {
+      |help: ${@quoted(v)}
+    }
+    for v : x.passthrough_args {
+      |passthrough_args: ${v}
+    }
+    if x.params {
+      |params:
+      for v : x.params {
+        |  ${@pairParamPresentation("", v)}
+      }
+    }
+    for v : x.unattended {
+      |unattended: ${v}
+    }
+    for v : x.publishes {
+      |publishes: ${v}
+    }
+    for v : x.token {
+      |token: ${@quoted(v)}
+    }
+    for v : x.after_all {
+      |after_all: ${v}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairProductTask(k, x) {
+    if (x.entry union x.body union x.input union x.output union x.help union x.passthrough_args union x.params union x.unattended union x.publishes union x.token union x.after_all).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordProductTask(x)}
+    }
+    if (x.entry union x.body union x.input union x.output union x.help union x.passthrough_args union x.params union x.unattended union x.publishes union x.token union x.after_all).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordParamPresentation(x) {
+    for v : x.help {
+      |help: ${@quoted(v)}
+    }
+    for v : x.short {
+      |short: ${@quoted(v)}
+    }
+    for v : x.metavar {
+      |metavar: ${@quoted(v)}
+    }
+    for v : x.argument {
+      |argument: ${v}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairParamPresentation(k, x) {
+    if (x.entry union x.help union x.short union x.metavar union x.argument).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordParamPresentation(x)}
+    }
+    if (x.entry union x.help union x.short union x.metavar union x.argument).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordArtifact(x) {
+    for v : x.path {
+      |path: ${@quoted(v)}
+    }
+    for v : x.kind {
+      |kind: ${v.name().replace("_", "-")}
+    }
+    for v : x.registry {
+      |registry: ${@quoted(v.host)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairArtifact(k, x) {
+    if (x.entry union x.path union x.kind union x.registry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordArtifact(x)}
+    }
+    if (x.entry union x.path union x.kind union x.registry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordCiParam(x) {
+    for v : x.env {
+      |env: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairCiParam(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry union x.env).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordCiParam(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.env).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordCiEnv(x) {
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairCiEnv(k, x) {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
+      |${@plain(k, x)}
+    }
+    if (x.entry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordCiEnv(x)}
+    }
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordCiVariant(x) {
+    for v : x.skip {
+      |skip: ${@quoted(v)}
+    }
+    for v : x.cadence {
+      |cadence: ${@quoted(v)}
+    }
+    if x.platforms {
+      |platforms:
+      for v : x.platforms {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.python {
+      |python:
+      for v : x.python {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.timeout_minutes {
+      |timeout_minutes: ${v}
+    }
+    if x.emulates {
+      |emulates:
+      for v : x.emulates {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.params {
+      |params:
+      for v : x.params {
+        |  ${@pairCiParam("", v)}
+      }
+    }
+    if x.routes {
+      |routes:
+      for v : x.routes {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.env {
+      |env:
+      for v : x.env {
+        |  ${@pairCiEnv("", v)}
+      }
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairCiVariant(k, x) {
+    if (x.entry union x.skip union x.cadence union x.platforms union x.python union x.timeout_minutes union x.emulates union x.params union x.routes union x.env).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordCiVariant(x)}
+    }
+    if (x.entry union x.skip union x.cadence union x.platforms union x.python union x.timeout_minutes union x.emulates union x.params union x.routes union x.env).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordCiGate(x) {
+    if x.paths {
+      |paths:
+      for v : x.paths {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.label {
+      |label: ${@quoted(v)}
+    }
+    for v : x.synchronize {
+      |synchronize: ${v}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairCiGate(k, x) {
+    if (x.entry union x.paths union x.label union x.synchronize).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordCiGate(x)}
+    }
+    if (x.entry union x.paths union x.label union x.synchronize).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordCiMatrix(x) {
+    for v : x.gate {
+      |${@pairCiGate("gate", v)}
+    }
+    if x.platforms {
+      |platforms:
+      for v : x.platforms {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.python {
+      |python:
+      for v : x.python {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.routes {
+      |routes:
+      for v : x.routes {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.cells {
+      |cells:
+      for v : x.cells {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.emulates {
+      |emulates:
+      for v : x.emulates {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.cadence {
+      |cadence: ${@quoted(v)}
+    }
+    for v : x.timeout_minutes {
+      |timeout_minutes: ${v}
+    }
+    if x.env {
+      |env:
+      for v : x.env {
+        |  ${@pairCiEnv("", v)}
+      }
+    }
+    for v : x.runner {
+      |${@pairCiRunner("runner", v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairCiMatrix(k, x) {
+    if (x.entry union x.gate union x.platforms union x.python union x.routes union x.cells union x.emulates union x.cadence union x.timeout_minutes union x.env union x.runner).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordCiMatrix(x)}
+    }
+    if (x.entry union x.gate union x.platforms union x.python union x.routes union x.cells union x.emulates union x.cadence union x.timeout_minutes union x.env union x.runner).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordCiRunner(x) {
+    for v : x.kind {
+      |kind: ${@quoted(v)}
+    }
+    if x.labels {
+      |labels:
+      for v : x.labels {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairCiRunner(k, x) {
+    if (x.entry union x.kind union x.labels).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordCiRunner(x)}
+    }
+    if (x.entry union x.kind union x.labels).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordCiRelease(x) {
+    if x.emulates {
+      |emulates:
+      for v : x.emulates {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.timeout_minutes {
+      |timeout_minutes: ${v}
+    }
+    for v : x.artifacts_timeout_minutes {
+      |artifacts_timeout_minutes: ${v}
+    }
+    for v : x.runner {
+      |${@pairCiRunner("runner", v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairCiRelease(k, x) {
+    if (x.entry union x.emulates union x.timeout_minutes union x.artifacts_timeout_minutes union x.runner).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordCiRelease(x)}
+    }
+    if (x.entry union x.emulates union x.timeout_minutes union x.artifacts_timeout_minutes union x.runner).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordCommandEnv(x) {
+    if x.pass {
+      |pass:
+      for v : x.pass {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairCommandEnv(k, x) {
+    if (x.entry union x.pass).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordCommandEnv(x)}
+    }
+    if (x.entry union x.pass).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordTaskCommand(x) {
+    for v : x.help {
+      |help: ${@quoted(v)}
+    }
+    for v : x.hidden {
+      |hidden: ${v}
+    }
+    for v : x.unattended {
+      |unattended: ${v}
+    }
+    for v : x.task {
+      |task: ${@quoted(v.key else v.name())}
+    }
+    if x.consumes {
+      |consumes:
+      for v : x.consumes {
+        |  - ${@quoted(v.key else v.name())}
+      }
+    }
+    if x.produces {
+      |produces:
+      for v : x.produces {
+        |  - ${@quoted(v.key else v.name())}
+      }
+    }
+    if x.input {
+      |consumes:
+      for v : x.input {
+        |  ${@binding(v)}
+      }
+    }
+    if x.output {
+      |produces:
+      for v : x.output {
+        |  ${@binding(v)}
+      }
+    }
+    for v : x.ci {
+      |${@pairCiVariant("ci", v)}
+    }
+    for v : x.impl {
+      |impl: ${@quoted(v)}
+    }
+    if x.with {
+      |with:
+      for v : x.with {
+        |  ${@pairValue("", v)}
+      }
+    }
+    if x.params {
+      |params:
+      for v : x.params {
+        |  ${@pairParamPresentation("", v)}
+      }
+    }
+    for v : x.passthrough_args {
+      |passthrough_args: ${v}
+    }
+    for v : x.publishes {
+      |publishes: ${v}
+    }
+    for v : x.after_all {
+      |after_all: ${v}
+    }
+    for v : x.before_all {
+      |before_all: ${v}
+    }
+    for v : x.advisory {
+      |advisory: ${v}
+    }
+    for v : x.token {
+      |token: ${@quoted(v)}
+    }
+    for v : x.env {
+      |${@pairCommandEnv("env", v)}
+    }
+    if x.depends_on {
+      |depends_on:
+      for v : x.depends_on {
+        |  - ${@member(v)}
+      }
+    }
+    if x.passes {
+      |passes:
+      for v : x.passes {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.stop_on_failure {
+      |stop_on_failure: ${v}
+    }
+    for v : x.parallel {
+      |parallel: ${v}
+    }
+    for v : x.keep_awake {
+      |keep_awake: ${v}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairTaskCommand(k, x) {
+    if (x.entry union x.help union x.hidden union x.unattended union x.task union x.consumes union x.produces union x.input union x.output union x.ci union x.impl union x.with union x.params union x.passthrough_args union x.publishes union x.after_all union x.before_all union x.advisory union x.token union x.env union x.depends_on union x.passes union x.stop_on_failure union x.parallel union x.keep_awake).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordTaskCommand(x)}
+    }
+    if (x.entry union x.help union x.hidden union x.unattended union x.task union x.consumes union x.produces union x.input union x.output union x.ci union x.impl union x.with union x.params union x.passthrough_args union x.publishes union x.after_all union x.before_all union x.advisory union x.token union x.env union x.depends_on union x.passes union x.stop_on_failure union x.parallel union x.keep_awake).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordTestResult(x) {
+    for v : x.path {
+      |path: ${@quoted(v)}
+    }
+    for v : x.kind {
+      |kind: ${v.name().replace("_", "-")}
+    }
+    for v : x.registry {
+      |registry: ${@quoted(v.host)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairTestResult(k, x) {
+    if (x.entry union x.path union x.kind union x.registry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordTestResult(x)}
+    }
+    if (x.entry union x.path union x.kind union x.registry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordAggregateCommand(x) {
+    for v : x.help {
+      |help: ${@quoted(v)}
+    }
+    for v : x.hidden {
+      |hidden: ${v}
+    }
+    for v : x.unattended {
+      |unattended: ${v}
+    }
+    if x.depends_on {
+      |depends_on:
+      for v : x.depends_on {
+        |  - ${@member(v)}
+      }
+    }
+    if x.passes {
+      |passes:
+      for v : x.passes {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.stop_on_failure {
+      |stop_on_failure: ${v}
+    }
+    for v : x.parallel {
+      |parallel: ${v}
+    }
+    for v : x.keep_awake {
+      |keep_awake: ${v}
+    }
+    for v : x.ci {
+      |${@pairCiMatrix("ci", v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairAggregateCommand(k, x) {
+    if (x.entry union x.help union x.hidden union x.unattended union x.depends_on union x.passes union x.stop_on_failure union x.parallel union x.keep_awake union x.ci).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordAggregateCommand(x)}
+    }
+    if (x.entry union x.help union x.hidden union x.unattended union x.depends_on union x.passes union x.stop_on_failure union x.parallel union x.keep_awake union x.ci).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordRelease(x) {
+    for v : x.path {
+      |path: ${@quoted(v)}
+    }
+    for v : x.kind {
+      |kind: ${v.name().replace("_", "-")}
+    }
+    for v : x.registry {
+      |registry: ${@quoted(v.host)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairRelease(k, x) {
+    if (x.entry union x.path union x.kind union x.registry).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordRelease(x)}
+    }
+    if (x.entry union x.path union x.kind union x.registry).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordReleaseCommand(x) {
+    for v : x.help {
+      |help: ${@quoted(v)}
+    }
+    for v : x.hidden {
+      |hidden: ${v}
+    }
+    for v : x.unattended {
+      |unattended: ${v}
+    }
+    if x.depends_on {
+      |depends_on:
+      for v : x.depends_on {
+        |  - ${@member(v)}
+      }
+    }
+    if x.passes {
+      |passes:
+      for v : x.passes {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.stop_on_failure {
+      |stop_on_failure: ${v}
+    }
+    for v : x.parallel {
+      |parallel: ${v}
+    }
+    for v : x.keep_awake {
+      |keep_awake: ${v}
+    }
+    for v : x.release {
+      |produces: { release: ${@label("", v)} }
+    }
+    if x.output {
+      |produces:
+      for v : x.output {
+        |  ${@binding(v)}
+      }
+    }
+    for v : x.ci {
+      |${@pairCiRelease("ci", v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairReleaseCommand(k, x) {
+    if (x.entry union x.help union x.hidden union x.unattended union x.depends_on union x.passes union x.stop_on_failure union x.parallel union x.keep_awake union x.release union x.output union x.ci).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordReleaseCommand(x)}
+    }
+    if (x.entry union x.help union x.hidden union x.unattended union x.depends_on union x.passes union x.stop_on_failure union x.parallel union x.keep_awake union x.release union x.output union x.ci).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordEnvironment(x) {
+    for v : x.backend {
+      |backend: ${@quoted(v)}
+    }
+    for v : x.description {
+      |description: ${@quoted(v)}
+    }
+    for v : x.carrier {
+      |carrier: ${@quoted(v)}
+    }
+    for v : x.stack {
+      |stack: ${@quoted(v)}
+    }
+    for v : x.repository {
+      |${@pairEnvironmentRepository("repository", v)}
+    }
+    if x.required {
+      |required:
+      for v : x.required {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.optional {
+      |optional:
+      for v : x.optional {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.secret {
+      |secret:
+      for v : x.secret {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.deploys {
+      |deploys: ${@quoted(v)}
+    }
+    if x.directories {
+      |directories:
+      for v : x.directories {
+        |  - ${@itemEnvironmentDirectory(v)}
+      }
+    }
+    for v : x.container {
+      |${@pairEnvironmentContainer("container", v)}
+    }
+    for v : x.estate {
+      |estate: ${@quoted(v)}
+    }
+    if x.servers {
+      |servers:
+      for v : x.servers {
+        |  ${@pairServer("", v)}
+      }
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairEnvironment(k, x) {
+    if (x.entry union x.backend union x.description union x.carrier union x.stack union x.repository union x.required union x.optional union x.secret union x.deploys union x.directories union x.container union x.estate union x.servers).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordEnvironment(x)}
+    }
+    if (x.entry union x.backend union x.description union x.carrier union x.stack union x.repository union x.required union x.optional union x.secret union x.deploys union x.directories union x.container union x.estate union x.servers).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordServer(x) {
+    if x.argv {
+      |argv:
+      for v : x.argv {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.prepare {
+      |prepare:
+      for v : x.prepare {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.env {
+      |${@pairServerEnv("env", v)}
+    }
+    for v : x.cwd {
+      |cwd: ${@quoted(v)}
+    }
+    for v : x.port {
+      |port: ${v}
+    }
+    for v : x.ready {
+      |${@pairServerReady("ready", v)}
+    }
+    for v : x.venv {
+      |${@pairServerVenv("venv", v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairServer(k, x) {
+    if (x.entry union x.argv union x.prepare union x.env union x.cwd union x.port union x.ready union x.venv).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordServer(x)}
+    }
+    if (x.entry union x.argv union x.prepare union x.env union x.cwd union x.port union x.ready union x.venv).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordServerEnv(x) {
+    if x.pass {
+      |pass:
+      for v : x.pass {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairServerEnv(k, x) {
+    if (x.entry union x.pass).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordServerEnv(x)}
+    }
+    if (x.entry union x.pass).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordServerReady(x) {
+    for v : x.http {
+      |http: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairServerReady(k, x) {
+    if (x.entry union x.http).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordServerReady(x)}
+    }
+    if (x.entry union x.http).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordServerVenv(x) {
+    for v : x.path {
+      |path: ${@quoted(v)}
+    }
+    for v : x.requirements {
+      |requirements: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairServerVenv(k, x) {
+    if (x.entry union x.path union x.requirements).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordServerVenv(x)}
+    }
+    if (x.entry union x.path union x.requirements).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordEnvironmentContainer(x) {
+    for v : x.name {
+      |name: ${@quoted(v)}
+    }
+    if x.ports {
+      |ports:
+      for v : x.ports {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.volumes {
+      |volumes:
+      for v : x.volumes {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.health_budget_s {
+      |health_budget_s: ${v}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairEnvironmentContainer(k, x) {
+    if (x.entry union x.name union x.ports union x.volumes union x.health_budget_s).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordEnvironmentContainer(x)}
+    }
+    if (x.entry union x.name union x.ports union x.volumes union x.health_budget_s).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordEnvironmentRepository(x) {
+    for v : x.url {
+      |url: ${@quoted(v)}
+    }
+    for v : x.ref {
+      |ref: ${@quoted(v)}
+    }
+    for v : x.compose {
+      |compose: ${@quoted(v)}
+    }
+    for v : x.credential_from {
+      |credential_from: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairEnvironmentRepository(k, x) {
+    if (x.entry union x.url union x.ref union x.compose union x.credential_from).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordEnvironmentRepository(x)}
+    }
+    if (x.entry union x.url union x.ref union x.compose union x.credential_from).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordEnvironmentDirectory(x) {
+    for v : x.path {
+      |path: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function itemEnvironmentDirectory(x) {
+    for v : x.name {
+      |name: ${@quoted(v)}
+    }
+    if not x.name and x.name().contains("$") == false {
+      |name: ${@quoted(x.name())}
+    }
+    if (x.entry union x.path).count() > 0 {
+      |${@recordEnvironmentDirectory(x)}
+    }
+    if (x.entry union x.path).count() == 0 and not x.name and x.name().contains("$") == true {
+      |{}
+    }
+  }
+
+  for p : `simplon.manifest.Product` {
+    file "manifest.yaml" language yaml {
+      |# GENERATED from the product's delivery model by the Simplon kernel. Do not edit: change the model.
+      |product: ${@quoted(p.key else p.name())}
+      if (p.ci union p.main_queue union p.trigger union p.prepare).count() > 0 {
+        |ci:
+        for v : p.main_queue {
+          |  main_queue: ${@quoted(v)}
+        }
+        for v : p.trigger {
+          |  trigger: ${@quoted(v)}
+        }
+        if p.prepare {
+          |  prepare:
+          for v : p.prepare {
+            |    - "${@path(v)}"
+          }
+        }
+        for v : p.ci {
+          |  ${@pairGroup(v)}
+        }
+      }
+      if (p.cd union p.default union p.environments union p.estates).count() > 0 {
+        |cd:
+        for v : p.default {
+          |  default: ${@quoted(v)}
+        }
+        if p.environments {
+          |  environments:
+          for v : p.environments {
+            |    ${@pairEnvironment("", v)}
+          }
+        }
+        for v : p.estates {
+          |  ${@pairEstates("estates", v)}
+        }
+        for v : p.cd {
+          |  ${@pairGroup(v)}
+        }
+      }
+      for v : p.support {
+        |${@pairGroup(v)}
+      }
+      if p.artifacts {
+        |artifacts:
+        for v : p.artifacts {
+          |  ${@pairArtifact("", v)}
+        }
+      }
+      for v : p.assets {
+        |${@pairAssets("assets", v)}
+      }
+      for v : p.build {
+        |${@pairBuild("build", v)}
+      }
+      for v : p.carriers {
+        |${@pairCarriers("carriers", v)}
+      }
+      for v : p.claude {
+        |${@pairClaude("claude", v)}
+      }
+      for v : p.deploy {
+        |${@pairDeploy("deploy", v)}
+      }
+      for v : p.doctoolchain_version {
+        |${@pairDoctoolchainVersion("doctoolchain_version", v)}
+      }
+      for v : p.env_var {
+        |${@pairEnvVar("env_var", v)}
+      }
+      for v : p.generate {
+        |${@pairGenerate("generate", v)}
+      }
+      for v : p.generated {
+        |${@pairGenerated("generated", v)}
+      }
+      for v : p.gh {
+        |${@pairGh("gh", v)}
+      }
+      for v : p.instance {
+        |${@pairInstance("instance", v)}
+      }
+      for v : p.lab_egress {
+        |${@pairLabEgress("lab_egress", v)}
+      }
+      for v : p.layout {
+        |${@pairLayout("layout", v)}
+      }
+      for v : p.nexus {
+        |${@pairNexus("nexus", v)}
+      }
+      for v : p.node {
+        |${@pairNode("node", v)}
+      }
+      for v : p.output {
+        |${@pairOutput("output", v)}
+      }
+      for v : p.releases {
+        |${@pairReleases("releases", v)}
+      }
+      for v : p.runner {
+        |${@pairRunner("runner", v)}
+      }
+      for v : p.merge {
+        |${@pairMerge("merge", v)}
+      }
+      for v : p.sources {
+        |${@pairSources("sources", v)}
+      }
+      for v : p.suites {
+        |${@pairSuites("suites", v)}
+      }
+      for v : p.system_packages {
+        |${@pairSystemPackages("system_packages", v)}
+      }
+      if p.tasks {
+        |tasks:
+        for v : p.tasks {
+          |  ${@pairProductTask("", v)}
+        }
+      }
+      for v : p.taxonomy {
+        |${@pairTaxonomy("taxonomy", v)}
+      }
+      for v : p.toolchains {
+        |${@pairToolchains("toolchains", v)}
+      }
+      for v : p.tracker {
+        |${@pairTracker("tracker", v)}
+      }
+      for v : p.website {
+        |${@pairWebsite("website", v)}
+      }
+      for v : p.workflows {
+        |${@pairWorkflows("workflows", v)}
+      }
+      for v : p.data {
+        |${@pairProductData("", v)}
+      }
+      for v : p.entry {
+        |${@pairValue("", v)}
+      }
+    }
+  }
+}
+// Generated by firn, do not edit outside protected regions. id=[Writer:,6a9d2c222f9d25ac]

@@ -18,9 +18,9 @@ template TaskKeys {
     |firn rewrites the whole file, and `test generated` is red over a hand edit. The why is in treeform.py."""
     |
     |#: What a command inherits from the task it instantiates, where it does not say otherwise.
-    |INHERITED = (<<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CatalogueTask"].property:Attribute[.name != "details"] sep ", ">>"${p.name}"<<end>>)
+    |INHERITED = (<<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CatalogueTask"].property:Attribute[.name != "key"][.name != "details"] sep ", ">>"${p.name}"<<end>>)
     |
     |#: What a TASK may declare.
-    |TASK_KEYS = ("impl", <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CatalogueTask"].property[.name != "permission"][.name != "details"] sep ", ">>"${p.name}"<<end>>, <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.Task"].property:Composition sep ", ">>"${p.name}"<<end>>)
+    |TASK_KEYS = ("impl", <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CatalogueTask"].property[.name != "key"][.name != "permission"][.name != "details"] sep ", ">>"${p.name}"<<end>>, <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.Task"].property:Composition sep ", ">>"${p.name}"<<end>>)
   }
 }
