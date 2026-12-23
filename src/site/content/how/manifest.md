@@ -601,9 +601,50 @@ website:
 `docs:site` fetches each entry at its declared `tag:` once hugo has built the site, so a local build and the
 deployed one hold the same tree. The entry must be a `directory` (what `release:artifact` pushes) with
 `registry:`, `repository:` and `tag:`; one without them is refused. A failed fetch is red, so no site is
-deployed without the directory, and a directory hugo already wrote is refused rather than mixed into. The
-derived `docs` job then gets `packages: read` and hands the command the run's `GITHUB_TOKEN`, which goes to
-GitHub Packages only; another registry is pulled with the login `oras login` has stored.
+deployed without the directory, and a directory hugo already wrote is refused rather than mixed into. Where an
+include comes from GitHub Packages, every derived job that builds the site - the `docs` job, and a `docs:site`
+leaf in ci.yml, a gate's or a cadence file - gets `packages: read`, and that one step the run's `GITHUB_TOKEN`
+(si#1298). A site without such an include is built with neither. The token goes to GitHub Packages only; another
+registry is pulled with the login `oras login` has stored.
+
+**The site follows the release that publishes the artifact** (si#1163, si#1223, si#1320). The include fetches one
+fixed tag, so the publish moves that tag beside the version:
+
+```yaml
+ci:
+  release:
+    commands:
+      updatesite:
+        task: "release:artifact"
+        consumes: { directory: updatesite, evidence: [updatesite-checked] }
+        with: { also: [latest] }     # the version's tag, and `latest` on the same digest
+```
+
+- `also:` sets each further tag on the digest just pushed and reads it back, as `release:image`'s does. A patch
+  of an older line `vX.Y.Z` leaves it where it is ([only the newest line publishes "latest"](../releasing/)). A tag
+  that is not of the form `vX.Y.Z` is on no line, so it **always** moves the `also:` tags: a product that numbers its
+  releases otherwise keeps the order itself.
+- With `pages: push`, the release's `refresh-pages` job starts pages.yml on the default branch once every job that
+  publishes an included artifact is done. A rehearsal skips it, and so does a patch of an older line, which the
+  release job says in the run's summary. An include whose tag the release does not move is named in a warning
+  instead, because a new build of the site would fetch the same bytes. The dispatch builds the default branch as it
+  is at that moment; it does not wait for that commit's CI.
+- With `pages: release`, the `docs` job waits for every job that publishes an included artifact.
+- Both find the publish by its task: a `release:artifact` whose entry names the same `registry:` and `repository:` as
+  the include. A task of your own that pushes the artifact is not recognised, so nothing waits for it and nothing
+  starts pages.yml.
+
+**Once, before the include: the tag has to exist.** Until something published `latest`, the fetch is red, so
+`docs:site` is red in CI, and `release:check` refuses to release a commit without a green ci.yml. The release that
+would create the tag is then the one that cannot run. So do it in two steps:
+
+1. Add `also: [latest]` to the publishing command, without `include:`, and release once. The release creates the tag.
+2. Add `include:`.
+
+A product that cannot wait for a release builds and tests the artifact and publishes it once by hand, under any
+tag that is not `vX.Y.Z`: `./<product>.sh release updatesite --tag bootstrap` pushes `bootstrap` and sets `latest`
+on it. `--tag latest` is refused beside `also: [latest]`, and without the test's result nothing is published. A package pushed by hand may not belong to the repository yet: check in its package
+settings that the repository's Actions may write to it, or the next release cannot push.
 
 {{< callout type="warning" >}}
 **`docs:site` writes into your working tree, on purpose.** A theme declared as a Hugo module means the

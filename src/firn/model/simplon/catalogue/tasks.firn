@@ -2112,6 +2112,10 @@ release_artifact typeOf simplon.pipeline.CatalogueTask {
     key = "tag"
     help = "the tag to publish under, for a version only known after a build"
   }
+  params p_also typeOf simplon.pipeline.TaskParam {
+    key = "also"
+    help = "further tags set on the digest just pushed (e.g. latest beside the version): the same bytes, not a second push"
+  }
   input directory typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.directory
     param = "name"

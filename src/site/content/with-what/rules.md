@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 631 | nothing - the declaration had no working meaning |
+| diagnosis | 632 | nothing - the declaration had no working meaning |
 | expression rule | 90 | something it could otherwise have said |
-| **all load-time refusals** | **721** | |
+| **all load-time refusals** | **722** | |
 
 si#1299 added four diagnoses and two expression rules around a `kind: file` entry's `mirrors:`. The diagnoses: an empty
 list, a mirror written twice, a mirror that is not https and so could never be fetched, and a malformed url, `url:`
@@ -81,6 +81,9 @@ included. The expression rules: `url:` written again as a mirror, which might de
 the retry decided against (si#1265); and beside `version_from:` a mirror without `{version}`, which works until the
 version moves and then delivers the old archive as the new version (the si#493 defect). Both bind the kernel's own
 manifest with the product's.
+
+si#1223 added one diagnosis: a job declared under `workflows: release:` named `refresh-pages`, the name of the derived
+job that starts pages.yml once the release has published what the website includes. GitHub would keep one of the two.
 
 si#1311 added two expression rules. An artifact that crosses from one job to another may not have a `path:` that covers
 what the consuming job runs (the checkout itself, `.git`, or the directory of the programs the kernel fetched), because

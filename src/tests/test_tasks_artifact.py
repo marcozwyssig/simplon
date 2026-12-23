@@ -10,6 +10,7 @@ from simplon.manifest import context
 from simplon.adapters import githubpackages
 from simplon.manifest.context import ProductContext
 from simplon.tasks import artifact
+from simplon.tasks import release as release_task
 
 _MANIFEST = """
 product: demo
@@ -222,3 +223,70 @@ def test_a_registry_that_is_not_githubs_pushes_with_the_operators_own_stored_log
     # assert
     assert seen == [str(tmp_path / "operator")]
     assert "registry.example.com is not GitHub Packages" in capsys.readouterr().out
+
+
+# --- si#1163: `also:`, a moving tag beside the version -----------------------------------------------------------
+# The registry's half is measured in test_artifact_also_e2e.py; here is what is decided before and around it.
+
+@pytest.fixture
+def aliased(monkeypatch):
+    calls: list = []
+    monkeypatch.setattr(artifact.image, "set_aliases", lambda ref, aliases: calls.append((ref, list(aliases))) or 0)
+    return calls
+
+
+def test_also_sets_its_tags_on_the_version_just_pushed(published, aliased, monkeypatch):
+    monkeypatch.setenv(release_task.NEWEST_ENV, "true")
+
+    rc = artifact.publish(name="updatesite", tag="v1.2.0", also=["latest"])
+
+    assert rc == 0 and len(published) == 1
+    assert aliased == [("ghcr.io/owner/demo-updatesite:v1.2.0", ["latest"])]
+
+
+def test_an_older_lines_patch_is_published_and_moves_nothing(published, aliased, monkeypatch, capsys):
+    monkeypatch.setenv(release_task.NEWEST_ENV, "false")
+
+    rc = artifact.publish(name="updatesite", tag="v1.0.1", also=["latest"])
+
+    assert rc == 0 and len(published) == 1
+    assert aliased == [("ghcr.io/owner/demo-updatesite:v1.0.1", [])]
+    said = capsys.readouterr()
+    assert "release:artifact 'updatesite': v1.0.1 is not the newest release, so latest is not moved" in said.out + said.err
+
+
+def test_a_tag_that_is_no_release_version_always_moves_it(published, aliased, monkeypatch):
+    """cleon's 0.4.149 is on no line vX.Y, so there is nothing to compare and origin is not asked."""
+    monkeypatch.setenv(release_task.NEWEST_ENV, "false")
+
+    artifact.publish(name="updatesite", tag="0.4.149", also=["latest"])
+
+    assert aliased == [("ghcr.io/owner/demo-updatesite:0.4.149", ["latest"])]
+
+
+@pytest.mark.parametrize("name, tag, also, said", [
+    ("updatesite", "v1.0.0", ["-latest"], "which is no tag a registry takes"),
+    ("website", "", ["latest"], "the tag this release publishes under anyway"),
+], ids=["no-tag", "the-entrys-own-tag"])
+def test_an_also_that_could_set_nothing_is_refused_before_the_push(published, aliased, monkeypatch, capsys, _product,
+                                                                 name, tag, also, said):
+    (_product / "build-out" / "website").mkdir(parents=True)
+    monkeypatch.setenv(release_task.NEWEST_ENV, "true")
+
+    rc = artifact.publish(name=name, tag=tag, also=also)
+
+    assert rc == 1 and published == [] and aliased == []
+    assert said in capsys.readouterr().err
+
+
+def test_a_newest_question_without_an_answer_publishes_nothing(published, aliased, monkeypatch):
+    monkeypatch.setenv(release_task.NEWEST_ENV, "perhaps")
+
+    assert artifact.publish(name="updatesite", tag="v1.0.0", also=["latest"]) == 1
+    assert published == [] and aliased == []
+
+
+def test_a_tag_that_could_not_be_set_is_red(published, monkeypatch):
+    monkeypatch.setattr(artifact.image, "set_aliases", lambda ref, aliases: 1)
+
+    assert artifact.publish(name="updatesite", tag="0.4.149", also=["latest"]) == 1

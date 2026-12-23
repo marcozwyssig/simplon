@@ -25,7 +25,7 @@ from simplon.kernel import log
 from simplon.kernel.plan import aggregate_of
 from simplon.kernel.product import PLANNED
 from simplon.manifest import artifactsection, merge, runners, signatures, sources
-from simplon.manifest.load import (MAIN_QUEUE_MAX, MAIN_QUEUE_SINGLE, ROUTE_VARIABLE, TRIGGER_PUSH, Manifest,
+from simplon.manifest.load import (MAIN_QUEUE_MAX, MAIN_QUEUE_SINGLE, ROUTE_VARIABLE, SITE, TRIGGER_PUSH, Manifest,
                                    on_tag_alone)
 from simplon.model import automerge as merge_policy
 from simplon.model import artifactschema, workflowschema
@@ -1640,19 +1640,28 @@ def _job(manifest: Manifest, data: Mapping[str, object], key: str, selection: Se
         steps.append(workflowschema.Step(kernel_step=DISK_CLEANUP))
     # si#1112: the token scopes the catalogue gives the job's tasks (`artifactschema.PERMISSIONS`, si#916), on this
     # job alone - `test:failures`' `checks: write` reaches no other job of the file.
-    needs = tuple(workflowschema.Permission(scope=scope, access=access)
-                  for task in dict.fromkeys(leaf.spec.task for leaf in (*first, *runs, *last))
-                  for scope, access in artifactschema.PERMISSIONS.get(task, {}).items())
+    needs = tuple(dict.fromkeys(workflowschema.Permission(scope=scope, access=access)
+                                for leaf in (*first, *runs, *last)
+                                for scope, access in scopes_of(leaf.spec).items()))
     return workflowschema.Job(key=key, step=tuple(steps), condition=condition, permission=needs,
                               runner=workflowschema.Runner(kind=kind, labels=labels,
                                                            python="" if own_machine else python_of(data)))
 
 
-def read_scopes(tasks: Iterable[str]) -> tuple[workflowschema.Permission, ...]:
-    """si#1301: the scopes a matrix job or a release host job gets for the `tasks` it runs: the union of what the
-    catalogue gives them (`artifactschema.PERMISSIONS`), and of that only the reads, since such a job publishes
+def scopes_of(spec: TaskCommand) -> Mapping[str, str]:
+    """The token scopes a derived job gives `spec`: what the catalogue gives its task (`artifactschema.PERMISSIONS`),
+    and `packages: read` for a `docs:site` that holds the run's token - derived where the site includes an artifact
+    from GitHub Packages (si#1298, `load._reads_its_includes`), which is what the token is for."""
+    if spec.task == SITE and spec.token == "github":
+        return {"packages": "read"}
+    return artifactschema.PERMISSIONS.get(spec.task, {})
+
+
+def read_scopes(specs: Iterable[TaskCommand]) -> tuple[workflowschema.Permission, ...]:
+    """si#1301: the scopes a matrix job or a release host job gets for the commands it runs: the union of
+    `scopes_of` each, and of that only the reads, since such a job publishes
     nothing. A task that needs a write (`test:failures`' `checks: write`, a release task's) gets none here."""
-    scopes = {scope: access for task in tasks for scope, access in artifactschema.PERMISSIONS.get(task, {}).items()
+    scopes = {scope: access for spec in specs for scope, access in scopes_of(spec).items()
               if access == "read"}
     return tuple(workflowschema.Permission(scope=scope, access=access) for scope, access in scopes.items())
 
@@ -2177,7 +2186,7 @@ def _cell_job(manifest: Manifest, data: Mapping[str, object], leaf: Leaf, *, con
     if platforms:
         labels = tuple(workflowschema.PLATFORMS[cell].label for cell in platforms)
     return workflowschema.Job(
-        key=_cell_key(leaf), step=tuple(steps), permission=read_scopes((leaf.spec.task,)),
+        key=_cell_key(leaf), step=tuple(steps), permission=read_scopes((leaf.spec,)),
         condition=condition, matrix=workflowschema.Matrix(platform=platforms, python=python),
         # si#860 decision 4: a leaf's own job carries its limit as the job's, the same for every cell.
         timeout_minutes=leaf.spec.ci.timeout_minutes,
@@ -2201,7 +2210,7 @@ def _chain_job(manifest: Manifest, data: Mapping[str, object], run: ChainRun, *,
     env = tuple(workflowschema.RunnerEnv(env_name=name, env_value=value) for name, value in run.matrix.env.items())
     members = [_leaf_step(member, f"derived job '{_chain_key(run)}'", timeout_minutes=member.spec.ci.timeout_minutes)
                for member in run.members]
-    needs = read_scopes(member.spec.task for member in run.members)
+    needs = read_scopes(member.spec for member in run.members)
     if run.matrix.routes:
         runner, labels = runner_of(data)
         kernel, _ = _kernel_steps(manifest, data, runner)
@@ -2289,7 +2298,7 @@ def _route_job(manifest: Manifest, data: Mapping[str, object], leaf: Leaf, *, co
     if DISK_CLEANUP in kernel:
         steps.append(workflowschema.Step(kernel_step=DISK_CLEANUP))
     return workflowschema.Job(key=_cell_key(leaf), step=tuple(steps), condition=condition,
-                              permission=read_scopes((leaf.spec.task,)),
+                              permission=read_scopes((leaf.spec,)),
                               matrix=workflowschema.Matrix(route=routes), timeout_minutes=leaf.spec.ci.timeout_minutes,
                               runner=workflowschema.Runner(kind=kind, labels=labels, python=python_of(data)))
 

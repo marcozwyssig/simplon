@@ -99,6 +99,7 @@ def test_the_coordinates_are_read_off_the_catalogues_body_table():
                             "release:tag": "simplon.tasks.release:tag",
                             # si#1193: the release job's decision whether the version is the newest
                             "release:image": "simplon.tasks.image:release",
+                            "release:artifact": "simplon.tasks.artifact:publish",
                             "release:github-publish": "simplon.tasks.githubrelease:publish"}
 
 
