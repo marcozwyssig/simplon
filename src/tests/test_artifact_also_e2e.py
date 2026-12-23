@@ -106,10 +106,16 @@ def _included(ctx: ProductContext, into: Path) -> str:
 def test_the_include_follows_the_newest_publish_and_not_an_older_lines_patch(registry, product, tmp_path, monkeypatch):
     # act / assert: a release moves `latest`, and the next one moves it again
     monkeypatch.setenv(release.NEWEST_ENV, "true")
+    monkeypatch.setattr(release.gitops, "remote_tags", lambda: ["v1.0.0"])
     assert _publish(product, "v1.0.0") == 0
     assert _included(product, tmp_path / "first") == "v1.0.0"
     assert _publish(product, "v1.1.0") == 0
     assert _included(product, tmp_path / "second") == "v1.1.0"
+
+    # si#1322: v1.0.0's job re-run after v1.1.0 is out is handed the first attempt's `true`, and moves nothing back
+    monkeypatch.setattr(release.gitops, "remote_tags", lambda: ["v1.0.0", "v1.1.0"])
+    assert _publish(product, "v1.0.0") == 0
+    assert _included(product, tmp_path / "again") == "v1.1.0"
 
     # a patch of the older line is published and leaves it
     monkeypatch.setenv(release.NEWEST_ENV, "false")

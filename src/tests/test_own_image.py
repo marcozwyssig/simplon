@@ -432,7 +432,8 @@ def test_the_pin_moves_only_after_the_publish_and_only_through_a_pull_request():
     assert jobs["pin-pr"]["needs"] == ["release", "push-image"]   # si#1170: the commit `release` fixed
     assert 'exec ./simplon.sh release pin-pr --tag "$RELEASE_VERSION"' in runs
     real = runs.index('exec ./simplon.sh release pin-pr --tag "$RELEASE_VERSION"')
-    assert jobs["pin-pr"]["steps"][real]["if"] == "${{ !inputs.dry_run }}"
+    # si#1322: and only where origin, asked again, still has no newer release
+    assert jobs["pin-pr"]["steps"][real]["if"] == "${{ !inputs.dry_run && steps.newest.outputs.newest == 'true' }}"
     assert raw_pushes == []
 
 

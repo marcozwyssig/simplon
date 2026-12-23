@@ -237,6 +237,7 @@ def aliased(monkeypatch):
 
 def test_also_sets_its_tags_on_the_version_just_pushed(published, aliased, monkeypatch):
     monkeypatch.setenv(release_task.NEWEST_ENV, "true")
+    monkeypatch.setattr(release_task.gitops, "remote_tags", lambda: ["v1.1.0", "v1.2.0"])
 
     rc = artifact.publish(name="updatesite", tag="v1.2.0", also=["latest"])
 
@@ -253,6 +254,19 @@ def test_an_older_lines_patch_is_published_and_moves_nothing(published, aliased,
     assert aliased == [("ghcr.io/owner/demo-updatesite:v1.0.1", [])]
     said = capsys.readouterr()
     assert "release:artifact 'updatesite': v1.0.1 is not the newest release, so latest is not moved" in said.out + said.err
+
+
+def test_a_re_run_after_a_newer_release_is_published_and_moves_nothing(published, aliased, monkeypatch, capsys):
+    """si#1322: the re-run job is handed the first attempt's `true`, and origin has v1.1.0 since."""
+    monkeypatch.setenv(release_task.NEWEST_ENV, "true")
+    monkeypatch.setattr(release_task.gitops, "remote_tags", lambda: ["v1.0.0", "v1.1.0"])
+
+    rc = artifact.publish(name="updatesite", tag="v1.0.0", also=["latest"])
+
+    assert rc == 0 and len(published) == 1
+    assert aliased == [("ghcr.io/owner/demo-updatesite:v1.0.0", [])]
+    said = capsys.readouterr()
+    assert "origin has v1.1.0 since" in said.out + said.err
 
 
 def test_a_tag_that_is_no_release_version_always_moves_it(published, aliased, monkeypatch):
@@ -272,6 +286,7 @@ def test_an_also_that_could_set_nothing_is_refused_before_the_push(published, al
                                                                  name, tag, also, said):
     (_product / "build-out" / "website").mkdir(parents=True)
     monkeypatch.setenv(release_task.NEWEST_ENV, "true")
+    monkeypatch.setattr(release_task.gitops, "remote_tags", lambda: ["v1.0.0"])
 
     rc = artifact.publish(name=name, tag=tag, also=also)
 

@@ -637,7 +637,11 @@ but nothing that moves a pointer every release moves:
   that publishes a versioned thing beside a pointer is handed the decision as `RELEASE_NEWEST`: the
   `also:` tags of an image or an artifact are not set (the version tag is pushed), and the GitHub Release is published without GitHub's
   "Latest" mark;
-- the run says which, and why, as a notice in the release job's log and a line in the run's summary.
+- the run says which, and why, as a notice in the release job's log and a line in the run's summary;
+- a "newest" is asked again on origin before a later job moves anything (si#1322), because a re-run can come long after
+  the decision; "not newest" is final. The tasks that are handed `RELEASE_NEWEST` ask themselves, and the jobs `docs`,
+  `release homebrew-tap` and `release pin-pr` in a step of their own. A listing that fails is red. `refresh-pages`
+  does not ask: it moves no pointer, and pages.yml builds the site with what the included tags name by then.
 
 A product whose release moves no pointer gets no such step. Run by hand, `release github-publish`, `release
 image` and `release artifact` ask origin's tags themselves, by the same rule. On the container route the launcher forwards
@@ -666,11 +670,11 @@ same run is safe**, and that is the answer to most of the cases below. The draft
 is reused. A tag already on origin at this commit is resumed rather than cut again. The release is
 published once, at the end.
 
-**One exception: a newer release came out since the run started.** Then use "Re-run all jobs", not "Re-run failed
-jobs". Whether this release is the newest is decided once, in the `release` job. "Re-run failed jobs" keeps that
-job's old answer where the job was green, so a publishing job after it can move `latest` back to the older release.
-"Re-run all jobs" asks again. If it is refused because this version's GitHub Release is out already, publish what is
-missing by hand, with the version as `--tag`: `release image` and `release artifact` then ask origin's tags themselves.
+**That holds when a newer release came out in between** (si#1322). "Re-run failed jobs" keeps the `release` job's old
+answer that this release is the newest, so what would move a pointer asks origin again first. Where the answer has
+changed, the version is still published, the pointer stays with the newer release, the job stays green and its log
+says why ([the rule](#a-patch-of-an-older-line-moves-no-latest)). **One exception: the `pages` job re-run alone.** It
+deploys what this run's `docs` built, and does not ask. Leave it red: the newer release has deployed its own site.
 
 - **The tag was pushed, then the complete test went red** (si#1167). Nothing was published. Re-run the
   failed jobs if the cause was the environment; for a defect, fix it and release the next patch version.

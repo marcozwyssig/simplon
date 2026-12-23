@@ -271,7 +271,7 @@ def test_a_docs_job_that_fetches_a_tag_the_release_leaves_where_it_is_says_so_be
         assert "updatesite (ghcr.io/owner/app-updatesite:latest)" in said and "also: [<tag>]" in said
         assert "The site is built with what that tag names already" in said and "pages.yml" not in said
     # nothing is published on a rehearsal, and the upload stays last (si#851)
-    assert step["if"] == "${{ !inputs.dry_run }}" and "upload-pages-artifact" in steps[-1]["uses"]
+    assert step["if"] == "${{ !inputs.dry_run && steps.newest.outputs.newest == 'true' }}" and "upload-pages-artifact" in steps[-1]["uses"]
     note = _notes(text)["docs"]
     assert "does not move the tag of updatesite (ghcr.io/owner/app-updatesite:latest)" in note
     assert "never built with" not in note
