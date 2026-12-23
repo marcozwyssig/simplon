@@ -12,6 +12,9 @@ ones, so which platforms run is said each time) and there is no `version`: nothi
 versions, so there is no release line and no "newest" either. The tag is the publishing task's: `tag_from:` on its
 `artifacts:` or `assets:` entry reads what the build wrote (`artifactsection.read_tag`).
 
+A DRY RUN publishes nothing because every publishing step is skipped on it. Which one publishes the catalogue says of its
+tasks, and a product says of its own (`_refuse_an_unsaid_publish`).
+
 THE COMMIT is the run's own for every job, and the `plan` job is red unless ci.yml is green on it. Every platform of a
 version, over however many runs, is started from the commit the person picked.
 
@@ -28,7 +31,7 @@ from dataclasses import replace
 from typing import NamedTuple
 
 from simplon.adapters.github import CI_EVENTS, CI_WORKFLOW
-from simplon.manifest import runners, signatures, sources
+from simplon.manifest import artifactsection, runners, signatures, sources
 from simplon.manifest.load import Manifest, release_commands
 from simplon.model import task, workflowschema
 from simplon.model.command import AggregateCommand, CiMatrix, TaskCommand
@@ -46,9 +49,11 @@ PLAN_TIMEOUT_MINUTES = 10
 
 _COMMIT = "${{ github.sha }}"
 _NAMES = f"needs.{PLAN_JOB}.outputs.{NAMES_OUTPUT}"
-#: One run per selection, never cancelled in progress: two runs for different platforms do not wait for each other.
-_CONCURRENCY: Mapping[str, object] = {"group": f"${{{{ github.workflow }}}}-${{{{ inputs.{CELLS_INPUT} }}}}",
-                                      "cancel-in-progress": False}
+#: One run at a time, whatever it selects, never cancelled in progress: two selections may share a cell, and both may
+#: write one release.
+_CONCURRENCY: Mapping[str, object] = {"group": "${{ github.workflow }}", "cancel-in-progress": False}
+#: The publishing tasks whose tag is their entry's alone. `release:image` has the derived VERSION behind it.
+_ENTRY_TAGGED = ("release:artifact", asset.COORDINATE)
 
 PLAN_NOTE = """si#1286: this release is per platform. The job decides which of its cells run - the ones the dispatch
 named, or `all` - and is red before anything is built when a name is no cell, when none is named, or when {ci} is
@@ -110,9 +115,10 @@ def declared(manifest: Manifest) -> tuple[Planned, tuple[Planned, ...]] | None:
                 f"'{job.words}' declares `ci: cells:` {', '.join(absent)}, which '{release.words}' does not build (its "
                 f"`ci: platforms:` are {', '.join(release.ci.platforms)}), so the job would never run - name cells of "
                 f"'{release.words}'")
-        releasepipeline._refuse_platform_cells(manifest, job.words, later=True)
-    for planned in (release, *later):
+    for planned, runs in ((release, "in the job of each cell"), *((job, "in one job after the cells") for job in later)):
+        releasepipeline.refuse_what_folds(manifest, planned.words, cells=runs)
         _refuse_a_member_that_cannot_run(planned)
+        _refuse_an_unsaid_publish(planned)
     return release, tuple(later)
 
 
@@ -153,6 +159,66 @@ def _refuse_a_member_that_cannot_run(planned: Planned) -> None:
                 f"'{planned.words}': '{words}' runs `{leaf.task}`, which cannot run without "
                 f"{', '.join(f'`{name}`' for name in missing)}, and a release per platform is started with no version "
                 f"to hand it (si#1286) - bind it with `with:`, or take '{words}' out of '{planned.words}'")
+
+
+def _the_products_own(leaf: TaskCommand) -> bool:
+    """Whether what `leaf` runs is the product's: its own task, or its own line in a toolchain image."""
+    return ":" not in leaf.task or leaf.task == "toolchain:run"
+
+
+def _refuse_an_unsaid_publish(planned: Planned) -> None:
+    """si#1286: a product's own command that is handed a token or a secret, and says nothing about publishing. The kernel
+    cannot see what it does with them, and a dry run would run it. A DIAGNOSIS: neither reading is right for both kinds,
+    a download with the token and a push with it. One that is handed neither needs to say nothing."""
+    for words, leaf in planned.leaves:
+        if not _the_products_own(leaf) or leaf.publishes_said or not (leaf.token or leaf.env_pass):
+            continue
+        handed = f"`token: {leaf.token}`" if leaf.token else f"`env: pass:` ({', '.join(leaf.env_pass)})"
+        raise ValueError(
+            f"'{planned.words}': '{words}' runs `{leaf.task}`, which is handed {handed} and does not say whether it "
+            f"publishes, so whether a dry run may run it is not known (si#1286) - write `publishes: false` on it if it "
+            f"only reads, or `publishes: true` if it publishes, and a dry run skips it")
+
+
+def _entry_of(leaf: TaskCommand, data: Mapping[str, object]) -> tuple[str, Mapping[str, object]] | None:
+    """Where a publishing leaf's entry stands, `<section>.<name>`, and the entry; None for a leaf that names none."""
+    section, entries = ((asset.SECTION, data.get("assets")) if leaf.task == asset.COORDINATE else
+                        (artifactsection.SECTION, data.get("artifacts")))
+    port = {"release:artifact": "directory", "release:image": "image"}.get(leaf.task, "")
+    name = str(next(iter(leaf.consumes.get(port, ())), leaf.with_.get("name", "")))
+    entry = entries.get(name) if isinstance(entries, Mapping) else None
+    return (f"{section}.{name}", entry) if isinstance(entry, Mapping) else None
+
+
+def _refuse_a_tag_nobody_says(planned: Planned, data: Mapping[str, object]) -> None:
+    """si#1286: a publishing member whose entry has neither `tag:` nor `tag_from:`, and whose command binds none. A
+    DIAGNOSIS: this release hands no version, so the step would be red on the real run and skipped on the dry one."""
+    for words, leaf in planned.leaves:
+        found = _entry_of(leaf, data) if leaf.task in _ENTRY_TAGGED and not leaf.with_.get("tag") else None
+        if found is not None and not found[1].get("tag") and not found[1].get("tag_from"):
+            raise ValueError(
+                f"'{planned.words}': '{words}' publishes `{found[0]}`, which declares neither `tag:` nor `tag_from:`, and "
+                f"a release per platform is started with no version to hand it (si#1286) - give the entry `tag_from: "
+                f"{{ file:, key: }}` for a tag the build writes, or `tag:` for a constant one")
+
+
+def _refuse_one_path_for_several(planned: Planned, release: Planned, data: Mapping[str, object]) -> None:
+    """si#1286: a kernel task that takes from several cells an artifact the cells make. It reads the artifact at its
+    `path:`, and there each cell's lies in a directory of its own. A DIAGNOSIS: it would find nothing. A product's own
+    command knows where to look, and what a member before it makes again lies at the `path:`."""
+    if len(planned.ci.cells) < 2:
+        return
+    declared_ones = artifactsection.declared(data)
+    made = {name for _, leaf in release.leaves for names in leaf.produces.values() for name in names}
+    for words, leaf in planned.leaves:
+        for name in (name for names in leaf.consumes.values() for name in names):
+            if name in made and not _the_products_own(leaf) and name in declared_ones and declared_ones[name].path:
+                raise ValueError(
+                    f"'{planned.words}': '{words}' runs `{leaf.task}` on '{name}', and takes it from several cells "
+                    f"({', '.join(planned.ci.cells)}): it reads `{declared_ones[name].path}`, and each cell's lies under "
+                    f"{workflowgen.CELLS_DIRECTORY}/<cell>/ (si#1286) - let a command of yours make one of them first, "
+                    f"under an artifact of its own, or name one cell")
+        made -= {name for names in leaf.produces.values() for name in names}
 
 
 def refuse_where_declined(manifest: Manifest, entry: workflowgen.Workflow) -> None:
@@ -227,6 +293,7 @@ echo "{NAMES_OUTPUT}=$names" >> "$GITHUB_OUTPUT"
   echo "- **commit**: \\`$GITHUB_SHA\\`, green in {CI_WORKFLOW}"
   jq -r '"- **platforms**: " + join(", ")' <<< "$names"
   jq -r --argjson names "$names" '.[] | (.cells - $names) as $left | "- **\\(.words)**: " + (if $left == [] then "runs after \\(.cells | join(", "))" else "skipped, it takes files from \\($left | join(", ")), which this run leaves out" end)' <<< "$LATER"
+  jq -r --argjson names "$names" 'map(select(.cells - $names != []) | .words) | select(. != []) | "- **website**: not built again after this run, because \(join(", ")) is skipped. If another job published what the site includes, start {releasepipeline.PAGES_KEY}.yml"' <<< "$REFRESH"
 }} >> "$GITHUB_STEP_SUMMARY"
 """
 
@@ -248,8 +315,22 @@ def _steps(planned: Planned, data: Mapping[str, object]) -> list[workflowschema.
     for at, (words, leaf) in enumerate(planned.leaves):
         step = releasepipeline._with_registry(releasepipeline._leaf_step(leaf, words, where, versioned=False),
                                               releasepipeline.registry_of(leaf, data))
+        out += _tag_read(step, leaf, data)
         out += releasepipeline.rehearsed(step, leaf, [each for _, each in planned.leaves[:at]], where, words)
     return out
+
+
+def _tag_read(step: workflowschema.Step, leaf: TaskCommand,
+              data: Mapping[str, object]) -> tuple[workflowschema.Step, ...]:
+    """On a dry run, in the place of a publishing `step` whose entry says `tag_from:`: the tag it would read is there."""
+    found = _entry_of(leaf, data) if leaf.publishes and not leaf.with_.get("tag") else None
+    spec = artifactsection.tag_from(found[1].get("tag"), found[1].get("tag_from"), found[0]) if found else None
+    if spec is None:
+        return ()
+    return (workflowschema.Step(
+        kernel_step=releasepipeline.TAG_FROM, condition=releasepipeline._DRY_RUN, command_words=step.command_words,
+        params=tuple(workflowschema.StepParam(param_name=name, param_value=value)
+                     for name, value in (("WHERE", spec.where), ("FILE", spec.file), ("KEY", spec.key)))),)
 
 
 def _env(ci: CiMatrix) -> tuple[workflowschema.RunnerEnv, ...]:
@@ -269,15 +350,24 @@ def derive(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.Wo
     published), the cells behind them, the jobs after the cells, and the one that refreshes the website.
 
     A job's token starts from the entry's `permissions:` (else `contents: read`) and is raised to what the catalogue
-    gives its tasks, as the release job's is (si#984); `plan` reads, whatever the entry says."""
+    gives its tasks, as the release job's is (si#984). The entry's writes reach only a job with a command of the product's
+    own that is handed the token, which is what they are written for: elsewhere the catalogue knows each task's needs.
+    `plan` reads, whatever the entry says."""
     release, later = found
+    for each in (release, *later):
+        _refuse_a_tag_nobody_says(each, data)
+    for each in later:
+        _refuse_one_path_for_several(each, release, data)
     declared_scopes = entry.extras.get("permissions") if entry is not None else None
     scopes = ({str(k): str(v) for k, v in declared_scopes.items()} if isinstance(declared_scopes, Mapping)
               else dict(workflowgen._WORKFLOW_DEFAULT_PERMISSIONS))
 
     def token(planned: Planned) -> tuple[workflowschema.Permission, ...]:
+        whole = any(leaf.token == "github" and _the_products_own(leaf) for _, leaf in planned.leaves)
+        base = {scope: access if whole or access != "write" else "read" for scope, access in scopes.items()
+                if whole or scope != "id-token"}  # which has no `read`
         return releasepipeline._permissions(releasepipeline._raised(
-            {"contents": "read", **scopes}, *(cipipeline.scopes_of(leaf) for _, leaf in planned.leaves)))
+            {"contents": "read", **base}, *(cipipeline.scopes_of(leaf) for _, leaf in planned.leaves)))
 
     plan = workflowschema.Job(
         key=PLAN_JOB, runner=_hosted("github-ubuntu"), no_checkout=True, starts_no_container=True,
@@ -323,12 +413,18 @@ def _pages_refresh(manifest: Manifest, data: Mapping[str, object], entry: workfl
                    jobs: Sequence[workflowschema.Job]) -> tuple[workflowschema.Job, ...]:
     """si#1223: the job that starts pages.yml once `jobs`, the cells and the ones after them, or a declared job published
     what the website includes; none where nothing does. It needs the cells and every job that publishes an include, so it
-    is skipped with one the dispatch left out, and by a red cell."""
-    publishers = releasepipeline.include_publishers(manifest, data, entry, jobs)
+    is skipped with one the dispatch left out, which the `plan` job's summary says (`_refresh_waits`), and by a red cell."""
+    publishers = releasepipeline.include_publishers(manifest, data, entry, jobs, versioned=False)
     publishing = {publisher.job for publisher in publishers}
     return releasepipeline.refresh_job(
         data, publishers, [job for job in jobs if job.key == CELLS_JOB or job.key in publishing],
         needs_declared=releasepipeline._declared_that_publish(publishers), condition=releasepipeline._NOT_DRY_RUN)
+
+
+def _refresh_waits(model: workflowschema.Workflow, later: Sequence[Planned]) -> list[dict[str, object]]:
+    """The jobs after the cells the website's refresh waits for, with the cells each takes, for the summary."""
+    waits = {need.key for job in model.job if job.key == releasepipeline.REFRESH_JOB for need in job.needs}
+    return [{"words": each.words, "cells": list(each.ci.cells)} for each in later if each.key in waits]
 
 
 def _secrets_check(model: workflowschema.Workflow) -> tuple[workflowgen.Step, ...]:
@@ -361,7 +457,8 @@ def _plan_job(model: workflowschema.Workflow, release: Planned, later: Sequence[
         "env": {"GH_TOKEN": "${{ github.token }}", "ASKED": f"${{{{ inputs.{CELLS_INPUT} }}}}",
                 "DRY_RUN": "${{ inputs.dry_run }}",
                 "DECLARED": json.dumps(cipipeline.rows(release.ci.platforms, product)),
-                "LATER": json.dumps([{"words": each.words, "cells": list(each.ci.cells)} for each in later])},
+                "LATER": json.dumps([{"words": each.words, "cells": list(each.ci.cells)} for each in later]),
+                "REFRESH": json.dumps(_refresh_waits(model, later))},
         "run": _plan_script()})
     extras: dict[str, object] = {
         "timeout-minutes": job.timeout_minutes, "permissions": {p.scope: p.access for p in job.permission},

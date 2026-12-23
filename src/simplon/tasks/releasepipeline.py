@@ -789,6 +789,22 @@ REHEARSED_IN_THE_RELEASE_JOB: frozenset[str] = frozenset({"release:maven"})
 #: summary what the rehearsal did not check. A step and not the task's own line: on the container route the kernel
 #: cannot write the summary file (`launcherenv.HELD_BACK`).
 FORMULA_NOT_CHECKED = "formula-not-checked"
+#: si#1286: on a dry run of a release per platform, before each publishing step whose entry says `tag_from:`: the tag can
+#: be read. `artifactsection.read_tag` is what the skipped step would ask, and a test holds the two to one verdict.
+TAG_FROM = "tag-from"
+TAG_FROM_SCRIPT = r"""red() { echo "::error::$WHERE: tag_from: reads $KEY from $FILE, and $1"; exit 1; }
+if [ ! -f "$FILE" ]; then red "there is no such file: the build that writes it has not run here"; fi
+values="$(awk '{ sub(/\r$/, ""); at = index($0, "=") }
+  at { name = substr($0, 1, at - 1); value = substr($0, at + 1); gsub(/^[ \t]+|[ \t]+$/, "", name)
+       gsub(/^[ \t]+|[ \t]+$/, "", value); if (name == ENVIRON["KEY"]) print "=" value }' "$FILE")"
+case "$values" in
+  "") red "no line of it is $KEY=<value>" ;;
+  *$'\n'*) red "it writes $KEY more than once, so which one is the tag is not said" ;;
+  "=") red "its value there is empty" ;;
+  *[[:space:]\"\']*) red "its value there is ${values#=}: quotes and a comment would be part of the tag" ;;
+esac
+echo "$WHERE: the tag is ${values#=}, read from $KEY in $FILE"
+"""
 FORMULA_NOT_CHECKED_SCRIPT = """said="\\`$WORDS\\` on a dry run did not check, because nothing was attached: $NOT_CHECKED."
 echo "$said"
 echo "- **not checked**: $said" >> "$GITHUB_STEP_SUMMARY"
@@ -1020,28 +1036,53 @@ def refuse_ci_where_declined(manifest: Manifest, entry: workflowgen.Workflow) ->
                 f"and reads it")
 
 
-def _refuse_platform_cells(manifest: Manifest, words: str, *, later: bool = False) -> None:
-    """si#1319: an aggregate with `ci: platforms:` that the release aggregate `words` plans, at any depth. The release
-    folds its members into its own job on one machine, so of the declared cells one would run, the others would not,
-    and the release would be green. A DIAGNOSIS. `hosted` looks at `ci: runner:`, which names one machine and stands on
-    no matrix; it is the way out. `python:` and `routes:` are let stand: they vary how CI runs the members, and name
-    no machine the release would have to reach. `later` (si#1286): `words` is a job after the release's cells, where
-    the way out is to be one of the cells' members."""
+def refuse_what_folds(manifest: Manifest, words: str, *, cells: str = "") -> None:
+    """si#1319: a command that the release aggregate `words` plans, at any depth, and whose own `ci:` asks for more than
+    the one step it gets here. DIAGNOSES, because the release would be green with the rest not run:
+
+    - a matrix axis, `platforms:`, `python:` or `routes:`, on an aggregate or a leaf: of the declared cells one would run;
+    - `runner:` on an aggregate: its members would run on this job's machine. `hosted` gives a direct member on a
+      platform cell's kind its own job, and a kind on Linux stays in the release job (si#686), so there only one that is
+      planned deeper is refused. A release per platform (si#1286) has no such jobs and refuses every one.
+
+    `cells` is "" for a ReleaseCommand, else what runs `words` in a release per platform. A `cadence:` alone says when CI
+    runs a command and nothing about how, so it is let stand."""
     group, _, name = words.rpartition(" ")
-    stack = list(manifest.plan_tree_for(name, group=group.replace(" ", ".")).children)
+    where = f"release aggregate '{words}'"
+    machine = cells or "in one job on one machine"
+    top = list(manifest.plan_tree_for(name, group=group.replace(" ", ".")).children)
+    stack = [(node, True) for node in top]
     while stack:
-        node = stack.pop()
-        matrix = cipipeline.matrix_of(node.spec)
-        if matrix is not None and matrix.platforms:
-            member = node.path.replace(".", " ")
-            way = (f"or let the release's cells plan it (the aggregate with `ci: platforms:` under `ci release`)" if later
-                   else f"or give each platform an aggregate of its own with `ci: {{ cadence: <when>, runner: <kind> }}`, "
-                        f"which the release runs in a job on that machine (si#686)")
-            raise ValueError(
-                f"release aggregate '{words}': '{member}' declares `ci: platforms:` ({', '.join(matrix.platforms)}), and "
-                f"the release runs its members in one job on one machine, so it would run once and not on each of them. "
-                f"Take '{member}' out of '{words}', plan its members there instead if one machine is meant, {way}")
-        stack.extend(node.children)
+        node, direct = stack.pop()
+        stack.extend((child, False) for child in node.children)
+        ci, member = getattr(node.spec, "ci", None), node.path.replace(".", " ")
+        for axis in ("platforms", "python", "routes"):
+            asked = getattr(ci, axis, ())
+            if asked:
+                raise ValueError(
+                    f"{where}: '{member}' declares `ci: {axis}:` ({', '.join(map(str, asked))}), and the release runs its "
+                    f"members {machine}, so it would run once and not on each of them. "
+                    + _instead_of_the_axis(member, words, axis, isinstance(node.spec, AggregateCommand), bool(cells)))
+        runner = getattr(ci, "runner", None)
+        if runner is None or (not cells and (direct or not runners.resolve(
+                {"kind": runner.kind, "labels": list(runner.labels)}, f"'{member}' ci:")[0].platform)):
+            continue
+        raise ValueError(
+            f"{where}: '{member}' declares `ci: runner: {runner.kind}`, and the release runs its members {machine}, so it "
+            f"would not run on that one. " + (
+                f"Plan its members in '{words}' if this machine is meant, or take '{member}' out" if cells else
+                f"Name '{member}' in the `depends_on:` of '{words}' itself, where it gets a job on that machine (si#686)"))
+
+
+def _instead_of_the_axis(member: str, words: str, axis: str, aggregate: bool, cells: bool) -> str:
+    """The ways out of `refuse_what_folds`' axis. A leaf has no members to plan instead of it."""
+    once = f"plan its members there instead if one run is meant" if aggregate else (
+        f"place its task as a command without `ci: {axis}:` if one run is meant")
+    many = ("or run it in the nightly, the complete test every release runs before it publishes" if axis != "platforms" else
+            "or let the release's cells plan it (the aggregate with `ci: platforms:` under `ci release`)" if cells else
+            "or give each platform an aggregate of its own with `ci: { cadence: <when>, runner: <kind> }`, which the "
+            "release runs in a job on that machine (si#686)")
+    return f"Take '{member}' out of '{words}', {once}, {many}"
 
 
 class Hosted(NamedTuple):
@@ -1194,7 +1235,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         raise ValueError(
             f"{where} passes {', '.join(sorted(set(spec.passes) - {'tag'}))}, and a dispatch carries only the "
             f"version - pin it on the leaves with `with:`, or pass only `tag`")
-    _refuse_platform_cells(manifest, words)
+    refuse_what_folds(manifest, words)
     own = runner_of(spec.ci)
     runner, labels = own or cipipeline.runner_of(data)
     # si#997: the product runner's `python:` describes that machine, so a release on a machine of its own gets none.
@@ -2285,14 +2326,16 @@ class IncludePublisher(NamedTuple):
 
 
 def include_publishers(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.Workflow | None,
-                       derived: Sequence[workflowschema.Job]) -> tuple[IncludePublisher, ...]:
+                       derived: Sequence[workflowschema.Job], *,
+                       versioned: bool = True) -> tuple[IncludePublisher, ...]:
     """Every `release:artifact` that pushes what `website: include:` fetches: a step of a `derived` job, whatever its
     name, or of a job the `entry` declares, by a `command:` step or a verbatim `run:` that invokes the launcher with
     the command's words (`_runs_verbatim`). () where the site includes nothing or none of these publishes it.
 
     An include and a publish meet at the package, `<registry>/<repository>`, not at the entry's name: two entries may
     name one package. The tags a publish sets are its `also:` and its `with: tag:`, else the release's version
-    in a derived job and, in a declared step that passes no `tag`, the entry's own. What a verbatim step passes is
+    in a derived job and, in a declared step that passes no `tag`, the entry's own. Not `versioned`, in a release per
+    platform (si#1286), a derived job is handed no version either and the entry's own tag it is. What a verbatim step passes is
     not read, so its publish counts as moving the tag."""
     includes = [(item.artifact, *item.reference.rsplit(":", 1)) for item in site.includes(data)]
     if not includes:
@@ -2315,7 +2358,7 @@ def include_publishers(manifest: Manifest, data: Mapping[str, object], entry: wo
     for job in derived:
         for step in job.step:
             if isinstance(step.command, TaskCommand) and step.command.task == INCLUDE_PUBLISHER:
-                found(step.command, job.key)
+                found(step.command, job.key, own_tag=not versioned)
     commands = [(cipipeline._words(group, name), spec) for group, members in manifest.commands.items()
                 for name, spec in members.items() if isinstance(spec, TaskCommand) and spec.task == INCLUDE_PUBLISHER]
     for written, run in _declared_steps(manifest, entry):
@@ -2822,6 +2865,10 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                 "env": {"GH_TOKEN": _SECRET.format(name=_GITHUB_TOKEN), MOVERS_ENV: "; ".join(movers)},
                 "run": _newest_script()},
                 note=NEWEST_NOTE.format(movers="\n".join(f"- {mover}" for mover in movers))))
+        elif step.kernel_step == TAG_FROM:
+            steps.append(workflowgen.Step(verbatim={
+                "name": f"Read the tag {step.command_words} would publish under", "if": step.condition, "shell": "bash",
+                "env": {p.param_name: p.param_value for p in step.params}, "run": TAG_FROM_SCRIPT}))
         elif step.kernel_step == FORMULA_NOT_CHECKED:
             steps.append(workflowgen.Step(verbatim={
                 "name": f"Say what the rehearsal of {step.command_words} did not check", "if": step.condition, **bash,

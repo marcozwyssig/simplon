@@ -119,7 +119,17 @@ def check(document: Mapping[str, object], kinds: Mapping[str, str], source: str)
         if not isinstance(kind, str) or kind not in kinds:
             raise ValueError(f"{where} declares `kind: {kind}`, which the catalogue does not declare; the "
                              f"kinds are: {', '.join(kinds)}")
-        _validated(kind, body, where)
+        entry_of = _validated(kind, body, where)
+        tag_from(getattr(entry_of, "tag", None), getattr(entry_of, "tag_from", None), where)
+
+
+def check_assets_tag_from(document: Mapping[str, object], source: str) -> None:
+    """si#1286: every `assets:` entry's `tag_from:` as `check` holds an artifact's, at load. Nothing else of the section
+    is asked here: its reader is `release:asset`."""
+    section = document.get("assets")
+    for name, body in (section.items() if isinstance(section, Mapping) else ()):
+        if isinstance(body, Mapping):
+            tag_from(body.get("tag"), body.get("tag_from"), f"{source}: 'assets.{name}'")
 
 
 class Declared(NamedTuple):
@@ -285,8 +295,9 @@ def tag_from(tag: object, declared: object, where: str) -> TagFrom | None:
 
 def read_tag(spec: TagFrom, root: Path) -> str:
     """The tag `spec` names, read off the product tree when a task needs it: the value of the file's one `KEY=value` line.
-    A file that is not there, one without the key, one that writes it twice and an empty value are four answers, each
-    red with the file and the key: none of them is "no tag declared", which would fall back to another one."""
+    A file that is not there, one without the key, one that writes it twice, an empty value and one no tag can be are
+    answers of their own, each red with the file and the key: none of them is "no tag declared", which would fall back
+    to another one. `releasepipeline.TAG_FROM_SCRIPT` asks the same on a release's dry run, before the step that reads it."""
     asks = f"{spec.where}: `tag_from:` reads {spec.key} from {spec.file}, and"
     try:
         lines = (root / spec.file).read_text(encoding="utf-8").splitlines()
@@ -302,6 +313,9 @@ def read_tag(spec: TagFrom, root: Path) -> str:
         raise ValueError(f"{asks} it writes {spec.key} {len(values)} times, so which one is the tag is not said")
     if not values[0]:
         raise ValueError(f"{asks} its value there is empty")
+    if re.search(r"[\s\"']", values[0]):
+        raise ValueError(f"{asks} its value there is {values[0]!r}: a line is taken as written, so quotes and a comment "
+                         f"behind the value would be part of the tag - write `{spec.key}=<value>` and nothing else")
     return values[0]
 
 

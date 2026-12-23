@@ -967,8 +967,9 @@ assets:
 `file:` is a file of `KEY=value` lines under the product root, read when the task needs the tag, and taken as written (no
 quotes, no `export`). `--tag` wins over it, `tag:` and `tag_from:` are not declared together (where a site
 includes the package at a constant `tag:`, that is a second entry for the same package), and for an image it stands
-before the derived `VERSION`. A missing file, a missing key, one written twice and an empty value are red, each naming
-the file and the key: none of them falls back to another tag.
+before the derived `VERSION`. Quotes and a comment behind the value are refused, not cut off. A missing file, a missing
+key, one written twice and an empty value are red, each naming the file and the key: none of them falls back to
+another tag.
 
 ### `kind: image` - the container image
 
@@ -3380,9 +3381,11 @@ outside it, is refused unless it has a `registry:`. `gate:` beside an axis is re
 workflow runs a gated matrix, and so is an axis whose file the product declares as its own.
 
 Nothing publishes from such a job (si#1319): its token only reads and its steps are handed no version, so a publishing
-member that would push with the run's own token is refused. Nor does a release aggregate plan an aggregate with
-`platforms:`: the release runs its members in one job on one machine. For one machine per platform there, give each
-its own aggregate with `ci: { cadence:, runner: }` (si#686), or make the release itself one per platform.
+member that would push with the run's own token is refused. Nor does a release aggregate plan a command, an
+aggregate or a leaf, with `platforms:`, `python:` or `routes:`: the release runs its members in one job on one
+machine. For one machine per platform there, give each its own aggregate with `ci: { cadence:, runner: }`, named in the
+release's own `depends_on:` (si#686), or make the release itself one per platform. Every Python version or route
+belongs in the nightly, which the release runs before it publishes.
 
 #### A release per platform: `platforms:` and `cells:` under `ci release`
 
@@ -3407,7 +3410,9 @@ ci:
 ```
 
 - **The dispatch asks for the platforms**, `cells`: names separated by spaces, or `all`. It has no default, and an
-  empty or unknown name is red before anything is built. `dry_run` builds and checks everything and publishes nothing.
+  empty or unknown name is red before anything is built. `dry_run` builds and checks everything and publishes nothing;
+  in the place of each publishing step whose entry says `tag_from:` it checks that the tag can be read. One release
+  runs at a time, whatever it selects; of several that wait GitHub keeps the newest and cancels the others.
   There is no `version` input, no release line and no "newest" decision: this release orders no versions.
 - **Every job builds the run's own commit**, and the first job, `plan`, is red unless ci.yml is green on it. No run
   found, a run still going, a red run and a question GitHub did not answer are four messages. A nightly file the
@@ -3418,13 +3423,17 @@ ci:
   release again with that platform alone, and once more with every platform those jobs need.
 - **What the job after the cells gets** is what its members consume and the cells produce. From one named cell it lies at
   the artifact's own `path:`. From several, each cell's lies at `build/cells/<cell>/<path>`, and a member of your own
-  puts it where the next one reads it. When the dispatch leaves a named cell out, the job is skipped and the summary of
+  puts it where the next one reads it; a kernel task that reads the artifact itself is refused there. When the dispatch leaves a named cell out, the job is skipped and the summary of
   `plan` says so.
 - **A website that includes what this release publishes** (`pages: push`) is built again after the cells and every job
-  that publishes such an artifact (si#1223). It is not when the dispatch leaves out a cell one of those jobs needs.
+  that publishes such an artifact (si#1223). It is not when the dispatch leaves out a cell one of those jobs needs, and
+  the summary of `plan` says so.
 - **Beside `platforms:`** `ci:` holds `timeout_minutes:` and `env:`; **beside `cells:`** also `runner:` and `emulates:`.
-  The scopes come from `workflows: release: permissions:`, raised to what the kernel's own tasks need. A product
-  task that publishes needs its scope written there, and `publishes: true` to be skipped on a dry run.
+  Each job's token gets what the kernel's own tasks in it need. The writes of `workflows: release: permissions:` reach
+  only a job with a command of your own that is handed `token: github`.
+- **A command of your own that is handed a token or a secret says whether it publishes**: `publishes: true`, and a dry
+  run skips it, or `publishes: false`, and a dry run runs it. `toolchain:run` runs your line, so it is one of them. One
+  that is handed neither says nothing. A member carries no `platforms:`, `python:`, `routes:` or `runner:` of its own.
 - **Every member is `unattended: true`** and needs no version: `release:check`, `release:tag` and the
   `release:github-*` tasks belong to a release aggregate, and a manifest has one or the other.
 

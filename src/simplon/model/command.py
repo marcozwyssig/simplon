@@ -205,6 +205,9 @@ class TaskCommand(Command):
     #: (and the release job's checkout persists none, si#507). si#534: `token: app` mints a GitHub App token for
     #: the one repository this leaf's `repository` names instead, or (si#1026) for every repository of its `owner`.
     publishes: bool = False
+    #: si#1286: whether `publishes:` was written, `true` or `false`, on the command or its task. A release per platform
+    #: asks it of a product's own command that is handed a token or a secret (`releasecells`).
+    publishes_said: bool = False
     token: str = ""
     #: si#858: inherited from the task like `publishes` - a derived CI job places this leaf after every other
     #: one and runs it `if: always()`, so a failed leaf still leaves its report.

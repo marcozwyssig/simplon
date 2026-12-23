@@ -367,7 +367,7 @@ class _CommandSpecModel(BaseModel):
     keep_awake: bool = False
     hidden: bool = False
     unattended: bool | None = None
-    publishes: bool = False
+    publishes: bool | None = None
     after_all: bool = False
     before_all: bool = False
     advisory: bool = False
@@ -423,11 +423,12 @@ class _CommandSpecModel(BaseModel):
 
     @field_validator("publishes", mode="before")
     @classmethod
-    def _strict_bool(cls, value: object) -> bool:
+    def _strict_bool(cls, value: object) -> bool | None:
         # si#490: strict for `_tri_state`'s reason. A quoted "true" that coerced would be a publish a dry run
-        # skips by accident, and a quoted "false" one it runs by accident; neither has a reading.
+        # skips by accident, and a quoted "false" one it runs by accident; neither has a reading. None is "not said",
+        # which a release per platform tells from a written false (si#1286, `TaskCommand.publishes_said`).
         if value is None:
-            return False
+            return None
         if not isinstance(value, bool):
             raise ValueError(
                 f"'publishes' is true or false, got '{value}'. It says whether this task's act cannot be "
@@ -948,6 +949,8 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # keys, in the shapes the generated schema checks. A catalogue-less load checks against the same model.
     artifactsection.check(data, getattr(catalogue, "kinds", {}) or artifactsection.REFINES,
                           manifest_path or "the manifest")
+    # si#1286: the same for `tag_from:` under `assets:`, which has no kinds and so no shapes of its own.
+    artifactsection.check_assets_tag_from(data, manifest_path or "the manifest")
     # si#1122: every vsix entry's `open_vsx:` names one server, whether or not a command publishes it yet.
     vsixregistry.check(data, manifest_path or "the manifest")
     # si#873: a `sources:` section the kernel cannot read (a scalar, an unknown key, `..` in a path, a path
@@ -1839,7 +1842,7 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
     ci_leaf = areas.get(top) == "ci" and top in ("build", "test") and not taxonomy.group_requires_env(group)
     release = aggregate and bool(spec.produces)
     publishing = aggregate and not spec.produces and (areas.get(top), top) == ("ci", "release")
-    promoting = not aggregate and spec.publishes and (areas.get(top), top) == ("ci", "release")
+    promoting = not aggregate and bool(spec.publishes) and (areas.get(top), top) == ("ci", "release")
     ci_skip = _ci_skip(spec, f"{group.replace('.', ' ')} {name}", ci_leaf, release, publishing, promoting,
                        aggregate=aggregate)
     ci = CiVariant() if release else _ci_variant(spec, f"{group.replace('.', ' ')} {name}")
@@ -1886,7 +1889,7 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
     return kind(**common, impl=spec.impl, passthrough_args=spec.passthrough_args, with_=spec.with_,
                 depends_on=spec.depends_on, passes=spec.passes, stop_on_failure=spec.stop_on_failure,
                 parallel=spec.parallel, keep_awake=spec.keep_awake,
-                publishes=spec.publishes, after_all=spec.after_all, before_all=spec.before_all, advisory=spec.advisory, token=spec.token, env_pass=env_pass,
+                publishes=bool(spec.publishes), publishes_said=spec.publishes is not None, after_all=spec.after_all, before_all=spec.before_all, advisory=spec.advisory, token=spec.token, env_pass=env_pass,
                 ci=ci, task=spec.task, produces=spec.produces, consumes=spec.consumes,
                 ports=ports.of(spec.task, product_tasks) if spec.task else (),
                 params={pname: ParamPresentation(help=p.help, short=p.short, argument=p.argument,

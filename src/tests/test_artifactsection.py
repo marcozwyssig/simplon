@@ -264,7 +264,8 @@ def test_a_tag_is_read_off_the_line_the_build_wrote(tmp_path):
 
 @pytest.mark.parametrize("text, says", [
     (None, "there is no such file"), ("OTHER=1\nTAG\n", r"no line of it is `TAG=<value>`"), ("TAG=\n", "its value there is empty"),
-    ("TAG=1\nTAG=2\n", "writes TAG 2 times"), (b"TAG=\xff\n", "could not be read")])
+    ("TAG=1\nTAG=2\n", "writes TAG 2 times"),
+    ('TAG="v1"\n', "quotes and a comment"), ("TAG=v1 # the tag\n", "quotes and a comment"), (b"TAG=\xff\n", "could not be read")])
 def test_a_file_without_one_tag_is_red_and_names_the_file_and_the_key(tmp_path, text, says):
     (tmp_path / "build").mkdir()
     if text is not None:

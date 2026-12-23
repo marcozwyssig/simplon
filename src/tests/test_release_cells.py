@@ -117,10 +117,13 @@ def test_a_publishing_member_is_skipped_on_a_dry_run_and_nothing_else_is():
 
 def test_the_cells_token_is_the_entrys_raised_to_what_the_tasks_need_and_the_plans_only_reads():
     plain, declared = _release(_text())["jobs"], _release(_text(tail=_SCOPES))["jobs"]
+    without = _release(_text(tail=_SCOPES).replace("[build stage, release image]", "[build stage]"))["jobs"]
 
     assert plain["cells"]["permissions"] == {"contents": "write", "packages": "write"}
     assert plain["release-later"]["permissions"] == {"contents": "read"}
+    # its member `ship` is the product's own and holds the token; without one the entry's writes stay away
     assert declared["release-later"]["permissions"] == {"contents": "write", "packages": "write"}
+    assert without["release-later"]["permissions"] == {"contents": "read", "packages": "read"}
     assert plain["plan"]["permissions"] == declared["plan"]["permissions"] == {"contents": "read", "actions": "read"}
 
 
@@ -235,11 +238,11 @@ def test_each_cells_files_unpack_into_its_directory(tmp_path):
 _GREEN = {"event": "push", "status": "completed", "conclusion": "success", "html_url": "https://ci/1"}
 
 
-def _plan(tmp_path, asked: str, runs: "list[dict] | None" = None, dry_run: str = "true"):
+def _plan(tmp_path, asked: str, runs: "list[dict] | None" = None, dry_run: str = "true", text: str = ""):
     """The script's exit code, what it said, its outputs and its summary, with `runs` as GitHub's answer (None: none)."""
     if shutil.which("jq") is None:
         pytest.skip("jq is not installed here; GitHub's runners carry it")
-    step = _release(_text())["jobs"]["plan"]["steps"][-1]
+    step = _release(text or _text())["jobs"]["plan"]["steps"][-1]
     answer, output, summary = tmp_path / "runs.json", tmp_path / "out", tmp_path / "summary"
     answer.write_text(json.dumps({"workflow_runs": [_GREEN] if runs is None else runs}))
     output.touch(), summary.touch()
@@ -251,7 +254,7 @@ def _plan(tmp_path, asked: str, runs: "list[dict] | None" = None, dry_run: str =
     done = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], capture_output=True, text=True, cwd=tmp_path, env={
         **os.environ, "PATH": f"{gh.parent}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r", "GITHUB_SHA": "abc123",
         "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary), "DECLARED": step["env"]["DECLARED"],
-        "LATER": step["env"]["LATER"], "ASKED": asked, "DRY_RUN": dry_run, "GH_TOKEN": "x"})
+        "LATER": step["env"]["LATER"], "REFRESH": step["env"]["REFRESH"], "ASKED": asked, "DRY_RUN": dry_run, "GH_TOKEN": "x"})
     outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
     return done.returncode, done.stdout + done.stderr, outputs, summary.read_text()
 
@@ -317,6 +320,7 @@ def test_the_summary_says_which_later_job_is_skipped_and_why(tmp_path):
 def test_the_summary_of_a_real_run_with_every_cell_says_neither(tmp_path):
     _, _, _, summary = _plan(tmp_path, "all", dry_run="false")
 
+    assert "website" not in summary
     assert "Dry run" not in summary and "**release later**: runs after linux-x64, linux-arm64" in summary
 
 
@@ -407,8 +411,16 @@ def test_the_website_is_built_again_after_the_cells_that_published_what_it_inclu
     assert jobs["refresh-pages"]["permissions"] == {"actions": "write"}
 
 
+def test_a_constant_tag_a_cell_publishes_is_the_one_the_site_fetches_and_is_moved():
+    """The entry's own `tag:` is what a cell publishes under: this release hands it no version."""
+    text = _with_site(_text(), "[build stage, release image]").replace(", with: { also: [latest], tag: x } }", " }")
+    (step,) = _release(text)["jobs"]["refresh-pages"]["steps"]
+
+    assert step["name"].startswith("Start pages.yml")
+
+
 def test_and_after_the_later_job_where_that_one_publishes_it():
-    text = _with_site(_text(), "[release dist]").replace("test check, release dist, release asset]", "test check, release asset]")
+    text = _with_site(_text(later="cells: [linux-x64]"), "[release dist]").replace("test check, release dist, release asset]", "test check, release asset]")
     jobs = _release(text)["jobs"]
 
     assert jobs["refresh-pages"]["needs"] == ["cells", "release-later"]
@@ -416,3 +428,169 @@ def test_and_after_the_later_job_where_that_one_publishes_it():
 
 def test_a_site_that_includes_nothing_of_this_release_is_left_alone():
     assert "refresh-pages" not in _release(_text())["jobs"]
+
+
+def test_the_summary_says_when_the_website_is_not_built_again_because_a_cell_was_left_out(tmp_path):
+    text = _with_site(_text(later="cells: [linux-x64]"), "[release dist]").replace(
+        "test check, release dist, release asset]", "test check, release asset]")
+    (tmp_path / "one").mkdir(), (tmp_path / "two").mkdir()
+
+    _, _, _, left = _plan(tmp_path / "one", "windows-x64", text=text)
+    _, _, _, whole = _plan(tmp_path / "two", "all", text=text)
+
+    assert "**website**: not built again after this run, because release later is skipped" in left
+    assert "start pages.yml" in left and "website" not in whole
+
+
+# --- what a member asks for that the job would fold (si#1319) ------------------------------------------------------
+
+_AXES = {"platforms": "[linux-x64, macos-arm64], cadence: manual", "python": '["3.12", "3.13"]', "routes": "[venv, container]"}
+
+
+@pytest.mark.parametrize("aggregate", [False, True], ids=["a-leaf", "an-aggregate"])
+@pytest.mark.parametrize("axis", sorted(_AXES))
+@pytest.mark.parametrize("place", ["each", "later"])
+def test_a_member_with_an_axis_of_its_own_is_refused_and_not_run_once(place, axis, aggregate):
+    keys = f"ci: {{ {axis}: {_AXES[axis]} }}"
+    member = (f"      probe: {{ help: P., depends_on: [one], {keys} }}\n      one: {{ task: plain }}\n" if aggregate else
+              f"      probe: {{ task: plain, {keys} }}\n")
+    text = _text().replace("  test:\n    commands:\n", "  test:\n    commands:\n" + member).replace(
+        "\ntasks:\n", '\ntasks:\n  plain: { impl: "simplon.test_impls:nullary", help: "P.", unattended: true }\n')
+    first = "depends_on: [build make," if place == "each" else "depends_on: [build stage,"
+    text = text.replace(first, first + " test probe,")
+
+    with pytest.raises(ValueError, match=f"'release {place}': 'test probe' declares `ci: {axis}:`.*would run once"):
+        _files(text)
+
+
+@pytest.mark.parametrize("place", ["each", "later"])
+def test_a_member_with_a_machine_of_its_own_is_refused(place):
+    text = _text().replace("  test:\n    commands:\n", "  test:\n    commands:\n      probe: { help: P., depends_on: [check], "
+                           "ci: { cadence: manual, runner: github-macos-arm64 } }\n")
+    text = (text.replace("[build make, test check,", "[build make, test probe,") if place == "each" else
+            text.replace("[build stage, release image]", "[build make, test probe, release image]"))
+
+    with pytest.raises(ValueError, match=f"'release {place}': 'test probe' declares `ci: runner: github-macos-arm64`"):
+        _files(text)
+
+
+# --- what a dry run may run ---------------------------------------------------------------------------------------
+
+_FETCH = '\ntasks:\n  fetch: { impl: "simplon.test_impls:nullary", help: "F.", unattended: true%s }\n'
+
+
+def _fetching(task: str, command: str = "{ task: fetch }") -> str:
+    return _text().replace("\ntasks:\n", "\ntasks:\n" if "toolchain:run" in command else _FETCH % task).replace(
+        "    commands:\n      make:", f"    commands:\n      fetch: {command}\n      make:").replace(
+        "depends_on: [build make,", "depends_on: [build fetch, build make,")
+
+
+@pytest.mark.parametrize("task, command, handed", [
+    (", token: github", "{ task: fetch }", "`token: github`"),
+    ("", "{ task: fetch, env: { pass: [KEY] } }", r"`env: pass:` \(KEY\)"),
+    ("", '{ task: "toolchain:run", env: { pass: [KEY] } }', r"`env: pass:` \(KEY\)")], ids=["token", "secret", "own-line"])
+def test_a_products_command_with_a_token_says_whether_it_publishes(task, command, handed):
+    with pytest.raises(ValueError, match=rf"'build fetch' runs `[a-z:]*`, which is handed {handed} and does not say"):
+        _files(_fetching(task, command))
+
+
+def test_said_not_to_publish_it_runs_on_a_dry_run_and_said_to_publish_it_is_skipped():
+    reads = _release(_fetching(", token: github, publishes: false"))["jobs"]["cells"]
+    pushes = _release(_fetching(", token: github, publishes: true"))["jobs"]["cells"]
+
+    line = _release(_fetching("", '{ task: "toolchain:run", publishes: false, env: { pass: [KEY] }, produces: { out: got } }')
+                    .replace("\nartifacts:\n", "\nartifacts:\n  got: { kind: file, path: build/got }\n"))["jobs"]["cells"]
+
+    assert "if" not in _step(reads, "build fetch") and "if" not in _step(line, "build fetch")
+    assert _step(pushes, "build fetch")["if"] == "${{ !inputs.dry_run }}"
+
+
+def test_without_a_token_or_a_secret_nothing_has_to_be_said():
+    assert "if" not in _step(_release(_fetching(""))["jobs"]["cells"], "build fetch")
+
+
+# --- the tag, before the real run ---------------------------------------------------------------------------------
+
+def test_a_dry_run_reads_the_tag_where_the_publishing_step_would_have():
+    cells = _release(_text())["jobs"]["cells"]
+    steps = [step.get("name") or step.get("run", "") for step in cells["steps"]]
+    (asked,) = [step for step in cells["steps"] if step.get("name") == "Read the tag release asset would publish under"]
+
+    assert asked["if"] == "${{ inputs.dry_run }}" and asked["shell"] == "bash"
+    assert asked["env"] == {"WHERE": "assets.dist", "FILE": "build/dist/tags.env", "KEY": "TAG"}
+    assert steps[steps.index(asked["name"]) + 1].endswith("release asset")
+
+
+@pytest.mark.parametrize("text", [
+    None, "TAG=v1\n", "TAG = v1 \r\nX=2\n", "OTHER=1\nTAG\n", "TAG=\n", "TAG=1\nTAG=2\n", "TAG=1\nTAG=\n", 'TAG="v1"\n',
+    "TAG=v1 # x\n", "TAG='v1'\n", "MYTAG=1\nTAG.X=2\n", "TAG=a=b\n", "export TAG=1\n", "TAG=v1"])
+def test_the_dry_runs_question_and_the_real_runs_answer_agree(tmp_path, text):
+    (tmp_path / "build/dist").mkdir(parents=True)
+    if text is not None:
+        (tmp_path / "build/dist/tags.env").write_bytes(text.encode())
+    (asked,) = [step for step in _release(_text())["jobs"]["cells"]["steps"]
+                if step.get("name") == "Read the tag release asset would publish under"]
+
+    done = subprocess.run(["bash", "-eo", "pipefail", "-c", asked["run"]], cwd=tmp_path, capture_output=True, text=True,
+                          env={**os.environ, **asked["env"]})
+    try:
+        real = artifactsection.read_tag(artifactsection.TagFrom("build/dist/tags.env", "TAG", "assets.dist"), tmp_path)
+    except ValueError:
+        real = None
+
+    assert (done.returncode == 0) == (real is not None), done.stdout + done.stderr
+    assert real is None or f"the tag is {real}," in done.stdout
+    assert ("more than once" in done.stdout) == ((text or "").count("TAG=") == 2)
+    assert real is not None or "assets.dist: tag_from: reads TAG from build/dist/tags.env, and" in done.stdout
+
+
+@pytest.mark.parametrize("entry, says", [
+    ("tag: v1, tag_from: { file: build/dist/tags.env, key: TAG }", "'assets.dist' declares `tag:` and `tag_from:`"),
+    ("tag_from: { file: ../tags.env, key: TAG }", "tag_from.file"),
+    ("tag_from: { file: x, key: TAG, kee: y }", "is exactly { file: "),
+    ("tag_form: { file: x, key: TAG }", "publishes `assets.dist`, which declares neither `tag:` nor `tag_from:`")])
+@pytest.mark.parametrize("section", ["assets", "artifacts"])
+def test_a_wrong_tag_from_is_refused_at_generation(section, entry, says):
+    head, tail = _text().split("assets:\n", 1)
+    old = "tag_from: { file: build/dist/tags.env, key: TAG }"
+    text = (head + "assets:\n" + tail.replace(old, entry) if section == "assets" else
+            head.replace(old, entry.replace(entry, "") if "tag_form" in entry else entry) + "assets:\n" + tail)
+
+    with pytest.raises(ValueError, match=says.replace("assets.", section + ".")):
+        _files(text)
+
+
+# --- what a later job is ------------------------------------------------------------------------------------------
+
+def test_a_later_jobs_own_machine_emulators_time_limit_and_environment_are_its_job():
+    later = _release(_text(later=_LATER + ", emulates: [linux/arm64], runner: { kind: self-hosted-debian, labels: [self-hosted, big] }, env: { HOW: later }"
+                           ))["jobs"]["release-later"]
+    plain = _release(_text())["jobs"]["release-later"]
+
+    assert later["timeout-minutes"] == 30 and later["env"]["HOW"] == "later"
+    assert later["runs-on"] == ["self-hosted", "big"] and plain["runs-on"] == "ubuntu-latest"
+    (emulation,) = [step for step in later["steps"] if "setup-qemu" in step.get("uses", "")]
+    assert emulation["with"]["platforms"] == "linux/arm64"
+    assert not any("setup-qemu" in step.get("uses", "") for step in plain["steps"])
+
+
+def test_the_cells_own_environment_is_theirs_and_each_checks_its_architecture_before_the_launcher():
+    cells = _release(_text(cells=_CELLS + ", env: { HOW: cells }"))["jobs"]["cells"]
+    names = [step.get("name", "") for step in cells["steps"]]
+
+    assert cells["env"]["HOW"] == "cells"
+    (arch,) = [step for step in cells["steps"] if "EXPECTED_ARCH" in step.get("env", {})]
+    assert arch["env"] == {"EXPECTED_ARCH": "${{ matrix.arch }}", "CELL": "${{ matrix.cell }}"}
+    assert names.index(arch["name"]) < names.index("Provision the launcher before any step holds a token")
+
+
+def test_one_release_runs_at_a_time_whatever_it_selects():
+    assert _release(_text())["concurrency"] == {"group": "${{ github.workflow }}", "cancel-in-progress": False}
+
+
+def test_a_kernel_task_is_not_handed_one_artifact_from_several_cells():
+    text = _text().replace("[build stage, release image]", "[release dist]")
+
+    with pytest.raises(ValueError, match="'release dist' runs `release:artifact` on 'dist', and takes it from several cells"):
+        _files(text)
+    assert "release-later" in _release(text.replace("cells: [linux-x64, linux-arm64]", "cells: [linux-x64]"))["jobs"]

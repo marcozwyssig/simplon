@@ -1752,9 +1752,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("cipipeline", "_refuse_chain_member", "a member's env is its own step's and wins over the cell's"): DIAGNOSIS,
     ("cipipeline", "chains", "so the matrix job of `{words}` would run nothing"): DIAGNOSIS,
     # si#1319: two silent defects. A publishing leaf in a matrix job's cells has a token that only reads, so it is red in
-    # each (one with a secret of its own is let stand); a `platforms:` aggregate in the release ran on one platform.
+    # each (one with a secret of its own is let stand); a member of the release with an axis or a machine of its own, an
+    # aggregate or a leaf, ran once in the release's job. No reachable release plans one (measured 2026-12-23).
     ("cipipeline", "_refuse_publishing_in_cells", "so it would fail in every cell"): DIAGNOSIS,
-    ("releasepipeline", "_refuse_platform_cells", "so it would run once and not on each of them"): DIAGNOSIS,
+    ("releasepipeline", "refuse_what_folds", "so it would run once and not on each of them"): DIAGNOSIS,
+    ("releasepipeline", "refuse_what_folds", "would not run on that one"): DIAGNOSIS,
     # si#1286: a release per platform. Two rules cost a statement that could have worked, a second release in one
     # manifest: EXPRESSION, for the reason `_the_release` is one below, and measured over every reachable manifest:
     # none declares `ci: platforms:` under `ci release`. The rest name a job that would never run, a member that would
@@ -1765,6 +1767,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("releasecells", "declared", "does not build (its `ci: platforms:` are"): DIAGNOSIS,
     ("releasecells", "_refuse_a_member_that_cannot_run", "cannot run in the release unattended"): DIAGNOSIS,
     ("releasecells", "_refuse_a_member_that_cannot_run", "is started with no version to hand it"): DIAGNOSIS,
+    # What a dry run may run, a tag nothing hands over, and an artifact that is not where a kernel task reads it: each
+    # would show on the real run only, or not at all.
+    ("releasecells", "_refuse_an_unsaid_publish", "does not say whether it publishes"): DIAGNOSIS,
+    ("releasecells", "_refuse_a_tag_nobody_says", "declares neither `tag:` nor `tag_from:`"): DIAGNOSIS,
+    ("releasecells", "_refuse_one_path_for_several", "and takes it from several cells"): DIAGNOSIS,
     ("releasecells", "_refuse_beside_the_cells", "the name of a job derived from"): DIAGNOSIS,
     ("releasecells", "refuse_where_declined", "so the kernel derives no release.yml"): DIAGNOSIS,
     ("load", "_ci_skip", "and any other key would shape nothing - take it off"): DIAGNOSIS,
@@ -1777,6 +1784,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("artifactsection", "read_tag", "no line of it is"): DIAGNOSIS,
     ("artifactsection", "read_tag", "so which one is the tag is not said"): DIAGNOSIS,
     ("artifactsection", "read_tag", "its value there is empty"): DIAGNOSIS,
+    ("artifactsection", "read_tag", "would be part of the tag"): DIAGNOSIS,
     # Review of si#993, decision F1 for an aggregate member: one with its own axis would run its leaves in both
     # matrix jobs, and the outer axis would not be the one it names.
     ("cipipeline", "_refuse_nested_axis", "a member of an aggregate with a matrix axis carries none"): DIAGNOSIS,
