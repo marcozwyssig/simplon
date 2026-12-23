@@ -669,6 +669,33 @@ def _refuse_nested_axis(tree: "PlanNode", chain: str, axis: str) -> None:
         stack.extend(node.children)
 
 
+def _refuse_publishing_in_cells(leaf: Leaf, axis: str, chain: str = "") -> None:
+    """si#1319: a leaf that publishes in a matrix job of a CI file, a member of the aggregate `chain` or ("") a leaf
+    with cells of its own. The job's token only reads (`read_scopes`) and its step is handed no version, so the push
+    would be red on the runner, once per cell, and nothing said so before.
+
+    A DIAGNOSIS, so held to what cannot publish: a task the catalogue gives a write scope this token does not have, or
+    a publishing task whose one credential is the run's own token. One that passes a secret of its own (`env: pass:`)
+    may publish with it and is let stand. NOT SEEN: a product task that publishes without declaring `publishes:`."""
+    spec = leaf.spec
+    if not spec.publishes:
+        return
+    writes = [f"{scope}: {access}" for scope, access in artifactschema.PERMISSIONS.get(spec.task, {}).items()
+              if access == "write"]
+    if writes:
+        why = f"needs {', '.join(writes)}"
+    elif spec.token == "github" and not spec.env_pass:
+        why = "publishes with the run's own token (`token: github`)"
+    else:
+        return
+    at = (f"is a member of `{chain}`, which declares `ci: {axis}:`" if chain else f"declares `ci: {axis}:`")
+    way = f"Take '{leaf.words}' out of `{chain}`" if chain else f"Take `ci: {axis}:` off '{leaf.words}'"
+    raise ValueError(
+        f"derived CI: '{leaf.words}' {at}, and it publishes: it {why}, and a matrix job of a CI file has a token that "
+        f"only reads and hands its steps no version, so it would fail in every cell. {way}; a publishing step belongs "
+        f"to the release under `ci release`")
+
+
 def _refuse_chain_member(member: Leaf, chain: str, axis: str) -> None:
     workflowgen.require_unattended(member.spec, member.words, f"derived CI, the matrix job of `{chain}`")
     said = f"derived CI: '{member.words}' is a member of `{chain}`, which declares `ci: {axis}:`"
@@ -685,6 +712,8 @@ def _refuse_chain_member(member: Leaf, chain: str, axis: str) -> None:
             raise ValueError(
                 f"{said}, and declares `ci: {key}:` - the aggregate's matrix job decides when and where it runs. "
                 f"Take `ci: {key}:` off '{member.words}', or take it out of `{chain}`")
+    if not member.spec.after_all:  # such a member runs in the main job, never in a cell (`chains`)
+        _refuse_publishing_in_cells(member, axis, chain)
     if axis == "routes" and ROUTE_VARIABLE in member.spec.ci.env:
         raise ValueError(
             f"{said}, and sets {ROUTE_VARIABLE} in `ci: env:` - a member's env is its own step's and wins over the "
@@ -1575,6 +1604,8 @@ def _derive(manifest: Manifest, data: Mapping[str, object], cadences: tuple[str,
     for at, (cadence, selection) in enumerate(zip(cadences, selections), 1):
         condition = _SCHEDULE_GATE.format(cron=cadence) if scheduled else ""
         cells = _cells(selection)
+        for cell in cells:
+            _refuse_publishing_in_cells(cell, _cell_variant(cell))
         _refuse_cell_producers(cells, selection, artifacts)
         mine = [run for run in matrices if run.matrix.cadence == cadence]
         # si#860: a run whose every leaf runs in platform cells (cleon's dispatched matrix) is the cell jobs

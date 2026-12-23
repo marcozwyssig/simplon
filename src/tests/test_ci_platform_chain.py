@@ -409,3 +409,53 @@ def test_a_python_chain_alone_says_its_run_has_no_main_job_for_its_matrix_job():
     said = _comments(rendered)
     assert "every leaf it runs is a platform cell" not in said
     assert "this run has no main job, because every leaf it runs is in a matrix job" in said
+
+
+# --- a publishing leaf in a matrix (si#1319) ------------------------------------------------------------------
+
+#: The product tasks a publishing leaf of the tests below instantiates: one pushes with the run's own token, one with a
+#: secret the command passes.
+_PUSHERS = """
+  pusher: { impl: "simplon.test_impls:nullary", help: "Push.", publishes: true, token: github, unattended: true }
+  uploader: { impl: "simplon.test_impls:nullary", help: "Upload.", publishes: true, unattended: true }
+"""
+
+
+def _publishing(task: str, keys: str = "") -> str:
+    """The chain with `release zip`, an instance of `task`, as its last member: asbundle's and cleon's cells."""
+    text = _text().replace("\ntasks:\n", "\ntasks:" + _PUSHERS, 1)
+    text = text.replace("depends_on: [fetch, compile, package]", "depends_on: [fetch, compile, package, release zip]")
+    return text + f"  release:\n    commands:\n      zip: {{ task: {task}{keys} }}\n"
+
+
+@pytest.mark.parametrize(("task", "keys", "why"), [
+    ('"release:asset"', ", with: { name: zip }", "needs contents: write"),
+    ("pusher", "", "publishes with the run's own token"),
+])
+@pytest.mark.parametrize("cadence", [", cadence: manual", ""])
+def test_a_publishing_member_of_a_matrix_is_refused_naming_it_and_the_release(task, keys, why, cadence):
+    text = _publishing(task, keys).replace(", cadence: manual", cadence)
+
+    with pytest.raises(ValueError, match="'release zip' is a member of `build build`") as refused:
+        _files(text)
+
+    assert why in str(refused.value)
+    assert "Take 'release zip' out of `build build`" in str(refused.value) and "`ci release`" in str(refused.value)
+
+
+def test_a_publishing_member_with_a_secret_of_its_own_is_let_stand():
+    # arrange: product builds, since a container build in a job that can publish declares its output (si#1311)
+    text = _publishing("uploader", ", env: { pass: [STORE_TOKEN] }").replace('"toolchain:run"', "ship").replace(
+        ", produces: { out: tree }", "").replace(", consumes: { source: tree }", "")
+
+    doc, _ = _files(text)[_MANUAL]
+
+    assert _member(doc, _JOB, "release zip")["env"] == {"STORE_TOKEN": "${{ secrets.STORE_TOKEN }}"}
+
+
+def test_a_publishing_leaf_with_cells_of_its_own_is_refused():
+    text = _text().replace("\ntasks:\n", "\ntasks:" + _PUSHERS, 1).replace(
+        "      build: {", "      zip: { task: pusher, ci: { platforms: [linux-x64, windows-x64] } }\n      build: {", 1)
+
+    with pytest.raises(ValueError, match="'build zip' declares `ci: platforms:`, and it publishes"):
+        _files(text)

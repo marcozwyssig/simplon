@@ -3313,6 +3313,11 @@ job's edge: an artifact a member consumes from outside the aggregate, or one a m
 outside it, is refused unless it has a `registry:`. `gate:` beside an axis is refused, since no derived
 workflow runs a gated matrix, and so is an axis whose file the product declares as its own.
 
+Nothing publishes from such a job (si#1319): its token only reads and its steps are handed no version, so a publishing
+member that would push with the run's own token is refused. Nor does a release aggregate plan an aggregate with
+`platforms:`: the release runs its members in one job on one machine. For one machine per platform there, give each
+its own aggregate with `ci: { cadence:, runner: }` (si#686).
+
 #### `--check`, and the file nobody owns
 
 `myctl support github workflows --check` reports drift and **returns 1**, so one command is both a pre-commit

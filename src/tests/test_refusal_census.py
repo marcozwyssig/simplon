@@ -1751,6 +1751,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # step's env over its job's), so every cell would run that member on one route under another route's name.
     ("cipipeline", "_refuse_chain_member", "a member's env is its own step's and wins over the cell's"): DIAGNOSIS,
     ("cipipeline", "chains", "so the matrix job of `{words}` would run nothing"): DIAGNOSIS,
+    # si#1319: two silent defects. A publishing leaf in a matrix job's cells has a token that only reads, so it is red in
+    # each (one with a secret of its own is let stand); a `platforms:` aggregate in the release ran on one platform.
+    ("cipipeline", "_refuse_publishing_in_cells", "so it would fail in every cell"): DIAGNOSIS,
+    ("releasepipeline", "_refuse_platform_cells", "so it would run once and not on each of them"): DIAGNOSIS,
     # Review of si#993, decision F1 for an aggregate member: one with its own axis would run its leaves in both
     # matrix jobs, and the outer axis would not be the one it names.
     ("cipipeline", "_refuse_nested_axis", "a member of an aggregate with a matrix axis carries none"): DIAGNOSIS,

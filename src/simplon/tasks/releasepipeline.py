@@ -978,6 +978,28 @@ def refuse_ci_where_declined(manifest: Manifest, entry: workflowgen.Workflow) ->
                 f"and reads it")
 
 
+def _refuse_platform_cells(manifest: Manifest, words: str) -> None:
+    """si#1319: an aggregate with `ci: platforms:` that the release aggregate `words` plans, at any depth. The release
+    folds its members into its own job on one machine, so of the declared cells one would run, the others would not,
+    and the release would be green. A DIAGNOSIS. `hosted` looks at `ci: runner:`, which names one machine and stands on
+    no matrix; it is the way out. `python:` and `routes:` are let stand: they vary how CI runs the members, and name
+    no machine the release would have to reach."""
+    group, _, name = words.rpartition(" ")
+    stack = list(manifest.plan_tree_for(name, group=group.replace(" ", ".")).children)
+    while stack:
+        node = stack.pop()
+        matrix = cipipeline.matrix_of(node.spec)
+        if matrix is not None and matrix.platforms:
+            member = node.path.replace(".", " ")
+            raise ValueError(
+                f"release aggregate '{words}': '{member}' declares `ci: platforms:` ({', '.join(matrix.platforms)}), and "
+                f"the release runs its members in one job on one machine, so it would run once and not on each of them. "
+                f"Take '{member}' out of '{words}', plan its members there instead if one machine is meant, or give each "
+                f"platform an aggregate of its own with `ci: {{ cadence: <when>, runner: <kind> }}`, which the release "
+                f"runs in a job on that machine (si#686)")
+        stack.extend(node.children)
+
+
 class Hosted(NamedTuple):
     """si#686: a member of the release aggregate that is an aggregate with `ci: { runner: }` of a kind that is a
     platform cell (`github-macos-arm64`, `github-windows-x64`): its leaves run in a job of their own on that machine,
@@ -1128,6 +1150,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         raise ValueError(
             f"{where} passes {', '.join(sorted(set(spec.passes) - {'tag'}))}, and a dispatch carries only the "
             f"version - pin it on the leaves with `with:`, or pass only `tag`")
+    _refuse_platform_cells(manifest, words)
     own = runner_of(spec.ci)
     runner, labels = own or cipipeline.runner_of(data)
     # si#997: the product runner's `python:` describes that machine, so a release on a machine of its own gets none.

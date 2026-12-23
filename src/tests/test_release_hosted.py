@@ -354,6 +354,20 @@ def test_a_member_whose_runner_is_a_linux_kind_stays_in_the_release_job_and_deri
     assert 'exec ./app.sh build native-macos-bin --tag "$RELEASE_VERSION"' in _runs(jobs["release"])
 
 
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_platforms_aggregate_in_the_release_is_refused_as_it_would_run_on_one_platform(tmp_path, nested):
+    """si#1319: it was folded into the one `release` job, so of the declared cells one ran and nothing said so."""
+    text = _PRODUCT.replace("      unit: { task: ship }", "      unit: { task: ship }\n      probe: { task: ship }\n"
+                            "      cells: { depends_on: [probe], help: c, ci: { platforms: [linux-x64, macos-arm64], "
+                            "cadence: manual } }\n      outer: { depends_on: [cells], help: o }")
+    text = text.replace("depends_on: [check, notes,", f"depends_on: [check, {'outer' if nested else 'cells'}, notes,")
+
+    with pytest.raises(ValueError, match="release aggregate 'release all': 'test cells' declares `ci: platforms:`") as said:
+        _rendered(text, tmp_path)
+
+    assert "linux-x64, macos-arm64" in str(said.value) and "runner: <kind>" in str(said.value)
+
+
 def test_a_publishing_member_of_a_hosted_aggregate_is_refused_before_it_could_publish_from_the_host_job(tmp_path):
     """It would publish before `release check` and the tag. The CI derivation of the aggregate's own file refuses it
     first, so the release derivation carries no refusal of its own (`releasepipeline.hosted`)."""

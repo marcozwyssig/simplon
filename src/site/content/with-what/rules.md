@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 631 | nothing - the declaration had no working meaning |
+| diagnosis | 633 | nothing - the declaration had no working meaning |
 | expression rule | 90 | something it could otherwise have said |
-| **all load-time refusals** | **721** | |
+| **all load-time refusals** | **723** | |
 
 si#1299 added four diagnoses and two expression rules around a `kind: file` entry's `mirrors:`. The diagnoses: an empty
 list, a mirror written twice, a mirror that is not https and so could never be fetched, and a malformed url, `url:`
@@ -434,6 +434,10 @@ Since si#1018 `routes:` is the third axis on an aggregate and `env:` sits beside
 literals, so the diagnosis that refused `env:` beside an axis is gone. One diagnosis is new in its place: under
 `routes:`, a member whose own `ci: env:` sets `DELIVERY_ROUTE`, which wins over the cell's and would run that
 member on one route in every cell.
+Since si#1319 a publishing leaf in a matrix job is a diagnosis too, a member of the aggregate or a leaf with cells of
+its own: the job's token only reads, so the push would fail in every cell. One that publishes with a secret of its own
+(`env: pass:`) is let stand. So is an aggregate with `platforms:` that a release aggregate plans: the release runs its
+members in one job on one machine, so it would run on one of the named cells and nothing would say so.
 Since si#887 a leaf whose catalogue task cannot run without a parameter that neither `with:` nor
 `ci: { params: }` binds is a diagnosis too, in the main, cadence and gate files alike.
 Since si#862 the release job is derived by the same verb, through the workflow model, so its refusals are
