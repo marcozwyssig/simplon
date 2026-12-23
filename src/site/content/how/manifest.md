@@ -601,9 +601,57 @@ website:
 `docs:site` fetches each entry at its declared `tag:` once hugo has built the site, so a local build and the
 deployed one hold the same tree. The entry must be a `directory` (what `release:artifact` pushes) with
 `registry:`, `repository:` and `tag:`; one without them is refused. A failed fetch is red, so no site is
-deployed without the directory, and a directory hugo already wrote is refused rather than mixed into. The
-derived `docs` job then gets `packages: read` and hands the command the run's `GITHUB_TOKEN`, which goes to
-GitHub Packages only; another registry is pulled with the login `oras login` has stored.
+deployed without the directory, and a directory hugo already wrote is refused rather than mixed into. Where an
+include comes from GitHub Packages, every derived job that builds the site - the `docs` job, and a `docs:site`
+leaf in ci.yml, a gate's or a cadence file - gets `packages: read`, and that one step the run's `GITHUB_TOKEN`
+(si#1298). A site without such an include is built with neither. The token goes to GitHub Packages only; another
+registry is pulled with the login `oras login` has stored.
+
+**The site follows the release that publishes the artifact** (si#1163, si#1223, si#1320). The include fetches one
+fixed tag, so the publish moves that tag beside the version:
+
+```yaml
+ci:
+  release:
+    commands:
+      updatesite:
+        task: "release:artifact"
+        consumes: { directory: updatesite, evidence: [updatesite-checked] }
+        with: { also: [latest] }     # the version's tag, and `latest` on the same digest
+```
+
+- `also:` sets each further tag on the digest just pushed and reads it back, as `release:image`'s does. A patch
+  of an older line `vX.Y.Z` leaves it where it is ([only the newest line publishes "latest"](../releasing/)). A tag
+  that is not of the form `vX.Y.Z` is on no line, so it **always** moves the `also:` tags: a product that numbers its
+  releases otherwise keeps the order itself.
+- With `pages: push`, the release's `refresh-pages` job starts pages.yml on the default branch once every job that
+  publishes an included artifact is done. A rehearsal skips it, and so does a patch of an older line, which the
+  release job says in the run's summary. An include whose tag the release does not move is named in a warning
+  instead, because a new build of the site would fetch the same bytes. The dispatch builds the default branch as it
+  is at that moment; it does not wait for that commit's CI.
+- With `pages: release`, the `docs` job waits for every job that publishes an included artifact. It gives the same
+  warning about a tag the release does not move, because the site is then built with what that tag names already.
+- `also:` is a list. `also: latest` is refused when the manifest is loaded.
+- **A job of your own that is skipped takes the site with it.** Where the publishing job is one you declare under
+  `workflows: release:` and its `if:` skips it, GitHub skips every job that needs it: `docs` and `pages`, or
+  `refresh-pages`. The run stays green and the site keeps what it had. Put the condition on the job's publishing step
+  instead if the site has to be deployed anyway.
+- Both find the publish by its task: a `release:artifact` whose entry names the same `registry:` and `repository:` as
+  the include. A task of your own that pushes the artifact is not recognised, so nothing waits for it and nothing
+  starts pages.yml.
+
+**Once, before the include: the tag has to exist.** Until something published `latest`, the fetch is red, so
+`docs:site` is red in CI, and `release:check` refuses to release a commit without a green ci.yml. The release that
+would create the tag is then the one that cannot run. So do it in two steps:
+
+1. Add `also: [latest]` to the publishing command, without `include:`, and release once. The release creates the tag.
+2. Add `include:`.
+
+A product that cannot wait for a release builds and tests the artifact and publishes it once by hand, under any
+tag that is not `vX.Y.Z`: `./<product>.sh release updatesite --tag bootstrap` pushes `bootstrap` and sets `latest`
+on it. `--tag latest` is refused beside `also: [latest]`, and without the test's result nothing is published. A
+package pushed by hand may not belong to the repository yet: check in its package settings that the repository's
+Actions may write to it, or the next release cannot push.
 
 {{< callout type="warning" >}}
 **`docs:site` writes into your working tree, on purpose.** A theme declared as a Hugo module means the
@@ -643,7 +691,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 
 | key | read by | what it carries |
 | --- | --- | --- |
-| `artifacts:` | `release:artifact`, `build:nuget-pack`, `release:nuget`, `release:conan-*`, `build:maven-pack`, `release:maven`, `build:image`, `release:image`, `test:image` | one entry per artifact, each with its `kind:` (`image`, `directory`, `nuget`, `maven`, `conan`, ...) and that kind's keys - see [the kinds](../../with-what/kinds/) |
+| `artifacts:` | `release:artifact`, `build:nuget-pack`, `test:nuget`, `release:nuget`, `release:conan-*`, `build:maven-pack`, `release:maven`, `build:image`, `release:image`, `test:image` | one entry per artifact, each with its `kind:` (`image`, `directory`, `nuget`, `maven`, `conan`, ...) and that kind's keys - see [the kinds](../../with-what/kinds/) |
 | `assets:` | `release:asset` | one entry per set of files attached to a GitHub release, each with a `.sha256` beside it and read back by size and digest (si#685): `source:` (a glob under the product root), optional `asset_name:`, `repository:`, `tag:`, `title:` and `notes:` (the last two only for a release it creates), and `draft:`. Without `draft:` the step attaches to the one release the tag names, draft or published, and creates a published one when there is none. With `draft: true` it attaches only to the one draft `release:github-draft` made: it never creates a release and never touches a published one, so a missing draft (or one the listing does not show yet) is red and says whether it found no release or only a published one. `asset_name:` and `source:` may say `{tag}`, and `{os}` (`linux`, `darwin`, `windows`), `{arch}` (`amd64`, `arm64`) and `{exe}` (`.exe` on Windows, else empty), which the host it runs on fills in, so one entry names every runner's binary: `firn-{tag}-{os}-{arch}{exe}`. A same-named asset is replaced, so matrix cells whose `asset_name:` (or file name) does not carry `{os}`/`{arch}` replace each other's file on the one release, and only the last cell's survives. `source:` is relative to the product root; an absolute one is refused |
 | `build:` | `build:cmake-files`, `build:dotnet-solution` | `targets:`, the dependency edges between build targets that a directory layout cannot show |
 | `carriers:` | the environment selector | one entry per thing an environment is realised ON: its `proxmox:` node and kind, the `portainer:` on it, and a self-hosted actions `runner:` |
@@ -788,7 +836,7 @@ Each kind's keys and their shapes are checked when the manifest loads - a list w
 string or a number where a string does (`tag: 25` is the tag `25`) - and a key the kind does not take is
 refused by name, with the nearest key it does take, because otherwise it would be ignored without a word.
 What a task NEEDS it is told when it runs, all at once: `release:nuget` needs `registry`, `image` and
-`path`; `build:nuget-pack` needs `image`, `project` and `path`; `build:nuget-config` only `registry`, so one entry
+`path`; `build:nuget-pack` needs `image`, `project` and `path`; `test:nuget` needs `image` and `path`; `build:nuget-config` only `registry`, so one entry
 can serve both. The refusal of an unknown key
 lists the keys the kind does take; your own code asks `simplon.manifest.artifactsection.is_a(kind, "image")` rather
 than comparing `kind` to a string, so a kind that refines `image` is one too. Before si#344 B2 `path:` was called `source:`,
@@ -904,6 +952,25 @@ the build's name would be a second source beside `settings.gradle`. Reopen it if
 build's publications kept OUT of the staging path. Reading `settings.gradle(.kts)` in the kernel is rejected
 too: a Kotlin settings script computes its includes (firn's does), and Gradle answers the question itself.
 
+### `tag_from:`: a tag the build computes
+
+A product whose version falls out of its own build has no constant `tag:`, and nobody to type `--tag`. Its
+`kind: directory` or `kind: image` entry, or its `assets:` entry, says where the build wrote it (si#1286):
+
+```yaml
+assets:
+  bundle:
+    source: "build/dist/*.zip"
+    tag_from: { file: build/dist/coordinates.env, key: RELEASE_TAG }
+```
+
+`file:` is a file of `KEY=value` lines under the product root, read when the task needs the tag, and taken as written (no
+quotes, no `export`). `--tag` wins over it, `tag:` and `tag_from:` are not declared together (where a site
+includes the package at a constant `tag:`, that is a second entry for the same package), and for an image it stands
+before the derived `VERSION`. A tag is printable ASCII. Quotes and a comment behind the value are refused, not cut off. A missing file, a missing
+key, one written twice and an empty value are red, each naming the file and the key: none of them falls back to
+another tag.
+
 ### `kind: image` - the container image
 
 `build:image`, `test:image` and `release:image` read one `artifacts:` entry of
@@ -918,7 +985,7 @@ artifacts:
     repository: myctl
     dockerfile: Dockerfile
     context: .
-    tag: latest                 # optional; `--tag` overrides it
+    tag: latest                 # optional; `--tag` overrides it, and `tag_from:` may stand in its place
     build_args:                 # optional; yours, on top of the two the kernel derives
       PYTHON_VERSION: "3.12"
 ```
@@ -1709,7 +1776,7 @@ ci:
 `test:choco` installs it with choco, runs it and removes it again. Both run on the Windows host job after
 `build:msi` (Chocolatey 2.8 is on the windows-2025 runner). The package is a plain **`kind: nuget`** entry, so the
 existing `release:nuget` pushes it to GitHub Packages in the release job: the package directory and the install
-test's record cross to that job through the hand-off, and `dry_run` skips the push. `release:nuget` needs the
+test's record cross to that job through the hand-off, and a dry run rehearses the push. `release:nuget` needs the
 entry's `registry:`, `image:` (the pinned .NET SDK image it pushes with) and `path:`, and the committed
 `nuget.config` that `build:nuget-config` writes.
 
@@ -1743,8 +1810,10 @@ ci:
         consumes: { nuget: firn-choco, evidence: [firn-choco-check] }
 ```
 
-Place `release:nuget` in the release aggregate **before `release:tag`**, so a red push cuts no tag. `dry_run`
-skips the push step, so a dry run does not exercise it: the first real release is the push's first measurement.
+Place `release:nuget` in the release aggregate **before `release:tag`**, so a red push cuts no tag. A dry run compares
+the package with the test's record and with the feed (si#1315,
+[what the push is held to](../../what/handing-a-package-over/#the-test-and-what-the-push-is-held-to)) and pushes
+nothing: whether the token may write is first measured by a real release.
 
 - **The msi is inside the package.** It goes into the package's `tools/`, so nothing is downloaded at install and
   the checksum is inherent. The kernel writes the nuspec and both scripts under `build/choco-work/<entry>/`: the
@@ -2242,7 +2311,8 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   a task that declares `token: github` and talks to origin through `simplon.tasks.gitops`, or say
   `checkout: false` and write the job's checkout yourself.
   The build tasks that ask for the token to read GitHub Packages declare it too (si#1278):
-  `build:nuget-pack`, `build:nuget-restore` and `build:conan-cache`. The job that runs one of them, or `build:image` or
+  `build:nuget-pack`, `build:nuget-restore` and `build:conan-cache`, and `test:nuget` for a package's dependencies
+  (si#1315). The job that runs one of them, or `build:image` or
   `build:image-file`, gets `packages: read` in every derived workflow, wherever the leaf stands: a main job, a cadence
   or gate job, a `python:`, `routes:` or `platforms:` cell, and in release.yml the `release` and `artifacts` jobs, a
   promotion job and a host job (si#1301). A cell and a host job are given the reads the catalogue names for their tasks and
@@ -3230,7 +3300,19 @@ ci:
   where the job runs `test:failures`, and the directory `suites: logs:` names (netctl's container logs). The
   HTML keeps its own upload, where a missing report is red as before; a missing evidence file is a warning,
   since `test:failures` already says NO VERDICT for a missing junit. A failed upload of either stays red
-  (si#509): a lost report is a missing verdict. ci.yml gets the HTML upload alone, as before. An `after_all` member (the report)
+  (si#509): a lost report is a missing verdict. ci.yml gets the HTML upload alone, as before. **Each test member's
+  results are also uploaded as it finishes** (si#1279), where the job runs more than one: right after its step, unless
+  that step was skipped, as `<report name>-<command>` (`allure-report-test-lab-test-system`), with the gate's `junit:`,
+  the JUnit XML of its `results_from:` and its own record. A job that meets its time limit in a step the runner does not
+  end starts no later step, `always()` or not, so what is uploaded only at the end is lost. A member's gate is the one
+  its `test:gate` runs, the one whose `command:` it is, or the one it is named after as `test <gate>`. A member that ran
+  and left no file is a warning at the step named after it. A failed early upload is a warning too and decides nothing
+  about the steps after it; the uploads at the end stay red on failure. The job's comment names every test member with
+  no early upload, or only part of one, and why: it is no gate, it is `test:accept` (every gate in one step), its gate
+  names no file it leaves, or another member may write the same path, so nothing says whose file it is. The failure list
+  and `suites: logs:` are written after the tests, so they are in the evidence upload alone. A cadence file
+  (`ci-nightly.yml` and its siblings) has the early uploads too and, at the end, the HTML alone; ci.yml has no early
+  upload. An `after_all` member (the report)
   stays in every run it ends, ci.yml included, as it is a verdict over each of them; a gate of only
   `after_all` members is refused. A member that consumes an artifact a leaf in another file produces is
   refused, naming both files: artifacts do not cross workflow files, unless the artifact has a `registry:`.
@@ -3312,6 +3394,64 @@ of its own, may not be attended or skipped, and under `routes:` may not set `DEL
 job's edge: an artifact a member consumes from outside the aggregate, or one a member produces for a leaf
 outside it, is refused unless it has a `registry:`. `gate:` beside an axis is refused, since no derived
 workflow runs a gated matrix, and so is an axis whose file the product declares as its own.
+
+Nothing publishes from such a job (si#1319): its token only reads and its steps are handed no version, so a publishing
+member that would push with the run's own token is refused. Nor does a release aggregate plan a command, an
+aggregate or a leaf, with `platforms:`, `python:` or `routes:`: the release runs its members in one job on one
+machine. For one machine per platform there, give each its own aggregate with `ci: { cadence:, runner: }`, named in the
+release's own `depends_on:` (si#686), or make the release itself one per platform. Every Python version or route
+belongs in the nightly, which the release runs before it publishes.
+
+#### A release per platform: `platforms:` and `cells:` under `ci release`
+
+A product whose artifact is native to its platform, and whose version its own build computes, has no one tag to cut
+and no one job to publish from. For it an aggregate under `ci release` declares `ci: { platforms: [...] }` (si#1286),
+and the derived release.yml runs its members once on each platform, building ones and publishing ones together. An
+aggregate with `ci: { cells: [...] }` is a job that runs once after them and takes files from the cells it names:
+
+```yaml
+ci:
+  release:
+    commands:
+      platforms:
+        help: "Build, check and publish the bundle on each platform."
+        depends_on: [assemble, package, test bundle, release bundle, release asset]
+        stop_on_failure: true
+        ci: { platforms: [linux-x64, linux-arm64, windows-x64], timeout_minutes: 45 }
+      linux-image:
+        help: "One image from the two Linux bundles."
+        depends_on: [stage-image, build image, release image]
+        ci: { cells: [linux-x64, linux-arm64], timeout_minutes: 30 }
+```
+
+- **The dispatch asks for the platforms**, `cells`: names separated by spaces, or `all`. It has no default, and an
+  empty or unknown name is red before anything is built. `dry_run` builds and checks everything and publishes nothing;
+  in the place of each publishing step whose entry says `tag_from:` it checks that the tag can be read. One release
+  runs at a time, whatever it selects; of several that wait GitHub keeps the newest and cancels the others.
+  There is no `version` input, no release line and no "newest" decision: this release orders no versions.
+- **Every job builds the run's own commit**, and the first job, `plan`, is red unless ci.yml is green on it. No run
+  found, a run still going, a red run and a question GitHub did not answer are four messages. A nightly file the
+  product derives runs on the same commit before any cell.
+- **The tag comes from the build:** [`tag_from:`](#tag_from-a-tag-the-build-computes) on the `artifacts:` or `assets:`
+  entry. A release that `release:asset` creates here is cut on the commit the cells built.
+- **A red cell stops neither the others nor what they published.** The jobs after the cells are skipped then; start the
+  release again with that platform alone, and once more with every platform those jobs need.
+- **What the job after the cells gets** is what its members consume and the cells produce. From one named cell it lies at
+  the artifact's own `path:`. From several, each cell's lies at `build/cells/<cell>/<path>`, and a member of your own
+  puts it where the next one reads it; a kernel task that reads the artifact itself is refused there. When the dispatch leaves a named cell out, the job is skipped and the summary of
+  `plan` says so.
+- **A website that includes what this release publishes** (`pages: push`) is built again after the cells and every job
+  that publishes such an artifact (si#1223). It is not when the dispatch leaves out a cell one of those jobs needs, and
+  the summary of `plan` says so.
+- **Beside `platforms:`** `ci:` holds `timeout_minutes:` and `env:`; **beside `cells:`** also `runner:` and `emulates:`.
+  Each job's token gets what the kernel's own tasks in it need. The writes of `workflows: release: permissions:` reach
+  only a job with a command of your own that is handed `token: github` or a secret (`env: pass:`), or that says
+  `publishes: true`, so keyless signing with `id-token: write` works without a `token:`.
+- **A command of your own that is handed a token or a secret says whether it publishes**: `publishes: true`, and a dry
+  run skips it, or `publishes: false`, and a dry run runs it. `toolchain:run` runs your line, so it is one of them. One
+  that is handed neither says nothing. A member carries no `platforms:`, `python:`, `routes:` or `runner:` of its own.
+- **Every member is `unattended: true`** and needs no version: `release:check`, `release:tag` and the
+  `release:github-*` tasks belong to a release aggregate, and a manifest has one or the other.
 
 #### `--check`, and the file nobody owns
 

@@ -417,13 +417,16 @@ places, because the binary's machine runs before the release job and the asset e
   Afterwards the twin, its tap-trust entry and the developer mode are put back as they were: `brew test` is
   a developer command and turns developer mode on for good (measured). A formula of the same name from
   another tap, installed on that machine, is refused as "cannot test on this machine", never a red verdict.
-- `where: image`, in the release job after the build: `brew audit --strict`, `brew style` (the formula and
-  the strategy) and `brew fetch` in the pinned brew image. The fetch goes through the strategy against the
-  draft's asset, with the run's `GITHUB_TOKEN`. This record names the formula's digest and is the evidence
+- `where: image`, in the release job after the build, in two halves (si#1316). On the host the kernel downloads
+  the draft's asset with the run's `GITHUB_TOKEN` and compares its sha256; a download that fails is no verdict.
+  In the pinned brew image run `brew audit --strict`, `brew style` (the formula and the strategy) and `brew
+  fetch`. **The container never gets the run's token.** The fetch goes through the strategy to a small server in
+  the same container that answers as GitHub does and serves the binary, so a strategy that asks wrongly is
+  red. If GitHub changes its answers, the download on the host or an install shows it, not that server. This record names the formula's digest and is the evidence
   `release:homebrew-tap` binds. `brew audit --online` is not run, because for a private repository it is
   red by construction: the homepage and the asset both answer 404 to the audit's unauthenticated check.
 
-`release:homebrew-tap` asks PyPI nothing for such a formula, because its evidence already fetched the asset.
+`release:homebrew-tap` asks PyPI nothing for such a formula, because its evidence already downloaded the asset.
 It commits the strategy first and then `Formula/<name>.rb`, so the tap never holds a formula that requires
 a file it does not have. Writing to a private tap needs the GitHub App installed on that repository with
 contents read/write, exactly as for a public one.
@@ -433,7 +436,7 @@ What this rests on, measured and assumed apart:
 - Measured (by the maintainer, 2026-12-19): the API serves a draft's asset to a Bearer token (200, sha256
   equal) and refuses it without one (404). The token was the maintainer's own.
 - **Assumed:** the release job's `GITHUB_TOKEN` (`contents: write`) reads the draft's asset the same way.
-  If it cannot, an image check that stands before the publish refuses for lack of an answer and is never green.
+  The download on the host answers it in the first release. If it cannot, an image check that stands before the publish refuses for lack of an answer and is never green.
 - **Assumed:** publishing the draft keeps the asset's id, so the formula's url keeps working. GitHub
   documents the id as the asset's identity; nobody has watched it across a publish.
 - **Assumed:** the GitHub App can write to a private tap. This is reasoned from the token the workflow mints
@@ -461,11 +464,11 @@ Each order has its own risk:
 
 **On a dry run nothing is attached, so the leaves check what needs no asset** (si#1300). `build` renders the formula
 with a placeholder url, the local binary's sha256 and the version the checkout derives. `test` with `where: image`
-runs `brew audit --strict` and `brew style` on it. They do not check that the asset exists, its API url, its sha256 on
-GitHub, the download through the strategy, or the token's right to read it. The log, the run's summary and the test's
-record (`not_checked`, with a `fetch_rc` of null) say so. `release:homebrew-tap` refuses a formula with the
+runs `brew audit --strict`, `brew style` and `brew fetch` on it, the fetch from the server in the container, which needs
+no token (si#1316). They do not check that the asset exists, its API url, its sha256 on GitHub, or the token's right to
+read it. The log, the run's summary and the test's record (`not_checked`, with an `asset_sha256` of null) say so. `release:homebrew-tap` refuses a formula with the
 placeholder url. The derived workflow gives both leaves a step for each kind of run, advisory or not. On a
-dry run only the build gets the run's token, to read the repository's description; the test downloads nothing and gets
+dry run only the build gets the run's token, to read the repository's description; the test asks GitHub nothing and gets
 none. `where: host` needs no asset, so `--dry-run` changes nothing there: it really installs the twin and removes it,
 and says so.
 
@@ -633,16 +636,21 @@ but nothing that moves a pointer every release moves:
   version on origin, from origin's tags (`git ls-remote --tags`). A listing that fails is red, never "newest";
   an equal version (a re-run) and a repository with no tag yet are newest;
 - not newest: the jobs that only move a pointer are skipped by their `if:` - the website (`docs`, and `pages`
-  with it), the Homebrew formula (`release homebrew-tap`), the pin pull request (`release pin-pr`) - and a step
-  that publishes a versioned thing beside a pointer is handed the decision as `RELEASE_NEWEST`: an image's
-  `also:` tags are not set (the version tag is pushed), and the GitHub Release is published without GitHub's
+  with it, or `refresh-pages`, which starts pages.yml), the Homebrew formula (`release homebrew-tap`), the pin pull request (`release pin-pr`) - and a step
+  that publishes a versioned thing beside a pointer is handed the decision as `RELEASE_NEWEST`: the
+  `also:` tags of an image or an artifact are not set (the version tag is pushed), and the GitHub Release is published without GitHub's
   "Latest" mark;
-- the run says which, and why, as a notice in the release job's log and a line in the run's summary.
+- the run says which, and why, as a notice in the release job's log and a line in the run's summary;
+- a "newest" is asked again on origin before a later job moves anything (si#1322), because a re-run can come long after
+  the decision; "not newest" is final. The tasks that are handed `RELEASE_NEWEST` ask themselves, and the jobs `docs`,
+  `release homebrew-tap` and `release pin-pr` in a step of their own. A listing that fails is red. A task's
+  dry run takes the handed answer without asking, because it moves nothing. `refresh-pages`
+  does not ask: it moves no pointer, and pages.yml builds the site with what the included tags name by then.
 
-A product whose release moves no pointer gets no such step. Run by hand, `release github-publish` and `release
-image` ask origin's tags themselves, by the same rule. On the container route the launcher forwards
-`RELEASE_NEWEST` to `release github-publish` and to a `release image` that sets `also:` tags (it is derived
-for them as `release tag`'s names are; an image published under its version alone is handed nothing); a
+A product whose release moves no pointer gets no such step. Run by hand, `release github-publish`, `release
+image` and `release artifact` ask origin's tags themselves, by the same rule. On the container route the launcher forwards
+`RELEASE_NEWEST` to `release github-publish` and to a `release image` or `release artifact` that sets `also:` tags (it is derived
+for them as `release tag`'s names are; one published under its version alone is handed nothing); a
 launcher rendered before this is told it is stale and re-rendered once with `simplon init --dir .
 --launchers-only`.
 
@@ -650,13 +658,20 @@ launcher rendered before this is told it is stale and re-rendered once with `sim
 jobs the kernel derives (`release`, the promotion jobs, `docs`/`pages`), not a job written by the product beside
 them. Measured on 2026-12-15 over the ten reachable manifests: the one declared release job, firn's `builder`,
 runs `release:image` without `also:`, which is versioned, so nothing is missed today. It reopens when a product
-declares a release job that runs `release:homebrew-tap`, `release:pin-pr`, `release:github-publish` or
-`release:image` with `also:`.
+declares a release job that runs `release:homebrew-tap`, `release:pin-pr`, `release:github-publish`, or
+`release:image` or `release:artifact` with `also:`.
 
 The releases page follows the same line. On an older line's branch, the page is held to the tags that branch's
 history carries, and the patch being prepared there is the next one above them; on the default branch, the next
 patch of an older line is accepted as being prepared, measured over its line's branch as origin has it
 (`origin/release/vX.Y`), which the checkout must carry.
+
+## A release per platform is not this one
+
+A product that computes its version in its build and publishes per platform declares
+[a release per platform](../manifest/#a-release-per-platform-platforms-and-cells-under-ci-release) (si#1286) in
+place of a release aggregate. It types no version and cuts no tag of its own, so the checks above on versions,
+lines and "newest" do not apply to it. ci.yml green on the commit does.
 
 ## A dispatch release that stopped half-way
 
@@ -665,6 +680,12 @@ publishes in steps (draft, tag, image, publish), and a run can stop between any 
 same run is safe**, and that is the answer to most of the cases below. The draft an earlier attempt left
 is reused. A tag already on origin at this commit is resumed rather than cut again. The release is
 published once, at the end.
+
+**That holds when a newer release came out in between** (si#1322). "Re-run failed jobs" keeps the `release` job's old
+answer that this release is the newest, so what would move a pointer asks origin again first. Where the answer has
+changed, the version is still published, the pointer stays with the newer release, the job stays green and its log
+says why ([the rule](#a-patch-of-an-older-line-moves-no-latest)). **One exception: the `pages` job re-run alone.** It
+deploys what this run's `docs` built, and does not ask. Leave it red: the newer release has deployed its own site.
 
 - **The tag was pushed, then the complete test went red** (si#1167). Nothing was published. Re-run the
   failed jobs if the cause was the environment; for a defect, fix it and release the next patch version.
@@ -725,7 +746,11 @@ a 401 there is a token that may not read, and a rehearsal that cannot tell what 
 The real run warns and proceeds only on a 401 or 403 to its first question, because such a token is not a version
 that is taken. On any other missing answer it uploads nothing and is red: run it again.
 
-**The derived release.yml rehearses `release:maven` too** (si#1284). On a dispatch dry run the `release` job runs it
+**`release:nuget` takes `dry_run` as well** (si#1315): the package against its test record, then the feed's own copy of
+that version, and no push
+([what the push is held to](../../what/handing-a-package-over/#the-test-and-what-the-push-is-held-to)).
+
+**The derived release.yml rehearses `release:maven` and `release:nuget` too** (si#1284, si#1315). On a dispatch dry run the `release` job runs it
 with `--dry-run` and the run's token, beside the real step it skips (`releasepipeline.REHEARSED_IN_THE_RELEASE_JOB`).
 It only reads. **That does not prove the token may write**: only the upload shows it, and the rehearsal's last line
 says so. A first release meets 404 for every file. A wrong token is a 401 (measured); what GitHub answers a valid

@@ -146,18 +146,18 @@ the number that says whether a rib is filled:
 | namespace | kind | tasks in the catalogue today |
 |---|---|---|
 | `build` | phase, agnostic | 20 |
-| `test` | phase, agnostic | 27 |
+| `test` | phase, agnostic | 28 |
 | `release` | phase, agnostic | 17 |
 | `deploy` | phase, env-first | 9 |
 | `monitor` | phase, env-first | 0 |
-| `support` | not a phase | 16 |
+| `support` | not a phase | 17 |
 | `runner` | shelf in `support` | 6 |
 | `vcs` | family | 6 |
 | `docs` | family | 5 |
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-One hundred and nine coordinates: ninety-five carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
+One hundred and eleven coordinates: ninety-seven carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -246,7 +246,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 
 *Verify the artefacts.* Over artefacts that already exist - the phase deliberately does not produce any.
 
-**In the catalogue today: 27 tasks.**
+**In the catalogue today: 28 tasks.**
 
 - `test:generated`
 - `test:gate`
@@ -262,6 +262,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 - `test:homebrew-formula`
 - `test:vsix`
 - `test:maven`
+- `test:nuget`
 - `test:image`
 - `test:manifest-model`
 - `test:model`
@@ -422,6 +423,9 @@ once origin carries the tag. A question GitHub did not answer is red in each of 
 
 `release:image` is worth reading as a rule rather than a task. It pushes *and then asks the registry
 whether the tag is there*, because a push nobody verifies is the same defect as a report nobody reads.
+
+`release:nuget` had a false green of its own: `dotnet nuget push --skip-duplicate` answers a version that is taken with
+exit code 0. Since si#1315 it asks the feed before it pushes, and compares.
 
 `release:nuget` and `release:conan` are two different answers to one question, and the difference is not
 this kernel's taste - it is what GitHub Packages serves. **`release:maven` is the third answer, and it lands on
@@ -671,13 +675,14 @@ environment.
 
 *Check and set up the host and its tooling.* Not a phase - the group the five stand on.
 
-**In the catalogue today: 16 tasks.**
+**In the catalogue today: 17 tasks.**
 
 - `support:install`
 - `support:nexus`
 - `support:claude-plugins`
 - `support:claude-md`
 - `support:firn-editor`
+- `support:firn-fmt`
 - `support:environments`
 - `support:layout`
 - `support:workflows`
@@ -706,6 +711,26 @@ tells a product with no `sources:` so in one line and succeeds. The rest read a 
 manifest, and a command that edits the file a product is defined by should be one the product asked for.
 si#525 made `toolchains:` a list every product has, so it is placed now. What it writes is a language's
 ready-made build, so that a product declares its parameters and receives the rest.
+
+`support:firn-fmt` (si#1317) is the write side of `test:model-format`: it runs `firn fmt` and names the files it
+changed, or says there was nothing to format. Both run firn through the same code, with the same `image`, `cwd`,
+`network` and `timeout`, so pin the same image in both; the red check names the product's own command for the fix.
+firn formats the files of the path dependencies too, and its check reports the same ones, so a run in one project can
+change files in another. A file firn cannot parse or resolve stays as it is and makes the run red, while the other
+files are written. firn replaces a file it writes: its mode stays, its owner becomes whoever runs the command.
+It is offered, not placed, because the firn image is the product's pin, and it sits under `support`
+because a derived CI runs what is under `ci: build:`: a job that formats its own checkout would pass the check on a
+commit that is not formatted.
+
+```yaml
+support:
+  groups:
+    firn:
+      commands:
+        fmt:
+          task: support:firn-fmt
+          with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1", network: none }
+```
 
 `support:model` (`support manifest model <path>`, si#346) writes the validated manifest as a firn model,
 `package product.<product>`, and it writes only after the manifest has loaded: a manifest the kernel

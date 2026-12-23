@@ -114,14 +114,16 @@ artifacts:
 """)
 
 
-#: si#1193: no frozen manifest runs `release:image` with `also:` tags (agile-cockpit's live one does), and only that
-#: image is handed the newest-release decision, so its derivation is ruled on here.
-_IMAGE_ALSO = yaml.safe_load("""\
+#: si#1193: no frozen manifest runs `release:image` with `also:` tags (agile-cockpit's live one does), and none runs
+#: `release:artifact` with them (si#1163). Only with `also:` is either handed the newest-release decision, so their
+#: derivation is ruled on here.
+_ALSO = yaml.safe_load("""\
 product: demo
 ci:
   release:
     commands:
       push-image: { task: "release:image", with: { also: [latest] } }
+      push-site: { task: "release:artifact", with: { also: [latest] } }
 """)
 
 def _population() -> list[tuple[str, dict]]:
@@ -132,7 +134,7 @@ def _population() -> list[tuple[str, dict]]:
     documents.append(("simplon.yaml (this kernel)", yaml.safe_load(own.read_text(encoding="utf-8"))))
     return [*documents, ("biz-cockpit (live shape)", _BIZ), ("carrier the kernel makes", _CARRIER),
             ("firn's vsix on a server of its own (si#1122)", _VSIX),
-            ("an image that moves a pointer (si#1193)", _IMAGE_ALSO)]
+            ("an image and an artifact that move a pointer (si#1193, si#1163)", _ALSO)]
 
 
 # --- the census: every name has a role ---------------------------------------------------------------

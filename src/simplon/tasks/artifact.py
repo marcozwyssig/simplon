@@ -9,15 +9,21 @@ product's is DATA, and all of it arrives through the manifest's `artifacts:` sec
 WHY THE TAG MAY COME FROM EITHER SIDE. Most products know their tag as a constant ("latest", a release
 number in the manifest). cleon does not: its version is generated INTO a feature jar by the model and is
 only readable after a build, so a manifest key could not hold it. The task therefore takes `--tag`, and
-falls back to the section's own `tag:`. A task that only supported the manifest would have excluded the
+falls back to the section's own `tag:`, or to `tag_from: { file:, key: }` (si#1286), the `KEY=value` line a build
+wrote it on. A task that only supported the manifest would have excluded the
 product that asked for this.
+
+A MOVING TAG BESIDE THE VERSION (si#1163). `with: { also: [latest] }` names further tags of the same bytes, by
+`release:image`'s own mechanism (`image.movable_aliases`, `image.set_aliases`): set on the digest just pushed, read
+back, and moved by the newest line only (si#1193). It is what lets a consumer with one fixed `tag:`, such as
+`website: include:`, follow a product whose version is only known after its build.
 
 WHAT IT DOES NOT DO: decide the version, name the media type, or know what a p2 repository is. Those are
 the product's, and a kernel task guessing any of them would be simplon's layout imposed on everyone.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +31,7 @@ from simplon.manifest import artifactsection, context
 from simplon.model import artifactschema
 from simplon.adapters import githubpackages
 from simplon.kernel import log
+from simplon.tasks import image
 
 #: The manifest section this task reads: a mapping of NAME -> the four things publishing a directory
 #: needs. A section rather than flat keys, because a product may publish several.
@@ -47,20 +54,24 @@ def _declared(document: Mapping[str, Any], name: str) -> artifactschema.Director
 
 def _to_publish(document: Mapping[str, Any], name: str, tag: str) -> tuple[artifactschema.DirectoryEntry, str]:
     """`release:artifact`'s manifest half, decided with nothing running (si#928): the entry and its tag."""
-    spec = _declared(document, name)
-    resolved = tag or spec.tag or ""
+    spec, ctx = _declared(document, name), context.current()
+    given = artifactsection.tag_from(spec.tag, spec.tag_from, f"{ctx.manifest_path.name}: '{SECTION}.{name}'")
+    resolved = tag or spec.tag or (artifactsection.read_tag(given, ctx.root) if given is not None else "")
     if not resolved:
         raise ValueError(
             f"artifact '{name}' has no tag: declare `tag:` in the `{SECTION}:` section for a constant "
-            f"one, or pass --tag for a version that is only known after a build")
+            f"one, or `tag_from: {{ file:, key: }}` or --tag for a version that is only known after a build")
     return spec, resolved
 
 
-def publish(name: str = "", tag: str = "") -> int:
+def publish(name: str = "", tag: str = "", also: list[str] | None = None) -> int:
     """Publish the artifact `name` declares, under `tag`.
 
     `name` is normally pinned per command with `with: { name: ... }`, the same shape `test:gate` uses -
     a product with two artefacts declares two commands rather than making the caller remember a string.
+
+    `also` (si#1163) names further tags set on the digest just pushed, after its read-back: the same bytes, not a
+    second push. A tag vX.Y.Z of an older line leaves them where they are (si#1193); any other tag always moves them.
     """
     if not name:
         raise ValueError(f"which artifact? pin one with `with: {{ name: ... }}` from the `{SECTION}:` "
@@ -75,12 +86,15 @@ def publish(name: str = "", tag: str = "") -> int:
     if not directory.is_dir():
         raise ValueError(f"nothing to publish: {path} does not exist under the product root. "
                          f"the artifact is built by the product, not by this task")
+    aliases = image.movable_aliases("release:artifact", name, resolved, also)
+    if aliases is None or not image.aliases_hold("release:artifact", name, resolved, aliases):
+        return 1
     reference = githubpackages.reference(registry, repository, resolved)
     if githubpackages.is_github_packages(registry):
         # si#443: the login lives as long as this push, not in the runner's own docker config.
         with githubpackages.scoped_credentials():
             githubpackages.login(registry)
-            _push(reference, directory, media_type, spec)
+            aliased = _push(reference, directory, media_type, spec, aliases)
     else:
         # si#983: a GITHUB token goes to GITHUB and nowhere else. `registry:` is a manifest key, so any
         # other host would otherwise be handed the run's token; `release:conan` and `release:image` already
@@ -88,12 +102,17 @@ def publish(name: str = "", tag: str = "") -> int:
         host = githubpackages.registry_host(registry)
         log.info(f"{host} is not GitHub Packages, so no GitHub token is minted for it - the push uses "
                  f"the credential `oras login {host}` has already stored")
-        _push(reference, directory, media_type, spec)
+        aliased = _push(reference, directory, media_type, spec, aliases)
+    if aliased != 0:
+        return aliased
     log.ok(f"published {reference}")
     return 0
 
 
-def _push(reference: str, directory: Path, media_type: str, spec: artifactschema.DirectoryEntry) -> None:
+def _push(reference: str, directory: Path, media_type: str, spec: artifactschema.DirectoryEntry,
+          aliases: Sequence[str]) -> int:
+    """The push, then its `also:` tags, inside the caller's credential scope; 1 when a tag could not be set."""
     # `archive:` is optional: without it the archive is named after the directory, which is right when
     # that name says what it holds and misleading when it says where it was built.
     githubpackages.push_directory(reference, directory, media_type, archive_name=spec.archive or "")
+    return image.set_aliases(reference, aliases)

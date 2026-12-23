@@ -59,6 +59,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import json
 import re
 import shlex
 import textwrap
@@ -663,6 +664,8 @@ class Job:
     calls: str = ""
     #: si#1250: a platform matrix job with a Windows cell, whose checkout is configured on that cell alone.
     windows_cells: bool = False
+    #: si#1286: the platform cells of the matrix job this one needs whose files it takes (`handoff.Run.takes`).
+    takes_cells: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1807,6 +1810,14 @@ def _release_archive(manifest: Manifest, reports: "str | None" = None) -> "tuple
             report_upload(reports)), ""
 
 
+#: si#1279: the step that uploads one test phase's results, where a job runs several.
+PHASE_UPLOAD_NAME = "Publish the results of {words}"
+PHASE_LOST_NAME = "Say that the results of {words} were not published early"
+PHASE_LOST_SCRIPT = r"""echo "::warning title=The results of $WORDS were not published early::The upload right after $WORDS failed; the step above says why. The run goes on, and the verdict of $WORDS is its own step's."
+echo "The early upload of the results of \`$WORDS\` failed; the run went on." >> "$GITHUB_STEP_SUMMARY"
+"""
+
+
 def report_upload(reports: str, name: str = RELEASE_ARCHIVE) -> Step:
     """The upload of the rendered test report under `reports` (si#509), shared by the release job and the
     derived CI (si#858): `if: always()` and `if-no-files-found: error`, so "no archive" is never green. `name`
@@ -1826,6 +1837,28 @@ def evidence_upload(name: str, paths: "Sequence[str]") -> Step:
     return Step(verbatim={"uses": UPLOAD_ACTION, "if": "always()",
                           "with": {"name": f"{name}-evidence", "path": "\n".join(paths) + "\n",
                                    "if-no-files-found": "warn", "retention-days": 90}})
+
+
+def phase_upload(words: str, name: str, paths: "Sequence[str]", phase: str, ident: str) -> tuple[Step, Step]:
+    """si#1279: the upload of one test phase's results (`words`), for the place right after its step `phase`, and the
+    step that says a failed upload; `ident` is the upload's own step id.
+
+    The results are safe before the next phase starts. A job that meets its time limit usually still runs its
+    `always()` steps, but where the runner does not end the running step GitHub ends the job five minutes later with
+    no later step started (netctl's run 50452574349; both staged for si#1279). A phase whose step was skipped has no
+    results, so nothing is uploaded under its name. One that ran and left no file is a warning of this step, which
+    names the phase and the paths, and never a red: the phase's own step carries its verdict.
+
+    A failed upload is a warning too, unlike the ones at the end: it is a copy made early, and red it would skip every
+    later step that waits for `success()`, a Deploy and what waits for it."""
+    upload = {"name": PHASE_UPLOAD_NAME.format(words=words), "id": ident, "uses": UPLOAD_ACTION,
+              "if": f"${{{{ always() && steps.{phase}.outcome != 'skipped' }}}}", "continue-on-error": True,
+              "with": {"name": name, "path": "\n".join(paths) + "\n", "if-no-files-found": "warn",
+                       "retention-days": 90}}
+    # `always()`: without it the condition waits for `success()`, and a red phase would hide its own lost upload.
+    said = {"name": PHASE_LOST_NAME.format(words=words), "if": f"${{{{ always() && steps.{ident}.outcome == 'failure' }}}}",
+            "shell": "bash", "env": {"WORDS": words}, "run": PHASE_LOST_SCRIPT}
+    return Step(verbatim=upload), Step(verbatim=said)
 
 
 def report_dir(data: Mapping[str, object]) -> str:
@@ -2155,16 +2188,19 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
     jobs = (*_rollout(workflow, environments), *workflow.jobs)
     expanded = {job.name: _expanded(job, manifest, f"workflow '{workflow.key}', job '{job.name}'") for job in jobs}
     if workflow.release:
+        # si#1286: a release per platform has no job `release`; its first job decides what runs, so it asks this too.
+        checked = RELEASE_JOB if RELEASE_JOB in expanded else jobs[0].name
         check, unchecked = _app_secrets_check(jobs, expanded, manifest, f"workflow '{workflow.key}'")
         if check is not None:
-            expanded[RELEASE_JOB].insert(0, check)
+            expanded[checked].insert(0, check)
         if unchecked:
             jobs = tuple(replace(job, note="\n\n".join(p for p in (job.note, unchecked) if p))
-                         if job.name == RELEASE_JOB else job for job in jobs)
+                         if job.name == checked else job for job in jobs)
     runs = [handoff.Run(job.name,
                         tuple(_leaves(manifest, step, f"workflow '{workflow.key}', job '{job.name}', step {at + 1}")
                               for at, step in enumerate(expanded[job.name])),
-                        matrix="strategy" in job.extras, needs=_declared_needs(job.extras), condition=str(job.extras.get("if") or ""))
+                        matrix="strategy" in job.extras, needs=_declared_needs(job.extras), condition=str(job.extras.get("if") or ""),
+                        takes=job.takes_cells)
             for job in jobs]
     binds = any(spec.produces or spec.consumes for run in runs for leaves in run.steps for _, spec in leaves)
     # si#1265: the toolchain files each job on a platform cell fetches, whose download cache it restores and saves.
@@ -2381,7 +2417,33 @@ def _handoff_note(artifact: str, condition: str) -> str:
             + (HANDOFF_CONDITION_NOTE.format(condition=condition) if condition else ""))
 
 
-def _send(artifact: str, path: str, condition: str = "") -> tuple[Step, Step]:
+#: si#1286: where a job that takes one artifact from several cells finds each cell's, as
+#: `build/cells/<cell>/<the artifact's path:>`; from one cell it lies at its `path:`, as every hand-off does.
+CELLS_DIRECTORY = "build/cells"
+
+CELLS_SENT_NOTE = """
+
+si#1286: only {cells} hand{s} it on, each under the artifact's name and its own."""
+
+CELLS_TAKEN_NOTE = """si#1286: one artifact from several cells would land on one path, so each cell's files go into a directory
+of their own: {directory}/<cell>/<the artifact's path>."""
+
+
+def _of_cell(artifact: str, cell: str) -> str:
+    """The name one cell's copy of `artifact` crosses under. `@` and not `-`, which an artifact's own name may end in."""
+    return f"{artifact}@{cell}"
+
+
+def _send(artifact: str, path: str, condition: str = "", cells: Sequence[str] = ()) -> tuple[Step, Step]:
+    if cells:
+        # si#1286: every cell runs these steps, and only the cells some job takes the file from upload it.
+        chosen = f"contains(fromJSON('{json.dumps(list(cells))}'), matrix.cell)"
+        inner = condition.removeprefix("${{").removesuffix("}}").strip()
+        pack, upload = _send(artifact, path, f"${{{{ {chosen}{f' && {inner}' if inner else ''} }}}}")
+        body = dict(upload.verbatim or {})
+        body["with"] = {**cast("Mapping[str, object]", body["with"]), "name": _of_cell(artifact, "${{ matrix.cell }}")}
+        return (pack._replace(note=_handoff_note(artifact, condition) + CELLS_SENT_NOTE.format(
+            cells=", ".join(cells), s="s" if len(cells) == 1 else "")), Step(verbatim=body))
     archive = archive_name(artifact)
     when = {"if": condition} if condition else {}
     return (Step(verbatim={**when, "run": f'tar -cf "{archive}" {shlex.quote(path)}'},
@@ -2391,15 +2453,32 @@ def _send(artifact: str, path: str, condition: str = "") -> tuple[Step, Step]:
                                     "retention-days": HANDOFF_RETENTION_DAYS, "overwrite": True}}))
 
 
-def _receive(artifact: str, path: str, condition: str = "", first: bool = True) -> tuple[Step, Step]:
-    """The download of `artifact` and the step that takes its declared path into the checkout (si#1311), whose note
-    stands above the `first` one of a job only."""
-    received = RECEIVED.format(artifact=urllib.parse.quote(artifact, safe=""))
+def _receive_cells(artifact: str, path: str, condition: str, cells: Sequence[str], *, first: bool) -> list[Step]:
+    """si#1286: `_receive` once per cell in `cells`: into the checkout from one, each into a directory of its own below
+    `CELLS_DIRECTORY` from several, which the step before them makes."""
+    if len(cells) == 1:
+        return list(_receive(artifact, path, condition, first, cell=cells[0]))
+    into = {cell: f"{CELLS_DIRECTORY}/{cell}" for cell in cells}
     when = {"if": condition} if condition else {}
+    made = Step(verbatim={"name": f"Make a directory for each cell's {artifact}", **when, "shell": "bash",
+                          "run": f"mkdir -p {' '.join(into.values())}"},
+                note=CELLS_TAKEN_NOTE.format(directory=CELLS_DIRECTORY))
+    return [made, *(step for at, cell in enumerate(cells)
+                    for step in _receive(artifact, path, condition, first and at == 0, cell=cell, into=into[cell]))]
+
+
+def _receive(artifact: str, path: str, condition: str = "", first: bool = True, *, cell: str = "",
+             into: str = "") -> tuple[Step, Step]:
+    """The download of `artifact` and the step that takes its declared path into the checkout (si#1311), whose note
+    stands above the `first` one of a job only. si#1286: `cell`'s copy of it, `into` a directory of the checkout."""
+    named = _of_cell(artifact, cell) if cell else artifact
+    received = RECEIVED.format(artifact=urllib.parse.quote(named, safe=""))
+    when = {"if": condition} if condition else {}
+    where = {"working-directory": into} if into else {}
     return (Step(verbatim={**when, "uses": DOWNLOAD_ACTION,
-                           "with": {"name": artifact, "path": "${{ runner.temp }}/" + received}},
+                           "with": {"name": named, "path": "${{ runner.temp }}/" + received}},
                  note=_handoff_note(artifact, condition)),
-            Step(verbatim={"name": f"Take {artifact} into the checkout", **when, "shell": "bash",
+            Step(verbatim={"name": f"Take {named} into {into or 'the checkout'}", **when, "shell": "bash", **where,
                            "env": {UNPACK_FROM: received,
                                    UNPACK_ARCHIVE: PurePosixPath(archive_name(artifact)).name,
                                    UNPACK_PATH: PurePosixPath(path).as_posix()},
@@ -2469,15 +2548,18 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
     pending: list[str] = []
     for at, step in enumerate(expanded):
         for artifact in crossing.downloads.get(at, ()):
-            steps.extend(_receive(artifact, artifacts[artifact].path, conditions.get(artifact, ""),
-                                  first=not any(UNPACK_NOTE == each.note for each in steps)))
+            first = not any(UNPACK_NOTE == each.note for each in steps)
+            lands, when = artifacts[artifact].path, conditions.get(artifact, "")
+            steps.extend(_receive_cells(artifact, lands, when, crossing.cells[artifact], first=first)
+                         if artifact in crossing.cells else _receive(artifact, lands, when, first=first))
         minted = _app_token(step, _leaves(manifest, step, f"{where}, step {at + 1}"), at, f"{where}, step {at + 1}")
         steps.extend(minted or (step,))
         pending += crossing.uploads.get(at, ())
         if at + 1 < len(expanded) and expanded[at + 1].holds_handoff:
             continue
         for artifact in pending:
-            steps.extend(_send(artifact, artifacts[artifact].path, conditions.get(artifact, "")))
+            steps.extend(_send(artifact, artifacts[artifact].path, conditions.get(artifact, ""),
+                               crossing.cells.get(artifact, ())))
         pending = []
     # si#1265: the download cache restored right after the arch check (`on_host` puts it first), saved last of all.
     restores, saves = dist_cache_steps(toolchains, artifacts)

@@ -212,6 +212,12 @@ Matrix typeOf firn.core.Class extends firn.core.NamedResource {
     range = firn.core.StringLiteral
     subjectCardinality = 0..N
   }
+  // si#1286: the expression the run's rows come from, a job output holding the platform rows a dispatch chose, as JSON;
+  // `platform` then names every cell a run may choose. Unset: the rows are written into the file.
+  property rows_from typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
 }
 
 // One step: a product command, or a step the kernel owns (checkout, reaper, docker probe, disk preflight, upload,
@@ -487,6 +493,12 @@ Job typeOf firn.core.Class extends firn.core.NamedResource {
     range = simplon.workflow.WorkflowCall
     subjectCardinality = 0..1
     objectCardinality = 0..1
+  }
+  // si#1286: the platform cells of a matrix job this job takes files from; what each of them built crosses under a name
+  // of its own (`handoff.plan`). Read by `releasecells.to_workflow`.
+  property takes_cells typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
   }
 }
 

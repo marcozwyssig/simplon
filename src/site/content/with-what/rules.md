@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 631 | nothing - the declaration had no working meaning |
-| expression rule | 90 | something it could otherwise have said |
-| **all load-time refusals** | **721** | |
+| diagnosis | 654 | nothing - the declaration had no working meaning |
+| expression rule | 92 | something it could otherwise have said |
+| **all load-time refusals** | **746** | |
 
 si#1299 added four diagnoses and two expression rules around a `kind: file` entry's `mirrors:`. The diagnoses: an empty
 list, a mirror written twice, a mirror that is not https and so could never be fetched, and a malformed url, `url:`
@@ -82,12 +82,23 @@ the retry decided against (si#1265); and beside `version_from:` a mirror without
 version moves and then delivers the old archive as the new version (the si#493 defect). Both bind the kernel's own
 manifest with the product's.
 
+si#1223 added one diagnosis: a job declared under `workflows: release:` named `refresh-pages`, the name of the derived
+job that starts pages.yml once the release has published what the website includes. GitHub would keep one of the two.
+
+si#1163 added one diagnosis: a `with: also:` of `release:image` or `release:artifact` that is no list of non-empty
+strings. `also: latest` is a string, and the publish would have set one tag per letter, green. Measured over the ten
+reachable manifests: none is refused.
+
 si#1311 added two expression rules. An artifact that crosses from one job to another may not have a `path:` that covers
 what the consuming job runs (the checkout itself, `.git`, or the directory of the programs the kernel fetched), because
 what another job wrote would then be run there; no reachable manifest declares one. And a `toolchain:run` command in a
 job that can publish declares its output under `produces:`: it runs there in a throwaway copy of the tree, from which
 only declared output comes back. Measured over the ten reachable manifests: one command, firn's `build image-fixture`,
 and its fix is two manifest lines.
+
+si#1315 added no refusal and widened one: `release:nuget` compares what it pushes with the test record now, so a
+release command on it that binds no test result is refused when the manifest loads, as for `release:maven`. Of the ten
+reachable manifests one places the task, firn's, and it binds the record.
 
 si#1239 added one diagnosis: a snapshot version handed to `test:maven` or `release:maven`, which Gradle stages
 under timestamped names, so no test of it could be green and no release could publish it.
@@ -434,6 +445,20 @@ Since si#1018 `routes:` is the third axis on an aggregate and `env:` sits beside
 literals, so the diagnosis that refused `env:` beside an axis is gone. One diagnosis is new in its place: under
 `routes:`, a member whose own `ci: env:` sets `DELIVERY_ROUTE`, which wins over the cell's and would run that
 member on one route in every cell.
+Since si#1319 a publishing leaf in a matrix job is a diagnosis too, a member of the aggregate or a leaf with cells of
+its own: the job's token only reads, so the push would fail in every cell. One that publishes with a secret of its own
+(`env: pass:`) is let stand. A diagnosis too is a command that a release plans and that asks for more than one run, with
+`platforms:`, `python:` or `routes:`, an aggregate or a leaf: the release runs its members in one job, so one of the
+named cells would run and nothing would say so. So is an aggregate whose `runner:` would get no job.
+Since si#1286 a release per platform is derived too, and brings two expression rules: beside a release aggregate that
+names a release, or beside a second aggregate with `platforms:`, the cells are refused, because each would derive the
+same release.yml. Measured over every reachable manifest: none declares `ci: platforms:` under `ci release`. The
+diagnoses: `ci: cells:` with no cells to take files from, or naming one the release does not build; a member that is
+not `unattended: true`, or whose task needs a version, which such a release never has; a declared job under a derived
+job's name; a command of the product's own that is handed a token or a secret and does not say whether it publishes; a
+published entry with no tag; a kernel task that takes one artifact from several cells; `platforms:` or `cells:` where the file is the product's own exception, or beside a `ci:` key nothing would
+read. The others are `tag_from:`'s: it stands beside a `tag:`, or is not a file and a key; and, when the task reads the
+file, it is absent, unreadable, without the key, with it twice, with it empty, or with quotes or a comment.
 Since si#887 a leaf whose catalogue task cannot run without a parameter that neither `with:` nor
 `ci: { params: }` binds is a diagnosis too, in the main, cadence and gate files alike.
 Since si#862 the release job is derived by the same verb, through the workflow model, so its refusals are
@@ -663,7 +688,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 82 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 84 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
@@ -687,7 +712,7 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **109** coordinates and its own tree places
+rule is asked what it was actually handed. The catalogue holds **111** coordinates and its own tree places
 **20** of them; those 20 are the platform's half - in the merged tree because the catalogue put them there,
 not because this product asked - and all 20 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown

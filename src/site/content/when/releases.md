@@ -23,6 +23,54 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.78.0
+
+This release closes M1.6 (releases per platform, pages that follow).
+
+**What a product has to do:**
+
+- **Every product with derived workflows** re-renders them with `support github workflows` after the bump.
+- **A product that places `release:nuget`** binds the test result of its package, or the manifest does not load
+  (si#1315). firn is the one reachable product with the task, and it does. A plain library package gets that result
+  from the new `test:nuget`; a .NET tool package needs a task of the product's own that writes it.
+- **A product that begins to use `also:` on `release:artifact`** re-renders its launchers once (si#1163).
+- **cleon and asbundle** can replace their hand-written release workflows with derived ones; how/manifest.md says what
+  the manifest declares (si#1286).
+
+**What changed in every release:**
+
+- **A release per platform** (si#1286, requested by cleon and asbundle; Marco's decisions). An aggregate under
+  `ci release` may declare `ci: { platforms: [...] }`: release.yml then builds, tests and publishes on each platform
+  the dispatch names, with no version to type. An aggregate with `ci: { cells: [...] }` runs once after them and takes
+  the named platforms' files, for an image of two of them, say.
+- **`tag_from: { file:, key: }`** on a `kind: directory`, a `kind: image` or an `assets:` entry reads the tag the
+  build wrote (si#1286). A file or a key that is not there is red and named.
+- **Two silent defects are refused at generation** (si#1319). A `platforms:` aggregate that a release aggregate plans
+  ran on one platform, and nothing said so. A publishing step in a CI matrix has a token that only reads, so it was red
+  in every cell. A member of a release with `platforms:`, `python:` or `routes:`, a single command included, is refused
+  for the same reason. No reachable manifest has one.
+- **A website that includes an artifact follows its releases** (requested by cleon).
+  - `release:artifact` takes `also: [latest]`, as `release:image` does (si#1163). Anything but a list is refused now,
+    for both: `also: latest` used to publish the tags l, a, t, e and s.
+  - With `pages: push`, the release starts pages.yml after the publish, on the newest line only, and says so when it
+    does not (si#1223).
+  - With `pages: release`, the docs job waits for every job that publishes what the site includes (si#1320).
+  - `docs:site` is handed the token in ci.yml too, and only when the site includes an artifact from GitHub Packages
+    (si#1298).
+- **A re-run job of an older release no longer moves `latest` back** (si#1322). Before a pointer moves, origin is asked
+  again whether the release is still the newest.
+- **`release:nuget` holds the package to its test record and to the feed** (si#1315, requested by firn). A version the
+  feed already has with the same content is done, with other content it is red; `--skip-duplicate` made both green. It
+  takes `dry_run`, and `build:nuget-pack` empties its folder of older packages.
+- **`test:nuget` is new** (si#1315): a project restores the packed file and builds against it.
+- **`test:homebrew-binary-formula` hands no token to the brew container** (si#1316, raised by firn). The host downloads
+  the asset and compares it; in the container brew fetches from a stand-in for GitHub.
+- **A derived lab job publishes each test phase's results as it finishes** (si#1279, requested by netctl), so they are
+  kept when the job ends at its time limit. Container logs still leave at the end only (si#1324).
+- **`support:firn-fmt` is new** (si#1317, requested by cleon-firn): it writes what `test:model-format` only reports, and
+  the red check names the product's own command for it. The check also tells a file firn cannot parse from an
+  unformatted one.
+
 ## 0.77.0
 
 This release closes M1.5 (kernel hardened).

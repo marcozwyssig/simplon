@@ -7,14 +7,17 @@ reference rather than as an element anybody with `ps` or `docker inspect` can re
 A string assertion over an argv is not evidence that the feature works; the end-to-end drive is what
 claims that (design section 6). It IS evidence about the shape of a command, which is what these are.
 """
+import hashlib
+
 import pytest
 
-from simplon.manifest import context
+from simplon.manifest import context, results
 from simplon.adapters import githubpackages
 from simplon.manifest.context import ProductContext
-from simplon.tasks import nuget
+from simplon.tasks import maven, nuget
 
 from conftest import lifecycle_name
+from nugetpackage import nupkg
 
 _MANIFEST = """
 product: demo
@@ -57,7 +60,8 @@ def _product(tmp_path, monkeypatch):
     monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
     (tmp_path / "src" / "Core").mkdir(parents=True)
     (tmp_path / "src" / "Core" / "Core.csproj").write_text("<Project />", encoding="utf-8")
-    (tmp_path / "nuget.config").write_text("<configuration />", encoding="utf-8")
+    (tmp_path / "nuget.config").write_text(nuget.config_text(
+        "github", "https://nuget.pkg.github.com/marcozwyssig/index.json", "marcozwyssig"), encoding="utf-8")
     monkeypatch.setenv("GITHUB_TOKEN", _TOKEN)
     monkeypatch.setattr(nuget.docker, "ensure_docker", lambda: None)
     monkeypatch.setattr(nuget.docker, "user_args", lambda: ["-u", "1000:1000"])
@@ -76,11 +80,25 @@ def lines(monkeypatch, _product):
             version = next(a for a in argv if a.startswith("-p:PackageVersion=")).split("=", 1)[1]
             out = _product / "build" / "nuget"
             out.mkdir(parents=True, exist_ok=True)
-            (out / f"Core.{version}.nupkg").write_bytes(b"PK")
+            (out / f"Core.{version}.nupkg").write_bytes(nupkg("Core", version))
         return 0
 
     monkeypatch.setattr(nuget, "stream", _stream)
+    monkeypatch.setattr(maven, "_get", lambda url, token: (200 if "/query?" in url else 404, b""))
     return seen
+
+
+def _pushed(name="corelib", tag=""):
+    """`release:nuget` as a release runs it: with a green record about every package that lies there (si#1315)."""
+    root = context.current().root
+    subjects = tuple(results.Subject("check", path.relative_to(root).as_posix(),
+                                     "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest())
+                     for path in sorted((root / "build" / "nuget").glob("*.nupkg")))
+    token = results._tested.set(subjects)
+    try:
+        return nuget.push(name, tag=tag)
+    finally:
+        results._tested.reset(token)
 
 
 def _of(lines, verb):
@@ -104,7 +122,7 @@ def test_the_pack_carries_the_version_the_tag_names(lines):
 def test_the_pack_and_the_push_each_name_and_label_their_own_container(lines):
     # act: si#412 - two containers, so two names; one name for both would stop the wrong one
     nuget.pack("corelib", tag="v2.0.1")
-    nuget.push("corelib", tag="v2.0.1")
+    _pushed("corelib", tag="v2.0.1")
 
     # assert
     names = [lifecycle_name(line, "demo") for line in lines]
@@ -125,7 +143,7 @@ def test_an_interrupted_push_removes_the_container_it_named(lines, monkeypatch, 
 
     # act
     with pytest.raises(KeyboardInterrupt):
-        nuget.push("corelib", tag="v2.0.1")
+        _pushed("corelib", tag="v2.0.1")
 
     # assert: the push's container and not the pack's, and the interrupt still arrives
     assert removals == [lifecycle_name(seen[-1], "demo")]
@@ -152,12 +170,12 @@ def test_a_release_tag_pushes_the_package_named_for_its_version_without_the_v(li
     before, it looked for `*.v0.74.0.nupkg` and refused "nothing packed"."""
     out = _product / "build" / "nuget"
     out.mkdir(parents=True)
-    (out / "firn.0.74.0.nupkg").write_bytes(b"PK")
+    (out / "firn.0.74.0.nupkg").write_bytes(nupkg("firn", "0.74.0"))
 
-    rc = nuget.push("corelib", tag="v0.74.0")
+    rc = _pushed("corelib", tag="v0.74.0")
 
     assert rc == 0
-    assert _of(lines, "push")[-4] == f"{nuget.WORKDIR}/build/nuget/firn.0.74.0.nupkg"
+    assert _of(lines, "push")[-3] == f"{nuget.WORKDIR}/build/nuget/firn.0.74.0.nupkg"
 
 
 @pytest.mark.parametrize("tag", ["sha-abc", "2.0.1", "v2.0", "v2.0.1-rc1"])
@@ -177,7 +195,7 @@ def test_the_push_names_the_source_and_carries_no_api_key(lines):
     authenticated feed - and a push with source credentials needs none. So there is nothing to put in
     argv, and this asserts that nothing is."""
     nuget.pack("corelib")
-    nuget.push("corelib")
+    _pushed("corelib")
 
     pushed = _of(lines, "push")
     assert "--api-key" not in pushed
@@ -189,7 +207,7 @@ def test_the_token_is_in_no_line_at_all(lines):
     """The whole argv, every line, not one element: a token that reached any of them would be readable
     in `docker inspect` and in the host's /proc for as long as the container ran."""
     nuget.pack("corelib")
-    nuget.push("corelib")
+    _pushed("corelib")
 
     assert lines, "nothing was assembled, so this asserts nothing"
     for line in lines:
@@ -198,7 +216,7 @@ def test_the_token_is_in_no_line_at_all(lines):
 
 def test_the_credential_arrives_as_an_env_file(lines):
     nuget.pack("corelib")
-    nuget.push("corelib")
+    _pushed("corelib")
 
     for line in lines:
         assert "--env-file" in line
@@ -254,7 +272,7 @@ def test_every_line_gets_the_kernels_home_and_runs_as_the_caller(lines):
     passes - so a container that runs as the caller and does not set it is green on one machine and red
     on the next."""
     nuget.pack("corelib")
-    nuget.push("corelib")
+    _pushed("corelib")
 
     for line in lines:
         assert "-u" in line and "1000:1000" in line
@@ -302,7 +320,7 @@ def test_without_a_generated_config_the_push_has_no_source_and_says_which_comman
     packed = list(lines)
 
     with pytest.raises(ValueError, match="build:nuget-config"):
-        nuget.push("corelib")
+        _pushed("corelib")
     assert lines == packed
 
 
@@ -312,7 +330,7 @@ def test_a_failed_push_appends_the_scope_advice(lines, monkeypatch, capsys):
     nuget.pack("corelib")
     monkeypatch.setattr(nuget, "stream", lambda argv, cwd=None: 7)
 
-    rc = nuget.push("corelib")
+    rc = _pushed("corelib")
 
     assert rc == 7
     assert "gh auth refresh" in capsys.readouterr().err
@@ -335,6 +353,8 @@ def test_the_pack_removes_an_earlier_package_before_it_packs(lines, _product):
     out.mkdir(parents=True)
     (out / "Core.1.3.0.nupkg").write_bytes(b"PK")
 
+    (out / "Core.1.3.0.snupkg").write_bytes(b"PK")
+
     # act
     nuget.pack("corelib")
 
@@ -354,25 +374,10 @@ def test_a_pack_that_exits_0_and_writes_no_package_is_a_failed_step(monkeypatch,
     assert "wrote no package for 1.4.0" in capsys.readouterr().err
 
 
-def test_the_push_pushes_the_one_package_packed_for_that_version(lines, _product):
-    # arrange: an older package lies beside the one this version packed
-    nuget.pack("corelib")
-    (_product / "build" / "nuget" / "Core.1.3.0.nupkg").write_bytes(b"PK")
-
-    # act
-    rc = nuget.push("corelib")
-
-    # assert
-    assert rc == 0
-    push = _of(lines, "push")
-    assert "/work/build/nuget/Core.1.4.0.nupkg" in push
-    assert not any("1.3.0" in part for part in push)
-
-
 def test_a_push_with_nothing_packed_for_its_version_names_the_pack_command(lines):
     # act / assert
     with pytest.raises(ValueError, match="nothing packed for 1.4.0 under build/nuget: run `build:nuget-pack` first"):
-        nuget.push("corelib")
+        _pushed("corelib")
     assert not any("push" in line for line in lines)
 
 

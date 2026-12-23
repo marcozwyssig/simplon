@@ -353,6 +353,15 @@ def launcher(product: str) -> str:
     return f"./{shim(product)}"
 
 
+def typed(group: str, name: str) -> str:
+    """The current product's command as a user types it: `./firn.sh build gradle`.
+
+    The group path spelt as the CLI types it, not the bare flat alias `word_for` would give: `argv_for` of
+    the qualified word is what knows a collapsed group and a group-default namesake."""
+    ctx = current()
+    return " ".join((launcher(ctx.name), *ctx.manifest().argv_for(group.replace(".", " ") + " " + name)))
+
+
 def set_current(ctx: ProductContext) -> ProductContext:
     """Register the process' product context (called once by the product's paths adapter at import) and
     return it, so the adapter can `CONTEXT = context.set_current(context.ProductContext.resolve(...))`."""

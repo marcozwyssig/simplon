@@ -667,6 +667,35 @@ support_firn_editor typeOf simplon.pipeline.CatalogueTask {
     help = "seconds firn may run (default 900); a run past it is red and its container removed"
   }
 }
+// `firn fmt` (si#1317, demand from cleon-firn): the write side of `test:model-format`, which can only report. Under
+// `support` and not beside `build:model`: a derived CI runs every command under `ci: build:`, and a job that formats
+// its own checkout would then pass `test:model-format` on a commit that is not formatted. DECLARED, NOT PLACED: the
+// firn image is the product's pin. firn formats the files of the path dependencies too, and its --check reports the
+// same ones, so both tasks take firn's scope as it is.
+support_firn_fmt typeOf simplon.pipeline.CatalogueTask {
+  key = "support:firn-fmt"
+  body = "simplon.tasks.firngen:format_write"
+  help = "Format the firn model and templates with firn fmt"
+  details = "Names the files it changed, those of the projects this one depends on included."
+  unattended = true
+  params p_image typeOf simplon.pipeline.TaskParam {
+    key = "image"
+    required = true
+    help = "the pinned firn image, the same as test:model-format's"
+  }
+  params p_cwd typeOf simplon.pipeline.TaskParam {
+    key = "cwd"
+    help = "the directory under the root where firn.toml is (a plain relative path)"
+  }
+  params p_network typeOf simplon.pipeline.TaskParam {
+    key = "network"
+    help = "the docker network firn runs on ('none' for no networking)"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
+}
 support_environments typeOf simplon.pipeline.CatalogueTask {
   key = "support:environments"
   body = "simplon.tasks.env:environments"
@@ -2112,6 +2141,10 @@ release_artifact typeOf simplon.pipeline.CatalogueTask {
     key = "tag"
     help = "the tag to publish under, for a version only known after a build"
   }
+  params p_also typeOf simplon.pipeline.TaskParam {
+    key = "also"
+    help = "further tags set on the digest just pushed (e.g. latest beside the version): the same bytes, not a second push"
+  }
   input directory typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.directory
     param = "name"
@@ -2196,11 +2229,58 @@ build_nuget_pack typeOf simplon.pipeline.CatalogueTask {
     needs = simplon.vocabulary.artifact.f_path
   }
 }
+// si#1315 (Marco, 2026-12-23): the test result about a plain library package, so `release:nuget` has a record to
+// hold its push against (a Chocolatey package has `test:choco`). An empty project in the entry's pinned SDK image
+// restores the packed file from a folder that is its one source for that id, and builds. Without dependencies both
+// steps run with no network and no token. With dependencies the restore, and only it, gets the product's
+// `nuget.config`, the network and the token that file names, as `build:nuget-pack` does; the build never does.
+// DECLARED, NOT PLACED: a product that publishes no NuGet library has nothing for it.
+test_nuget typeOf simplon.pipeline.CatalogueTask {
+  key = "test:nuget"
+  body = "simplon.tasks.nuget:check"
+  help = "Build an empty project against the packed NuGet package"
+  details = "In the artifact's SDK image, from the package file itself; records its sha256."
+  unattended = true
+  token = "github"
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "read"
+    reason = "it restores the package's dependencies from GitHub Packages with the run's GITHUB_TOKEN"
+  }
+  params p_name typeOf simplon.pipeline.TaskParam {
+    key = "name"
+    required = true
+    help = "the nuget artifact whose packed package to test (normally bound with `consumes:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the release tag vX.Y.Z whose version X.Y.Z to test; without it, the entry's `tag:` as written"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds each step (restore, build) may take; a step past it is red (default 600)"
+  }
+  params p_results typeOf simplon.pipeline.TaskParam {
+    key = "results"
+    help = "the test result to write the verdict record to (normally bound with `produces:`)"
+  }
+  input nuget typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.nuget
+    param = "name"
+    needs = simplon.vocabulary.nuget.f_image
+    needs = simplon.vocabulary.artifact.f_path
+  }
+  output test_result typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.test_result
+    param = "results"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
 release_nuget typeOf simplon.pipeline.CatalogueTask {
   key = "release:nuget"
   body = "simplon.tasks.nuget:push"
   help = "Push the packed package to GitHub's NuGet feed"
-  details = "The package build:nuget-pack wrote for this version."
+  details = "Only a package its test ran. The feed is asked first: the same content is done, other content is refused."
   unattended = true
   publishes = true
   token = "github"
@@ -2217,6 +2297,11 @@ release_nuget typeOf simplon.pipeline.CatalogueTask {
     key = "tag"
     help = "the package version to push, for one only known after a build"
   }
+  params p_dry_run typeOf simplon.pipeline.TaskParam {
+    key = "dry_run"
+    help = "Run every check the push needs, compare with what the feed holds, and say what it would push; push nothing."
+    short = "-n"
+  }
   input nuget typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.nuget
     param = "name"
@@ -2226,6 +2311,9 @@ release_nuget typeOf simplon.pipeline.CatalogueTask {
   }
   input evidence typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.test_result
+    // si#1315: the `test:nuget` or `test:choco` record. The body holds the sha256 of every package in the folder
+    // against what the record ran (`results.untested`) before the feed is asked.
+    compares_evidence = true
   }
 }
 // si#128, and the comment is the ticket's own warning: GitHub Packages has NO Conan registry - the
@@ -2576,10 +2664,12 @@ build_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
 // macOS machine runs before it (Marco, 2026-12-19, topology A). `where: host` on the binary's own machine: a twin of
 // the formula with a `file://` url to the binary, installed and tested with the host's brew in a throwaway tap. The
 // download strategy does not run there. `where: image` in the release job: the formula `build:homebrew-binary-formula`
-// rendered, `brew audit --strict`, `brew style` and `brew fetch` in the pinned brew image, the fetch through the
-// strategy against the draft's asset with the run's GITHUB_TOKEN. Only the image run's record is evidence for
-// `release:homebrew-tap`: it names the formula's digest. On a dry run (si#1300) there is no asset: the image run audits
-// and styles the placeholder formula the build's dry run rendered, and names what it did not check.
+// rendered. The host downloads the draft's asset with the run's GITHUB_TOKEN and compares its sha256; the pinned brew image
+// runs `brew audit --strict`, `brew style` and `brew fetch`, the fetch through the strategy from a stand-in in the
+// container that answers as GitHub does, so the token never enters it (si#1316). Only the image run's record is evidence
+// for `release:homebrew-tap`: it names the formula's digest. On a dry run (si#1300) there is no asset: the image run
+// checks the placeholder formula the build's dry run rendered the same way, but for the download on the host, and names
+// what it did not check.
 test_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
   key = "test:homebrew-binary-formula"
   body = "simplon.tasks.homebrewbinary:check"
@@ -2599,7 +2689,7 @@ test_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
   params p_where typeOf simplon.pipeline.TaskParam {
     key = "where"
     required = true
-    help = "host: install and test a twin with this machine's brew; image: audit, style and fetch the formula in the brew image"
+    help = "host: install and test a twin with this machine's brew; image: download the asset here, then audit, style and fetch the formula in the brew image, which gets no token"
   }
   params p_tag typeOf simplon.pipeline.TaskParam {
     key = "tag"
@@ -2611,7 +2701,7 @@ test_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
   }
   params p_dry_run typeOf simplon.pipeline.TaskParam {
     key = "dry_run"
-    help = "With `where: image`, audit and style the formula a dry run rendered, fetch nothing, and say what was not checked. `where: host` runs for real."
+    help = "With `where: image`, check the formula a dry run rendered in the brew image, ask GitHub nothing, and say what was not checked. `where: host` runs for real."
     short = "-n"
   }
   input binary typeOf simplon.pipeline.Port {

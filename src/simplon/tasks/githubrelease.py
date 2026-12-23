@@ -440,7 +440,7 @@ def publish(tag: str = "", dry_run: bool = False) -> int:
     # that is no release version (`v2.0.0-rc1`) has no line, and GitHub's own rule stays.
     latest: bool | None = None
     if release.VERSION.fullmatch(version):
-        latest = release.newest(version)
+        latest = release.newest(version, dry_run=dry_run)
         if latest is None:
             log.error(f"{version} was not published: whether it may be marked \"Latest\" has no answer; it stays a "
                       f"draft")

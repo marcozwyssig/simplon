@@ -166,6 +166,8 @@ class Image:
     context: str
     build_args: dict[str, str] = field(default_factory=dict)
     tag: str = ""
+    #: si#1286. Where a build writes the tag, `tag_from:`, beside no `tag:`; read when a tag is asked for.
+    tag_from: artifactsection.TagFrom | None = None
     #: si#347. Empty is the single-platform image this module always built, with the argv it always had.
     platforms: tuple[str, ...] = ()
     #: si#347. The declared images this one is built FROM, as (name, image) pairs in declaration order,
@@ -392,6 +394,7 @@ def declared_image(section: Mapping, name: str, source: str, chain: tuple[str, .
         context=_inside_the_product(entry.context or "", "context", where),
         build_args=dict(entry.build_args or {}),
         tag=entry.tag or "",
+        tag_from=artifactsection.tag_from(entry.tag, entry.tag_from, where),
         platforms=platforms,
         contexts=_contexts(section, entry.contexts or (), (*chain, name), where, source, coordinate),
         files=_file_contexts(section, entry.contexts or (), where),
@@ -495,15 +498,8 @@ def run_first(artifact: str, coordinate: str) -> str:
 
 
 def _typed(commands: Iterable[tuple[str, str]]) -> list[str]:
-    """Each (group, name) as the user types it, backquoted: `./firn.sh build gradle`.
-
-    The group path spelt as the CLI types it, not the bare flat alias `word_for` would give: `argv_for` of
-    the qualified word is what knows a collapsed group and a group-default namesake."""
-    ctx = context.current()
-    manifest = ctx.manifest()
-    return ["`" + " ".join((context.launcher(ctx.name),
-                            *manifest.argv_for(group.replace(".", " ") + " " + name))) + "`"
-            for group, name in commands]
+    """Each (group, name) as the user types it, backquoted: `./firn.sh build gradle`."""
+    return [f"`{context.typed(group, name)}`" for group, name in commands]
 
 
 def run_platforms(name: str, declared: Sequence[str]) -> dict[str, list[tuple[str, str]]]:
@@ -551,11 +547,14 @@ def resolve_tag(cfg: Image, tag: str, derived: str = "") -> str:
     stating `build_args: { VERSION: ... }` moves the tag with it, which is the property that keeps one
     number in one place whichever place that turns out to be.
     """
-    resolved = tag or cfg.tag or derived
+    # si#1286: `tag_from:` stands where `tag:` does, before the derived VERSION, and is red rather than falling to it.
+    read = (artifactsection.read_tag(cfg.tag_from, context.current().root)
+            if cfg.tag_from is not None and not tag else "")
+    resolved = tag or cfg.tag or read or derived
     if not resolved:
         raise ValueError(
-            f"no tag: declare `tag:` in the `{SECTION}:` section for a constant one, or pass --tag for a "
-            f"version that is only known after a build. Neither is needed in a git checkout - the tag "
+            f"no tag: declare `tag:` in the `{SECTION}:` section for a constant one, or `tag_from:` or --tag for a "
+            f"version that is only known after a build. None is needed in a git checkout - the tag "
             f"then defaults to the derived {VERSION_ARG} - and this tree is not one, or has no commit "
             f"yet (the warning above says which)")
     return resolved
@@ -1414,7 +1413,7 @@ def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = Fa
     `dry_run` runs every check a push needs, and pushes nothing and logs in nowhere.
 
     `also` (si#994, Marco 2026-12-08, sub-choice ii) names further tags of the SAME bytes: once the push under
-    the resolved tag is read back, each is set in the registry on the digest that reference serves (`_also`),
+    the resolved tag is read back, each is set in the registry on the digest that reference serves (`set_aliases`),
     so `latest` beside `sha-<7>` is one build, one test and one evidence check, not a second bake whose
     platform digests would differ (si#789's measurement). The evidence rule (si#938) is asked about the one
     reference it ran; an alias names no new bytes.
@@ -1424,20 +1423,9 @@ def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = Fa
     without a digest, so the hand-off to the next job holds on a dry run. An earlier run's record is removed
     first, so a failed push leaves none behind.
     """
-    aliases = list(dict.fromkeys(also or ()))
-    # si#1193: an `also:` name is a constant, so every release moves it - a "latest" pointer, which only the newest
-    # line moves. The versioned tag is published either way; for a tag that is no release version there is no line.
-    if aliases and release_task.VERSION.fullmatch(tag.strip()):
-        latest = release_task.newest(tag.strip())
-        if latest is None:
-            log.error(f"release:image '{name}': whether {tag.strip()} may move {', '.join(aliases)} has no answer, so "
-                      f"nothing was pushed")
-            return 1
-        if not latest:
-            log.warn(f"release:image '{name}': {tag.strip()} is not the newest release, so {', '.join(aliases)} "
-                     f"{'is' if len(aliases) == 1 else 'are'} not moved - only the newest line publishes latest "
-                     f"(si#1193); {tag.strip()} itself is published")
-            aliases = []
+    aliases = movable_aliases("release:image", name, tag.strip(), also, dry_run=dry_run)
+    if aliases is None:
+        return 1
     out = _record_path(context.current().manifest_data(), record) if record else None
     if out is not None:
         out.unlink(missing_ok=True)
@@ -1453,7 +1441,7 @@ def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = Fa
     derived = derived_arguments(cfg, root, tag)
     resolved = resolve_tag(cfg, tag, {**derived, **cfg.build_args}.get(VERSION_ARG, ""))
     ref = reference(cfg, resolved)
-    if not _aliases_hold(aliases, resolved, name):
+    if not aliases_hold("release:image", name, resolved, aliases):
         return 1
 
     if cfg.platforms:
@@ -1490,7 +1478,7 @@ def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = Fa
                + _also_said(cfg, aliases))
         return _recorded(out, ref, "", rehearsal=True)
     pushed = _credentialed(cfg, ref, githubpackages.docker_login,
-                           lambda: _push(cfg, name, root, ref, derived) or _also(cfg, ref, aliases)
+                           lambda: _push(cfg, name, root, ref, derived) or set_aliases(ref, aliases)
                            or _package_holds(cfg, ref))
     if pushed != 0 or out is None:
         return pushed
@@ -1501,18 +1489,42 @@ def release(name: str = "", tag: str = "", archive: str = "", dry_run: bool = Fa
 _TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}\Z")
 
 
-def _aliases_hold(aliases: Sequence[str], resolved: str, name: str) -> bool:
+def movable_aliases(coordinate: str, name: str, tag: str, also: Sequence[str] | None, *,
+                    dry_run: bool = False) -> list[str] | None:
+    """The `also:` tags this publish of `tag` may set, each once: all of them, none, or None after saying why the
+    question has no answer, before anything is pushed. `release:image` and `release:artifact` (si#1163) ask it.
+
+    si#1193: an `also:` name is a constant, so every release moves it - a "latest" pointer, which only the newest
+    line moves. The versioned tag is published either way; for a tag that is no release version (vX.Y.Z) there is no
+    line to compare, so it always moves them."""
+    aliases = list(dict.fromkeys(also or ()))
+    if not aliases or not release_task.VERSION.fullmatch(tag):
+        return aliases
+    latest = release_task.newest(tag, dry_run=dry_run)
+    if latest is None:
+        log.error(f"{coordinate} '{name}': whether {tag} may move {', '.join(aliases)} has no answer, so "
+                  f"nothing was pushed")
+        return None
+    if not latest:
+        log.warn(f"{coordinate} '{name}': {tag} is not the newest release, so {', '.join(aliases)} "
+                 f"{'is' if len(aliases) == 1 else 'are'} not moved - only the newest line publishes latest "
+                 f"(si#1193); {tag} itself is published")
+        return []
+    return aliases
+
+
+def aliases_hold(coordinate: str, name: str, resolved: str, aliases: Sequence[str]) -> bool:
     """True when every `also:` entry can be set as a tag beside `resolved`; False after saying which cannot,
     before anything is pushed. The resolved tag itself is refused, because the alias would set nothing and a
     reader of the manifest would take it for a second tag."""
     wrong = [alias for alias in aliases if not isinstance(alias, str) or not _TAG.match(alias)]
     if wrong:
-        log.error(f"release:image '{name}': `also:` names {', '.join(repr(a) for a in wrong)}, which is no tag a "
+        log.error(f"{coordinate} '{name}': `also:` names {', '.join(repr(a) for a in wrong)}, which is no tag a "
                   f"registry takes (letters, digits, `_`, `.`, `-`, at most 128, not starting with `.` or `-`), so "
                   f"nothing was pushed")
         return False
     if resolved in aliases:
-        log.error(f"release:image '{name}': `also:` names '{resolved}', the tag this release publishes under "
+        log.error(f"{coordinate} '{name}': `also:` names '{resolved}', the tag this release publishes under "
                   f"anyway, so the alias would set nothing - take it out of `also:`; nothing was pushed")
         return False
     return True
@@ -1540,7 +1552,7 @@ def _record_path(document: Mapping[str, Any], record: str) -> Path:
 
 def _read_back_digest(ref: str) -> str:
     """The digest the registry serves for `ref`, asked with oras (provisioned before the push); "" when it could
-    not be read, which `_recorded` refuses rather than writing a record without one (si#916) and `_also` refuses
+    not be read, which `_recorded` refuses rather than writing a record without one (si#916) and `set_aliases` refuses
     rather than setting an alias by tag (si#994)."""
     fetched = run(["oras", "manifest", "fetch", "--descriptor", ref], timeout=limits.ORAS, terminal=False)
     try:
@@ -1549,7 +1561,7 @@ def _read_back_digest(ref: str) -> str:
         return ""
 
 
-def _also(cfg: Image, ref: str, aliases: Sequence[str]) -> int:
+def set_aliases(ref: str, aliases: Sequence[str]) -> int:
     """si#994: tag the digest `ref` serves, as read back from the registry, under each alias, and read every
     alias back against that digest. Run inside the push's credential scope, after its read-back, so an alias
     is only ever set on bytes that are published, tested and checked.
@@ -1564,7 +1576,8 @@ def _also(cfg: Image, ref: str, aliases: Sequence[str]) -> int:
         log.error(f"{ref} is published, but its digest could not be read back, so {', '.join(aliases)} was not "
                   f"set - an alias set by tag could name other bytes")
         return 1
-    pinned = f"{ref.rsplit(':', 1)[0]}@{digest}"
+    repository = ref.rsplit(":", 1)[0]
+    pinned = f"{repository}@{digest}"
     log.info(f"tagging {pinned} as {', '.join(aliases)}")
     # Bounded like every oras call here: a tag that hangs is no verdict.
     tagged = run(["oras", "tag", pinned, *aliases], timeout=limits.ORAS, terminal=False)
@@ -1573,13 +1586,13 @@ def _also(cfg: Image, ref: str, aliases: Sequence[str]) -> int:
                   f"{', '.join(aliases)} may not name it - set them by hand: oras tag {pinned} {' '.join(aliases)}")
         return 1
     for alias in aliases:
-        aliased = reference(cfg, alias)
+        aliased = f"{repository}:{alias}"
         there = _read_back_digest(aliased)
         if there != digest:
             log.error(f"`oras tag` exited 0, but {aliased} names {there or 'nothing readable'}, not {digest} - the "
                       f"alias does not serve what was published under {ref}")
             return 1
-    log.ok(f"{', '.join(reference(cfg, alias) for alias in aliases)} name {digest}, the bytes of {ref}")
+    log.ok(f"{', '.join(f'{repository}:{alias}' for alias in aliases)} name {digest}, the bytes of {ref}")
 
     return 0
 
@@ -2439,7 +2452,7 @@ def _release_archive(cfg: Image, name: str, root: Path, tag: str, directory: Pat
     derived = derived_arguments(cfg, root, tag)
     resolved = resolve_tag(cfg, tag, {**derived, **cfg.build_args}.get(VERSION_ARG, ""))
     ref = reference(cfg, resolved)
-    if not _aliases_hold(aliases, resolved, name):
+    if not aliases_hold("release:image", name, resolved, aliases):
         return 1
     tar, record = directory / ARCHIVE.format(name=name), directory / DIGESTS.format(name=name)
     held = _held_record(record, tar, cfg.platforms)
@@ -2465,7 +2478,7 @@ def _release_archive(cfg: Image, name: str, root: Path, tag: str, directory: Pat
                f"tested, and oras is here to push it; nothing was pushed to {ref}" + _also_said(cfg, aliases))
         return _recorded(out, ref, "", rehearsal=True)
     pushed = _credentialed(cfg, ref, githubpackages.login,
-                           lambda: _push_archive(cfg, ref, tar, index) or _also(cfg, ref, aliases)
+                           lambda: _push_archive(cfg, ref, tar, index) or set_aliases(ref, aliases)
                            or _package_holds(cfg, ref))
     # `_push_archive` read the index back and held it equal to this one, so it is what the registry serves.
     return pushed if pushed != 0 else _recorded(out, ref, index, rehearsal=False)

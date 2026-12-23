@@ -4572,10 +4572,11 @@ def test_without_also_nothing_is_tagged(cli, logins):
 @pytest.mark.parametrize("newest, tagged", [("false", False), ("true", True)])
 def test_an_older_lines_patch_publishes_its_version_and_moves_no_alias(cli, logins, capsys, monkeypatch, newest,
                                                                      tagged):
-    # arrange: the release job's decision, handed over; origin is not asked again
+    # arrange: the release job's decision, handed over; only a `true` is asked again (si#1322)
     cli.outputs[("oras", "manifest", "fetch")] = _descriptor("sha256:dd")
     monkeypatch.setenv(release_task.NEWEST_ENV, newest)
-    monkeypatch.setattr(gitops, "remote_tags", lambda: pytest.fail("the handed decision is asked again"))
+    monkeypatch.setattr(gitops, "remote_tags", lambda: ["v1.0.0", "v1.0.1"] if newest == "true" else
+                        pytest.fail("a handed `false` is asked again"))
 
     # act
     rc = image.release(name="app", tag="v1.0.1", also=["latest"])
@@ -4588,9 +4589,47 @@ def test_an_older_lines_patch_publishes_its_version_and_moves_no_alias(cli, logi
     assert ("v1.0.1 is not the newest release, so latest is not moved" in said.out + said.err) is not tagged
 
 
-def test_an_alias_whose_newest_question_has_no_answer_pushes_nothing(cli, logins, capsys, monkeypatch):
-    # arrange: no decision handed, and origin cannot be asked
-    monkeypatch.delenv(release_task.NEWEST_ENV, raising=False)
+def test_a_re_run_after_a_newer_release_publishes_its_version_and_leaves_the_alias(cli, logins, capsys, monkeypatch):
+    """si#1322: the re-run job is handed the first attempt's `true`, and origin has v1.1.0 since."""
+    # arrange
+    cli.outputs[("oras", "manifest", "fetch")] = _descriptor("sha256:dd")
+    monkeypatch.setenv(release_task.NEWEST_ENV, "true")
+    monkeypatch.setattr(gitops, "remote_tags", lambda: ["v1.0.1", "v1.1.0"])
+
+    # act
+    rc = image.release(name="app", tag="v1.0.1", also=["latest"])
+
+    # assert
+    said = capsys.readouterr()
+    assert rc == 0, said.out + said.err
+    assert [argv[-1] for argv in cli.argv_starting("docker", "push")] == ["ghcr.io/owner/demo-app:v1.0.1"]
+    assert cli.argv_starting("oras", "tag") == []
+    assert "origin has v1.1.0 since" in said.out + said.err
+
+
+def test_a_rehearsal_takes_the_handed_true_without_asking_because_its_step_has_no_token(cli, logins, capsys,
+                                                                                        monkeypatch):
+    """si#1322: a private repository refuses the listing without a token, and the rehearsal step of a job of its own
+    is handed none (`test_the_rehearsal_of_a_moving_push_is_handed_the_decision_and_no_token`)."""
+    # arrange
+    monkeypatch.setenv(release_task.NEWEST_ENV, "true")
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setattr(gitops, "remote_tags", lambda: None)
+
+    # act
+    rc = image.release(name="app", tag="v1.0.1", also=["latest"], dry_run=True)
+
+    # assert
+    said = capsys.readouterr()
+    assert rc == 0, said.out + said.err
+    assert cli.argv_starting("docker", "push") == [] and logins == []
+    assert "the real release asks origin again" in said.out + said.err
+
+
+@pytest.mark.parametrize("handed", ["", "true"])
+def test_an_alias_whose_newest_question_has_no_answer_pushes_nothing(cli, logins, capsys, monkeypatch, handed):
+    # arrange: no decision handed, or one to ask again (si#1322), and origin cannot be asked
+    monkeypatch.setenv(release_task.NEWEST_ENV, handed)
     monkeypatch.setattr(gitops, "remote_tags", lambda: None)
 
     # act
@@ -4889,3 +4928,16 @@ def test_the_shown_streams_keep_the_first_lines_indentation():
     shown = image.unsaid("tool", Result(0, "\n  indented\nflush\n", "   \n"), "missing")
     assert shown is not None
     assert "  stdout:\n      indented\n    flush\n  stderr:\n    (nothing)" in shown
+
+
+def test_a_tag_the_build_wrote_stands_before_the_derived_version_and_is_red_rather_than_falling_to_it(_product):
+    """si#1286: a product that computes its version never means `git describe`'s."""
+    data = image.declared(_images(app={"registry": "ghcr.io/owner", "repository": "demo-app", "dockerfile": "Dockerfile",
+                                       "context": ".", "tag_from": {"file": "tags.env", "key": "V"}}), "app")
+
+    with pytest.raises(ValueError, match="reads V from tags.env, and there is no such file"):
+        image.resolve_tag(data, "", "v0.1.0-3-gabc")
+    (_product / "tags.env").write_text("V=2026-3\n")
+
+    assert image.resolve_tag(data, "", "v0.1.0-3-gabc") == "2026-3"
+    assert image.resolve_tag(data, "typed", "v0.1.0-3-gabc") == "typed"

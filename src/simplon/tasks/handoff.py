@@ -59,22 +59,26 @@ class Run(NamedTuple):
     """One job as the hand-off sees it. `steps[i]` holds the (command path, spec) of every leaf step `i` runs -
     one for a leaf, the plan for an aggregate, none for a verbatim step. `matrix` is true for a job with a
     `strategy:`, which runs once per entry. `needs` is what the product declared; `condition` is the
-    job-level `if:` as text, empty for none."""
+    job-level `if:` as text, empty for none. `takes` (si#1286) names the platform cells of the matrix job it needs whose
+    files this job takes, each cell's under a name of its own."""
 
     job: str
     steps: "tuple[tuple[tuple[str, TaskCommand], ...], ...]"
     matrix: bool = False
     needs: tuple[str, ...] = ()
     condition: str = ""
+    takes: tuple[str, ...] = ()
 
 
 class Handoff(NamedTuple):
     """What one job gains: the jobs it must wait for (only those the hand-off adds), the artifacts it uploads
-    AFTER step i, and those it downloads BEFORE step i."""
+    AFTER step i, and those it downloads BEFORE step i. `cells` (si#1286): an artifact that crosses out of a matrix job ->
+    the cells whose file does, on the matrix job every cell some job takes and on a taking job its own."""
 
     needs: tuple[str, ...] = ()
     uploads: Mapping[int, tuple[str, ...]] = {}
     downloads: Mapping[int, tuple[str, ...]] = {}
+    cells: Mapping[str, tuple[str, ...]] = {}
 
 
 def _bound(sides: Mapping[str, tuple[str, ...]]) -> tuple[str, ...]:
@@ -225,6 +229,7 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
     needs: dict[str, list[str]] = {run.job: [] for run in runs}
     uploads: dict[str, dict[int, list[str]]] = {run.job: {} for run in runs}
     downloads: dict[str, dict[int, list[str]]] = {run.job: {} for run in runs}
+    cells: dict[str, dict[str, tuple[str, ...]]] = {run.job: {} for run in runs}
     for run in runs:
         fetched: set[str] = set()
         for at, leaves in enumerate(run.steps):
@@ -252,7 +257,8 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
                             f"{', '.join(repr(job) for job in makers)} - one run uploads an artifact once, so "
                             f"produce it in one job, or run '{path}' in a job that produces it itself")
                     (source, after), = makers.items()
-                    if matrix[source]:
+                    taken = matrix[source] and source in run.needs and bool(run.takes)
+                    if matrix[source] and not taken:
                         raise ValueError(
                             f"{where}: '{path}' consumes '{artifact}', which job '{source}' produces, and '{source}' "
                             f"runs once per matrix entry - one run uploads an artifact once, so produce it in a "
@@ -296,6 +302,9 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
                             f"`if: {condition[source]}`, and job '{run.job}' does not - when '{source}' is skipped "
                             f"GitHub skips '{run.job}' with it, and a skipped job is not a red one; give both jobs "
                             f"the same `if:`, or run '{path}' in '{source}'")
+                    if taken:
+                        cells[run.job][artifact] = run.takes
+                        cells[source][artifact] = tuple(dict.fromkeys((*cells[source].get(artifact, ()), *run.takes)))
                     if artifact not in fetched:
                         fetched.add(artifact)
                         downloads[run.job].setdefault(0, []).append(artifact)
@@ -307,7 +316,7 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
     _acyclic(workflow, {run.job: (*run.needs, *needs[run.job]) for run in runs}, added)
     return {run.job: Handoff(tuple(needs[run.job]),
                              {at: tuple(names) for at, names in uploads[run.job].items()},
-                             {at: tuple(names) for at, names in downloads[run.job].items()})
+                             {at: tuple(names) for at, names in downloads[run.job].items()}, cells[run.job])
             for run in runs}
 
 

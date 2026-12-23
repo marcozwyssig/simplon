@@ -367,7 +367,7 @@ class _CommandSpecModel(BaseModel):
     keep_awake: bool = False
     hidden: bool = False
     unattended: bool | None = None
-    publishes: bool = False
+    publishes: bool | None = None
     after_all: bool = False
     before_all: bool = False
     advisory: bool = False
@@ -423,11 +423,12 @@ class _CommandSpecModel(BaseModel):
 
     @field_validator("publishes", mode="before")
     @classmethod
-    def _strict_bool(cls, value: object) -> bool:
+    def _strict_bool(cls, value: object) -> bool | None:
         # si#490: strict for `_tri_state`'s reason. A quoted "true" that coerced would be a publish a dry run
-        # skips by accident, and a quoted "false" one it runs by accident; neither has a reading.
+        # skips by accident, and a quoted "false" one it runs by accident; neither has a reading. None is "not said",
+        # which a release per platform tells from a written false (si#1286, `TaskCommand.publishes_said`).
         if value is None:
-            return False
+            return None
         if not isinstance(value, bool):
             raise ValueError(
                 f"'publishes' is true or false, got '{value}'. It says whether this task's act cannot be "
@@ -948,6 +949,8 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # keys, in the shapes the generated schema checks. A catalogue-less load checks against the same model.
     artifactsection.check(data, getattr(catalogue, "kinds", {}) or artifactsection.REFINES,
                           manifest_path or "the manifest")
+    # si#1286: the same for `tag_from:` under `assets:`, which has no kinds and so no shapes of its own.
+    artifactsection.check_assets_tag_from(data, manifest_path or "the manifest")
     # si#1122: every vsix entry's `open_vsx:` names one server, whether or not a command publishes it yet.
     vsixregistry.check(data, manifest_path or "the manifest")
     # si#873: a `sources:` section the kernel cannot read (a scalar, an unknown key, `..` in a path, a path
@@ -1086,7 +1089,9 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # counted towards ambiguity. A typo in a nested path has to fail at load, not disable a gate.
     taxonomy = CommandTaxonomy.from_tree(tree)
     mirrored = artifactsection.mirrored_on_github(data)
-    commands = {group: {name: _reads_its_mirror(_command(spec, group, name, taxonomy, areas, product_tasks), mirrored)
+    included = artifactsection.included_from_github(data)
+    commands = {group: {name: _reads_its_includes(_reads_its_mirror(
+                            _command(spec, group, name, taxonomy, areas, product_tasks), mirrored), included)
                         for name, spec in members.items()}
                 for group, members in model.groups.items()}
     for name in groups:
@@ -1097,6 +1102,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
             raise ValueError(
                 f"groups entry '{name}' names a nested group the `taxonomy:` block does not declare - "
                 f"declare it there, or move its commands to a top-level group")
+    _check_also(commands)
     if validate_with:
         _validate_param_bindings(commands)
     loaded = Manifest(groups=groups, env_groups=env_groups, commands=commands, tree=tree,
@@ -1172,6 +1178,21 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
             f"of its own - after the complete test, the nightly (an aggregate under `ci test` with `ci: {{ cadence: "
             f"nightly }}`), which release.yml runs on the tagged commit before anything is published. Take `ci: "
             f"publish:` off '{where}' and publish through release.yml")
+    if publishing and isinstance(raw, Mapping) and (raw.get("platforms") is not None or raw.get("cells") is not None):
+        # si#1286 (Marco, 2026-12-23): a release per platform. `platforms:` makes the aggregate the release's cells, one
+        # job per platform that builds and publishes; `cells:` makes it a later job that takes files from those cells.
+        # What each means beside the rest of the manifest is `releasecells`' to say.
+        key, takes = (("cells", ("cells", "timeout_minutes", "env", "emulates", "runner")) if raw.get("cells") is not None
+                     else ("platforms", ("platforms", "timeout_minutes", "env")))
+        offending = [str(name) for name in raw if name not in takes]
+        if offending:
+            what = ("a job after the release's cells, on one machine" if key == "cells" else
+                    "the release's cells, which run when release.yml is dispatched, each on its platform's own machine")
+            raise ValueError(
+                f"aggregate '{where}' declares `ci: {offending[0]}:` beside `ci: {key}:`, and `{key}:` under `ci "
+                f"release` is {what} (si#1286): beside it `ci:` holds {', '.join(f'`{name}:`' for name in takes[1:])}, "
+                f"and any other key would shape nothing - take it off")
+        return ""
     if release:
         # si#862: a release aggregate's `ci:` shapes the one job a derived release runs in: its machine, the
         # emulators it registers and its time limit. Any other key would shape nothing there.
@@ -1508,7 +1529,8 @@ def _ci_matrix(spec: "_CommandSpecModel", where: str) -> CiMatrix | None:
     a derived CI runs its members in, as the steps of one matrix job (si#993), from the matrix axis (`MATRIX_AXES`)
     `_ci_skip` has let stand, with `cadence:`, `timeout_minutes:` and `env:` beside either, the literals of the one
     job the aggregate runs in, gated or matrix (si#1018, F4), or since si#1167 its `cadence:` alone, a scheduled
-    aggregate whose members run in a file of their own on that cadence. None
+    aggregate whose members run in a file of their own on that cadence. si#1286: under `ci release` it is the
+    release's cells (`platforms:`) or a job after them (`cells:`, with `emulates:`). None
     when the aggregate writes neither a gate, an axis nor a cadence. Each value is read by the reader a leaf's own uses, so a
     value has one message wherever it is written, and two axes on one aggregate are `_ci_variant`'s si#860
     refusal, as on a leaf; this reader refuses nothing of its own.
@@ -1517,14 +1539,15 @@ def _ci_matrix(spec: "_CommandSpecModel", where: str) -> CiMatrix | None:
     """
     raw = spec.ci
     gate = _ci_gate(spec, where)
-    if not isinstance(raw, Mapping) or (gate is None and not any(axis in raw for axis in MATRIX_AXES)
+    if not isinstance(raw, Mapping) or (gate is None and not any(axis in raw for axis in (*MATRIX_AXES, "cells"))
                                         and raw.get("cadence") is None):
         return None
     return CiMatrix(gate=gate, platforms=_ci_platforms(raw.get("platforms"), where),
                     python=_ci_python(raw.get("python"), where), routes=_ci_routes(raw.get("routes"), where),
                     cadence=_ci_cadence(raw.get("cadence"), where),
                     timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where),
-                    env=_ci_env(raw.get("env"), where, "ci: env"), runner=_ci_runner(raw, where))
+                    env=_ci_env(raw.get("env"), where, "ci: env"), runner=_ci_runner(raw, where),
+                    cells=_ci_platforms(raw.get("cells"), where, "cells"), emulates=_ci_emulates(raw.get("emulates"), where))
 
 
 def _ci_env(value: object, where: str, key: str) -> dict[str, str]:
@@ -1667,18 +1690,19 @@ def _ci_cadence(value: object, where: str) -> str:
     return " ".join(fields)
 
 
-def _ci_platforms(value: object, where: str) -> tuple[str, ...]:
-    """si#860: the kernel's platform cells a leaf runs in, in the order written, () when unwritten."""
+def _ci_platforms(value: object, where: str, key: str = "platforms") -> tuple[str, ...]:
+    """si#860: the kernel's platform cells a leaf runs in, in the order written, () when unwritten. si#1286: or, under
+    the `key` `cells`, the release's cells a later job takes files from."""
     if value is None:
         return ()
     if not isinstance(value, list) or not value or len({str(name) for name in value}) != len(value):
         raise ValueError(
-            f"'{where}' declares `ci: platforms: {json.dumps(value, default=str)}`. `ci: platforms:` is a "
+            f"'{where}' declares `ci: {key}: {json.dumps(value, default=str)}`. `ci: {key}:` is a "
             f"non-empty list of distinct cells, e.g. `[linux-x64, windows-x64]`")
     unknown = [str(name) for name in value if str(name) not in workflowschema.PLATFORMS]
     if unknown:
         raise ValueError(
-            f"'{where}' declares `ci: platforms:` {', '.join(unknown)}, which is no platform cell this kernel "
+            f"'{where}' declares `ci: {key}:` {', '.join(unknown)}, which is no platform cell this kernel "
             f"knows. The cells are {', '.join(workflowschema.PLATFORMS)}")
     return tuple(str(name) for name in value)
 
@@ -1766,6 +1790,10 @@ def _ci_params(value: object, where: str) -> dict[str, str | EnvValue]:
 
 #: The coordinate that fetches a declared file, and the only one a mirror's token is derived for (si#1299).
 FETCH = "build:fetch"
+#: The coordinate that builds the website, and the only one an include's token is derived for (si#1298).
+SITE = "docs:site"
+#: The coordinates whose `with: also:` names further tags of the digest they push (si#994, si#1163).
+TAKES_ALSO: tuple[str, ...] = ("release:image", "release:artifact")
 
 
 def _reads_its_mirror(command: Command, mirrored: frozenset[str]) -> Command:
@@ -1774,6 +1802,16 @@ def _reads_its_mirror(command: Command, mirrored: frozenset[str]) -> Command:
     if (isinstance(command, TaskCommand) and command.task == FETCH and not command.token
             and any(isinstance(name, str) and name in mirrored
                     for name in (command.with_.get("name"), command.ci.params.get("name")))):
+        return replace(command, token="github")
+    return command
+
+
+def _reads_its_includes(command: Command, included: bool) -> Command:
+    """`command`, with `token: github` where it builds the site, the site includes an artifact from GitHub Packages
+    (`included`) and the command declares no token (si#1298). Derived and not the catalogue's, as a mirror's token
+    is: a site that includes nothing is built without a token it has no use for. `cipipeline.scopes_of` gives the
+    job `packages: read` beside it."""
+    if isinstance(command, TaskCommand) and command.task == SITE and included and not command.token:
         return replace(command, token="github")
     return command
 
@@ -1804,7 +1842,7 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
     ci_leaf = areas.get(top) == "ci" and top in ("build", "test") and not taxonomy.group_requires_env(group)
     release = aggregate and bool(spec.produces)
     publishing = aggregate and not spec.produces and (areas.get(top), top) == ("ci", "release")
-    promoting = not aggregate and spec.publishes and (areas.get(top), top) == ("ci", "release")
+    promoting = not aggregate and bool(spec.publishes) and (areas.get(top), top) == ("ci", "release")
     ci_skip = _ci_skip(spec, f"{group.replace('.', ' ')} {name}", ci_leaf, release, publishing, promoting,
                        aggregate=aggregate)
     ci = CiVariant() if release else _ci_variant(spec, f"{group.replace('.', ' ')} {name}")
@@ -1851,7 +1889,7 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
     return kind(**common, impl=spec.impl, passthrough_args=spec.passthrough_args, with_=spec.with_,
                 depends_on=spec.depends_on, passes=spec.passes, stop_on_failure=spec.stop_on_failure,
                 parallel=spec.parallel, keep_awake=spec.keep_awake,
-                publishes=spec.publishes, after_all=spec.after_all, before_all=spec.before_all, advisory=spec.advisory, token=spec.token, env_pass=env_pass,
+                publishes=bool(spec.publishes), publishes_said=spec.publishes is not None, after_all=spec.after_all, before_all=spec.before_all, advisory=spec.advisory, token=spec.token, env_pass=env_pass,
                 ci=ci, task=spec.task, produces=spec.produces, consumes=spec.consumes,
                 ports=ports.of(spec.task, product_tasks) if spec.task else (),
                 params={pname: ParamPresentation(help=p.help, short=p.short, argument=p.argument,
@@ -1974,6 +2012,21 @@ def _enforce_the_catalogue_owns_the_groups(members: dict[str, tuple[str, ...]],
               f"tasks are there in every product. Available: {', '.join(sorted(catalogue_taxonomy))}. "
               f"Either put these commands in one of those, or declare the new group in the catalogue's "
               f"`groups:` - once, for everybody")
+
+
+def _check_also(commands: dict[str, dict[str, Command]]) -> None:
+    """Refuse a `with: also:` that is no list of tags (si#1163). A DIAGNOSIS: `also: latest` is a string, and the
+    publish would go through it letter by letter and set the tags l, a, t, e and s, green. An empty list names no
+    further tag, which is what it says."""
+    for group, members in commands.items():
+        for name, spec in members.items():
+            if not isinstance(spec, TaskCommand) or spec.task not in TAKES_ALSO or "also" not in (spec.with_ or {}):
+                continue
+            also = spec.with_["also"]
+            if not isinstance(also, list) or not all(isinstance(tag, str) and tag.strip() for tag in also):
+                raise ValueError(
+                    f"`{group} {name}` declares `with: also: {json.dumps(also, default=str)}`, and `also:` is a list "
+                    f"of tags, each a non-empty string - write `with: {{ also: [latest] }}`")
 
 
 def _validate_param_bindings(commands: dict[str, dict[str, Command]]) -> None:

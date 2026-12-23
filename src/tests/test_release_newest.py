@@ -51,12 +51,12 @@ class Step:
         self.output = tmp_path / "github_output"
         self.summary = tmp_path / "summary"
 
-    def run(self, version: str) -> subprocess.CompletedProcess:
+    def run(self, version: str, job: str = "release") -> subprocess.CompletedProcess:
         if not self.checkout.exists():
             subprocess.run(["git", "clone", "-q", str(self.lab.origin), str(self.checkout)], check=True)
         self.output.write_text("")
         self.summary.write_text("")
-        (step,) = [s for s in _workflow_jobs()["release"]["steps"] if s.get("id") == releasepipeline.NEWEST_OUTPUT]
+        (step,) = [s for s in _workflow_jobs()[job]["steps"] if s.get("id") == releasepipeline.NEWEST_OUTPUT]
         env = {**os.environ, **step["env"], "GH_TOKEN": "not-a-token", "GITHUB_OUTPUT": str(self.output),
                "GITHUB_STEP_SUMMARY": str(self.summary), "RELEASE_VERSION": version}
         return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
@@ -181,6 +181,69 @@ def test_the_step_decides_after_the_commit_and_hands_its_output_on():
     assert "${{" not in newest["run"], "si#488: every input through env"
 
 
+# --- si#1322: the jobs GitHub gates on the first attempt's answer ask again ----------------------------------------
+
+#: Each gated job of simplon's release that holds a checkout, with what must not run under a changed answer.
+ASKS_AGAIN = {"pin-pr": ["release pin-pr"], "homebrew-tap": ["release homebrew-tap", "create-github-app-token"],
+              "docs": ["build docs", "upload-pages-artifact"]}
+
+
+@pytest.mark.parametrize("job", ASKS_AGAIN)
+def test_a_gated_job_re_run_after_a_newer_release_says_so_and_stays_green(lab, step, job):
+    # arrange: decided while v1.0.0 was the newest
+    _tagged(lab, "v1.0.0")
+    before = step.run("v1.0.0", job)
+    assert (before.returncode, step.newest(), step.summary.read_text()) == (0, "true", ""), before.stderr
+
+    # act
+    _tagged(lab, "v1.1.0")
+    done = step.run("v1.0.0", job)
+
+    # assert
+    assert done.returncode == 0 and step.newest() == "false", done.stderr
+    said = "v1.0.0 was the newest release when the release job decided it, and origin has v1.1.0 since"
+    assert f"::warning::{said}" in done.stdout and said in step.summary.read_text()
+
+
+@pytest.mark.parametrize("job", ASKS_AGAIN)
+def test_a_gated_job_that_cannot_ask_again_is_red(lab, step, tmp_path, job):
+    # arrange
+    subprocess.run(["git", "clone", "-q", str(lab.origin), str(step.checkout)], check=True)
+    lab.origin.rename(tmp_path / "gone.git")
+
+    # act
+    done = step.run("v1.0.0", job)
+
+    # assert
+    assert done.returncode == 1 and step.newest() == ""
+    assert "could not list the tags on origin" in done.stdout and "Re-run this job" in done.stdout
+
+
+@pytest.mark.parametrize("job", ASKS_AGAIN)
+def test_what_moves_a_pointer_in_a_gated_job_runs_only_under_the_answer_asked_again(job):
+    # act
+    steps = _workflow_jobs()[job]["steps"]
+    asked = [s.get("id") for s in steps].index(releasepipeline.NEWEST_OUTPUT)
+
+    # assert: asked before anything of the product runs, and every moving step reads that answer
+    assert not any("simplon.sh" in str(s.get("run", "")) and "simplon.sh help" not in s["run"] for s in steps[:asked])
+    for words in ASKS_AGAIN[job]:
+        moving = [s for s in steps if (words in str(s.get("run", "")) and "--dry-run" not in s["run"])
+                  or words in str(s.get("uses", ""))]
+        assert moving, words
+        for each in moving:
+            assert releasepipeline.NEWEST_IN_STEP in each["if"], words
+
+
+def test_pages_deploys_only_what_docs_built_under_the_answer_asked_again():
+    # act
+    jobs = _workflow_jobs()
+
+    # assert
+    assert jobs["docs"]["outputs"] == {"newest": "${{ steps.newest.outputs.newest }}"}
+    assert jobs["pages"]["if"] == "needs.docs.outputs.newest == 'true'"
+
+
 # --- the derivation: who is gated, who is handed the decision -------------------------------------------------
 
 def test_a_versioned_publish_beside_a_pointer_is_handed_the_decision_and_runs():
@@ -214,14 +277,65 @@ def test_a_release_with_nothing_that_moves_latest_asks_nothing_more():
 
 # --- the task side: `release.newest`, for a step handed the decision or run by hand -------------------------------
 
+def test_a_handed_false_is_final_and_origin_is_not_asked(monkeypatch):
+    # arrange
+    monkeypatch.setenv(release.NEWEST_ENV, "false")
+    monkeypatch.setattr(release.gitops, "remote_tags", lambda: pytest.fail("asked origin"))
+
+    # act / assert
+    assert release.newest("v1.0.1") is False
+
+
+def test_a_handed_true_that_a_newer_release_has_overtaken_moves_nothing_and_says_so(lab, monkeypatch, capsys):
+    """si#1322: v1.0.0's publish fails, v1.1.0 is released, and "Re-run failed jobs" on v1.0.0 hands over the first
+    attempt's `true`."""
+    # arrange
+    monkeypatch.setenv(release.NEWEST_ENV, "true")
+    release.gitops.configure(lab.work)
+    _tagged(lab, "v1.0.0")
+    assert release.newest("v1.0.0") is True
+    capsys.readouterr()
+
+    # act
+    _tagged(lab, "v1.1.0")
+    answer = release.newest("v1.0.0")
+
+    # assert
+    said = capsys.readouterr()
+    assert answer is False
+    assert "v1.0.0 was the newest release when the release job decided it, and origin has v1.1.0 since" in (
+        said.out + said.err)
+
+
+def test_a_handed_true_that_cannot_be_asked_again_is_no_answer(lab, monkeypatch, capsys, tmp_path):
+    # arrange
+    monkeypatch.setenv(release.NEWEST_ENV, "true")
+    release.gitops.configure(lab.work)
+    lab.origin.rename(tmp_path / "gone.git")
+
+    # act / assert
+    assert release.newest("v1.0.0") is None
+    assert "could not list the tags on origin" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("handed, expected", [("true", True), ("false", False)])
-def test_a_handed_decision_wins_and_origin_is_not_asked(monkeypatch, handed, expected):
+def test_a_dry_run_takes_a_handed_decision_as_it_is(monkeypatch, handed, expected):
     # arrange
     monkeypatch.setenv(release.NEWEST_ENV, handed)
     monkeypatch.setattr(release.gitops, "remote_tags", lambda: pytest.fail("asked origin"))
 
     # act / assert
-    assert release.newest("v1.0.1") is expected
+    assert release.newest("v1.0.1", dry_run=True) is expected
+
+
+def test_a_dry_run_that_is_handed_nothing_asks_origin(lab, monkeypatch):
+    # arrange: by hand, with the person's own credential
+    monkeypatch.delenv(release.NEWEST_ENV, raising=False)
+    _tagged(lab, "v1.0.0", "v1.1.0")
+    release.gitops.configure(lab.work)
+
+    # act / assert
+    assert release.newest("v1.0.1", dry_run=True) is False
 
 
 def test_a_broken_hand_over_is_no_answer(monkeypatch, capsys):
