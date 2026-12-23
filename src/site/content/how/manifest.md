@@ -1164,13 +1164,31 @@ ci:
   and `{version}` in `url:` is replaced by that value, so the version is written in one place. A
   `{version}` without `version_from:` is refused, and so is a `version_from:` with no `{version}` in the
   url.
+- **`mirrors:`** is optional (si#1299): a list of urls the same file is fetched from when `url:` does not
+  deliver, for a publisher that prunes old releases.
+
+  ```yaml
+      url: https://example.org/releases/tool-{version}.iso
+      mirrors: ["https://mirror.example.net/tool-{version}.iso"]
+  ```
+
+  `url:` is asked first, then the mirrors in the order written, each once. A 404, any other HTTP error, no
+  connection, a stalled or a truncated download asks the next one; when none delivers, the run is red and
+  names what each answered. **A source that sends a file with another sha256 ends the run red**, and no mirror
+  is asked after it: other content under a declared url is a finding, not an outage. When a mirror steps
+  in, the run is green with a warning that names it. A later run that finds the file in place or in the
+  download cache asks no source and only says where the file came from. With `version_from:` every mirror
+  writes `{version}`, as `url:` does. An empty list, a url named twice and a mirror that is not https are
+  refused. No source is sent a credential, so an asset of a private repository's release cannot be a
+  mirror: GitHub answers 404 for it.
 - **The sha256 belongs to one file.** When the version moves, the download arrives with another
   checksum. Nothing is stored, and the run is red and names both the checksum and where the version was
   read from.
 - **A file already there with its checksum, fetched from the url the manifest names now, is not fetched
   again**, and the run says so. A file there with another checksum, such as the archive of an older
   version, is replaced. The url is part of the match (si#493): each fetched file and each cache entry
-  carries a record beside it, `<file>.url`, and a file whose record names another url, or no url, is
+  carries a record beside it, `<file>.url`, naming the source that delivered it (`url:` or a mirror), and
+  a file whose record names a url the entry does not, or none, is
   fetched again so the checksum rules on what the url serves now. A moved version with the old sha256 is
   therefore red even when the old archive is still there.
 - **A download cache outside the tree keeps the file across `clean`, checkouts and CI jobs** (si#600). It
@@ -1190,7 +1208,7 @@ ci:
 - **A derived job on a GitHub-hosted platform cell carries that cache across runs** (si#1265). Such a
   machine starts with an empty `$RUNNER_TOOL_CACHE`, so for every `toolchains:` file its leaves name in
   `with:`, the job restores `<cache>/<sha256>/` with `actions/cache/restore` right after its arch check,
-  keyed `simplon-dist-<sha256>-<hash of url and file name>` (what an entry must match to be used), and
+  keyed `simplon-dist-<sha256>-<hash of url, file name and mirrors>` (what an entry must match to be used), and
   saves it last, whatever the verdict, when the restore missed. A restored entry is checked like any hit.
   A cold cache still downloads, once: a download is not retried, and a failed one says the url, the one
   attempt, the seconds it took and what the cache held. Only platform cells get this: a job on another

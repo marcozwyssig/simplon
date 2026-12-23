@@ -2075,10 +2075,16 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("hostnative", "_file_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("fetchfile", "declared", "no artifact '{name}'"): DIAGNOSIS,
     ("fetchfile", "declared", "not 64 hexadecimal characters"): DIAGNOSIS,
-    ("fetchfile", "declared", "the url writes {VERSION} and the entry declares no"): DIAGNOSIS,
+    ("fetchfile", "declared", "writes {VERSION} and the entry declares no"): DIAGNOSIS,
     ("fetchfile", "declared", "takes exactly"): DIAGNOSIS,
     # a version read and written nowhere: inert, so refusing it takes nothing away
     ("fetchfile", "declared", "the version would reach nothing"): DIAGNOSIS,
+    # si#1299: a mirror that delivers one version whatever the version says is the old archive under a new name, green.
+    ("fetchfile", "declared", "deliver the old file for a moved version"): DIAGNOSIS,
+    # si#1299: each says a second source that is not there - none written, the first one again, one never fetched.
+    ("fetchfile", "_mirrors", "is an empty list"): DIAGNOSIS,
+    ("fetchfile", "_mirrors", "is no second source"): DIAGNOSIS,
+    ("fetchfile", "_mirrors", "it could never stand in"): DIAGNOSIS,
     # si#447: `build:compile`'s binary entry. The platform outside `<os>/<arch>` of linux|darwin|windows and
     # amd64|arm64 is a diagnosis, not an expression rule: the body holds the produced file to the declared platform
     # by its header, and with a platform it cannot read it would have to call an unchecked file green, which is the

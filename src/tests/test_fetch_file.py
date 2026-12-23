@@ -308,6 +308,134 @@ def test_a_version_key_the_toml_file_does_not_hold_is_refused_by_name(product, s
         fetchfile.fetch(name="gradle-dist")
 
 
+# --- the mirrors (si#1299) ----------------------------------------------------------------------------
+
+PRIMARY = "https://example.org/plain.bin"
+FIRST = "https://first.example.net/plain.bin"
+SECOND = "https://second.example.net/plain.bin"
+
+
+@pytest.fixture
+def mirrored(product, monkeypatch):
+    """`plain` with two mirrors, and a wire that serves what `wire` holds per url; a url it lacks does not deliver."""
+    manifest = product / "demo.yaml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+        f"    url: {PRIMARY}\n", f"    url: {PRIMARY}\n    mirrors: [{FIRST}, {SECOND}]\n"), encoding="utf-8")
+    calls: list[str] = []
+    wire: dict[str, bytes] = {}
+
+    def download(url, dest, **kwargs):
+        calls.append(url)
+        if url not in wire:
+            raise transfer.DownloadError(f"could not download {url}: HTTPError: HTTP Error 404: Not Found")
+        dest.write_bytes(wire[url])
+        return dest
+
+    monkeypatch.setattr(transfer, "download", download)
+    return calls, wire
+
+
+def test_a_primary_that_delivers_asks_no_mirror_and_warns_of_none(mirrored, capsys):
+    calls, wire = mirrored
+    wire.update({PRIMARY: ARCHIVE, FIRST: ARCHIVE})
+
+    assert fetchfile.fetch(name="plain") == 0
+
+    assert calls == [PRIMARY]
+    out = capsys.readouterr().out
+    assert f"fetched build/dist/plain.bin from {PRIMARY}" in out
+    assert "stepped in" not in out
+
+
+def test_the_mirrors_are_asked_in_order_and_the_one_that_delivers_is_named_in_a_warning(product, mirrored, capsys):
+    calls, wire = mirrored
+    wire[SECOND] = ARCHIVE
+
+    assert fetchfile.fetch(name="plain") == 0
+
+    assert calls == [PRIMARY, FIRST, SECOND]
+    assert (product / "build/dist/plain.bin").read_bytes() == ARCHIVE
+    out = capsys.readouterr().out
+    warned = [line for line in out.splitlines() if "stepped in" in line]
+    assert len(warned) == 1 and f"the mirror {SECOND} stepped in, because {PRIMARY} and {FIRST} did not deliver" in warned[0]
+    assert "404" in out and f"fetched build/dist/plain.bin from {SECOND}" in out
+
+
+def test_no_source_delivering_is_red_and_names_every_one(product, mirrored, capsys):
+    calls, _ = mirrored
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert calls == [PRIMARY, FIRST, SECOND]
+    err = capsys.readouterr().err
+    assert "none of the 3 declared sources delivered it" in err
+    assert all(f"could not download {url}" in err for url in calls)
+    assert not (product / "build/dist/plain.bin").exists()
+
+
+@pytest.mark.parametrize("sender,asked", [(PRIMARY, [PRIMARY]), (FIRST, [PRIMARY, FIRST])])
+def test_a_source_that_sends_another_file_is_red_and_no_mirror_covers_it(product, mirrored, capsys, sender, asked):
+    """Other bytes under a declared url are a finding, so a mirror that has the right ones does not turn it green."""
+    calls, wire = mirrored
+    wire.update({sender: b"something else", SECOND: ARCHIVE})
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert calls == asked
+    err = capsys.readouterr().err
+    assert f"{sender} sent a file with sha256 {hashlib.sha256(b'something else').hexdigest()}" in err
+    assert "not asked: " in err and SECOND in err
+    assert not (product / "build/dist/plain.bin").exists()
+
+
+def test_a_file_a_mirror_delivered_is_a_hit_in_the_tree_and_in_the_cache(product, mirrored, cache, capsys):
+    calls, wire = mirrored
+    wire[FIRST] = ARCHIVE
+    assert fetchfile.fetch(name="plain") == 0
+    assert (cache / SHA / "plain.bin.url").read_text(encoding="utf-8") == f"{FIRST}\n"
+    calls.clear()
+    capsys.readouterr()
+
+    # act: once with the file in the tree, then twice after a `clean`, the second reading the restored record
+    assert fetchfile.fetch(name="plain") == 0
+    assert f"from {FIRST}; nothing to fetch" in capsys.readouterr().out
+    (product / "build/dist/plain.bin").unlink()
+    (product / "build/dist/plain.bin.url").unlink()
+    assert fetchfile.fetch(name="plain") == 0
+    assert f"fetched there from {FIRST}" in capsys.readouterr().out
+    assert fetchfile.fetch(name="plain") == 0
+    assert f"from {FIRST}; nothing to fetch" in capsys.readouterr().out
+
+    assert calls == []
+
+
+def test_a_file_from_a_mirror_the_entry_no_longer_names_is_fetched_again(product, mirrored):
+    calls, wire = mirrored
+    wire[FIRST] = ARCHIVE
+    assert fetchfile.fetch(name="plain") == 0
+    manifest = product / "demo.yaml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(f"[{FIRST}, ", "["), encoding="utf-8")
+    wire[PRIMARY] = ARCHIVE
+    calls.clear()
+
+    assert fetchfile.fetch(name="plain") == 0
+
+    assert calls == [PRIMARY]
+
+
+def test_a_mirror_takes_the_version_the_url_takes(product, mirrored):
+    calls, wire = mirrored
+    manifest = product / "demo.yaml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+        "    version_from:", "    mirrors: ['https://m.example.net/{version}/gradle.zip']\n    version_from:"),
+        encoding="utf-8")
+    wire["https://m.example.net/9.7.1/gradle.zip"] = ARCHIVE
+
+    assert fetchfile.fetch(name="gradle-dist") == 0
+
+    assert calls[-1] == "https://m.example.net/9.7.1/gradle.zip"
+
+
 # --- the download cache (si#600) ----------------------------------------------------------------------
 
 def _no_network(monkeypatch):
@@ -559,6 +687,15 @@ def _entry(**body) -> dict:
     ({"url": "https://e.org/{version}", "version_from": {"file": "v.toml", "key": "v", "x": "y"}},
      "it declares x"),
     ({"path": "../outside.zip"}, "is not a directory name"),
+    # si#1299
+    ({"mirrors": []}, "`mirrors:` is an empty list"),
+    ({"mirrors": ["https://m.org/f.zip", " https://m.org/f.zip"]}, "is no second source"),
+    ({"mirrors": ["https://e.org/f.zip"]}, "is no second source"),
+    ({"mirrors": ["http://m.org/f.zip"]}, "it could never stand in"),
+    ({"mirrors": "https://m.org/f.zip"}, "'mirrors' must be a list of non-empty strings"),
+    ({"mirrors": ["https://m.org/f-{version}.zip"]}, "the url https://m.org/f-{version}.zip writes {version}"),
+    ({"url": "https://e.org/{version}", "mirrors": ["https://m.org/{version}", "https://n.org/f.zip"],
+      "version_from": {"file": "v.toml", "key": "v"}}, "the mirror https://n.org/f.zip does not write {version}"),
 ])
 def test_a_file_declaration_that_cannot_be_fetched_is_refused_by_name(body, fragment):
     # act / assert

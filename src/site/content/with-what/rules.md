@@ -71,7 +71,7 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 616 | nothing - the declaration had no working meaning |
+| diagnosis | 620 | nothing - the declaration had no working meaning |
 | expression rule | 83 | something it could otherwise have said |
 | **all load-time refusals** | **699** | |
 

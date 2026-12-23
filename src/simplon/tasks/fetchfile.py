@@ -64,6 +64,22 @@ downloads once, unretried, and a failure says the url, the attempt and the secon
 backoff and a longer read timeout here (not in `fetch.download`, whose docstring keeps retries with whoever watches
 the transfer). Reopened by a host cell red on a cold-cache download stall after the cache shipped, or by the cache
 measured missing on runs where it should hit (eviction after seven days unused, or the repository's size limit).
+
+A SECOND SOURCE IS DECLARED, NOT GUESSED (si#1299). `mirrors:` lists where the same file is fetched when `url` does
+not deliver; `url` is asked first, then the mirrors in the order written, each once.
+  - NOT DELIVERED GOES ON, OTHER BYTES STOP. Every `DownloadError` (a 404, another HTTP error, no connection, a stall,
+    a truncated body) asks the next source. A file that arrives with another sha256 ends the run red, mirrors left or
+    not: an outage says nothing about the bytes, other content under a declared url does, and it is the one signal
+    that a version moved without its sha256 (si#493) or that an asset was replaced. REJECTED: going on with a warning,
+    because the run would be green over that finding. Reopened by a host that answers a pruned file with a 200 page.
+  - EVERY SOURCE FOLLOWS THE VERSION. With `version_from:` each mirror writes `{version}` as `url` does. One that did
+    not would deliver the old archive, matching the old sha256, for a moved version whose `url` is still a 404: the
+    si#493 defect through another door.
+  - THE RECORD NAMES THE SOURCE THAT DELIVERED, and a file counts as there when its record names ANY declared source,
+    so a mirror's file is a hit next time. The host cell's cache key hashes the mirrors too, for the reason it hashes
+    the url: a key that hits must name an entry `_restore` takes.
+  - A MIRROR STEPPING IN IS A WARNING, on the run that downloads. A later hit asks nobody, so it only names the source.
+No source is sent a credential: a mirror behind a login answers as if the file were not there.
 """
 from __future__ import annotations
 
@@ -74,6 +90,7 @@ import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from simplon.adapters import checksum
 from simplon.adapters import fetch as transfer
@@ -115,6 +132,36 @@ class File:
     sha256: str
     version_file: str = ""
     version_key: str = ""
+    #: si#1299: the urls asked, in order, when `url` does not deliver.
+    mirrors: tuple[str, ...] = ()
+
+    def sources(self, version: str = "") -> tuple[str, ...]:
+        """Every url the file is fetched from, in the order they are asked, with `version` where they write it."""
+        return tuple(each.replace(VERSION, version) if version else each for each in (self.url, *self.mirrors))
+
+
+def _mirrors(section: Mapping[str, object], name: str, url: str, where: str) -> tuple[str, ...]:
+    """The entry's `mirrors:` (si#1299), read as WRITTEN: the schema has ruled on the shape and drops a repeated item,
+    and a repeated source is what is judged here."""
+    body = section[name]
+    written = body.get("mirrors") if isinstance(body, Mapping) else None
+    if written is None:
+        return ()
+    mirrors = tuple(str(each).strip() for each in written)
+    if not mirrors:
+        raise ValueError(f"{where}: `mirrors:` is an empty list, so nothing stands in for the url - name a second "
+                         f"source, or delete the key")
+    repeated = sorted({each for each in mirrors if (url, *mirrors).count(each) > 1})
+    if repeated:
+        raise ValueError(f"{where}: `mirrors:` names a source the entry already has ({', '.join(repeated)}), which "
+                         f"is no second source - each url once, and `url:` not again")
+    # `fetch.download` refuses it anyway, but only on the day `url` is gone, which is when the mirror is needed.
+    cleartext = [each for each in mirrors if urlsplit(each).scheme.lower() not in transfer.ALLOWED_SCHEMES]
+    if cleartext:
+        raise ValueError(f"{where}: `mirrors:` names {', '.join(cleartext)}, and only "
+                         f"{'/'.join(sorted(transfer.ALLOWED_SCHEMES))} is fetched, so it could never stand in - "
+                         f"give its https url")
+    return mirrors
 
 
 def declared(section: Mapping[str, object], name: str, source: str) -> File:
@@ -133,13 +180,15 @@ def declared(section: Mapping[str, object], name: str, source: str) -> File:
         raise ValueError(f"{where}: 'sha256' is {entry.sha256!r}, not 64 hexadecimal characters - give the "
                          f"checksum the publisher states for this exact file")
     url = (entry.url or "").strip()
+    mirrors = _mirrors(section, name, url, where)
     version_from = entry.version_from
     if version_from is None:
-        if VERSION in url:
-            raise ValueError(f"{where}: the url writes {VERSION} and the entry declares no `version_from:` - "
-                             f"name the TOML file and key the version is read from, or write the version "
-                             f"into the url")
-        return File(path, url, sha256)
+        versioned = [each for each in (url, *mirrors) if VERSION in each]
+        if versioned:
+            raise ValueError(f"{where}: the url {versioned[0]} writes {VERSION} and the entry declares no "
+                             f"`version_from:` - name the TOML file and key the version is read from, or write the "
+                             f"version into the url")
+        return File(path, url, sha256, mirrors=mirrors)
     unknown = sorted(set(version_from) - set(VERSION_FROM_KEYS))
     missing = [key for key in VERSION_FROM_KEYS if not str(version_from.get(key, "")).strip()]
     if unknown or missing:
@@ -149,10 +198,15 @@ def declared(section: Mapping[str, object], name: str, source: str) -> File:
     if VERSION not in url:
         raise ValueError(f"{where}: `version_from:` reads a version and the url does not write {VERSION}, so "
                          f"the version would reach nothing - put {VERSION} where the url names it")
+    unversioned = [each for each in mirrors if VERSION not in each]
+    if unversioned:
+        raise ValueError(f"{where}: `version_from:` reads a version and the mirror {unversioned[0]} does not write "
+                         f"{VERSION}, so it would deliver the old file for a moved version - put {VERSION} where "
+                         f"the mirror names it")
     version_file = validate_relative_dir(version_from["file"], f"{where}: 'version_from.file'",
                                          "give the TOML file's path under the product root",
                                          inside="the product root")
-    return File(path, url, sha256, version_file, version_from["key"].strip())
+    return File(path, url, sha256, version_file, version_from["key"].strip(), mirrors)
 
 
 def _from_document(document: Mapping[str, object], name: str, source: str) -> File:
@@ -214,21 +268,25 @@ def _fetched_from(path: Path) -> str:
         return ""
 
 
+def _either(sources: tuple[str, ...]) -> str:
+    return " or ".join(sources)
+
+
 def _record(path: Path, url: str) -> None:
     _source(path).write_text(f"{url}\n", encoding="utf-8")
 
 
-def _restore(cached: Path, spec: File, dest: Path, url: str) -> tuple[bool, str]:
+def _restore(cached: Path, spec: File, dest: Path, sources: tuple[str, ...]) -> tuple[bool, str]:
     """Put the cached copy under `path` if it is the declared file: (True, ""), or (False, what the cache held), with
-    a warning where that is a fault. A cache entry recorded for another url, or for none, is a miss and no fault
-    (si#493). si#1265: the second half is what a failed download says the cache held, so "empty" is never said of a
-    cache whose entry was refused."""
+    a warning where that is a fault. A cache entry recorded for a url that is none of `sources`, or for none, is a miss
+    and no fault (si#493). si#1265: the second half is what a failed download says the cache held, so "empty" is never
+    said of a cache whose entry was refused."""
     if not cached.is_file():
         return False, f"the download cache held nothing at {cached}"
     recorded = _fetched_from(cached)
-    if recorded != url:
-        log.info(f"the download cache holds {cached} for {recorded or 'no recorded url'}, not {url}; the url "
-                 f"is fetched so the checksum rules on what it serves now")
+    if recorded not in sources:
+        log.info(f"the download cache holds {cached} for {recorded or 'no recorded url'}, "
+                 f"not {_either(sources)}; the url is fetched so the checksum rules on what it serves now")
         return False, f"the download cache held {cached} for {recorded or 'no recorded url'}, not this url"
     copy: Path | None = None
     try:
@@ -249,13 +307,14 @@ def _restore(cached: Path, spec: File, dest: Path, url: str) -> tuple[bool, str]
             cached.unlink(missing_ok=True)
             return False, f"the download cache held {cached} with sha256 {found}, not the declared one; it was removed"
         os.replace(copy, dest)
-        _record(dest, url)
+        _record(dest, recorded)
     except OSError as fault:
         if copy is not None:
             copy.unlink(missing_ok=True)
         log.warn(f"the download cache entry {cached} could not be read ({fault}); the file is fetched instead")
         return False, f"the download cache entry {cached} could not be read ({type(fault).__name__}: {fault})"
-    log.ok(f"{spec.path} restored from the download cache {cached}; sha256 verified, nothing downloaded")
+    log.ok(f"{spec.path} restored from the download cache {cached}, fetched there from {recorded}; sha256 verified, "
+           f"nothing downloaded")
     return True, ""
 
 
@@ -292,25 +351,25 @@ def fetch(name: str = "") -> int:
     where = f"{source}: '{SECTION}.{name}'"
     root = ctx.root
     version = version_of(spec, root, where) if spec.version_file else ""
-    url = spec.url.replace(VERSION, version) if version else spec.url
+    sources = spec.sources(version)
     dest = root / spec.path
     if dest.is_file():
         recorded = _fetched_from(dest)
         if checksum.sha256_of(dest) != spec.sha256:
             log.info(f"{spec.path} is there with another sha256 - an older download, or another file; it is "
                      f"replaced")
-        elif recorded == url:
-            log.ok(f"{spec.path} is already there with the declared sha256 from {url}; nothing to fetch")
+        elif recorded in sources:
+            log.ok(f"{spec.path} is already there with the declared sha256 from {recorded}; nothing to fetch")
             return 0
         else:
             log.info(f"{spec.path} has the declared sha256 and was verified against "
-                     f"{recorded or 'no recorded url'}, not {url}; the url is fetched so the checksum rules on "
-                     f"what it serves now")
+                     f"{recorded or 'no recorded url'}, not {_either(sources)}; the url is fetched so the checksum "
+                     f"rules on what it serves now")
     cache = cache_dir()
     cached = cache / spec.sha256 / dest.name if cache is not None else None
     held = f"the download cache is off ({CACHE_ENV}={CACHE_OFF})"
     if cached is not None:
-        restored, held = _restore(cached, spec, dest, url)
+        restored, held = _restore(cached, spec, dest, sources)
         if restored:
             return 0
     # si#670: a name of its own, so two runs fetching the same file never hash or rename each other's bytes.
@@ -318,32 +377,45 @@ def fetch(name: str = "") -> int:
     handle, staged = transfer.unique_file(dest.parent, f"{dest.name}.", STAGING)
     os.close(handle)
     try:
-        return _verified(name, spec, url, version, dest, staged, cached, held)
+        return _verified(name, spec, sources, version, dest, staged, cached, held)
     finally:
         staged.unlink(missing_ok=True)
 
 
-def _verified(name: str, spec: File, url: str, version: str, dest: Path, staged: Path,
+def _verified(name: str, spec: File, sources: tuple[str, ...], version: str, dest: Path, staged: Path,
               cached: Path | None, held: str) -> int:
-    """Download into `staged`, and move it to `dest` only when its sha256 is the declared one. `held` is what the
-    download cache held instead (`_restore`), said when the download fails."""
-    started = time.monotonic()
-    try:
-        transfer.download(url, staged, label=dest.name)
-    except transfer.DownloadError as failure:
-        # si#1265: the attempts, the time and what the cache held as well as the url, so a stall reads as one.
-        log.error(f"{name}: {failure}\n  1 attempt, {time.monotonic() - started:.1f} s; {held}. A download is not "
-                  f"retried (si#1265)")
+    """Download into `staged` from the first of `sources` that delivers, and move it to `dest` only when its sha256 is
+    the declared one. `held` is what the download cache held instead (`_restore`), said when no source delivers."""
+    failures: list[str] = []
+    for at, url in enumerate(sources):
+        started = time.monotonic()
+        try:
+            transfer.download(url, staged, label=dest.name)
+            break
+        except transfer.DownloadError as failure:
+            # si#1265: the attempts, the time and what the cache held as well as the url, so a stall reads as one.
+            failures.append(f"{failure}\n  1 attempt, {time.monotonic() - started:.1f} s")
+            if at + 1 < len(sources):
+                log.warn(f"{name}: {failures[-1]}; asking the next declared source, {sources[at + 1]}")
+    else:
+        none = f"none of the {len(sources)} declared sources delivered it\n  " if len(sources) > 1 else ""
+        log.error(f"{name}: {none}" + "\n  ".join(failures) + f"; {held}. A download is not retried (si#1265)")
         return 1
     found = checksum.sha256_of(staged)
     if found != spec.sha256:
+        unasked = sources[len(failures) + 1:]
         log.error(f"{name}: {url} sent a file with sha256 {found}, and `{SECTION}.{name}.sha256` declares "
                   f"{spec.sha256}. Nothing was stored."
                   + (f"\n  the url's version {version} is read from '{spec.version_key}' in "
-                     f"{spec.version_file}: a new version needs the sha256 of its own file" if version else ""))
+                     f"{spec.version_file}: a new version needs the sha256 of its own file" if version else "")
+                  + (f"\n  not asked: {', '.join(unasked)} - a mirror stands in for a source that does not deliver, "
+                     f"not for one that sends another file" if unasked else ""))
         return 1
     os.replace(staged, dest)
     _record(dest, url)
+    if failures:
+        log.warn(f"{name}: the mirror {url} stepped in, because {' and '.join(sources[:len(failures)])} did "
+                 f"not deliver (above); check whether `{SECTION}.{name}.url` still exists")
     fetched = f"fetched {spec.path} from {url}; sha256 verified"
     if cached is None:
         log.ok(f"{fetched}; the download cache is off ({CACHE_ENV}={CACHE_OFF})")

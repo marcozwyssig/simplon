@@ -1969,7 +1969,9 @@ def dist_cache_steps(names: "Sequence[str]",
         entry = artifacts.get(name)
         if entry is not None and entry.kind == "file" and entry.sha256:
             # The url as declared: a `{version}` read at run time cannot move the bytes without moving the sha256.
-            source = hashlib.sha256(f"{entry.url}\n{entry.path.rsplit('/', 1)[-1]}".encode()).hexdigest()[:12]
+            # si#1299: the mirrors too, or an entry one delivered would be restored, and refused, after it was renamed.
+            source = hashlib.sha256("\n".join((entry.url, entry.path.rsplit("/", 1)[-1], *entry.mirrors))
+                                    .encode()).hexdigest()[:12]
             pinned.setdefault((entry.sha256, source), []).append(name)
     for (sha256, source), named in pinned.items():
         step_id = f"dist_{sha256[:12]}_{source}"

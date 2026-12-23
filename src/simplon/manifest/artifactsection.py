@@ -132,15 +132,19 @@ class Declared(NamedTuple):
     #: si#1265: a `kind: file` entry's `url:` as written (a `{version}` left in), "" for none - with the file name, the
     #: rest of what a download cache entry must match (`fetchfile._restore`), so it is part of the cache key too.
     url: str = ""
+    #: si#1299: a `kind: file` entry's `mirrors:` as written, () for none: a cache entry one of them delivered is
+    #: recorded for it, so they are part of the cache key as the url is.
+    mirrors: tuple[str, ...] = ()
 
 
-def _platforms(kind: str, body: Mapping[str, object]) -> tuple[str, ...]:
-    """`platforms:` as the kind's model reads it - stripped and deduplicated by the schema (`artifactschema`'s
-    `texts` shape), the one rule `image.Image` reads too - () for none. si#1094: a raw list would tell
-    `[linux/amd64, linux/amd64]` from the one platform it is. `check` validated the entry before this is asked."""
-    if "platforms" not in body:
+def _texts(kind: str, body: Mapping[str, object], key: str) -> tuple[str, ...]:
+    """`key` (`platforms:`, `mirrors:`) as the kind's model reads it - stripped and deduplicated by the schema
+    (`artifactschema`'s `texts` shape), the one rule `image.Image` reads too - () for none. si#1094: a raw list
+    would tell `[linux/amd64, linux/amd64]` from the one platform it is. `check` validated the entry before this is
+    asked."""
+    if key not in body:
         return ()
-    return tuple(getattr(artifactschema.validate(kind, body), "platforms", None) or ())
+    return tuple(getattr(artifactschema.validate(kind, body), key, None) or ())
 
 
 def declared(document: Mapping[str, object]) -> dict[str, Declared]:
@@ -150,8 +154,9 @@ def declared(document: Mapping[str, object]) -> dict[str, Declared]:
     if not isinstance(section, Mapping):
         return {}
     return {str(name): Declared(str(body["kind"]), bool(body.get("registry")), str(body.get("path") or ""),
-                                _platforms(str(body["kind"]), body), str(body.get("sha256") or "").strip().lower(),
-                                str(body.get("url") or "").strip())
+                                _texts(str(body["kind"]), body, "platforms"),
+                                str(body.get("sha256") or "").strip().lower(),
+                                str(body.get("url") or "").strip(), _texts(str(body["kind"]), body, "mirrors"))
             for name, body in section.items() if isinstance(body, Mapping) and "kind" in body}
 
 
