@@ -23,6 +23,51 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.79.0
+
+This release closes M2.1 (a product is its manifest).
+
+**What a product has to do:**
+
+- **Every product** re-renders its launchers with `support launchers` after the bump (si#671).
+- **A product that uses `support firn editor`** places it itself (si#1061), under `support: groups:`, by hand or with
+  `support toolchain firn <version>`:
+
+  ```yaml
+      firn:
+        commands:
+          editor: { task: "support:firn-editor" }
+  ```
+
+  Elsewhere the command is gone. cleon-firn is the one reachable product that uses it.
+- **netctl** generates its CLI module again, which lists that command (si#1061).
+
+**What changed in every release:**
+
+- **A product needs no package of its own** (si#671). `simplon init` writes no Python any more: the launcher runs
+  `python -m simplon.cli.product`, which assembles the CLI from the manifest.
+  - A product with an `orchestrator` package keeps running it, unchanged.
+  - To give it up, bump the pin, delete the package except the modules an `impl:` names, and run
+    `simplon init <product> --dir . --launchers-only`. A deployment backend is then registered by such a module.
+  - The launcher says which of the two it runs, so a package that is missing or does not import stays a failure.
+- **`test:plantuml` is new** (si#1328, requested by cleon-firn): it renders every `.puml` file and every `[plantuml]`
+  block of the `.adoc` files in a pinned PlantUML image and names each diagram that does not render, with file and
+  line. A block that never closes is named too, and no diagram found is red. The container has no network unless the
+  manifest names one.
+- **`test:model-verify` is new** (si#1242, requested by cleon-firn and netctl): `firn verify` over the committed tree,
+  red when a generated file differs, is missing or is no longer produced, or when a model file is not in canonical
+  form. A derived CI runs it before anything that regenerates. `support toolchain firn` offers it.
+- **`support manifest model` writes firn's canonical form** (si#1242), so a committed model passes that check.
+- **The task coordinates have a [generated page](../../with-what/coordinates/)** (si#562), with the command words of
+  the tasks every product gets.
+- **`--help` describes four parameters it left out** (si#1120): the user of `runner:privileges`, the member of
+  `support:nexus`, the assets of `release:github-attach` and the target of `tasks:generate`. A test holds the
+  catalogue's parameters to what the tasks take.
+- **The kernel's architecture test passes on a fresh checkout** (si#1159).
+
+**Also in this release:** the kernel pins its own 0.78.0 image (#1327). The changes and these notes came through
+#1331, the canonical form of the kernel's own model through #1329.
+
 ## 0.78.0
 
 This release closes M1.6 (releases per platform, pages that follow).
