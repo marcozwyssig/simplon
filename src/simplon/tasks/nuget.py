@@ -73,7 +73,7 @@ answered 409 and exit code 0, so a release was green and the old package stayed.
 
 Measured against nuget.pkg.github.com on 2026-12-23: a GET of `download/<id>/<version>/<id>.<version>.nupkg` with a
 Bearer token answers 302 and then the file, 404 where there is none, 401 without a valid token; HEAD is 405. A 404
-SAYS NOTHING ABOUT THE TOKEN: under an account of its own an invalid one got 404 too. GitHub adds no signature.
+SAYS NOTHING ABOUT THE TOKEN: an invalid one got 404 too, for a package that is not there. GitHub adds no signature.
 nuget.org adds a `.signature.p7s`; `_github_registry` lets this task push to GitHub Packages alone, so that entry
 gets no exception here and counts like any other. Reopens when a foreign feed is allowed.
 """
