@@ -659,6 +659,11 @@ support:
           with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1", network: none }
 ```
 
+`support:model-show` (`support model show`, si#1333) prints the manifest a start works with as YAML on stdout: the
+file, or what firn makes of the product's model
+([The manifest as a firn model](../../how/manifest/#the-manifest-as-a-firn-model)). Two commits compare by
+redirecting it.
+
 `support:model-migrate` (`support model migrate`, si#1219) replaces `<product>.yaml` with the firn model the product
 writes from then on, `delivery/model/<product>.firn`
 ([From YAML to a firn model](../../how/manifest/#from-yaml-to-a-firn-model)). It is run once per product.

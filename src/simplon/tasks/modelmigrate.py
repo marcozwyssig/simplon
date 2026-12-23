@@ -23,16 +23,12 @@ from typing import NamedTuple
 import typer
 import yaml
 
-from simplon.adapters import docker
-from simplon.adapters.firnrelease import FIRN_IMAGE_REPOSITORY
+from simplon.adapters import docker, modelstart
 from simplon.kernel import log
 from simplon.manifest import catalogue, context, deliverymodel, layout, modelfiles, outputs, starter, yamlkeys
 from simplon.manifest.load import load
 from simplon.tasks import firngen, toolchain
 
-#: The firn a migration runs with when no `image` says another: the one this kernel's own gates run (simplon.yaml,
-#: held together by `test_modelmigrate`).
-FIRN_IMAGE = f"{FIRN_IMAGE_REPOSITORY}:v0.27.1"
 #: Where the throwaway project lives, below the output root.
 STAGE = "model-migrate"
 
@@ -142,7 +138,8 @@ def migrate(ctx: typer.Context, image: str = "") -> int:
         if modelfiles.model_files(product.root):
             log.error(f"nothing written: {product.name} already has a model below {target.parent}")
             return 1
-        model, comments = _checked(where, image or FIRN_IMAGE, product, source.read_text(encoding="utf-8"))
+        model, comments = _checked(where, image or modelstart.image(product.root), product,
+                                   source.read_text(encoding="utf-8"))
     except (_Stopped, ValueError, RuntimeError, OSError, yaml.YAMLError) as reason:
         log.error(f"nothing written, {source.name} is unchanged: {reason}")
         return 1

@@ -32,7 +32,7 @@ _simplon_nodes() {
         'support.git') _simplon_reply=('commit' 'push' 'prune-branches' 'clean' 'submodules' 'auth-scopes') ;;
         'support.tasks') _simplon_reply=('catalogue' 'generate') ;;
         'support.manifest') _simplon_reply=('migrate' 'model') ;;
-        'support.model') _simplon_reply=('migrate') ;;
+        'support.model') _simplon_reply=('show' 'migrate') ;;
     esac
 }
 

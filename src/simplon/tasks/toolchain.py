@@ -626,6 +626,10 @@ def scaffold(language: str, version: str = "") -> int:
     `KeyError: 'version'` on the first line. A parameter the CLI can carry has to be a parameter.
     """
     path = _manifest_path()
+    if path.suffix == ".firn":
+        # si#1333: what this command splices is YAML, and the manifest of this product is a firn model.
+        log.die(f"`support toolchain {language}` writes YAML, and this product's manifest is the firn model {path}: "
+                f"nothing was written. Write the toolchain and its commands into the model")
     text = path.read_text(encoding="utf-8")
     # EVERY TOOLCHAIN IS NAMED IN `toolchains:` (si#525), the host ones too: it is the list the kernel
     # reads to know what is on, so a language scaffolded here also turns its Claude LSP set on. Named

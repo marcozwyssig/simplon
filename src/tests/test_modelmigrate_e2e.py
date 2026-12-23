@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from conftest import ROOT, docker_is_usable
-from firnrun import FIRN_IMAGE, firn_result, said
+from firnrun import firn_result, said
 from simplon.cli import bootstrap
 from simplon.manifest import catalogue, context, deliverymodel, load, modelfiles, yamlkeys
 from simplon.tasks import modelmigrate
@@ -46,10 +46,6 @@ def _generated(root: Path, model: str) -> str:
     result = firn_result(_project(root, model), "gen")
     assert result.rc == 0, said(result)
     return (root / modelfiles.OUTPUT).read_text(encoding="utf-8")
-
-
-def test_a_migration_runs_the_firn_the_gates_run():
-    assert modelmigrate.FIRN_IMAGE == FIRN_IMAGE
 
 
 @needs_docker

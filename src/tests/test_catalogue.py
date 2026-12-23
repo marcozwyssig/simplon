@@ -776,7 +776,8 @@ def test_the_shipped_catalogue_places_the_general_commands_and_nothing_that_need
     # `support:firn-editor` (si#930) was here until si#1061: a product without firn had a command for nothing.
     assert placed == {"vcs:commit", "vcs:push", "vcs:prune-branches", "vcs:clean", "vcs:submodules",
                       "vcs:auth-scopes", "support:install", "support:completion", "support:migrate",
-                      "support:model", "support:model-migrate", "support:claude-plugins", "support:claude-md", "support:toolchain",
+                      "support:model", "support:model-show", "support:model-migrate",
+                      "support:claude-plugins", "support:claude-md", "support:toolchain",
                       "support:workflows", "support:sources", "support:layout", "support:launchers",
                       "tasks:catalogue", "tasks:generate"}
     # `release` is DECLARED and holds nothing. The group exists so a product can place its own release
@@ -825,8 +826,8 @@ def test_the_shipped_catalogue_declares_the_whole_ci_cd_loop():
     # assert: the shape every *ctl product inherits, and the two env-first groups - env-first because
     # they stand under `cd`, which says it once for both
     assert set(visible) == {"build", "test", "release", "deploy", "monitor", "support"}
-    assert set(visible["support"]["groups"]) == {"git", "tasks", "manifest", "model", "claude", "github",
-                                                  "firn", "runner"}
+    assert set(visible["support"]["groups"]) == {"git", "tasks", "manifest", "model", "claude", "github", "firn",
+                                                  "runner"}
     assert visible["deploy"]["env_first"] is True
     assert visible["monitor"]["env_first"] is True
 

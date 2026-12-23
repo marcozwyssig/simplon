@@ -14,6 +14,12 @@ OVERRIDE the product-derived defaults:
     fixture tree);
   - ``DELIVERY_MANIFEST``     - the manifest file path.
 Product toggles keep their own ``<PRODUCT>_*`` namespace and never leak in here.
+
+A PRODUCT WRITES ITS MANIFEST AS YAML OR AS A FIRN MODEL (si#1333), never both. `<root>/<product>.yaml` is
+read as it always was. With `.firn` files below `<root>/delivery/model/` in its place the text comes from firn,
+run once per process tree by `simplon.adapters.modelstart`, and `manifest_path` is a file of that model: every
+message that names the manifest then names a file a person edits. Readers ask `manifest_data()`, `manifest()` or `manifest_text()`
+and never open `manifest_path` themselves.
 """
 from __future__ import annotations
 
@@ -27,7 +33,7 @@ from typing import NamedTuple
 import yaml
 
 from simplon.kernel.steps import TaskRefused  # noqa: F401 - its documented address; defined in the kernel (si#912)
-from simplon.manifest import yamlkeys
+from simplon.manifest import modelfiles, yamlkeys
 from simplon.manifest.load import Manifest
 from simplon.manifest.load import load as _load_manifest
 from simplon.manifest import treeform as _treeform
@@ -129,6 +135,21 @@ def environment_name() -> str:
     return os.environ.get(ENVIRONMENT_ENV, "").strip() or "not set"
 
 
+#: The file beside a product's model that names the firn image, if the product names one.
+IMAGE_PIN = f"{modelfiles.PROJECT_DIR}/firn.pin"
+
+
+def model_path(product: str, root: Path) -> Path | None:
+    """The file that stands for a product's firn model in messages and in `manifest_path`, or None when it has no
+    model. ANY `.firn` file below `delivery/model/` makes one (`modelfiles.model_files`); the one named after the
+    product is preferred, because a model of several files has no other first one."""
+    names = modelfiles.model_files(root)
+    if not names:
+        return None
+    named = f"{modelfiles.MODEL_DIR}/{product}.firn"
+    return root / modelfiles.PROJECT_DIR / (named if named in names else next(iter(names)))
+
+
 class Section(NamedTuple):
     """What a manifest document holds at ONE path, and - when it holds no mapping there - which step is
     to blame and what that step held instead.
@@ -200,7 +221,7 @@ def section(document: Mapping[str, object], *path: str) -> Section:
     return Section(here, "", None)
 
 
-def _first_reference(pin: str) -> str:
+def first_reference(pin: str) -> str:
     """The image reference a pin file carries - its first line that is neither blank nor a comment, the
     same reading the launcher gives it - or "" when there is no file, or nothing in it."""
     if not pin:
@@ -227,11 +248,51 @@ class ProductContext:
         manifest never surfaces as a bare traceback deep in a build/lab command. A key written twice is
         corrupt too (si#344 B2, `simplon.manifest.yamlkeys`): YAML would hand back the second copy and lose the first.
         Read from the FILE, so the parser's marks name it rather than "<unicode string>"."""
+        if self.from_model():
+            text = self.manifest_text()
+            try:
+                return yaml.load(text, Loader=yamlkeys.UniqueKeyLoader) or {}
+            except yaml.YAMLError as exc:
+                raise ManifestUnreadable(f"simplon: cannot read the manifest firn made of {self.manifest_path}: "
+                                         f"{exc}") from exc
         try:
             with self.manifest_path.open(encoding="utf-8") as stream:
                 return yaml.load(stream, Loader=yamlkeys.UniqueKeyLoader) or {}
         except (OSError, yaml.YAMLError) as exc:
             raise ManifestUnreadable(f"simplon: cannot read manifest {self.manifest_path}: {exc}") from exc
+
+    def from_model(self) -> bool:
+        """Whether this product's manifest is a firn model (si#1333). One with a hand-written YAML and a model is
+        refused: the two can say different things, and nothing tells which of them is meant. A
+        `DELIVERY_MANIFEST` that names another file is that file, model or not."""
+        written = self.root / f"{self.name}.yaml"
+        if self.manifest_path != written and self.manifest_path.suffix != ".firn":
+            return False
+        if model_path(self.name, self.root) is None:
+            return False
+        if written.is_file():
+            raise ManifestUnreadable(
+                f"simplon: {self.name} has a hand-written manifest, {written}, and a firn model below "
+                f"{self.root / modelfiles.PROJECT_DIR / modelfiles.MODEL_DIR}, and a product has one of the two. "
+                f"Delete the one that is not meant")
+        return True
+
+    def manifest_text(self) -> str:
+        """The manifest as YAML text: the file's, or the one firn makes of the model (`support model show`)."""
+        if self.from_model():
+            from simplon.adapters import modelstart
+
+            return modelstart.text(self.name, self.root)
+        return self.manifest_path.read_text(encoding="utf-8")
+
+    def start_image(self) -> str | None:
+        """The firn image every start of this product runs: the kernel's, or the one `delivery/firn.pin` names.
+        None for a product on YAML, which runs none. Reads files only; a broken pin file is refused."""
+        if not self.from_model():
+            return None
+        from simplon.adapters import modelstart
+
+        return modelstart.image(self.root)
 
     def manifest(self) -> Manifest:
         """The parsed + validated command manifest the CLI engine assembles the product's CLI from
@@ -248,7 +309,7 @@ class ProductContext:
         from simplon.manifest import catalogue
 
         try:
-            return _load_manifest(self.manifest_path.read_text(encoding="utf-8"),
+            return _load_manifest(self.manifest_text(),
                                   catalogue=catalogue.load(),
                                   manifest_path=str(self.manifest_path))
         except (AttributeError, ImportError) as exc:
@@ -295,7 +356,7 @@ class ProductContext:
         orch = relative(exported) if exported else None
         if orch:
             message = message.replace(_treeform.ORCH_DIR_PLACEHOLDER, orch)
-        image = _first_reference(os.environ.get("LAUNCH_IMAGE_PIN", "").strip())
+        image = first_reference(os.environ.get("LAUNCH_IMAGE_PIN", "").strip())
         if image:
             message = message.replace(_treeform.IMAGE_PLACEHOLDER, image)
         command = _treeform.MIGRATE_COMMAND
@@ -311,11 +372,15 @@ class ProductContext:
         product's own derivation, so the default UX is byte-identical."""
         env_root = os.environ.get(ROOT_ENV, "").strip()
         env_manifest = os.environ.get(MANIFEST_ENV, "").strip()
-        return cls(
-            name=name,
-            root=Path(env_root) if env_root else root,
-            manifest_path=Path(env_manifest) if env_manifest else manifest_path,
-        )
+        root = Path(env_root) if env_root else root
+        if env_manifest:
+            return cls(name=name, root=root, manifest_path=Path(env_manifest))
+        # A product that builds its context by hand still names `<product>.yaml`; with a model there and no such
+        # file, the model is the manifest (si#1333).
+        model = model_path(name, root)
+        if model is not None and not manifest_path.is_file():
+            manifest_path = model
+        return cls(name=name, root=root, manifest_path=manifest_path)
 
 
 _current: ProductContext | None = None
@@ -387,7 +452,8 @@ def current() -> ProductContext:
 def bootstrap(product: str, start: Path, marker: str = "") -> ProductContext:
     """Derive a product's repo ROOT by walking up from `start` to the directory holding `marker`
     (default `<product>.yaml`), build the context and register it - the whole of what a product's own
-    `orchestrator/paths.py` did in ~40 lines.
+    `orchestrator/paths.py` did in ~40 lines. Where there is no YAML, `<product>.sh` beside a firn model marks
+    the root (si#1333).
 
     The walk, not a fixed parent depth: an adapter package that moves deeper in the tree (biz-cockpit's
     sits under `deploy/provision/`) then needs no hand-edit. `start` is the CALLER's file location, which
@@ -401,5 +467,9 @@ def bootstrap(product: str, start: Path, marker: str = "") -> ProductContext:
     for candidate in (start, *start.parents):
         if (candidate / name).is_file():
             return set_current(ProductContext.resolve(product, candidate, candidate / name))
+        if name == f"{product}.yaml" and (candidate / shim(product)).is_file():
+            model = model_path(product, candidate)
+            if model is not None:
+                return set_current(ProductContext.resolve(product, candidate, model))
     raise RuntimeError(
         f"{product}: cannot locate '{name}' walking up from {start}; is the checkout intact?")

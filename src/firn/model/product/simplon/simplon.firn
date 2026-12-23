@@ -300,6 +300,10 @@ simplon typeOf simplon.manifest.Product {
     group model typeOf simplon.pipeline.Group {
       key = "model"
       area = simplon.pipeline.Area.support
+      command show typeOf simplon.pipeline.TaskCommand {
+        key = "show"
+        task = simplon.catalogue.support_model_show
+      }
       command migrate typeOf simplon.pipeline.TaskCommand {
         key = "migrate"
         task = simplon.catalogue.support_model_migrate

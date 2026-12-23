@@ -287,10 +287,13 @@ support typeOf simplon.pipeline.CatalogueGroup {
       task = simplon.catalogue.support_model
     }
   }
-  // model: the product's manifest as a firn model (si#1333). `migrate` (si#1219) makes the YAML one; PLACED beside
-  // `support manifest migrate` for the same reason.
+  // model: the product's manifest as a firn model. PLACED: `show` (si#1333) answers in every product, on a model or
+  // on YAML; `migrate` (si#1219) makes the YAML one, beside `support manifest migrate` for the same reason.
   group model typeOf simplon.pipeline.CatalogueGroup {
     help = "Show the manifest this product starts from"
+    command show typeOf simplon.pipeline.CatalogueCommand {
+      task = simplon.catalogue.support_model_show
+    }
     command migrate typeOf simplon.pipeline.CatalogueCommand {
       task = simplon.catalogue.support_model_migrate
     }

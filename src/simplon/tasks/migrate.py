@@ -999,6 +999,10 @@ def migrate(manifest: str = "") -> int:
         # route (`simplon manifest migrate`) exists for a manifest that loader refuses.
         from simplon.manifest import context
         path = context.current().manifest_path
+    if path.suffix == ".firn":
+        log.error(f"{path.name}: not migrated, nothing written - it is a firn model, and this command rewrites the "
+                  "older forms of a YAML manifest")
+        return 1
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
