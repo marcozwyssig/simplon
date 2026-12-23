@@ -360,6 +360,7 @@ PLAIN: dict[str, str] = {
     "DELIVERY_MANIFEST": _PATH,
     "DELIVERY_MOUNT_ROOT": _PATH,
     "DELIVERY_PRODUCT_ROOT": _PATH,
+    "DELIVERY_RELEASE_COMMIT": "si#1286: the commit a release per platform builds, a SHA its derived release.yml sets",
     "DELIVERY_ROUTE": _SWITCH,
     "DELIVERY_VERBOSE": _SWITCH,
     "BUILDX_CONFIG": "buildx's own client setting: the directory its builder instances live in (si#1235)",

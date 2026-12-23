@@ -355,6 +355,45 @@ def test_a_member_whose_runner_is_a_linux_kind_stays_in_the_release_job_and_deri
     assert 'exec ./app.sh build native-macos-bin --tag "$RELEASE_VERSION"' in _runs(jobs["release"])
 
 
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_platforms_aggregate_in_the_release_is_refused_as_it_would_run_on_one_platform(tmp_path, nested):
+    """si#1319: it was folded into the one `release` job, so of the declared cells one ran and nothing said so."""
+    text = _PRODUCT.replace("      unit: { task: ship }", "      unit: { task: ship }\n      probe: { task: ship }\n"
+                            "      cells: { depends_on: [probe], help: c, ci: { platforms: [linux-x64, macos-arm64], "
+                            "cadence: manual } }\n      outer: { depends_on: [cells], help: o }")
+    text = text.replace("depends_on: [check, notes,", f"depends_on: [check, {'outer' if nested else 'cells'}, notes,")
+
+    with pytest.raises(ValueError, match="release aggregate 'release all': 'test cells' declares `ci: platforms:`") as said:
+        _rendered(text, tmp_path)
+
+    assert "linux-x64, macos-arm64" in str(said.value) and "runner: <kind>" in str(said.value)
+
+
+@pytest.mark.parametrize("axis, values", [("platforms", "[linux-x64, macos-arm64]"), ("python", '["3.12", "3.13"]'),
+                                          ("routes", "[venv, container]")])
+@pytest.mark.parametrize("aggregate", [False, True], ids=["a-leaf", "an-aggregate"])
+def test_a_member_with_an_axis_is_refused_whether_it_is_a_leaf_or_an_aggregate(tmp_path, axis, values, aggregate):
+    """si#1319: a leaf with cells of its own ran once in the `release` job, exactly as the aggregate did."""
+    own = f"ci: {{ {axis}: {values} }}"
+    text = _PRODUCT.replace("      unit: { task: ship }", "      unit: { task: ship }\n" + (
+        f"      probe: {{ depends_on: [one], help: P, {own} }}\n      one: {{ task: ship }}" if aggregate else
+        f"      probe: {{ task: ship, {own} }}")).replace("depends_on: [check, notes,", "depends_on: [check, probe, notes,")
+
+    with pytest.raises(ValueError, match=f"'release all': 'test probe' declares `ci: {axis}:`.*it would run once"):
+        _rendered(text, tmp_path)
+
+
+def test_a_machine_named_deeper_in_the_plan_gets_no_job_and_is_refused(tmp_path):
+    """`hosted` reads the release's own `depends_on:`, so one planned through another aggregate ran on Linux."""
+    text = _PRODUCT.replace("      unit: { task: ship }", "      unit: { task: ship }\n"
+                            "      outer: { depends_on: [inner], help: o }\n      inner: { depends_on: [unit], help: i, "
+                            "ci: { cadence: manual, runner: github-macos-arm64 } }").replace(
+        "depends_on: [check, notes,", "depends_on: [check, outer, notes,")
+
+    with pytest.raises(ValueError, match="'test inner' declares `ci: runner: github-macos-arm64`.*itself, where it gets a job"):
+        _rendered(text, tmp_path)
+
+
 def test_a_publishing_member_of_a_hosted_aggregate_is_refused_before_it_could_publish_from_the_host_job(tmp_path):
     """It would publish before `release check` and the tag. The CI derivation of the aggregate's own file refuses it
     first, so the release derivation carries no refusal of its own (`releasepipeline.hosted`)."""

@@ -139,10 +139,10 @@ def test_a_reader_needs_what_its_body_checked_before_si344_b2():
     ({"platfroms": ["linux/amd64"]},
      "'platfroms' is not a key of the `image` artifact - did you mean 'platforms'?; it takes build_args, "
      "build_contexts, context, contexts, dockerfile, kind, local, name, path, platforms, registry, "
-     "repository, tag, visibility"),
+     "repository, tag, tag_from, visibility"),
     ({"zzz": 1},
      "'zzz' is not a key of the `image` artifact; it takes build_args, build_contexts, context, contexts, "
-     "dockerfile, kind, local, name, path, platforms, registry, repository, tag, visibility"),
+     "dockerfile, kind, local, name, path, platforms, registry, repository, tag, tag_from, visibility"),
 ])
 def test_a_key_of_the_wrong_shape_or_name_is_refused_in_its_own_sentence(body, sentence):
     # act

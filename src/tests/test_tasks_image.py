@@ -4928,3 +4928,16 @@ def test_the_shown_streams_keep_the_first_lines_indentation():
     shown = image.unsaid("tool", Result(0, "\n  indented\nflush\n", "   \n"), "missing")
     assert shown is not None
     assert "  stdout:\n      indented\n    flush\n  stderr:\n    (nothing)" in shown
+
+
+def test_a_tag_the_build_wrote_stands_before_the_derived_version_and_is_red_rather_than_falling_to_it(_product):
+    """si#1286: a product that computes its version never means `git describe`'s."""
+    data = image.declared(_images(app={"registry": "ghcr.io/owner", "repository": "demo-app", "dockerfile": "Dockerfile",
+                                       "context": ".", "tag_from": {"file": "tags.env", "key": "V"}}), "app")
+
+    with pytest.raises(ValueError, match="reads V from tags.env, and there is no such file"):
+        image.resolve_tag(data, "", "v0.1.0-3-gabc")
+    (_product / "tags.env").write_text("V=2026-3\n")
+
+    assert image.resolve_tag(data, "", "v0.1.0-3-gabc") == "2026-3"
+    assert image.resolve_tag(data, "typed", "v0.1.0-3-gabc") == "typed"

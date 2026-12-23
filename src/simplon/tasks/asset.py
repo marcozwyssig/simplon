@@ -39,6 +39,7 @@ product has not. Those are the product's, and they arrive through the manifest's
 from __future__ import annotations
 
 import hashlib
+import os
 import platform
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -53,12 +54,17 @@ from github.Repository import Repository
 
 from simplon.adapters import checksum, github, githubpackages
 from simplon.kernel import log
-from simplon.manifest import context, outputs
+from simplon.manifest import artifactsection, context, outputs
 from simplon.tasks import binary, gitops
 from simplon.tasks.githubrelease import _KEPT_NAME
 
 SECTION = "assets"
 COORDINATE = "release:asset"
+
+#: si#1286: the commit release.yml's cells build, set there alone (`releasecells`), under the prefix the launcher
+#: forwards into its container. Unset, GitHub cuts the tag of a release this task
+#: creates where it always did, at the default branch's tip.
+COMMIT_ENV = "DELIVERY_RELEASE_COMMIT"
 
 _HOST_WORDS = ("{os}", "{arch}", "{exe}")
 
@@ -107,12 +113,14 @@ def _declared(document: Mapping[str, Any], name: str) -> dict:
 
 def _to_publish(document: Mapping[str, Any], name: str, tag: str) -> tuple[dict, str]:
     """`release:asset`'s manifest half, decided with nothing running (si#928): the entry and its tag."""
-    spec = _declared(document, name)
-    resolved = tag or spec.get("tag", "")
+    spec, ctx = _declared(document, name), context.current()
+    given = artifactsection.tag_from(spec.get("tag"), spec.get("tag_from"),
+                                     f"{ctx.manifest_path.name}: '{SECTION}.{name}'")
+    resolved = tag or spec.get("tag", "") or (artifactsection.read_tag(given, ctx.root) if given is not None else "")
     if not resolved:
         raise ValueError(
             f"asset '{name}' has no tag: declare `tag:` in the `{SECTION}:` section for a constant one, "
-            f"or pass --tag for a version that is only known after a build")
+            f"or `tag_from: {{ file:, key: }}` or --tag for a version that is only known after a build")
     if not isinstance(spec.get("draft", False), bool):
         raise ValueError(
             f"asset '{name}': `draft:` is true or false, not {spec['draft']!r}. `draft: true` attaches only to the one "
@@ -212,9 +220,15 @@ def _release(repo: Repository, tag: str, spec: Mapping[str, Any]) -> GitRelease 
         return None
     if found:
         return found[0]
+    # si#1286: in a release per platform nothing cut the tag, so GitHub cuts it with the release: on the commit the
+    # cells built, not on the default branch's tip, which may have moved since. Of this repository alone: another one
+    # does not hold that commit.
+    commit, here = os.environ.get(COMMIT_ENV, ""), os.environ.get("GITHUB_REPOSITORY", "")
+    declared = str(spec.get("repository", "") or "") or here
+    own: dict[str, Any] = {"target_commitish": commit} if commit and declared.lower() == here.lower() else {}
     try:
         made = repo.create_git_release(tag, name=str(spec.get("title", "") or tag),
-                                       message=str(spec.get("notes", "") or ""), draft=False)
+                                       message=str(spec.get("notes", "") or ""), draft=False, **own)
         log.info(f"created the release {tag} ({made.html_url})")
         return made
     except GithubException as refused:

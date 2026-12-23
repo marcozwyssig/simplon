@@ -30,10 +30,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from pathlib import Path
 from typing import NamedTuple, TypeVar
 from urllib.parse import unquote
 
 from pydantic import ValidationError
+
+from simplon.manifest.layout import validate_relative_dir
 
 try:
     from simplon.model import artifactschema
@@ -116,7 +119,17 @@ def check(document: Mapping[str, object], kinds: Mapping[str, str], source: str)
         if not isinstance(kind, str) or kind not in kinds:
             raise ValueError(f"{where} declares `kind: {kind}`, which the catalogue does not declare; the "
                              f"kinds are: {', '.join(kinds)}")
-        _validated(kind, body, where)
+        entry_of = _validated(kind, body, where)
+        tag_from(getattr(entry_of, "tag", None), getattr(entry_of, "tag_from", None), where)
+
+
+def check_assets_tag_from(document: Mapping[str, object], source: str) -> None:
+    """si#1286: every `assets:` entry's `tag_from:` as `check` holds an artifact's, at load. Nothing else of the section
+    is asked here: its reader is `release:asset`."""
+    section = document.get("assets")
+    for name, body in (section.items() if isinstance(section, Mapping) else ()):
+        if isinstance(body, Mapping):
+            tag_from(body.get("tag"), body.get("tag_from"), f"{source}: 'assets.{name}'")
 
 
 class Declared(NamedTuple):
@@ -251,6 +264,62 @@ def image_coordinates(document: Mapping[str, object], name: str) -> tuple[str, s
     registry, repository, tag = (body.get(key) for key in ("registry", "repository", "tag"))
     return (registry if isinstance(registry, str) else "", repository if isinstance(repository, str) else "",
             tag if isinstance(tag, str) else "")
+
+
+class TagFrom(NamedTuple):
+    """Where a build writes the tag it computed (si#1286): `tag_from: { file:, key: }`, the file under the product root
+    and the name of one of its `KEY=value` lines. `where` names the entry, for the message."""
+
+    file: str
+    key: str
+    where: str
+
+
+def tag_from(tag: object, declared: object, where: str) -> TagFrom | None:
+    """The `tag_from:` an `artifacts:` or `assets:` entry declares beside its `tag:`, None for none (si#1286, Marco,
+    2026-12-23). Both refusals are DIAGNOSES: of a `tag:` and a `tag_from:` one would be ignored, and a value that is
+    not exactly a file and a key names nothing to read."""
+    if declared is None:
+        return None
+    if tag:
+        raise ValueError(f"{where} declares `tag:` and `tag_from:`, and an entry has one tag: keep `tag:` for a constant "
+                         f"one, or `tag_from:` for one a build writes")
+    said = declared if isinstance(declared, Mapping) else {}
+    if set(said) != {"file", "key"} or not all(isinstance(value, str) and value.strip() for value in said.values()):
+        raise ValueError(f"{where}: `tag_from:` is exactly {{ file: <a file of KEY=value lines>, key: <KEY> }}, got "
+                         f"{declared!r}")
+    file = validate_relative_dir(said["file"], f"{where}: 'tag_from.file'",
+                                 "give the file's path under the product root", inside="the product root")
+    return TagFrom(file, said["key"].strip(), where)
+
+
+def read_tag(spec: TagFrom, root: Path) -> str:
+    """The tag `spec` names, read off the product tree when a task needs it: the value of the file's one `KEY=value` line.
+    A file that is not there, one without the key, one that writes it twice, an empty value and one no tag can be are
+    answers of their own, each red with the file and the key: none of them is "no tag declared", which would fall back
+    to another one. `releasepipeline.TAG_FROM_SCRIPT` asks the same on a release's dry run, before the step that reads it,
+    so both read bytes: a line ends at a newline, only blanks and tabs around the value are cut off, and a tag is
+    printable ASCII with no quote. What else the file holds is not judged.
+    One difference stays: a NUL byte in the value is red here, and the shell drops it."""
+    asks = f"{spec.where}: `tag_from:` reads {spec.key} from {spec.file}, and"
+    try:
+        lines = (root / spec.file).read_bytes().decode("utf-8", "surrogateescape").split("\n")
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+        raise ValueError(f"{asks} there is no such file: the build that writes it has not run here") from None
+    except OSError as unread:
+        raise ValueError(f"{asks} it could not be read: {unread}") from None
+    values = [value.strip(" \t") for name, given, value in (line.removesuffix("\r").partition("=") for line in lines)
+              if given and name.strip(" \t") == spec.key]
+    if not values:
+        raise ValueError(f"{asks} no line of it is `{spec.key}=<value>`")
+    if len(values) > 1:
+        raise ValueError(f"{asks} it writes {spec.key} {len(values)} times, so which one is the tag is not said")
+    if not values[0]:
+        raise ValueError(f"{asks} its value there is empty")
+    if re.search(r"[^!-~]|[\"']", values[0]):
+        raise ValueError(f"{asks} its value there is {values[0]!r}: a tag is printable ASCII, and a line is taken as "
+                         f"written, so quotes and a comment behind the value would be part of the tag - write `{spec.key}=<value>` and nothing else")
+    return values[0]
 
 
 def entry(section: Mapping[str, object], name: str, wanted: type[Entry], source: str, coordinate: str,
