@@ -687,6 +687,7 @@ support_nexus typeOf simplon.pipeline.CatalogueTask {
   params p_member typeOf simplon.pipeline.TaskParam {
     key = "member"
     help = "the action to run; omit to list them"
+    argument = true
   }
 }
 
