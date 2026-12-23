@@ -146,7 +146,7 @@ the number that says whether a rib is filled:
 | namespace | kind | tasks in the catalogue today |
 |---|---|---|
 | `build` | phase, agnostic | 20 |
-| `test` | phase, agnostic | 28 |
+| `test` | phase, agnostic | 29 |
 | `release` | phase, agnostic | 17 |
 | `deploy` | phase, env-first | 9 |
 | `monitor` | phase, env-first | 0 |
@@ -157,7 +157,7 @@ the number that says whether a rib is filled:
 | `tasks` | family | 2 |
 | `toolchain` | family | 1 |
 
-One hundred and eleven coordinates: ninety-seven carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
+One hundred and twelve coordinates: ninety-eight carrying a placement, fourteen free to be filed. The numbers in this sentence, in that
 table and in every section below are read back out of `catalogue.yaml` by the test suite and compared with what is
 printed here, because a count typed into a page is wrong on the day the next task lands and nobody finds
 out.
@@ -246,7 +246,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 
 *Verify the artefacts.* Over artefacts that already exist - the phase deliberately does not produce any.
 
-**In the catalogue today: 28 tasks.**
+**In the catalogue today: 29 tasks.**
 
 - `test:generated`
 - `test:gate`
@@ -267,6 +267,7 @@ four commands - `wheel`, `reference`, `site` and the `docs` aggregate - and not 
 - `test:manifest-model`
 - `test:model`
 - `test:model-format`
+- `test:model-verify`
 - `test:report`
 - `test:release-notes`
 - `test:kernel-pins`
@@ -308,6 +309,14 @@ each with its reason, are the command's `with:` values; a word can be given in p
 names it does not trip the check, and can carry an `allow` pattern for the identifiers that may keep it. Its verdict is an equality: above the ceiling is red and names the files
 with the most, below it is red and says what to lower it to, and a tracked file it could not read is red,
 never a count of 0. The form is in [The manifest](../../how/manifest/#pinning-values-with-with).
+
+**`test:model-verify` holds the committed firn output against its model** (si#1242). It runs `firn verify`, which
+writes nothing, and hands firn's exit code through. `test:generated` asks a neighbouring question by running each
+`generated:` entry's command. Only `test:model-verify` finds a firn output no entry names, a file no template
+produces any more, and a model or template file `firn fmt` would change. Only `test:generated` finds drift in what
+firn does not write, and a generated file git does not track. A product with a firn project and a `generated:`
+section places both, `test:model-verify` first: `test:generated` regenerates, and what it repaired is no longer
+drift.
 
 **And one of them is answered by a person.** `test:walk` puts somebody through the product's own
 `.feature` files a step at a time and records what they said - the manual half of an acceptance test, so

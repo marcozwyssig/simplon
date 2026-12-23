@@ -489,12 +489,15 @@ PROFILES: dict[str, Profile] = {
             "validate": {"task": "test:model", "network": "none"},
             "gen": {"task": "build:model", "network": "none"},
             "format": {"task": "test:model-format", "network": "none"},
+            # si#1242: the committed tree against its model; `gen` regenerates, so it cannot say the commit drifted.
+            "verify": {"task": "test:model-verify", "network": "none"},
             # si#522: the manifest's own model checked against the M2 the kernel ships. A catalogue task of
             # its own, so its body names the task and carries no argv: the task stages firn's project.
             "manifest-model": {"task": "test:manifest-model"},
         },
         placements={"validate": ("test", "model"), "gen": ("build", "model"),
-                    "format": ("test", "model-format"), "manifest-model": ("test", "manifest-model")},
+                    "format": ("test", "model-format"), "verify": ("test", "model-verify"),
+                    "manifest-model": ("test", "manifest-model")},
     ),
     # si#568: a firn project with Java functions builds its own firn (firn docs/05 section 6) in
     # `firn-builder`, which firn publishes beside `firn` under the same tag - FROM v0.5.0 ON: measured
@@ -507,11 +510,13 @@ PROFILES: dict[str, Profile] = {
             "model-binary": {"task": "build:model-binary"},
             "gen-binary": {"task": "build:model", "network": "none", "binary": "build/firn/firn"},
             "validate-binary": {"task": "test:model", "network": "none", "binary": "build/firn/firn"},
+            "verify-binary": {"task": "test:model-verify", "network": "none", "binary": "build/firn/firn"},
             # si#930: the editor's product binary, over every project with Java functions (firn v0.21.0 on).
             "editor-binary": {"task": "build:editor-binary"},
         },
         placements={"model-binary": ("build", "model-binary"), "gen-binary": ("build", "model-gen-binary"),
-                    "validate-binary": ("test", "model-binary"), "editor-binary": ("build", "editor")},
+                    "validate-binary": ("test", "model-binary"),
+                    "verify-binary": ("test", "model-verify-binary"), "editor-binary": ("build", "editor")},
     ),
 }
 

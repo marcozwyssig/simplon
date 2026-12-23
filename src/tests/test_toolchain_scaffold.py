@@ -230,7 +230,7 @@ def test_the_report_names_each_firn_command_with_its_phase(two_phases, capsys):
     toolchain.scaffold("firn", version="0.2.0")
 
     # assert
-    assert ("wrote 4 command(s) - test model, build model, test model-format, test manifest-model"
+    assert ("wrote 5 command(s) - test model, build model, test model-format, test model-verify, test manifest-model"
             in capsys.readouterr().out)
 
 

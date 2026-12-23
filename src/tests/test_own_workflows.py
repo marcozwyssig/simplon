@@ -274,7 +274,7 @@ def test_the_derived_pipeline_over_this_manifest_is_the_unattended_build_and_tes
         "build wheel", "build reference", "build acceptance", "build site", "build image",
         "build homebrew-formula", "build model", "test suite", "test typecheck-python",
         "test release-notes",
-        "test report", "test generated", "test image", "test wheel", "test homebrew-formula",
+        "test report", "test model-verify", "test generated", "test image", "test wheel", "test homebrew-formula",
         "test model", "test manifest-model"]
 
 

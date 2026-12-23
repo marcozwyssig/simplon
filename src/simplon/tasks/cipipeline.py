@@ -98,6 +98,9 @@ def skipped_because(ci: CiVariant) -> str:
 #: The catalogue task that regenerates every `generated:` entry and compares it with the committed tree (si#746).
 STALENESS_TASK = "test:generated"
 
+#: The catalogue task that compares the committed firn output with its model (si#1242), and the one that rewrites it.
+VERIFY_TASK, GENERATE_TASK = "test:model-verify", "build:model"
+
 #: Why a `generated:` producer is not in a run that holds the staleness gate (si#886); `{gate}` is its words.
 REGENERATED = ("it is the `by:` of a `generated:` entry, which `{gate}` (`" + STALENESS_TASK + "`) regenerates and "
                "compares with the committed tree itself; run before it in the same job, it would leave that gate "
@@ -211,7 +214,7 @@ def select(manifest: Manifest, *, artifacts: "Mapping[str, Declared]", data: Map
     # "Left out" reads in manifest order whichever rule left a leaf out.
     skipped = sorted(skipped + regenerated, key=lambda s: walked.index(s.words))
     _refuse_consumers_of_absent_producers(manifest, chosen, dict(skipped), artifacts, gated, _path_of(cadence))
-    return Selection(order(chosen), tuple(skipped))
+    return Selection(order(_verify_before_regenerating(chosen)), tuple(skipped))
 
 
 def _without_producers_of_compared(chosen: list[Leaf], data: Mapping[str, object]
@@ -236,6 +239,27 @@ def _without_producers_of_compared(chosen: list[Leaf], data: Mapping[str, object
         else:
             kept.append(leaf)
     return kept, left
+
+
+def _verify_before_regenerating(leaves: Sequence[Leaf]) -> list[Leaf]:
+    """`leaves` with every `test:model-verify` in front of the first leaf that rewrites what it compares (si#1242):
+    `test:generated`, and `build:model` over the same firn project. The leaves of a run share one checkout, so after
+    either of them it would compare the regenerated tree with itself, green whatever the commit held. Where neither
+    stands in front of it, nothing moves."""
+    out = list(leaves)
+    for leaf in leaves:
+        if leaf.spec.task != VERIFY_TASK:
+            continue
+        at = out.index(leaf)
+        first = next((i for i, other in enumerate(out[:at]) if other.spec.task == STALENESS_TASK
+                      or (other.spec.task == GENERATE_TASK and _firn_project(other) == _firn_project(leaf))), at)
+        out.insert(first, out.pop(at))
+    return out
+
+
+def _firn_project(leaf: Leaf) -> str:
+    """The directory a firn leaf starts in, as its step binds it."""
+    return posixpath.normpath(str({**leaf.spec.with_, **leaf.spec.ci.params}.get("cwd") or "."))
 
 
 def _refuse_consumers_of_absent_producers(manifest: Manifest, chosen: Sequence[Leaf],
@@ -1569,7 +1593,8 @@ def derive_gate(manifest: Manifest, data: Mapping[str, object], run: GateRun, *,
     # si#886: a member that is a `generated:` producer shares the gated job with a `test:generated` member, and a
     # member cannot opt out with `ci: { skip: }` (`_refuse_member`), so the derivation leaves it out here as `select`
     # does in a main or cadence run, and the file names it.
-    members, regenerated = _without_producers_of_compared(list(order(run.members)), data)
+    members, regenerated = _without_producers_of_compared(
+        list(order(_verify_before_regenerating(run.members))), data)
     # ... and a member that consumes what a left-out member produces is refused as `select` refuses it, naming why
     # the producer is out. This gate's own members are not "a member of another gate" here, so they are not passed.
     _refuse_consumers_of_absent_producers(manifest, members, dict(regenerated), artifacts,

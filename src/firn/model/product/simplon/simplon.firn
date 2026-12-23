@@ -62,6 +62,10 @@ simplon typeOf simplon.manifest.Product {
       key = "report"
       task = simplon.catalogue.test_report
     }
+    command model_verify typeOf simplon.pipeline.TaskCommand {
+      key = "model-verify"
+      task = simplon.catalogue.test_model_verify
+    }
     command generated typeOf simplon.pipeline.TaskCommand {
       key = "generated"
       task = simplon.catalogue.test_generated
@@ -90,7 +94,7 @@ simplon typeOf simplon.manifest.Product {
     }
     command all typeOf simplon.pipeline.AggregateCommand {
       key = "all"
-      depends_on = product.simplon.simplon.test.suite, product.simplon.simplon.test.typecheck_python, product.simplon.simplon.test.generated, product.simplon.simplon.test.manifest_model, product.simplon.simplon.test.release_notes
+      depends_on = product.simplon.simplon.test.suite, product.simplon.simplon.test.typecheck_python, product.simplon.simplon.test.model_verify, product.simplon.simplon.test.generated, product.simplon.simplon.test.manifest_model, product.simplon.simplon.test.release_notes
     }
     command model typeOf simplon.pipeline.TaskCommand {
       key = "model"

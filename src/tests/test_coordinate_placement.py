@@ -541,4 +541,4 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
         manifest_mod.load((ROOT / "simplon.yaml").read_text(), catalogue=catalogue_mod.load())
 
     # assert
-    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 21]
+    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 22]

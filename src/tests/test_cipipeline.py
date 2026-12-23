@@ -634,6 +634,39 @@ def test_a_generated_producer_outside_the_ci_leaves_changes_nothing():
     assert "si#886" not in text
 
 
+_VERIFIED = """
+        ci:
+          build:
+            commands:
+              binary: { task: ship, unattended: true }
+              model: { task: "build:model", unattended: true, with: { image: "ghcr.io/o/firn:v1", cwd: %s } }
+          test:
+            commands:
+              one: { task: ship, unattended: true }
+              check: { task: "test:generated", unattended: true }
+              drift: { task: "test:model-verify", unattended: true, with: { image: "ghcr.io/o/firn:v1", cwd: src } }
+        """
+
+
+@pytest.mark.parametrize("cwd,runs", [
+    ("src/.", ["build binary", "test drift", "build model", "test one", "test check"]),
+    ("other", ["build binary", "build model", "test one", "test drift", "test check"]),
+], ids=["the-same-firn-project", "another-firn-project"])
+def test_model_verify_runs_before_what_regenerates(cwd, runs):
+    """si#1242: one job is one checkout, so after `build:model` over its project, or after `test:generated`,
+    `test:model-verify` would compare the regenerated tree with itself."""
+    doc, _ = _rendered(_VERIFIED % cwd, _generated_by("support completion"))
+    assert _runs(doc) == runs
+
+
+def test_model_verify_runs_before_what_regenerates_in_a_gates_file():
+    """si#1242: a gate's members share one checkout too."""
+    doc, _ = _gate_file(_GATED_PRODUCER.replace("""              lab:""", """              drift: { task: "test:model-verify", unattended: true, with: { image: "ghcr.io/o/firn:v1" } }
+              lab:""").replace("[x, check]", "[x, check, drift]"), _generated_by("support completion"))
+    runs = [words for words in _job_runs(doc, "test-lab") if words.startswith("test ")]
+    assert runs == ["test x", "test drift", "test check"]
+
+
 _GATED_PRODUCER = """
         ci:
           test:

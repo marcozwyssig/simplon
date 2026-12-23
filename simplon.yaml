@@ -307,6 +307,15 @@ ci:
       # the last green run frozen in public, including while `main` is red. Ninety days on the run that
       # produced it is the retention this needs (the kernel's upload, si#248, si#863).
       report: { task: "test:report" }
+      # `firn verify` (si#1242): the committed firn output against the model, writing nothing. `generated` below rules
+      # on the `generated:` entries; this also finds a firn output none of them names, one no template produces any
+      # more and a model file `firn fmt` would change. ABOVE `generated`, which regenerates what this compares.
+      model-verify:
+        task: test:model-verify
+        with:
+          image: ghcr.io/marcozwyssig/firn:v0.27.1
+          network: none
+          cwd: src
       # THE KERNEL RULES ON ITSELF (si#240). This gate was built because a committed generated file had
       # drifted - and the file was THIS repository's own shell completion, in 0794e24, which left `main`
       # red with an uncompletable command until somebody noticed. A gate written for that and not placed
@@ -409,8 +418,9 @@ ci:
         # si#863: not in ci.yml, for the build's reason above; release.yml binds `true` per step on a real run.
         ci: { skip: "needs a tagged commit: the formula refuses a wheel with a local version (si#543), measured on ghr-8 in PR #890; the release checks the formula" }
       all:
-        help: "Run every test\n\nThe pytest suite, the type gate, the staleness gate, the manifest's own model, then the release-notes guard."
-        depends_on: [suite, typecheck-python, generated, manifest-model, release-notes]
+        help: "Run every test\n\nThe pytest suite, the type gate, the firn outputs against their model, the staleness gate, the manifest's own model, then the release-notes guard."
+        # `model-verify` before `generated` (si#1242): that one regenerates, and what it repaired is no longer drift.
+        depends_on: [suite, typecheck-python, model-verify, generated, manifest-model, release-notes]
       # `firn validate` over simplon's own pipeline model (si#371, si#410), through the kernel's own `test:model`
       # since si#568: firn's rc passes through unchanged and is named. Started in src/, where firn.toml is.
       model:
