@@ -52,22 +52,6 @@ tasks:
     impl: "orchestrator.cli:doctor"
     help: "Check the tools and the environment"
     unattended: true
-  # si#639: the two halves of the job hand-off canary in handoff-canary.yml. Product tasks, because no catalogue task
-  # writes a small file cheaply and none reads one back to compare its content: `build:fetch` downloads one,
-  # `build:image-file` copies one out of an image, `test:file` runs one in a container. The `param:` hands
-  # the bound artifact's name to the body.
-  handoff-canary-write:
-    impl: "orchestrator.cli:handoff_canary_write"
-    help: "Write the hand-off canary for this commit and run\n\nOne line naming HEAD and the workflow run, at its artifact's path."
-    unattended: true
-    output:
-      canary: { accepts: file, param: file }
-  handoff-canary-check:
-    impl: "orchestrator.cli:handoff_canary_check"
-    help: "Check the hand-off canary for this commit and run\n\nIt must hold the line its writer writes for this commit and run."
-    unattended: true
-    input:
-      canary: { accepts: file, param: file }
 
 # The command tree. `ci:`, `cd:` and `support:` hang off the tree the catalogue declares
 # (src/simplon/catalogue.yaml: build/test/release under ci, deploy/monitor under cd, and support) rather
@@ -104,13 +88,6 @@ ci:
       # `dist` is the directory the wheel lands in (si#537): `build homebrew-formula` consumes it, because the
       # wheel's file name carries the version and an artifact's `path:` is fixed.
       wheel: { task: wheel, produces: { directory: dist } }
-      # si#639: one half of the hand-off canary, the half handoff-canary.yml runs in the job before
-      # `test handoff-canary`. Not in ci.yml (si#863): the derived job runs every leaf in one job, where the
-      # file would cross no boundary at all (spec 5.3a).
-      handoff-canary:
-        task: handoff-canary-write
-        produces: { canary: handoff-canary }
-        ci: { skip: "runs across a job boundary in handoff-canary.yml (si#639, spec 5.3a); one job would prove nothing" }
       # The command reference the documentation website embeds is GENERATED, so simplon generates its own
       # with the kernel it ships - the same rule that makes it build and test itself here.
       #
@@ -431,12 +408,6 @@ ci:
         produces: { test-result: simplon-formula-checked }
         # si#863: not in ci.yml, for the build's reason above; release.yml binds `true` per step on a real run.
         ci: { skip: "needs a tagged commit: the formula refuses a wheel with a local version (si#543), measured on ghr-8 in PR #890; the release checks the formula" }
-      # si#639: the other half, run by handoff-canary.yml in a job of its own, so the file reaches it only by
-      # the hand-off. Out of ci.yml for the writer's reason above (si#863).
-      handoff-canary:
-        task: handoff-canary-check
-        consumes: { canary: handoff-canary }
-        ci: { skip: "runs across a job boundary in handoff-canary.yml (si#639, spec 5.3a); one job would prove nothing" }
       all:
         help: "Run every test\n\nThe pytest suite, the type gate, the staleness gate, the manifest's own model, then the release-notes guard."
         depends_on: [suite, typecheck-python, generated, manifest-model, release-notes]
@@ -737,10 +708,6 @@ generated:
   ci-workflow:
     path: .github/workflows/ci.yml
     by: support github workflows
-  # si#863: the hand-off canary's own workflow, declared under `workflows:` below (spec 5.3a).
-  canary-workflow:
-    path: .github/workflows/handoff-canary.yml
-    by: support github workflows
   # si#525: the central working agreements plus simplon's own region, and the plugins' native half.
   claude-md:
     path: CLAUDE.md
@@ -864,10 +831,6 @@ artifacts:
   kernel-pushed:
     kind: pushed
     path: build/release/kernel-image.json
-  # si#639: the hand-off canary, written in one job of handoff-canary.yml and read back in the next.
-  handoff-canary:
-    kind: file
-    path: build/handoff-canary.txt
 
 # The release notes' three values (si#89), and there is nothing else the kernel may know about them.
 #
@@ -943,40 +906,6 @@ tracker:
 # position it is declared in. That is a requirement rather than a nicety: a generator that dropped the
 # reasoning would make these files worse than the hand-written ones it replaced.
 workflows:
-
-  # THE HAND-OFF CANARY'S OWN WORKFLOW (si#863, spec 5.3a). ci.yml is derived from the command tree since
-  # si#863, and the derived job runs every leaf in one job, so the canary would hand nothing over there; both
-  # its leaves say `ci: { skip: }` and run here instead, one per job. Since si#864 an entry that writes jobs
-  # is a counted Exception, and this one says why.
-  handoff-canary:
-    exception: >-
-      The canary proves an artifact crosses a job boundary on a real runner, and the derived ci.yml runs
-      every leaf of one runner in one job (spec 5.3a), so no datum splits its two leaves. It retires once a
-      derived workflow of simplon crosses a job boundary on every push (si#1119).
-    note: |
-      The job hand-off canary (si#639) on every push, in a workflow of its own because the derived ci.yml
-      runs its leaves in one job, where nothing would cross a job boundary (spec 5.3a). A counted Exception
-      (si#864).
-    # The token reads the repository and nothing else, as in the derived ci.yml.
-    permissions: { contents: read }
-    jobs:
-      handoff-canary-write:
-        note: |
-          The job hand-off canary (si#639), and this job and the next exist for it alone. One command here
-          writes a one-line file, the command in the next job reads it back; nothing in this manifest moves
-          it, so it arrives only through the hand-off the kernel derives from `produces:`/`consumes:`
-          (si#344 C.4): upload after this step, `needs:` and download before the next. Until this, no
-          generated workflow of any product ran one on every push.
-        runner: { kind: self-hosted-container, labels: ghr-8 }
-        steps:
-          - command: build handoff-canary
-      handoff-canary-check:
-        note: |
-          The canary's reading half (si#639). Red when the file is missing or does not hold the line the
-          writer writes for this commit and this run, so a file the hand-off did not bring cannot pass.
-        runner: { kind: self-hosted-container, labels: ghr-8 }
-        steps:
-          - command: test handoff-canary
 
   # GENERATED SINCE si#491, which retired the hand-written file. The release is the BUTTON: Actions ->
   # release -> Run workflow, with the version and `dry_run` (default true). The kernel derives the

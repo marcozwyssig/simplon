@@ -174,7 +174,7 @@ leaf runs `if: ${{ !cancelled() && steps.<id>.outcome == 'success' ... }}` over 
 present, so one red leaf hides none of the others while after one red preparation the leaves are
 skipped instead of every one red for the same cause; the `after_all` report and its upload still run and
 say what they found. A leaf that consumes what another leaf produces also waits for that producer: the
-producer carries a step id from its command words (`leaf_build_handoff_canary`), and the consumer adds
+producer carries a step id from its command words (`leaf_build_wheel`), and the consumer adds
 `steps.<that id>.outcome == 'success'`, so a red producer leaves its consumer skipped, not a second red
 step for one cause (final review, #858). An `after_all` leaf and the report upload run `if: always()`.
 
@@ -194,6 +194,16 @@ job boundary on a real runner. Under D3 they share ghr-8 and would collapse into
 they stay as one counted `exception:` with that reason. Reopens (and the canary retires) once a
 derived workflow of simplon crosses a job boundary on every push, for example a `python:` cell
 consuming a CI artifact.
+
+**Retired** by si#1119: `test wheel` says `ci: { python: ["3.14"] }`, and its cell consumes the wheel the job
+`ci` builds. That run proves less than the canary did. What nothing on a push proves since, and what reopens each:
+
+| The canary proved | Now | Reopens when |
+|---|---|---|
+| the file read belongs to this commit and this run: it held both, and the reader compared them | the wheel's file name carries the commit, and nothing compares it or the run | a job is found to have read a hand-off of another commit or run |
+| the hand-off read on a self-hosted machine that keeps its workspace: both jobs ran on ghr-8 | the reading job runs on a fresh hosted machine | a hand-off read on a self-hosted machine is red, or green on a file the hand-off did not bring |
+| an artifact of kind `file` | `dist` is a `directory` | a hand-off of a `file` artifact arrives missing, at another path or with another mode |
+| the hand-off whatever ci.yml said: it was a workflow of its own | `test-wheel-python` needs the job `ci`, so any red leaf there skips it | a hand-off defect is found late because `ci` was red on the pushes before it |
 
 ### 5.4 The machine (D4, D10)
 

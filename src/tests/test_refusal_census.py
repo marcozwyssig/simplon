@@ -1559,7 +1559,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # refused entry would have rendered a working workflow, so EXPRESSION. Measured 2026-12-12 over the GitHub API,
     # the ten reachable manifests: firn's `workflows: release:` (one job, seven steps) and secure-windows-images'
     # `workflows: ci:` (one job, two steps, its own `on:`) are refused; biz-cockpit is refused by the retired word
-    # below; simplon's `handoff-canary` carries the exception in this change; the other six declare no
+    # below; simplon's `handoff-canary` carried the exception until si#1119 retired it; the other six declare no
     # `workflows:` section. The fix cost per product is one line, or the
     # migration that derives the workflow instead (#892-#899). Reopens when a product needs a workflow-level key
     # the kernel cannot derive and the Exception's reason cannot name a ticket.
@@ -2352,8 +2352,8 @@ REACH: dict[tuple[str, str, str], str] = {
     ("site", "_pinned_theme", "which is a query rather than a version"): REACH_MERGED,
     ("workflowgen", "_exception", "must say why no datum expresses this workflow"): REACH_MERGED,
     ("workflowgen", "_exception", "must be a sentence saying why"): REACH_MERGED,
-    # si#864: simplon's own `handoff-canary` writes jobs and carries the exception; `workflowgen.parse` reads the
-    # kernel's manifest as it reads a product's.
+    # si#864: `workflowgen.parse` reads the kernel's manifest as it reads a product's. simplon's own `handoff-canary`
+    # wrote jobs and carried the exception until si#1119.
     ("workflowgen", "_workflow", "and is no Exception (si#864)"): REACH_MERGED,
     ("workflowgen", "_workflow", "is retired (si#864)"): REACH_MERGED,
     ("nuget", "_github_registry", "which is not GitHub Packages"): REACH_MERGED,

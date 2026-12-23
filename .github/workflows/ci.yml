@@ -42,8 +42,6 @@ jobs:
   # after all the others (the report) runs last and always.
   #
   # Left out:
-  # `build handoff-canary` - runs across a job boundary in handoff-canary.yml (si#639, spec 5.3a);
-  #   one job would prove nothing
   # `build homebrew-formula` - needs a tagged commit: the formula refuses a wheel with a local
   #   version (si#543), measured on ghr-8 in PR #890; the release checks the formula
   # `build model` - it is the `by:` of a `generated:` entry, which `test generated`
@@ -52,8 +50,6 @@ jobs:
   # `test walk` - it needs a person at the terminal (`unattended: false`)
   # `test homebrew-formula` - needs a tagged commit: the formula refuses a wheel with a local
   #   version (si#543), measured on ghr-8 in PR #890; the release checks the formula
-  # `test handoff-canary` - runs across a job boundary in handoff-canary.yml (si#639, spec 5.3a);
-  #   one job would prove nothing
   ci:
     runs-on: ghr-8
     permissions:

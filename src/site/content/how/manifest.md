@@ -2647,7 +2647,7 @@ in `ci: prepare:`.
 
 **A consumer waits for its producer.** A leaf that consumes what another leaf produces would go red on
 the missing file if its producer went red, so one cause would show as two red steps. The producer
-carries a step id made from its command words (`build handoff-canary` gets `leaf_build_handoff_canary`),
+carries a step id made from its command words (`build wheel` gets `leaf_build_wheel`),
 and the consumer's condition also asks `steps.<that id>.outcome == 'success'`: a red producer leaves
 its consumer skipped, not red. An artifact fetched from its `registry:` has no producer in the job and
 adds nothing to the condition.
