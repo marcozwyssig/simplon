@@ -203,11 +203,76 @@ def test_a_portainer_that_keeps_the_old_url_or_file_is_refused_before_anything_i
     assert body["repositoryAuthentication"] is False and "repositoryPassword" not in body
 
 
-@pytest.mark.parametrize("held", ["https://github.com/acme/app", "https://github.com/acme/app.git",
-                                  "https://GitHub.com/acme/app/"])
-def test_one_repository_spelt_two_ways_is_not_a_changed_url(held) -> None:
+@pytest.mark.parametrize("held, named, same", [
+    ("https://github.com/Acme/App", "github.com/Acme/App", True),
+    ("https://github.com/Acme/App", "HTTPS://GitHub.com/Acme/App.git/", True),
+    ("http://git.lab:8080/Acme/App", "HTTP://Git.Lab:8080/Acme/App.git", True),
+    ("https://git.lab/Acme/App", "https://reader:pat@git.lab/Acme/App.git", True),
+    ("https://github.com/acme/app", "github.com/Acme/App", False),
+    ("http://git.lab:8080/Acme/App", "http://git.lab:9090/Acme/App", False),
+    ("http://git.lab/Acme/App", "https://git.lab/Acme/App", False),
+])
+def test_two_spellings_of_one_repository_are_the_same_and_another_path_is_not(held, named, same) -> None:
+    """MEASURED on 2.27.0, 2.33.0 and 2.45.0: all keep the case of the path. 2.45.0 stores scheme and host in lower
+    case, without `.git`, a trailing `/` and the `user:password@` part (si#1337)."""
+    # arrange
+    repository = REPOSITORY._replace(url=named)
+
+    # act
+    elsewhere = portainer._held_elsewhere({"GitConfig": {**git_config(REPOSITORY), "URL": held}}, repository)
+
+    # assert
+    assert (elsewhere == "") is same
+
+
+@pytest.mark.parametrize("url, shown", [
+    ("https://reader:pat@git.lab/Acme/App.git", "https://git.lab/Acme/App.git"),
+    ("reader:pat@git.lab/Acme/App", "git.lab/Acme/App"),
+    ("https://reader:p@t@git.lab/Acme/App", "https://git.lab/Acme/App"),
+    ("ssh://git:pat@git.lab:22/Acme/App.git", "ssh://git.lab:22/Acme/App.git"),
+    ("git@git.lab:Acme/App.git", "git.lab:Acme/App.git"),
+    ("github.com/Acme/App@v1", "github.com/Acme/App@v1"),
+    ('{"message":"Get \\"http://reader:***@git.lab/App\\": refused"}', '{"message":"Get \\"http://git.lab/App\\": refused"}'),
+])
+def test_a_url_is_shown_without_its_user_and_password(url, shown) -> None:
     # act / assert
-    assert portainer._held_elsewhere({"GitConfig": {**git_config(REPOSITORY), "URL": held}}, REPOSITORY) == ""
+    assert portainer._shown(url) == shown
+
+
+@pytest.mark.parametrize("url", ["https://reader:pat@git.lab/Acme/App", "reader:pat@git.lab/Acme/App"])
+def test_no_message_of_a_deployment_carries_the_urls_user_and_password(monkeypatch, capsys, target, url) -> None:
+    """Every line that names the repository: deployed, held elsewhere, another ref, a build, an unread document."""
+    # arrange
+    private = REPOSITORY._replace(url=url)
+    monkeypatch.setattr(portainer, "_target_for", lambda env: (target, private))
+    monkeypatch.setattr(portainer, "check_stack_access", lambda *a: None)
+    monkeypatch.setattr(portainer, "_compose_text", lambda repository: None)
+    said = []
+
+    def attempt(repository, held) -> None:
+        monkeypatch.setattr(portainer, "_request", _existing(REPOSITORY, URL=held))
+        try:
+            said.append(portainer.deploy_from_repository(target, repository))
+        except portainer.PortainerError as refused:
+            said.append(str(refused))
+    as_held = url if "://" in url else f"https://{url}"
+
+    # act
+    attempt(private, as_held)
+    attempt(private._replace(ref="next"), as_held)
+    attempt(private, "https://other:secret@git.lab/Else")
+    said.append(portainer.describe(target))
+    monkeypatch.setattr(portainer, "_request", _existing(REPOSITORY, URL=as_held))
+    version = deployment.Version(selector="1.4.0", tag="1.4.0", builds=False)
+    portainer.PortainerBackend().deploy(_environment(), version)
+    with pytest.raises(ValueError) as builds:
+        portainer.PortainerBackend().deploy(_environment(), version._replace(builds=True))
+    said += [str(builds.value), *capsys.readouterr()]
+
+    # assert
+    text = "\n".join(said)
+    assert text.count("git.lab/Acme/App") >= 6
+    assert not [word for word in ("reader", "pat@", "other", "secret", "@git.lab") if word in text], text
 
 
 def test_a_reference_portainer_reports_other_than_the_manifests_is_red_and_both_are_named(monkeypatch, target) -> None:
@@ -240,8 +305,7 @@ def test_a_public_repository_is_sent_no_authentication_fields_at_all(monkeypatch
 
 def test_a_private_repository_carries_the_credential_on_every_deployment(monkeypatch, target) -> None:
     """MEASURED: without these three the same request answers "authentication required: Repository not
-    found". Sent on EVERY deployment rather than stored in Portainer (owner, 2026-09-15), so a stack
-    somebody opens in the UI carries no usable read access to the source."""
+    found". Sent on EVERY deployment, whether or not Portainer keeps the one the stack was created with."""
     # arrange
     recorder = Recorder({"/stacks": [{"Name": "app-prod", "EndpointId": 3, "Id": 7, "Status": portainer.STATUS_UP, "GitConfig": git_config(REPOSITORY)}]})
     monkeypatch.setattr(portainer, "_request", recorder)

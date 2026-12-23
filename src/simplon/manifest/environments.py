@@ -42,9 +42,8 @@ class Repository(NamedTuple):
 
     `credential_from` is the PREFIX the clone credential is read from - `GIT` means `GIT_USER` and
     `GIT_PASSWORD`, `credentials.py`'s convention unchanged - and it is EMPTY by default, because a public
-    repository needs none. It is sent with every deployment rather than stored in Portainer (owner
-    decision, 2026-09-15): a credential Portainer keeps is one the next reader of that stack inherits
-    without asking for it.
+    repository needs none. It is sent with every deployment. Portainer keeps the one a stack was created
+    with; a redeploy stores none (measured in si#1337, accepted by the owner on 2026-12-23).
     """
 
     url: str

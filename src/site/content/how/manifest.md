@@ -4040,8 +4040,8 @@ one axis a product extends by registering an implementation.
 read access to it; the orchestrator does not. It is a block rather than a bare URL because the first real
 consumer's compose document is not at the repository root, and `compose:` is the only place that can say
 so. `credential_from:` names a PREFIX like every other credential here, and the credential is **sent with
-every deployment**. A redeploy stores nothing; the creation does: Portainer keeps the credential a stack was
-created with (measured on 2.27.0, 2.33.0 and 2.45.0).
+every deployment**. Portainer keeps the one a stack was created with, and a redeploy stores none (measured on
+2.27.0, 2.33.0 and 2.45.0). A changed `url:` or `compose:` takes a kept one off the stack.
 
 **A changed `repository:` reaches a stack that already exists** (si#1337). `deploy up` sends the `ref:` with
 every deployment. A changed `url:` or `compose:` is written to the stack first, which Portainer 2.45.0 takes;
@@ -4056,7 +4056,7 @@ through Portainer's API from two variables named after the carrier's `url_from:`
 means `PORTAINER_GHCR_USER` (the GitHub account) and `PORTAINER_GHCR_PASSWORD` (a token with
 `read:packages`) - and the deployment goes on (si#783). Without them the deployment is **refused** before
 anything is written, naming both variables; without the entry it would have been accepted and then failed
-at container start with `unauthorized`. Unlike the clone credential, this one **is stored in Portainer**:
+at container start with `unauthorized`. This one **is stored in Portainer** as well:
 Portainer pulls with it whenever it redeploys, so it has to be there. The token goes into that one request
 and nowhere else. Portainer CE has no GitHub registry type (CE 2.45.0 accepts types 1-7), so the entry is
 a custom registry with URL `ghcr.io`, which is also what to add by hand if you would rather not export the
