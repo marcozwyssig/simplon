@@ -5,7 +5,9 @@ What a real `dotnet`, a real feed and a real package do is `test_nuget_e2e.py`'s
 AAA; the name states the behaviour under test.
 """
 import hashlib
+import io
 import json
+import zipfile
 
 import pytest
 
@@ -131,6 +133,41 @@ def test_two_tested_packages_are_both_pushed(product, pushes, feed):
     assert pushes == [f"/work/{RELATIVE}", f"/work/{other}"]
 
 
+# --- pushed to the feed that is asked ---------------------------------------------------------------------
+
+def _config(product, sources):
+    (product / "nuget.config").write_text(
+        f"<configuration><packageSources>{sources}</packageSources></configuration>", encoding="utf-8")
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize("sources, names", [
+    ('<add key="github" value="https://nuget.pkg.github.com/Former/index.json" />', "nuget.pkg.github.com/Former"),
+    ('<add key="other" value="https://nuget.pkg.github.com/Owner/index.json" />', "no source 'github'"),
+    ('<add key="github" value="https://nuget.pkg.github.com/Owner/index.json" />'
+     '<add key="GitHub" value="https://nuget.pkg.github.com/Former/index.json" />', "nuget.pkg.github.com/Former"),
+    ("<broken>", "not readable XML"),
+])
+def test_a_config_whose_source_is_another_feed_than_the_registry_is_refused_first(product, pushes, feed, sources, names,
+                                                                                  dry_run):
+    """The registry is asked and the source is pushed to, so a stale file would compare with one and publish to the
+    other. NuGet takes the last source of a name, whatever its case."""
+    _config(product, sources)
+    (product / RELATIVE).unlink()       # said before anything else, a missing package included
+
+    with pytest.raises(ValueError) as refused:
+        _push((), dry_run=dry_run)
+    for part in (names, "https://nuget.pkg.github.com/Owner/index.json", "`build:nuget-config`"):
+        assert part in str(refused.value)
+    assert pushes == [] and feed["asked"] == []
+
+
+def test_a_source_that_differs_in_case_and_a_last_slash_alone_is_the_same_feed(product, pushes, feed):
+    _config(product, '<add key="github" value="https://nuget.pkg.github.com/owner/index.json/" />')
+
+    assert _push() == 0
+
+
 # --- held to the feed -----------------------------------------------------------------------------------
 
 def test_the_same_content_from_another_pack_is_done(pushes, feed, capsys):
@@ -244,6 +281,23 @@ def test_a_file_that_is_no_zip_has_no_content():
     assert nuget.contents(b"PK") is None
 
 
+def test_a_second_entry_of_one_name_counts():
+    """A zip may hold a name twice, and a comparison by name alone would see the last one only."""
+    with pytest.warns(UserWarning, match="Duplicate name"):
+        twice = nupkg(dll=b"evil", extra=[("lib/net9.0/Core.dll", b"dll")])
+    assert nuget.differences(nuget.contents(nupkg()), nuget.contents(twice)) == ["lib/net9.0/Core.dll: other bytes"]
+
+
+def test_a_package_whose_lzma_data_is_damaged_is_no_readable_one():
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_LZMA) as archive:
+        archive.writestr("a.dll", bytes(range(256)) * 40)
+    damaged = bytearray(out.getvalue())
+    damaged[60:90] = b"\xff" * 30
+
+    assert nuget.contents(bytes(damaged)) is None
+
+
 @pytest.mark.parametrize("data, why", [
     (b"PK", "no readable zip"), (nupkg("Other"), "names the id 'Other'"),
     (nupkg(extra=[("Two.nuspec", b"<a/>")]), "2 .nuspec files"),
@@ -262,7 +316,7 @@ def test_a_file_that_is_not_the_package_it_is_named_is_not_pushed(product, pushe
 def steps(product, monkeypatch):
     """Every container line of the test, with a restore that leaves what NuGet's would. `gives` is the package's entry
     in `project.assets.json`; `fails` the dotnet verb that is red; `restored` other bytes than the packed ones."""
-    state = {"lines": [], "gives": {"compile": {"lib/net9.0/Core.dll": {}}}, "fails": "", "restored": None, "env": []}
+    state = {"lines": [], "gives": {"compile": {"lib/net9.0/Core.dll": {}}}, "fails": "", "restored": None, "env": [], "logs": []}
 
     def _run(argv, name, *, capture=False, timeout=None):
         verb = argv[argv.index("dotnet") + 1]
@@ -272,7 +326,8 @@ def steps(product, monkeypatch):
         if verb == "restore":
             data = state["restored"] or (work / "source" / "Core.1.4.0.nupkg").read_bytes()
             for path, body in {"consumer/obj/project.assets.json": json.dumps(
-                    {"targets": {"net9.0": {"Core/1.4.0": {"type": "package", **state["gives"]}}}}).encode(),
+                    {"targets": {"net9.0": {"Core/1.4.0": {"type": "package", **state["gives"]}}},
+                     "logs": state["logs"]}).encode(),
                     "packages/core/1.4.0/core.1.4.0.nupkg": data}.items():
                 (work / path).parent.mkdir(parents=True, exist_ok=True)
                 (work / path).write_bytes(body)
@@ -372,7 +427,26 @@ def test_the_project_names_a_package_that_gives_the_compiler_an_assembly(product
     assert nuget.check("lib") == 0
     consumer = product / "build/nuget-test/lib/consumer"
     assert (consumer / "Uses.cs").read_text() == uses
-    assert 'Include="Core" Version="[1.4.0]" Aliases="tested0"' in (consumer / "simplon-consumer.csproj").read_text()
+    assert 'Include="Core" Version="[1.4.0]" Aliases="global,tested0"' in (consumer / "simplon-consumer.csproj").read_text()
+
+
+def test_a_tool_package_is_red_before_anything_runs_and_the_message_says_what_can_test_it(product, steps, capsys):
+    (product / RELATIVE).write_bytes(nupkg(types='<packageTypes><packageType name="DotnetTool" /></packageTypes>'))
+
+    assert nuget.check("lib", results="lib-check") == 1
+    said = capsys.readouterr().err
+    assert "a .NET tool" in said and "does not cover" in said and "a task of your own" in said
+    assert steps["lines"] == []
+    assert _record(product)["verdict"] == 1
+
+
+@pytest.mark.parametrize("library, verdict", [("Core", 1), ("Dep", 0)])
+def test_a_package_restored_for_the_old_framework_is_red_and_a_dependency_of_it_is_not(product, steps, library, verdict):
+    """NU1701 is a warning, and a consumer lives with it for a dependency; for the tested package it says the project's
+    framework has nothing in it."""
+    steps["logs"] = [{"code": "NU1701", "level": "Warning", "libraryId": library}]
+
+    assert nuget.check("lib", results="lib-check") == verdict
 
 
 def test_a_restore_that_took_other_bytes_is_red(product, steps, capsys):

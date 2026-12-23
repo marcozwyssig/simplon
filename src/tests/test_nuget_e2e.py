@@ -2,9 +2,9 @@
 
 THE FEED IS BAGET, a NuGet v3 server in a container of its own, because no test pushes to GitHub Packages. So two things
 stand in for GitHub's: the committed `nuget.config` names BaGet as its source `github`, which is what `dotnet nuget push`
-and a restore read, and the file GitHub serves under `/download/` is fetched from BaGet's own path for it, as is its
-search. The answers
-(the file, 404, 409) are BaGet's; what GitHub answers was measured by hand and stands in `tasks/nuget.py`'s head.
+and a restore read (so `index_url` answers BaGet's too), and the file GitHub serves under `/download/` is fetched from
+BaGet's own path for it, as is its search. The answers (the file, 404, 409) are BaGet's; what GitHub answers was
+measured by hand and stands in `tasks/nuget.py`'s head.
 
 Skipped only without docker, `buildfiles_e2e`'s rule: a pull that fails is a red suite.
 """
@@ -12,6 +12,7 @@ import json
 import subprocess
 import time
 import uuid
+import zipfile
 
 import pytest
 import yaml
@@ -71,6 +72,7 @@ def product(tmp_path, monkeypatch, baget):
         'allowInsecureConnections="true" /></packageSources><packageSourceCredentials><github>'
         '<add key="Username" value="o" /><add key="ClearTextPassword" value="%GITHUB_TOKEN%" />'
         "</github></packageSourceCredentials></configuration>\n", encoding="utf-8")
+    monkeypatch.setattr(nuget, "index_url", lambda registry: f"{baget}/v3/index.json")
     monkeypatch.setattr(maven, "_get", lambda url, token: GET(url.replace(
         "https://nuget.pkg.github.com/o/download", f"{baget}/v3/package").replace(
         "https://nuget.pkg.github.com/o/query", f"{baget}/v3/search"), token))
@@ -162,6 +164,38 @@ def test_a_library_nothing_can_be_built_against_is_red(product, capfd):
     assert "the build failed" in capfd.readouterr().err
     assert json.loads((root / "build" / "test" / "lib.json").read_text())["verdict"] == 1
     assert _release() == 1
+
+
+def test_source_a_package_compiles_into_its_consumer_finds_the_packages_own_types(product):
+    from nugetpackage import nupkg
+    root, id_ = product
+    assert nuget.pack("lib", tag=f"v{VERSION}") == 0
+    package = root / "build" / "nuget" / f"{id_}.{VERSION}.nupkg"
+    package.write_bytes(nupkg(id_, VERSION, _assembly(package, id_), extra=[
+        (f"build/{id_}.targets", b'<Project><ItemGroup><Compile Include="$(MSBuildThisFileDirectory)Uses.cs" />'
+                                 b"</ItemGroup></Project>"),
+        ("build/Uses.cs", b"class FromThePackage { public object It = new global::A(); }")]))
+
+    assert nuget.check("lib", tag=f"v{VERSION}") == 0
+
+
+def _assembly(package, id_) -> bytes:
+    with zipfile.ZipFile(package) as archive:
+        return archive.read(f"lib/net9.0/{id_}.dll")
+
+
+@pytest.mark.parametrize("where, said", [("analyzers/dotnet/cs/An.dll", "the build failed"),
+                                         ("lib/net48/Old.dll", "NU1701")])
+def test_an_analyzer_nobody_can_load_and_an_assembly_for_the_old_framework_are_red(product, capfd, where, said):
+    from nugetpackage import nupkg
+    root, id_ = product
+    assert nuget.pack("lib", tag=f"v{VERSION}") == 0
+    package = root / "build" / "nuget" / f"{id_}.{VERSION}.nupkg"
+    dll = _assembly(package, id_) if "lib/" in where else b"no analyzer"
+    package.write_bytes(nupkg(id_, VERSION, None, extra=[(where, dll)]))
+
+    assert nuget.check("lib", tag=f"v{VERSION}") == 1
+    assert said in capfd.readouterr().err
 
 
 def test_a_package_that_gives_a_project_nothing_is_red(product, capfd):

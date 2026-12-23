@@ -60,7 +60,8 @@ def _product(tmp_path, monkeypatch):
     monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
     (tmp_path / "src" / "Core").mkdir(parents=True)
     (tmp_path / "src" / "Core" / "Core.csproj").write_text("<Project />", encoding="utf-8")
-    (tmp_path / "nuget.config").write_text("<configuration />", encoding="utf-8")
+    (tmp_path / "nuget.config").write_text(nuget.config_text(
+        "github", "https://nuget.pkg.github.com/marcozwyssig/index.json", "marcozwyssig"), encoding="utf-8")
     monkeypatch.setenv("GITHUB_TOKEN", _TOKEN)
     monkeypatch.setattr(nuget.docker, "ensure_docker", lambda: None)
     monkeypatch.setattr(nuget.docker, "user_args", lambda: ["-u", "1000:1000"])

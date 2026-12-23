@@ -84,6 +84,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import lzma
 import os
 import re
 import shutil
@@ -520,7 +521,7 @@ def contents(data: bytes) -> dict[str, tuple[str, ...]] | None:
                 if name.startswith(CORE_PROPERTIES) and name.endswith(".psmdcp"):
                     name = f"{CORE_PROPERTIES}*.psmdcp"
                 found[name] = (*found.get(name, ()), hashlib.sha256(archive.read(entry)).hexdigest())
-    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError, OSError):
+    except (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, NotImplementedError, RuntimeError, OSError):
         return None
     return found
 
@@ -532,6 +533,10 @@ def differences(tested: Mapping[str, object], there: Mapping[str, object]) -> li
             for name in sorted({*tested, *there}) if tested.get(name) != there.get(name)]
 
 
+#: The package type `dotnet pack` writes for a project with `PackAsTool`.
+TOOL_TYPE = "DotnetTool"
+
+
 class Package(NamedTuple):
     """One packed file, read once: what is compared with the record and with the feed is this reading."""
     reference: str
@@ -540,6 +545,8 @@ class Package(NamedTuple):
     entries: Mapping[str, tuple[str, ...]]
     id: str
     dependencies: tuple[str, ...]
+    #: Whether its nuspec calls it a .NET tool (`PackAsTool`), which no project can reference.
+    tool: bool
     #: Why it is no package for its file name, or "".
     problem: str
 
@@ -557,7 +564,7 @@ def read_package(reference: str, data: bytes, version: str) -> Package:
     """The package `data`, with the id and the dependencies its own nuspec names. The id is READ and not cut out of
     the file name, where `Foo.2.1.0.0.nupkg` could be `Foo.2` at `1.0.0` as well as `Foo` at `2.1.0.0`. Pure."""
     def refused(why: str) -> Package:
-        return Package(reference, data, {}, "", (), why)
+        return Package(reference, data, {}, "", (), False, why)
 
     entries = contents(data)
     if entries is None:
@@ -578,7 +585,8 @@ def read_package(reference: str, data: bytes, version: str) -> Package:
         return refused(f"{nuspecs[0]} names the id {id_!r}, and {name} is not that id at {version}")
     dependencies = tuple(sorted({str(each.get("id")) for each in root.iter()
                                  if _local(each.tag) == "dependency" and each.get("id")}))
-    return Package(reference, data, entries, id_, dependencies, "")
+    tool = any(_local(each.tag) == "packageType" and each.get("name") == TOOL_TYPE for each in root.iter())
+    return Package(reference, data, entries, id_, dependencies, tool, "")
 
 
 def _packed_only(where: str, directory: Path, version: str, relative: str) -> list[Path] | None:
@@ -649,18 +657,22 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     A feed that gives no answer is red and nothing is pushed. A token that may not read (401, 403) is not a version
     that is taken (si#330): the real run warns and pushes, and a taken version is then the feed's 409, red.
 
+    ONE FEED: what is asked is `registry:`, and what `dotnet` pushes to is the source of the committed `nuget.config`, so
+    the two are held to be the same before anything else.
+
     `dry_run`: everything but the push. 401 and 403 are RED here, because a rehearsal that cannot tell what the real
     run would meet is none (si#1284). It cannot rehearse the write.
     """
     registry, pinned, spec, source_name, resolved = _to_push(context.current().manifest_data(), name, tag)
     root = context.current().root
+    _config_or_refuse(root, source_name)
+    _pushes_where_it_asks(root, source_name, index_url(registry))
     out = spec.path or ""
     found = _packed_only(PUSH_COORDINATE, (root / out).resolve(), resolved, out)
     if found is None:
         return 1
     if not found:
         raise ValueError(f"nothing packed for {resolved} under {out}: run `build:nuget-pack` first")
-    _config_or_refuse(root, source_name)
     packages = [read_package(p.relative_to(root.resolve()).as_posix(), p.read_bytes(), resolved) for p in found]
     if results_mod.refused_untested(
             PUSH_COORDINATE, [(package.reference, {package.sha256}) for package in packages],
@@ -737,6 +749,8 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
 # THE PROJECT'S ONE LINE NAMES THE PACKAGE (`extern alias`). MSBuild leaves a reference out that is no readable assembly
 # and goes on, so a project without that line built green against a package of garbage (measured 2026-12-23, SDK
 # 9.0.321). With it the compiler answers CS0430. One readable assembly per package is enough for that line.
+# The package keeps its place in the global namespace too (`global,`): source a package compiles into its consumer names
+# the package's types there, and failed with CS0400 without it (measured).
 #
 # DEPENDENCIES NEED THEIR FEEDS. Without any, both steps run with `--network none` and no token. With one the folder
 # does not hold, the restore gets the network and the product's own `nuget.config` (nuget.org where there is none),
@@ -744,7 +758,8 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
 # of a package. The build can, through a package's `build/*.targets`, and it always runs without network and token.
 #
 # WHAT IT DOES NOT SAY: nothing of the library is called, and the project targets the SDK image's own framework only,
-# so a package for Windows or for a newer framework than the image is red here.
+# so a package for Windows or for a newer framework than the image is red here. A .NET tool is not covered: no project
+# references one, and a task of the product's own can install and run it and write the record.
 
 #: The seconds each step may run when the command names none.
 DEFAULT_TIMEOUT = 600
@@ -755,6 +770,12 @@ WORK = "nuget-test"
 #: The empty project, and the name of the folder source it reads the package from.
 CONSUMER = "simplon-consumer"
 TESTED_SOURCE = "simplon-tested"
+
+#: The compiler's warning for an analyzer it cannot load, an error here: it is all an analyzer package gives.
+UNLOADABLE_ANALYZER = "CS8034"
+
+#: NuGet's warning for a package that has nothing for the project's framework and is restored for .NET Framework.
+OTHER_FRAMEWORK = "NU1701"
 
 #: The default feed: what NuGet reads where no config clears it.
 NUGET_ORG = "nuget.org"
@@ -769,10 +790,11 @@ def alias(index: int) -> str:
 
 def consumer_project(packages: Sequence[Package], version: str) -> str:
     """The empty project: the SDK image's own framework, and exactly `version` of each package. Pure."""
-    references = "".join(f'    <PackageReference Include={quoteattr(p.id)} Version="[{version}]" Aliases="{alias(i)}" />\n'
-                         for i, p in enumerate(packages))
+    references = "".join(f'    <PackageReference Include={quoteattr(p.id)} Version="[{version}]" '
+                         f'Aliases="global,{alias(i)}" />\n' for i, p in enumerate(packages))
     return ('<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n'
             "    <TargetFramework>net$(BundledNETCoreAppTargetFrameworkVersion)</TargetFramework>\n"
+            f"    <WarningsAsErrors>$(WarningsAsErrors);{UNLOADABLE_ANALYZER}</WarningsAsErrors>\n"
             f"  </PropertyGroup>\n  <ItemGroup>\n{references}  </ItemGroup>\n</Project>\n")
 
 
@@ -834,6 +856,11 @@ def _step(where: str, step: str, pinned: str, work: Path, argv: list[str], timeo
 def _consumed(where: str, pinned: str, work: Path, packages: Sequence[Package], version: str, timeout: int) -> str:
     """Restore and build the empty project against `packages`; "" when both are green and used these very files,
     else why not."""
+    tools = [package.id for package in packages if package.tool]
+    if tools:
+        return (f"{', '.join(tools)} is a .NET tool (`PackAsTool`), which no project can reference, and {TEST_COORDINATE} "
+                f"does not cover one. Install and run it in a task of your own that writes this record: `verdict`, and "
+                f"per package a run with its `reference` (the path) and `id` (`sha256:...`)")
     root = context.current().root
     ids = [package.id for package in packages]
     known = {each.lower() for each in ids}
@@ -873,6 +900,10 @@ def _consumed(where: str, pinned: str, work: Path, packages: Sequence[Package], 
         restored = work / "packages" / low / number / f"{low}.{number}.nupkg"
         if not restored.is_file() or restored.read_bytes() != package.data:
             return f"the restore did not take {package.id} {version} from the packed file"
+        if any(each.get("code") == OTHER_FRAMEWORK and str(each.get("libraryId")).lower() == low
+               for each in assets.get("logs") or ()):
+            return (f"{package.id} {version} has nothing for the image's framework: NuGet restored it for .NET Framework "
+                    f"({OTHER_FRAMEWORK}; see output above)")
         gave = supplied(assets, package.id, version)
         if not gave:
             return (f"{package.id} gives a project nothing: no assembly, no build file, no analyzer and no dependency "
@@ -972,6 +1003,23 @@ def _config_or_refuse(root: Path, source_name: str) -> None:
         raise ValueError(
             f"no {CONFIG_NAME} at the product root, so there is no source called '{source_name}' and no "
             f"credential to reach it with. Write one first: `build:nuget-config`")
+
+
+def _pushes_where_it_asks(root: Path, source_name: str, feed: str) -> None:
+    """The committed config's source `source_name` has to be `feed`, the one the manifest's `registry:` names: a file left
+    from an earlier `registry:` would have this version compared with one feed and pushed to another (si#1315)."""
+    try:
+        document = ElementTree.fromstring((root / CONFIG_NAME).read_bytes())
+    except ElementTree.ParseError as unreadable:
+        raise ValueError(f"{CONFIG_NAME} is not readable XML ({unreadable}), so whether its source '{source_name}' is "
+                         f"{feed} is not known. Write it again: `build:nuget-config`") from None
+    # The last one of a name counts, whatever its case, as NuGet reads it.
+    named = [str(each.get("value")) for each in document.iterfind("packageSources/add")
+             if str(each.get("key")).lower() == source_name.lower()]
+    if not named or named[-1].rstrip("/").lower() != feed.lower():
+        has = f"source '{source_name}' is {named[-1]}" if named else f"file has no source '{source_name}'"
+        raise ValueError(f"the {CONFIG_NAME} at the product root is not for the manifest's `registry:`: the {has}, and the "
+                         f"registry's feed is {feed}. Write it again: `build:nuget-config`")
 
 
 def _to_restore(document: Mapping[str, Any], name: str) -> tuple[str, str, str, str]:

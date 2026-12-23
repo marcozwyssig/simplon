@@ -375,7 +375,8 @@ def test_the_push_takes_the_record_of_the_install_test_and_no_other_package(monk
     made = _package(root)
     made.write_bytes(nupkg("demo", "1.2.3", None, extra=[("tools/demo.msi", MSI_BYTES)]))
     assert _check() == 0
-    (root / "nuget.config").write_text("<configuration />", encoding="utf-8")
+    (root / "nuget.config").write_text(nuget.config_text(
+        "github", "https://nuget.pkg.github.com/marcozwyssig/index.json", "marcozwyssig"), encoding="utf-8")
     monkeypatch.setenv("GITHUB_TOKEN", "placeholder")
     monkeypatch.setattr(nuget.docker, "ensure_docker", lambda: None)
     monkeypatch.setattr(maven, "_get", lambda url, token: (200 if "/query?" in url else 404, b""))

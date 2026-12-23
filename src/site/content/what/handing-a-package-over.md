@@ -72,9 +72,9 @@ ci:
 **`test:nuget`** (si#1315) does the smallest thing a consumer does. In the artifact's SDK image, an otherwise empty
 project references the package, restores it from the packed file and builds. The project targets the image's own
 framework. The test is red when the restore or the build fails or takes longer than `timeout:` (600 s each by default),
-when the package gives a project nothing, and when its assembly is not readable. The record names the file's sha256. It
-calls nothing in your library: that stays your own tests' work. A package for Windows only, or for a newer framework
-than the image, is red here.
+when the package gives a project nothing or has assemblies for .NET Framework only, and when its assembly or its
+analyzer is not readable. The record names the file's sha256. It calls nothing in your library: that stays your own
+tests' work. A package for Windows only, or for a newer framework than the image, is red here.
 
 - **A package without dependencies** is tested without network and without a token.
 - **A package with dependencies** needs its feeds. The restore then gets the network and your committed `nuget.config`
@@ -82,9 +82,14 @@ than the image, is red here.
   resolved it from. The build gets neither. The tested package itself still comes from the packed file, even if a feed
   already has that version. A source given as a relative path in `nuget.config` is not reachable from the test.
 - A Chocolatey package has a test of its own, `test:choco`.
+- **A .NET tool** (`PackAsTool`) is not covered, because no project can reference one, and the test says so and is red.
+  Write the record with a task of your own under `ci: test:` that installs and runs the tool: a JSON object with
+  `verdict` (0 is green) and `runs`, each with the package's path as `reference` and `sha256:<digest>` as `id`.
 
 **`release:nuget` pushes only what that test ran** (si#1315), and asks the feed first:
 
+- The feed it asks is the entry's `registry:`, and the one `dotnet` pushes to stands in the committed `nuget.config`. If
+  they are not the same, it refuses before anything else: run `build:nuget-config` again.
 - The sha256 of the package has to be the one in the bound record. Any other `.nupkg` in the folder is refused, and so
   is a `.snupkg`, which `dotnet nuget push` would send along. `build:nuget-pack` empties the folder of both.
 - **The feed has the version with the same content:** done, nothing is pushed. So a release can be run again.
