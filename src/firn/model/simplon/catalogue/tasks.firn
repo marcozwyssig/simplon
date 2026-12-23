@@ -119,6 +119,10 @@ runner_privileges typeOf simplon.pipeline.CatalogueTask {
   help = "Give a user passwordless sudo and the docker group"
   details = "Changes this host. Needs root; safe to repeat."
   unattended = true
+  params p_user typeOf simplon.pipeline.TaskParam {
+    key = "user"
+    help = "the user on this host to grant them to (e.g. the CI agent's account)"
+  }
 }
 
 // --- runner: the docker disk of a CI host (si#327) -----------------------------------------------
@@ -619,6 +623,10 @@ support_nexus typeOf simplon.pipeline.CatalogueTask {
   help = "Drive the LAN Sonatype Nexus artefact proxy"
   details = "Actions: up, down, status, repos, cleanup."
   unattended = true
+  params p_member typeOf simplon.pipeline.TaskParam {
+    key = "member"
+    help = "the action to run; omit to list them"
+  }
 }
 
 support_install typeOf simplon.pipeline.CatalogueTask {
@@ -3198,6 +3206,10 @@ release_github_attach typeOf simplon.pipeline.CatalogueTask {
     help = "Run every check the attach needs and say each asset it would upload and delete; change nothing on GitHub."
     short = "-n"
   }
+  params p_assets typeOf simplon.pipeline.TaskParam {
+    key = "assets"
+    help = "the release-assets artifact the attach is recorded in (normally bound with `produces:`)"
+  }
   input files typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.file
     needs = simplon.vocabulary.artifact.f_path
@@ -3257,6 +3269,10 @@ tasks_generate typeOf simplon.pipeline.CatalogueTask {
   body = "simplon.tasks.taskverbs:generate"
   help = "Regenerate the CLI module from the manifest"
   unattended = true
+  params p_target typeOf simplon.pipeline.TaskParam {
+    key = "target"
+    help = "the CLI module to write, relative to the root (normally pinned with `with:`)"
+  }
 }
 
 tasks_catalogue typeOf simplon.pipeline.CatalogueTask {
