@@ -2296,18 +2296,15 @@ release_conan typeOf simplon.pipeline.CatalogueTask {
 // HTTP PUT and reads the POMs back. Measured against GitHub on 2026-10-15 (si#436): two versions of a
 // scratch module uploaded with this upload, and GitHub's `maven-metadata.xml` lists both, although each
 // PUT carried a one-version file. GitHub keeps the version list itself (tasks/maven.py has the numbers).
+//
+// si#1309 (Marco, 2026-12-22): NO `token` HERE. The container runs the product's Gradle build, and a release job's
+// token may write; si#1278 declared one for private dependencies no reachable product has (tasks/maven.py's head).
 build_maven_pack typeOf simplon.pipeline.CatalogueTask {
   key = "build:maven-pack"
   body = "simplon.tasks.maven:pack"
   help = "Stage the declared Gradle modules as a Maven repository"
-  details = "A Maven file repository in the artifact's path."
+  details = "A Maven file repository in the artifact's path. The build in the container gets no token."
   unattended = true
-  token = "github"
-  permission packages typeOf simplon.pipeline.TaskPermission {
-    scope = "packages"
-    access = "read"
-    reason = "it resolves from GitHub Packages with the run's GITHUB_TOKEN"
-  }
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
     required = true

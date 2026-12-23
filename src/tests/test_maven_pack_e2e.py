@@ -8,8 +8,8 @@ pinned Gradle image, through `pack`'s own body, and reads the staging directory 
 
 WHAT IS REAL: the tree on disk, the image, the container line and
 the init script (`pack` writes both), and the staged files. The image is the kernel's own java profile pin
-(`profiles.profile("java", ...)`), read rather than typed, so a bump of the pin takes this suite with it. WHAT IS NOT: the token, which `pack` hands the
-container for a private dependency registry this tree has none of; a placeholder stands in.
+(`profiles.profile("java", ...)`), read rather than typed, so a bump of the pin takes this suite with it. The host holds a
+placeholder `GITHUB_TOKEN`, and the root build script fails the build if the container can read one (si#1309).
 
 The composite is the four shapes measured for si#1269, in one build so Gradle runs once: a root module, an
 included plugin build (`java-gradle-plugin`, whose marker is the other half of si#1239's `gradle_plugins:`), an
@@ -40,7 +40,8 @@ PUBLISHED_LIBRARY = ("plugins { id 'java-library'; id 'maven-publish' }\n"
 TREE = {
     "settings.gradle": ("rootProject.name = 'root'\ninclude 'core'\n"
                         "includeBuild 'plugin'\nincludeBuild 'multi'\nincludeBuild 'logic'\n"),
-    "build.gradle": "",
+    # si#1309: the product's own build code, saying whether it can read a token
+    "build.gradle": "if (System.getenv('GITHUB_TOKEN') != null) throw new GradleException('the build can read a token')\n",
     "core/build.gradle": PUBLISHED_LIBRARY,
     "core/src/main/java/c/C.java": "package c; public class C {}\n",
     "plugin/settings.gradle": "rootProject.name = 'demo-plugin'\n",
@@ -69,7 +70,7 @@ def _product(monkeypatch, tmp_path, tree, modules, plugins=()):
         "path": "build/maven"}}}
     (tmp_path / "e2emaven.yaml").write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
     monkeypatch.setattr(context, "_current", ProductContext("e2emaven", tmp_path, tmp_path / "e2emaven.yaml"))
-    monkeypatch.setenv("GITHUB_TOKEN", "placeholder-no-registry-is-read")
+    monkeypatch.setenv("GITHUB_TOKEN", "placeholder-the-build-must-not-see")
 
 
 #: A cyclic composite (si#1269 review): root -> a, a -> ../b, b -> ../a, and a root module.
