@@ -237,6 +237,17 @@ ci:
           network: none
         # No `ci: { skip: }`: this leaf is the `by:` of `generated:` entries, and the derived CI leaves such a
         # producer out wherever `test generated` runs in the same job (si#886), which si#863 had to say here.
+      # The metamodel as a firn library jar (si#1272), and that jar staged as `info.zwyssig.simplon:simplon-m2`. The
+      # root's build.gradle publishes the jar as it is, and is red when its version is not the one being staged.
+      # `release all` runs both with the release's tag; without one the first writes the installed version.
+      m2-library:
+        task: "build:m2-library"
+        with: { image: ghcr.io/marcozwyssig/firn:v0.27.1 }
+        produces: { library: m2-library }
+      maven-pack:
+        ci: { skip: "needs a release tag, whose version it stages; `release all` runs it" }
+        task: "build:maven-pack"
+        produces: { maven: m2-maven }
   test:
     commands:
       # The pytest suite (si#156). It answered to `all` until that ticket; what took the name is the
@@ -409,6 +420,12 @@ ci:
         produces: { test-result: wheel-checked }
         with: { argv: "simplon --help", expect: "usage: simplon" }
         ci: { python: ["3.14"] }
+      # si#1272: the staged metamodel, the evidence `release maven` holds its upload against.
+      maven-m2:
+        ci: { skip: "needs a release tag, as `build maven-pack` does; `release all` runs it" }
+        task: "test:maven"
+        consumes: { maven: m2-maven }
+        produces: { test-result: m2-maven-checked }
       # `brew audit` and `brew style` over the formula in the pinned brew image, and its digests against PyPI
       # and the local wheel (si#536). The verdict record is the evidence `release homebrew-tap` consumes.
       # `online` is a step parameter, like `source` above. Not in `all`, for the same 3.2 GB reason.
@@ -483,6 +500,10 @@ ci:
       # `dynamic = ["version"]`, setuptools-scm derives the number from the tag, and the tag is the
       # argument - so `./simplon.sh release tag v0.1.14` IS the whole act of choosing 0.1.14.
       tag: { task: "release:tag", consumes: { release-notes: kernel-notes }, produces: { tag: kernel-tag } }
+      # The metamodel to GitHub Packages (si#1272, Marco 2026-12-23: Maven), for a firn project that builds on it. In
+      # `all` before the tag, where rule 8 wants every publish: a refused upload stops the release with no tag pushed
+      # and nothing on PyPI. A re-run counts the files that are there with the tested bytes as done (si#1284).
+      maven: { task: "release:maven", consumes: { maven: m2-maven, evidence: [m2-maven-checked] } }
       # The wheel to PyPI (si#916, Marco 2026-12-08): the body checks that the wheel `artifacts` built carries the
       # tag's version (si#3) and writes `pypi-published`; release.yml's derived `pypi` job then uploads `dist` by
       # Trusted Publishing, in the `pypi` environment with `id-token: write`, both the kernel's. PyPI's publisher
@@ -536,7 +557,7 @@ ci:
           evidence: [simplon-formula-checked]
         with: { repository: marcozwyssig/homebrew-tap }
       all:
-        depends_on: [check, notes, tag]
+        depends_on: [check, notes, build m2-library, build maven-pack, test maven-m2, maven, tag]
         passes: [tag]
         produces: { release: kernel-release }
         stop_on_failure: true
@@ -544,7 +565,7 @@ ci:
         # that cannot register emulation (#722). The job no longer runs the suite (si#789); the line stays
         # because the producers that follow the tag need the same machine.
         ci: { runner: github-ubuntu, emulates: [linux/arm64] }
-        help: "Cut a release: check, notes, then the tag\n\nThe release check refuses a commit without a green ci.yml run. Typed in a checkout it pushes the tag, and nothing publishes it - simplon releases from the button (release.yml). After PyPI, the homebrew-tap job renders, audits and commits the Homebrew formula: the tap follows PyPI, so the formula never names a URL that is not live."
+        help: "Cut a release: check, notes, the metamodel to GitHub Packages, then the tag\n\nThe release check refuses a commit without a green ci.yml run. Typed in a checkout it pushes the tag, and nothing publishes it - simplon releases from the button (release.yml). After PyPI, the homebrew-tap job renders, audits and commits the Homebrew formula: the tap follows PyPI, so the formula never names a URL that is not live."
 
 support:
   commands:
@@ -827,6 +848,21 @@ artifacts:
     kind: tag
   kernel-release:
     kind: release
+  # si#1272: the metamodel's jar, the Maven repository it is staged in, and what the test found there. The group is
+  # firn's pattern (`info.zwyssig.<product>`). The image runs no build of its own: it stages one finished jar.
+  m2-library:
+    kind: file
+    path: build/m2/simplon-m2.jar
+  m2-maven:
+    kind: maven
+    image: gradle:9.7.1-jdk21
+    registry: maven.pkg.github.com/marcozwyssig/simplon
+    group: info.zwyssig.simplon
+    modules: [simplon-m2]
+    path: build/maven
+  m2-maven-checked:
+    kind: test-result
+    path: build/test/m2-maven.json
   # The Homebrew formula's chain (si#537): the directory the wheel is built into, the formula rendered from
   # it, and the verdict record about the formula that the tap commit consumes.
   dist:

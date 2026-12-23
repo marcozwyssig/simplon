@@ -71,12 +71,16 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 656 | nothing - the declaration had no working meaning |
+| diagnosis | 657 | nothing - the declaration had no working meaning |
 | expression rule | 92 | something it could otherwise have said |
-| **all load-time refusals** | **748** | |
+| **all load-time refusals** | **749** | |
 
 si#1324 added two diagnoses around `suites: logs_command:`, the command that collects the logs between a lab's test
 phases: one that names no command of the manifest, and one without `suites: logs:`, the directory it leaves them in.
+
+si#1334 added one diagnosis: a product with a firn model and a job that starts its launcher on GitHub's macOS or
+Windows. Every start runs a Linux container to read the model, which such a machine cannot. It goes when these cells
+are handed the manifest of their run (si#456, M2.4).
 
 si#1299 added four diagnoses and two expression rules around a `kind: file` entry's `mirrors:`. The diagnoses: an empty
 list, a mirror written twice, a mirror that is not https and so could never be fetched, and a malformed url, `url:`
@@ -715,7 +719,7 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **115** coordinates and its own tree places
+rule is asked what it was actually handed. The catalogue holds **116** coordinates and its own tree places
 **21** of them; those 21 are the platform's half - in the merged tree because the catalogue put them there,
 not because this product asked - and all 21 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown

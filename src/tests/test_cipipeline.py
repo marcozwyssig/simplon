@@ -3471,7 +3471,7 @@ exit 0
 
 
 def _run_pull(tmp_path, *, images: str = "ghcr.io/o/firn:v1 ghcr.io/o/builder@sha256:abc", refuse: str = "",
-              docker: bool = True, own: dict | None = None):
+              docker: bool = True, own: dict | None = None, script: str = cipipeline.REGISTRY_PULL_SCRIPT):
     import json
     import subprocess
     bin_dir = tmp_path / "bin"
@@ -3493,7 +3493,7 @@ def _run_pull(tmp_path, *, images: str = "ghcr.io/o/firn:v1 ghcr.io/o/builder@sh
            "GITHUB_PATH": str(tmp_path / "path"), "HOME": str(home), "GITHUB_ACTOR": "someone",
            "GITHUB_TOKEN": "tok-secret", "IMAGES": images, "GITHUB_REPOSITORY": "o/product",
            "DOCKER_ARGV": str(tmp_path / "argv"), "DOCKER_SEEN": str(tmp_path / "seen"), "DOCKER_REFUSE": refuse}
-    return subprocess.run([str(bin_dir / "bash"), "-c", cipipeline.REGISTRY_PULL_SCRIPT], env=env,
+    return subprocess.run([str(bin_dir / "bash"), "-c", script], env=env,
                           capture_output=True, text=True, timeout=30)
 
 
@@ -3545,6 +3545,20 @@ def test_without_docker_the_pull_step_is_red_and_leaves_no_login(tmp_path):
     assert done.returncode == 1
     assert "::error::no docker client on PATH, so this job cannot pull ghcr.io/o/firn:v1" in done.stdout
     assert list((tmp_path / "temp").iterdir()) == []
+
+
+def test_the_pull_before_the_first_start_is_red_with_a_way_out_of_its_own(tmp_path):
+    """si#1334: it runs before any start of the launcher, so placing the docker preflight, which is one, is no way
+    out there. A refused read names the image and where to grant it, and no login stays behind either way."""
+    (tmp_path / "none").mkdir()
+    (tmp_path / "refused").mkdir()
+    absent = _run_pull(tmp_path / "none", docker=False, script=cipipeline.START_PULL_SCRIPT)
+    refused = _run_pull(tmp_path / "refused", refuse="ghcr.io/o/firn:v1", script=cipipeline.START_PULL_SCRIPT)
+
+    assert absent.returncode == refused.returncode == 1
+    assert "install docker on this runner" in absent.stdout and "docker-preflight" not in absent.stdout
+    assert "Manage Actions access, and add o/product with role Read" in refused.stdout
+    assert [*(tmp_path / "none" / "temp").iterdir(), *(tmp_path / "refused" / "temp").iterdir()] == []
 
 
 def test_a_refused_read_is_red_and_names_the_image_and_the_way_out(tmp_path):

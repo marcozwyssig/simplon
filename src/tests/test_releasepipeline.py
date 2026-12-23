@@ -52,7 +52,8 @@ def test_the_release_is_a_model_instance():
     assert (inputs["dry_run"].input_type, inputs["dry_run"].required,
             inputs["dry_run"].default_value) == ("boolean", True, "true")
     (job,) = [job for job in model.job if job.key == "release"]
-    assert {p.scope: p.access for p in job.permission} == {"contents": "write", "actions": "read"}
+    # si#1272: `packages: write` for the metamodel's upload, `release maven`
+    assert {p.scope: p.access for p in job.permission} == {"contents": "write", "actions": "read", "packages": "write"}
     assert job.timeout_minutes == workflowgen.RELEASE_TIMEOUT_MINUTES
 
 

@@ -534,6 +534,16 @@ test_manifest_model typeOf simplon.pipeline.CatalogueTask {
     key = "timeout"
     help = "seconds firn may run (default 900); a run past it is red and its container removed"
   }
+  // si#1272: the jar `build:m2-library` wrote, for a product whose own firn project builds on it.
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    help = "the simplon-m2 library to validate against instead of the installed kernel's metamodel, red with both versions named when it is not that kernel's (normally bound with `consumes:`)"
+  }
+  input library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.file
+    param = "library"
+    needs = simplon.vocabulary.artifact.f_path
+  }
 }
 
 test_walk typeOf simplon.pipeline.CatalogueTask {
@@ -1979,6 +1989,43 @@ build_model_binary typeOf simplon.pipeline.CatalogueTask {
 // build that built nothing is not green. An image older than firn-builder v0.27.1, whose firn has no `--only`,
 // or whose tag does not read as vX.Y.Z, is refused by name before anything runs; a firn-workspace.toml that
 // does not list editor is firn's own E535, and the build names its rc 2.
+// si#1272: a second firn project builds on the M2 through a jar on its classpath (firn docs/05 §4), since a
+// dependency in firn.toml can only be a path (E106).
+build_m2_library typeOf simplon.pipeline.CatalogueTask {
+  key = "build:m2-library"
+  body = "simplon.tasks.m2library:build"
+  help = "Write simplon's metamodel as a firn library jar"
+  details = "The installed kernel's own metamodel under its version, for a firn project that builds on it. The same kernel and firn give the same bytes."
+  unattended = true
+  params p_image typeOf simplon.pipeline.TaskParam {
+    key = "image"
+    required = true
+    help = "the pinned firn image"
+  }
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    required = true
+    help = "the file artifact to write the jar to (normally bound with `produces:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "simplon's own release only: the tag vX.Y.Z whose version X.Y.Z the library gets; in any other product it changes nothing, and the version is the installed kernel's"
+  }
+  params p_network typeOf simplon.pipeline.TaskParam {
+    key = "network"
+    help = "the docker network firn runs on (default 'none')"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
+  output library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.file
+    param = "library"
+    needs = simplon.vocabulary.artifact.f_path
+  }
+}
+
 build_editor_binary typeOf simplon.pipeline.CatalogueTask {
   key = "build:editor-binary"
   body = "simplon.tasks.firnaggregate:build"

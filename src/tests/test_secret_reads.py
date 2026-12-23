@@ -668,6 +668,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.pinpr", "_summary"): _RECORD,
     ("simplon.tasks.vsix", "check"): _RECORD,
     ("simplon.tasks.manifestcheck", "stage"): _GENERATED,
+    ("simplon.tasks.manifestcheck", "stage_m2"): _GENERATED,
     # si#930: the throwaway project the editor's aggregate is rendered in, from firn.toml names and folders
     ("simplon.tasks.firnaggregate", "stage"): _GENERATED,
     # si#1328: a diagram cut out of the product's own .puml or .adoc file

@@ -11,6 +11,12 @@ this verdict.
 FRESH, NOT FROM DISK. The model is exported here, exactly as `support manifest model` writes it, so a stale
 model on disk can never be validated green.
 
+AGAINST A LIBRARY WHERE ONE IS BOUND (si#1272). A product whose own firn project builds on the M2 reads it from
+the `simplon-m2` jar `build:m2-library` writes. With `library` this check validates against that jar, so the model
+the product extends and the one its manifest is judged by are the same. The jar must be the installed kernel's: its
+version and its files are compared first, and a difference is red, naming both versions. Without `library` the
+staged M2 is the installed kernel's own, so there is nothing to compare.
+
 THE VERDICT IS FIRN'S. Its rc passes through: 0 clean, 1 model wrong, 2 usage, 3 no project, 70 firn's own
 fault. A manifest that does not load or export is rc 1 with the reason, and firn never starts.
 """
@@ -18,6 +24,8 @@ from __future__ import annotations
 
 import os
 import shutil
+import tomllib
+import zipfile
 from importlib.resources.abc import Traversable
 from importlib.resources import as_file
 from pathlib import Path
@@ -29,32 +37,96 @@ from simplon.adapters import docker
 from simplon.kernel import log
 from simplon.manifest import context, layout, outputs
 from simplon.manifest.modelfiles import M2_PACKAGES, M2_PROJECT, m2_source
-from simplon.tasks import firngen, manifestmodel, toolchain
+from simplon.tasks import firngen, imagefile, manifestmodel, toolchain
 
 #: Where the stage lives, below the output root.
 STAGE = "manifest-check"
 
 
-def stage(directory: Path, name: str, text: str, m2: Traversable, version: str) -> str:
-    """Rebuild `directory` as the check project; "" when it is staged, else the reason."""
+#: The coordinate, and its parameter that names the library.
+COORDINATE = "test:manifest-model"
+LIBRARY_PARAM = "library"
+#: Where a firn library's description and model are inside its jar (firn docs/05 §4; `firn library` writes them).
+MARKER = "META-INF/firn/firn.toml"
+LIBRARY_MODEL = "META-INF/firn/model"
+#: The library's name in the stage.
+STAGED_LIBRARY = f"{M2_PROJECT}.jar"
+
+
+def m2_fault(m2: Traversable) -> str:
+    """"" when `m2` holds every package of the M2, else the reason."""
     missing = [package for package in M2_PACKAGES if not (m2 / package).is_dir()]
-    if missing:
-        return (f"the installed simplon carries no M2 package {', '.join(missing)} at {m2}; "
-                f"reinstall simplon")
+    return (f"the installed simplon carries no M2 package {', '.join(missing)} at {m2}; reinstall simplon"
+            if missing else "")
+
+
+def stage_m2(directory: Path, m2: Traversable, version: str) -> None:
+    """Write the M2 into the empty or absent `directory` as the firn project `simplon-m2`."""
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "firn.toml").write_text(
+        f'name = "{M2_PROJECT}"\nversion = "{version}"\nmodel = ["model"]\n', encoding="utf-8")
+    for package in M2_PACKAGES:
+        with as_file(m2 / package) as source:
+            shutil.copytree(source, directory / "model" / "simplon" / package)
+
+
+def m2_files(m2: Traversable) -> dict[str, bytes]:
+    """Each file of the M2 as `<package>/<file>` -> its bytes."""
+    found: dict[str, bytes] = {}
+    for package in M2_PACKAGES:
+        with as_file(m2 / package) as source:
+            found.update({f"{package}/{path.relative_to(source).as_posix()}": path.read_bytes()
+                          for path in sorted(source.rglob("*")) if path.is_file()})
+    return found
+
+
+def library_fault(jar: Path, m2: Traversable, version: str) -> str:
+    """"" when `jar` is the firn library of the installed kernel's M2, else the reason. The version is asked before
+    the files, so a jar of another kernel is named by both versions rather than by the files that differ."""
+    try:
+        with zipfile.ZipFile(jar) as archive:
+            names = set(archive.namelist())
+            if MARKER not in names:
+                return f"{jar} is no firn library: it carries no {MARKER}"
+            described = tomllib.loads(archive.read(MARKER).decode("utf-8"))
+            prefix = f"{LIBRARY_MODEL}/simplon/"
+            held = {name.removeprefix(prefix): archive.read(name) for name in sorted(names)
+                    if name.startswith(prefix) and not name.endswith("/")}
+    except FileNotFoundError:
+        return f"{jar} is not there: write it with the command that runs `build:m2-library`"
+    except (OSError, zipfile.BadZipFile, ValueError) as exc:
+        return f"{jar} cannot be read as a firn library: {exc}"
+    if described.get("name") != M2_PROJECT:
+        return f"{jar} is the firn library {described.get('name')!r}, not {M2_PROJECT!r}"
+    if described.get("version") != version:
+        return (f"{jar} is {M2_PROJECT} {described.get('version')}, and the installed kernel is simplon {version}: "
+                f"write it again with the command that runs `build:m2-library`")
+    own = m2_files(m2)
+    differing = sorted(name for name in {*own, *held} if own.get(name) != held.get(name))
+    if differing:
+        return (f"{jar} says {M2_PROJECT} {version} and differs from the M2 of the installed simplon {version} in "
+                f"{', '.join(differing)}: write it again with the command that runs `build:m2-library`")
+    return ""
+
+
+def stage(directory: Path, name: str, text: str, m2: Traversable, version: str, library: Path | None = None) -> str:
+    """Rebuild `directory` as the check project, with the M2 as its dependency or, given `library`, that jar beside
+    it for firn's `-cp`; "" when it is staged, else the reason."""
+    reason = m2_fault(m2) or (library_fault(library, m2, version) if library is not None else "")
+    if reason:
+        return reason
     try:
         if directory.exists():
             shutil.rmtree(directory)
         (directory / "model").mkdir(parents=True)
+        depends = "" if library is not None else f'\n[dependencies]\n{M2_PROJECT} = {{ path = "m2" }}\n'
         (directory / "firn.toml").write_text(
-            f'name = "{name}-manifest-check"\nmodel = ["model"]\n\n[dependencies]\n{M2_PROJECT} = {{ path = "m2" }}\n',
-            encoding="utf-8")
+            f'name = "{name}-manifest-check"\nmodel = ["model"]\n{depends}', encoding="utf-8")
         (directory / "model" / f"{name}.firn").write_text(text, encoding="utf-8")
-        (directory / "m2").mkdir()
-        (directory / "m2" / "firn.toml").write_text(
-            f'name = "{M2_PROJECT}"\nversion = "{version}"\nmodel = ["model"]\n', encoding="utf-8")
-        for package in M2_PACKAGES:
-            with as_file(m2 / package) as source:
-                shutil.copytree(source, directory / "m2" / "model" / "simplon" / package)
+        if library is not None:
+            shutil.copyfile(library, directory / STAGED_LIBRARY)
+        else:
+            stage_m2(directory / "m2", m2, version)
     except OSError as exc:  # an earlier run's files another uid owns, a full disk: say where
         return f"cannot stage the check project in {directory}: {exc}"
     return ""
@@ -64,10 +136,22 @@ def _build_root() -> str:
     return layout.declared(context.current().manifest_data()).build_root
 
 
+def container_cwd(directory: Path) -> str | None:
+    """Where `directory`, below the output root, is for the firn container, which starts in the build root; None,
+    logged, when it is outside."""
+    start = context.current().root / _build_root()
+    if not directory.is_relative_to(start):
+        log.error(f"the output root {outputs.root()} is outside the build root {start}, where the container "
+                  f"starts, so firn could not be started in {directory}")
+        return None
+    return os.path.relpath(directory, start).replace(os.sep, "/")
+
+
 def check(ctx: typer.Context, image: str = "", network: str | None = "none",
-          timeout: int = firngen.FIRN_TIMEOUT) -> int:
+          timeout: int = firngen.FIRN_TIMEOUT, library: str = "") -> int:
     """Export, stage, `firn validate` in the pinned `image`; firn's rc, or 1 with the reason. The run has
-    firn's time limit, and one past it is named as that rather than as an rc of firn's (si#976)."""
+    firn's time limit, and one past it is named as that rather than as an rc of firn's (si#976). `library` names
+    the `kind: file` entry of the `simplon-m2` jar to validate against instead of the installed kernel's M2."""
     where = ctx.command_path or "test:manifest-model"
     if firngen.no_limit(where, timeout):
         return 1
@@ -76,18 +160,20 @@ def check(ctx: typer.Context, image: str = "", network: str | None = "none",
     except (ValueError, RuntimeError) as exc:
         log.error(f"no model to check: {exc}")
         return 1
+    jar = None
+    if library:
+        entry, root = imagefile.file_entry(context.current().manifest_data(), library, COORDINATE, LIBRARY_PARAM)
+        jar = root / str(entry.path)
     directory = outputs.root() / STAGE
-    start = context.current().root / _build_root()
-    if not directory.is_relative_to(start):
-        log.error(f"the output root {outputs.root()} is outside the build root {start}, where the container "
-                  f"starts, so firn could not be started in {directory}")
+    cwd = container_cwd(directory)
+    if cwd is None:
         return 1
-    reason = stage(directory, name, text, m2_source(), __version__)
+    reason = stage(directory, name, text, m2_source(), __version__, jar)
     if reason:
         log.error(reason)
         return 1
-    cwd = os.path.relpath(directory, start).replace(os.sep, "/")
-    got = toolchain.invocation(where, image=image, argv=["validate"], workdir="/workspace", env=None,
+    argv = ["validate", *(("-cp", STAGED_LIBRARY) if jar is not None else ())]
+    got = toolchain.invocation(where, image=image, argv=argv, workdir="/workspace", env=None,
                                caches=None, network=network, cwd=cwd, extra=[])
     if got is None:
         return 1
@@ -96,5 +182,6 @@ def check(ctx: typer.Context, image: str = "", network: str | None = "none",
         return 1
     rc = result.rc
     if rc == 0:
-        log.ok(f"firn found the model of {name} valid against the M2 of simplon {__version__}")
+        log.ok(f"firn found the model of {name} valid against the M2 of simplon {__version__}"
+               + (f", read from {jar}" if jar is not None else ""))
     return rc

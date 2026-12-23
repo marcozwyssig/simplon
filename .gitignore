@@ -8,6 +8,9 @@ build/
 dist/
 *.egg-info/
 
+# Gradle's state for the root build.gradle, which `build maven-pack` runs (si#1272).
+.gradle/
+
 # The version file setuptools-scm writes at build time (#3). It is a build OUTPUT that happens to land
 # among the sources, because it has to sit inside the package to be shipped in the wheel - the same shape
 # as the generated command reference below. Committing it would put a fourth spelling of the version back

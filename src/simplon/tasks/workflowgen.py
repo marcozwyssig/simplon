@@ -707,6 +707,9 @@ class Workflow:
     #: si#873: the manifest's `sources:`, which every job that checks out gets a step for (`_sources_step`).
     #: Set by `parse` on a declared workflow; a derived job carries the step as a preparation step instead.
     sources: "tuple[sources.Source, ...]" = ()
+    #: si#1334: the image every launcher start of the product runs, "" for a product on YAML. `cipipeline.workflows`
+    #: sets it; `_render_job` puts the pull before the first start of a job that has none yet.
+    start_image: str = ""
 
     @property
     def generated(self) -> bool:
@@ -2253,7 +2256,7 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
                              workflow_env=_names(workflow.extras.get("env")), workflow_extras=workflow.extras,
                              declared_sources=workflow.sources, estate=estate,
                              pull_request=pull_request_starts(workflow.on), toolchains=toolchained[job.name],
-                             conditions=conditions)
+                             conditions=conditions, start_image=workflow.start_image)
     text = "\n".join(lines).rstrip("\n") + "\n"
 
     validate(text, where=f"workflow '{workflow.key}'")
@@ -2553,6 +2556,78 @@ def _refuse_a_build_with_no_output(leaves: "Sequence[tuple[str, TaskCommand]]",
             raise ValueError(f"{where}: '{words}' {buildcopy.NO_OUTPUT}")
 
 
+def _is_a_start(step: Step, product: str) -> bool:
+    """Whether `step` starts the product's launcher (si#1334): a command, or a script that names the launcher. A
+    script that reaches it through another file is not seen."""
+    script = str((step.verbatim or {}).get("run", ""))
+    return bool(step.command) or any(name in script for name in (f"{product}.sh", f"{product}.cmd", "matrix.entry"))
+
+
+def _starts_the_launcher(job: Job, steps: Sequence[Step], manifest: Manifest, product: str,
+                         declared_sources: "Sequence[sources.Source]") -> bool:
+    """Whether `job` starts the product's launcher (si#1334): a step of its own, or one the renderer inserts itself
+    (`support sources`, the docker probe, the disk steps)."""
+    return (any(_is_a_start(step, product) for step in steps)
+            or not job.prepared and ((job.checkout and _sources_step(manifest, declared_sources)[0] is not None)
+                                     or _docker_step(job, manifest)[0] is not None
+                                     or _disk_steps(job, manifest)[0] is not None))
+
+
+def _machines(job: Job) -> tuple[str, ...]:
+    """The runner labels of `job`; for a `runs-on:` read from its matrix, that axis's values."""
+    named = job.runs_on.get("labels", ()) if isinstance(job.runs_on, Mapping) else job.runs_on
+    labels = [named] if isinstance(named, str) else [str(label) for label in cast("Sequence[object]", named)]
+    axis = re.search(r"\bmatrix\.([\w-]+)", " ".join(labels))
+    strategy = job.extras.get("strategy")
+    matrix = strategy.get("matrix") if isinstance(strategy, Mapping) else None
+    if axis is None or not isinstance(matrix, Mapping):
+        return tuple(labels)
+    values, rows = matrix.get(axis[1]), matrix.get("include")
+    return tuple(str(value) for value in (
+        *(values if isinstance(values, (list, tuple)) else ()),
+        *(row[axis[1]] for row in (rows if isinstance(rows, (list, tuple)) else ())
+          if isinstance(row, Mapping) and axis[1] in row)))
+
+
+def _refuse_a_machine_without_the_start(job: Job, where: str) -> None:
+    """si#1334: a product with a firn model and a job that starts the launcher on GitHub's macOS or Windows, which
+    runs no Linux container, so no start there could read the model. A DIAGNOSIS until such a cell is handed the
+    manifest by a Linux job of its run (si#456, M2.4)."""
+    without = [label for label in _machines(job) if label.startswith(("macos-", "windows-"))]
+    if without:
+        raise ValueError(
+            f"{where}: this product has a firn model, which every start of the launcher reads by running the firn "
+            f"image, and {', '.join(dict.fromkeys(without))} cannot run a Linux container. A later kernel release "
+            f"hands such a cell the manifest (si#456, M2.4). Until then keep this product on its YAML manifest, or "
+            f"take the macOS and Windows cells out")
+
+
+def _with_the_start_image(steps: Sequence[Step], image: str, product: str) -> list[Step]:
+    """`steps` with `image`, which every launcher start runs, on the machine before the first of them (si#1334).
+    A job whose registry step asks for it already is left as it is; the release's own pull step (si#1135) is taken
+    out of its place and its images are pulled here, so a job logs in once."""
+    from simplon.tasks import cipipeline  # it builds on this module
+    named = (cipipeline.REGISTRY_LOGIN_NAME, cipipeline.REGISTRY_PULL_NAME)
+    held = [step for step in steps if (step.verbatim or {}).get("name") in named]
+    images = [each for step in held
+              for each in str(cast("Mapping[str, object]", (step.verbatim or {})["env"])["IMAGES"]).split()]
+    first = next(at for at, step in enumerate(steps) if _is_a_start(step, product))
+    if image in images and any(step in held for step in steps[:first]):
+        return list(steps)
+    return [cipipeline.start_pull_step(tuple(dict.fromkeys((image, *images)))),
+            *(step for step in steps if step not in held)]
+
+
+def _reading_packages(job: Job, workflow_extras: "Mapping[str, object]") -> dict[str, object]:
+    """`job`'s extras with `packages: read` in its token's scopes, for the pull of `_with_the_start_image`. The scopes
+    are the job's own `permissions:` or, where it has none, the workflow's, which the job then states. Scopes nobody
+    states are the repository's default, and `read-all` and `write-all` read packages: both stay."""
+    scopes = job.extras.get("permissions", workflow_extras.get("permissions"))
+    if not isinstance(scopes, Mapping) or scopes.get("packages") in ("read", "write"):
+        return dict(job.extras)
+    return {**job.extras, "permissions": {**scopes, "packages": "read"}}
+
+
 def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handoff",
                 artifacts: "Mapping[str, artifactsection.Declared]", manifest: Manifest, product: str,
                 workflow: str, workflow_env: "frozenset[str]" = frozenset(),
@@ -2560,7 +2635,7 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
                 declared_sources: "Sequence[sources.Source]" = (),
                 estate: "_CiEstate | None" = None, pull_request: bool = False,
                 toolchains: "Sequence[str]" = (),
-                conditions: "Mapping[str, str]") -> list[str]:
+                conditions: "Mapping[str, str]", start_image: str = "") -> list[str]:
     where = f"workflow '{workflow}', job '{job.name}'"
     if job.calls:
         # si#1167: a job that runs another workflow file has no machine and no step of its own.
@@ -2571,7 +2646,13 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
     leaves = [each for at, step in enumerate(expanded)
               for each in _leaves(manifest, step, f"{where}, step {at + 1}")]
     publishing = _can_publish(job, workflow_extras, expanded, [leaf for _, leaf in leaves])
-    extras = dict(_with_needs(job.extras, crossing.needs))
+    # si#1334: only for a product with a firn model, and only for a job that starts its launcher.
+    starts = bool(start_image) and _starts_the_launcher(job, expanded, manifest, product, declared_sources)
+    if starts:
+        from simplon.tasks import cipipeline  # it builds on this module
+        _refuse_a_machine_without_the_start(job, where)
+        starts = cipipeline.on_registry_host(start_image)
+    extras = dict(_with_needs(_reading_packages(job, workflow_extras) if starts else job.extras, crossing.needs))
     copies = publishing and job.reap  # a job that starts no container (si#874) builds nothing in one
     if copies:
         _refuse_a_build_with_no_output(leaves, artifacts, where)
@@ -2697,6 +2778,9 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
     # si#873: before even the probe (inserted last, so first), right after the checkout and setup-python.
     if fetch is not None:
         steps.insert(0, fetch)
+    # si#1334: before every start of the launcher, the three above included.
+    if starts:
+        steps = _with_the_start_image(steps, start_image, product)
 
     for index, step in enumerate(steps):
         lines += _comment(step.note, "      ", manifest)

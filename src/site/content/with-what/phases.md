@@ -684,7 +684,7 @@ model folder inside its own `simplon` target (E105), so the build copies them, a
 copy to the source byte for byte. `architecture` and `components` describe simplon's own code and do not
 ship. `test:manifest-model` (`test manifest-model`, which `support toolchain firn` scaffolds) uses them:
 it exports the manifest fresh, stages a firn project of its own below the output root, with the export and
-the M2 as a path dependency, and runs `firn validate` there in the product's pinned firn image. firn's rc
+the M2 as a path dependency (or, with `library`, the published `simplon-m2` jar on firn's classpath, si#1272), and runs `firn validate` there in the product's pinned firn image. firn's rc
 passes through, and the product's own `firn.toml` is not touched. simplon runs it on itself in `test all`
 and in CI. (The wheel's top level is still `simplon` only: `firn*` is excluded since si#378 and `site*`
 since si#344 B1, when the website moved to `src/site`, and `test_wheel` holds both.)

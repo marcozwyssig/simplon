@@ -1,0 +1,38 @@
+// The published coordinate of simplon's metamodel (si#1272), info.zwyssig.simplon:simplon-m2. It builds nothing: the
+// jar is the one `./simplon.sh build m2-library` wrote, and `build maven-pack` stages it with a POM. It stands in the
+// root because the pack runs Gradle there. Nothing is resolved, so it names no repository.
+
+import java.util.zip.ZipFile
+
+plugins { id 'maven-publish' }
+
+group = 'info.zwyssig.simplon'
+def library = file('build/m2/simplon-m2.jar')
+
+publishing {
+    publications {
+        m2(MavenPublication) {
+            artifactId = 'simplon-m2'
+            artifact library
+            pom {
+                name = 'simplon-m2'
+                description = "simplon's metamodel as a firn library: manifest, pipeline, vocabulary and catalogue"
+                url = 'https://github.com/marcozwyssig/simplon'
+            }
+        }
+    }
+}
+
+// The version inside the jar is the one firn and `test:manifest-model` read; the coordinate must say the same.
+tasks.withType(PublishToMavenRepository).configureEach {
+    doFirst {
+        if (!library.file) throw new GradleException("$library is not there: run `./simplon.sh build m2-library`")
+        def marker = new ZipFile(library).withCloseable { zip ->
+            zip.getInputStream(zip.getEntry('META-INF/firn/firn.toml')).text
+        }
+        def written = (marker =~ /(?m)^version\s*=\s*"(.*)"\s*$/).with { it.find() ? it.group(1) : null }
+        if (written != project.version.toString())
+            throw new GradleException("$library is simplon-m2 $written, not $project.version: run " +
+                "`./simplon.sh build m2-library` with the same --tag")
+    }
+}

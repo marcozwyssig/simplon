@@ -21,9 +21,9 @@ _simplon_nodes() {
     _simplon_reply=()
     case "$1" in
         '') _simplon_reply=('build' 'test' 'release' 'support') ;;
-        'build') _simplon_reply=('wheel' 'reference' 'acceptance' 'site' 'image' 'docs' 'homebrew-formula' 'model') ;;
-        'test') _simplon_reply=('suite' 'typecheck-python' 'release-notes' 'report' 'model-verify' 'generated' 'walk' 'image' 'wheel' 'homebrew-formula' 'all' 'model' 'manifest-model') ;;
-        'release') _simplon_reply=('check' 'notes' 'tag' 'pypi' 'push-image' 'pin-pr' 'homebrew-tap' 'all') ;;
+        'build') _simplon_reply=('wheel' 'reference' 'acceptance' 'site' 'image' 'docs' 'homebrew-formula' 'model' 'm2-library' 'maven-pack') ;;
+        'test') _simplon_reply=('suite' 'typecheck-python' 'release-notes' 'report' 'model-verify' 'generated' 'walk' 'image' 'wheel' 'maven-m2' 'homebrew-formula' 'all' 'model' 'manifest-model') ;;
+        'release') _simplon_reply=('check' 'notes' 'tag' 'maven' 'pypi' 'push-image' 'pin-pr' 'homebrew-tap' 'all') ;;
         'support') _simplon_reply=('claude' 'firn' 'github' 'runner' 'git' 'tasks' 'manifest' 'model' 'install' 'sources' 'layout' 'toolchain' 'completion' 'launchers' 'doctor' 'workflows-census') ;;
         'support.claude') _simplon_reply=('plugins' 'md') ;;
         'support.firn') _simplon_reply=('editor') ;;
