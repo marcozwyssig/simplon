@@ -72,8 +72,8 @@ an argument.
 | kind | today | what it costs a product |
 | --- | --- | --- |
 | diagnosis | 631 | nothing - the declaration had no working meaning |
-| expression rule | 88 | something it could otherwise have said |
-| **all load-time refusals** | **719** | |
+| expression rule | 90 | something it could otherwise have said |
+| **all load-time refusals** | **721** | |
 
 si#1299 added four diagnoses and two expression rules around a `kind: file` entry's `mirrors:`. The diagnoses: an empty
 list, a mirror written twice, a mirror that is not https and so could never be fetched, and a malformed url, `url:`
@@ -81,6 +81,13 @@ included. The expression rules: `url:` written again as a mirror, which might de
 the retry decided against (si#1265); and beside `version_from:` a mirror without `{version}`, which works until the
 version moves and then delivers the old archive as the new version (the si#493 defect). Both bind the kernel's own
 manifest with the product's.
+
+si#1311 added two expression rules. An artifact that crosses from one job to another may not have a `path:` that covers
+what the consuming job runs (the checkout itself, `.git`, or the directory of the programs the kernel fetched), because
+what another job wrote would then be run there; no reachable manifest declares one. And a `toolchain:run` command in a
+job that can publish declares its output under `produces:`: it runs there in a throwaway copy of the tree, from which
+only declared output comes back. Measured over the ten reachable manifests: one command, firn's `build image-fixture`,
+and its fix is two manifest lines.
 
 si#1239 added one diagnosis: a snapshot version handed to `test:maven` or `release:maven`, which Gradle stages
 under timestamped names, so no test of it could be green and no release could publish it.
@@ -656,7 +663,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 80 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 82 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

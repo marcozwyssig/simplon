@@ -35,7 +35,7 @@ from simplon.manifest import artifactsection, context, outputs, vsixregistry
 from simplon.manifest import results as results_mod
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model import artifactschema
-from simplon.tasks import gitops, toolchain
+from simplon.tasks import buildcopy, gitops, toolchain
 from simplon.tasks.nuget import _inside_the_output_root
 from simplon.tasks.release import VERSION as _TAG
 
@@ -232,7 +232,7 @@ def check(file: str = "", tag: str = "", results: str = "") -> int:
 
 
 def node_line(spec: artifactschema.VsixEntry, argv: list[str], where: str, passes: tuple[str, ...] = (),
-              name: str = "", home: str = "") -> list[str]:
+              name: str = "", home: str = "", root: Path | None = None) -> list[str]:
     """The `docker run` line that runs `argv` in the entry's pinned image, in its `extension:` directory.
 
     THE KERNEL'S LINE AND NOT A COPY OF IT, the way firn built it (`_in_toolchain`, si#1041): `toolchain.declared`
@@ -249,18 +249,18 @@ def node_line(spec: artifactschema.VsixEntry, argv: list[str], where: str, passe
     `passes` are environment NAMES, each written as `-e NAME` so docker hands over its own value and the
     secret is in no argv and no log. `build:vsix-pack` passes none; the upload does, and it is the only
     caller that may. `home` is a HOME in container coordinates for the line instead of the shared one under
-    the output directory: the publish passes a fresh one of its own (see `publish`). PURE apart from the
-    product context.
+    the output directory: the publish passes a fresh one of its own (see `publish`). `root` is the tree to mount
+    instead of the product root (si#1311). PURE apart from the product context.
     """
     cfg = toolchain.declared({"image": spec.image, "argv": argv, "workdir": WORKDIR, "cwd": spec.extension}, where)
     ctx = context.current()
-    return toolchain.docker_argv(cfg, root=ctx.root, product=ctx.name, instance="",
+    return toolchain.docker_argv(cfg, root=root or ctx.root, product=ctx.name, instance="",
                                  home=home or outputs.home_in_container(cfg.workdir),
                                  build_root="", extra=[], name=name, passes=passes)
 
 
 def run_node(spec: artifactschema.VsixEntry, argv: list[str], where: str, passes: tuple[str, ...] = (),
-             home: Path | None = None) -> int:
+             home: Path | None = None, tree: buildcopy.Tree | None = None) -> int:
     """Run `argv` in the entry's node container and return its exit code.
 
     `home` is a directory under the product root the caller made for this line (the publish's fresh one);
@@ -269,17 +269,18 @@ def run_node(spec: artifactschema.VsixEntry, argv: list[str], where: str, passes
     uid left behind is refused in a sentence rather than as the tool's "permission denied". The refusal is
     RAISED as a ValueError, not returned as 1: both callers log a refusal once, with what was not done, and
     a returned 1 read as the tool's own exit code and was reported a second time as the tool failing. The
-    container is run by `docker.run_container`, which stops it by name on an interrupt (si#409).
+    container is run by `docker.run_container`, which stops it by name on an interrupt (si#409). `tree` is the
+    pack's: the product root, or the copy both its lines run in (si#1311).
     """
     ctx = context.current()
     name = docker.container_name(ctx.name)
     inside = f"{WORKDIR}/{home.relative_to(ctx.root).as_posix()}" if home is not None else ""
-    line = node_line(spec, argv, where, passes, name, home=inside)
     if home is None:
         outputs.ensure_home()
     fault = docker.ownership_fault([outputs.root()], ctx.root)
     if fault:
         raise ValueError(fault)
+    line = node_line(spec, argv, where, passes, name, home=inside, root=tree.root() if tree else None)
     return docker.run_container(line, name).rc
 
 
@@ -387,22 +388,25 @@ def pack(name: str = "", tag: str = "") -> int:
     out = f"{WORKDIR}/{reference}"
     log.info(f"packing {spec.extension} as {version} into {reference}")
     try:
-        rc = run_node(spec, ["npm", "ci"], PACK_COORDINATE)
-        if rc != 0:
-            log.error(f"npm ci failed with {rc}, so {reference} was not packaged; see the output above")
-            return rc
-        if not (source / "node_modules" / ".bin" / "vsce").exists():
-            log.error(f"npm ci installed no vsce in {spec.extension}, so {reference} was not packaged: the pack runs "
-                      f"the extension's own pinned vsce; add `@vscode/vsce` to its devDependencies and commit the lock")
-            return 1
-        rc = run_node(spec, pack_argv(version, out, readme), PACK_COORDINATE)
-        if rc != 0:
-            # The container's stdin is closed, so a tool that asks a question fails instead of waiting for
-            # one (firn#315): `vsce` asks `[y/N]` when it finds no LICENSE, and a prompt in a build hangs it.
-            # Said as a possibility only: most failures (a missing `main`, a compile error) are something else.
-            log.error(f"npx --no-install vsce failed with {rc}, so {reference} was not packaged; see the output "
-                      f"above (if vsce asked a question, it failed because the container's stdin is closed)")
-            return rc
+        with buildcopy.tree(PACK_COORDINATE, [reference]) as tree:
+            rc = run_node(spec, ["npm", "ci"], PACK_COORDINATE, tree=tree)
+            if rc != 0:
+                log.error(f"npm ci failed with {rc}, so {reference} was not packaged; see the output above")
+                return rc
+            installed = tree.root() / source.relative_to(ctx.root) / "node_modules" / ".bin" / "vsce"
+            if not installed.exists():
+                log.error(f"npm ci installed no vsce in {spec.extension}, so {reference} was not packaged: the pack runs "
+                          f"the extension's own pinned vsce; add `@vscode/vsce` to its devDependencies and commit the lock")
+                return 1
+            rc = run_node(spec, pack_argv(version, out, readme), PACK_COORDINATE, tree=tree)
+            if rc != 0:
+                # The container's stdin is closed, so a tool that asks a question fails instead of waiting for
+                # one (firn#315): `vsce` asks `[y/N]` when it finds no LICENSE, and a prompt in a build hangs it.
+                # Said as a possibility only: most failures (a missing `main`, a compile error) are something else.
+                log.error(f"npx --no-install vsce failed with {rc}, so {reference} was not packaged; see the output "
+                          f"above (if vsce asked a question, it failed because the container's stdin is closed)")
+                return rc
+            tree.bring_back()
     except ValueError as refused:
         log.error(f"{refused}; nothing was packaged")
         return 1

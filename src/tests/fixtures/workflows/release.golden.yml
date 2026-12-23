@@ -47,8 +47,11 @@ jobs:
       actions: read
       packages: write
     timeout-minutes: 120
+    # si#1311: this job can publish, so the kernel's container builds run in a throwaway copy of the
+    # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      DELIVERY_BUILD_COPY: '1'
     steps:
       # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
       # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
@@ -194,6 +197,54 @@ jobs:
           fi
           echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
           exit 1
+      # si#1311: this job can publish, and on a machine that outlives the job the workspace still holds what
+      # the last job left. actions/checkout cleans the files and keeps `.git`, its hooks and its configuration
+      # included. So the workspace is emptied here, `.git` too, and the checkout after this fetches all of it again.
+      # A GitHub-hosted machine starts empty, so the step is skipped there. It is skipped on a self-hosted Windows machine
+      # too, where bash is not a given: there this job starts from what the last one left. It is red when anything is left over.
+      #
+      # Like the two steps above it runs no program from the workspace. What the last job left outside the workspace
+      # (images, caches, the runner's home) is not looked at.
+      - name: Start from an empty workspace
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          if [ ! -e "$ws" ]; then
+            echo "nothing to empty: $ws does not exist yet"
+            exit 0
+          fi
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
+          if [ "$ws" = / ] || [ "$ws" = "${HOME:-/}" ]; then
+            echo "::error::the workspace is $ws, which this step does not empty"
+            exit 1
+          fi
+          # Never into another file system: a mount in the workspace is not this job's to empty. GNU and BSD spell it apart.
+          one="--one-file-system"
+          rm "$one" -f -- "$ws/.simplon-none" 2>/dev/null || one="-x"
+          if ! find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + 2>/dev/null; then
+            # A directory its owner may not write to (a module cache) keeps what it holds until the mode is given back.
+            find "$ws" -xdev -mindepth 1 -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
+            find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + || true
+          fi
+          left="$(find "$ws" -mindepth 1 -print -quit)"
+          if [ -n "$left" ]; then
+            echo "::error::the workspace is not empty: $(printf '%s' "$left" | tr '\n\r' '  ') is still there"
+            exit 1
+          fi
+          echo "empty: $ws"
       # The full history, and it is a precondition rather than an optimisation.
       # actions/checkout defaults to a shallow clone, which carries no tags at all - so anything
       # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted

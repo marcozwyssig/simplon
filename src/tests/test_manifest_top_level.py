@@ -161,6 +161,8 @@ MODULES: dict[str, tuple[str, ...]] = {
     # that is three of them. `layout.py` itself is handed the document and is therefore no more a reader
     # than `carrierspec.py` is.
     "tasks.acceptance": ("layout",),      # where the acceptance scenarios are read from
+    # si#1311: a command's `produces:` names the artifacts whose `path:` comes back from a throwaway build tree
+    "tasks.buildcopy": ("artifacts",),
     "tasks.toolchain": ("layout",),       # where it runs (si#492 moved the names it passes onto the command)
     # si#492: the container-route check reads the commands' `env: pass:` lists out of the command areas,
     # which are the loader's keys (`COMMAND_SECTIONS`), not a data section of its own.

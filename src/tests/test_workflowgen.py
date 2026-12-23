@@ -74,7 +74,7 @@ def _section(body: str) -> dict:
 def _reaps(step: dict) -> bool:
     """si#756's and si#991's steps, which every generated job starts with; `test_workflow_reap.py` and
     `test_workflow_reclaim.py` hold them, so a test about the product's own steps looks past them."""
-    return step.get("name") in workflowgen.PRE_CHECKOUT_NAMES
+    return step.get("name") in workflowgen.KERNEL_STEP_NAMES
 
 
 def _render(manifest, body: str, key: str = "ci") -> str:
@@ -89,6 +89,7 @@ _MINIMAL = """
       ci:
         exception: "a test fixture"
         on: [push]
+        permissions: { contents: read }
         jobs:
           build:
             runs-on: ubuntu-latest
@@ -413,6 +414,7 @@ def test_the_interpreter_version_stays_a_string(manifest):
       ci:
         exception: "a test fixture"
         on: [push]
+        permissions: { contents: read }
         jobs:
           build:
             runs-on: ubuntu-latest
@@ -1248,7 +1250,7 @@ def test_the_trigger_is_not_mistaken_for_a_carried_key(manifest):
     workflows = workflowgen.parse(_section(_MINIMAL))
 
     # Assert
-    assert workflows[0].extras == {}
+    assert workflows[0].extras == {"permissions": {"contents": "read"}}
     assert "\ntrue:" not in _render(manifest, _MINIMAL)
 
 
@@ -1469,6 +1471,7 @@ def test_a_multi_line_script_is_written_as_a_literal_block(manifest):
       ci:
         exception: "a test fixture"
         on: [push]
+        permissions: { contents: read }
         jobs:
           build:
             runs-on: ubuntu-latest

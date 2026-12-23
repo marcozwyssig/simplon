@@ -339,6 +339,7 @@ _LAUNCHER = "the launcher's own parameter, set by the kernel's rendered launcher
 #: here. A credential is read through `secrets.read` instead, which needs no entry.
 PLAIN: dict[str, str] = {
     "COLIMA_PROFILE": _DOCKER,
+    "DELIVERY_BUILD_COPY": _SWITCH,
     "DELIVERY_DEGRADED_FILE": _PATH,
     "DELIVERY_DIR_CACHE": _PATH,
     "DELIVERY_FORWARDED": "the fixed names the launcher was rendered to forward, as a list (si#1156)",

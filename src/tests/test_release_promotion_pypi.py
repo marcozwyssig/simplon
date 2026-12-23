@@ -133,7 +133,7 @@ def test_the_wheels_test_runs_on_the_tag_and_its_record_reaches_the_pypi_job():
 
     # assert
     assert _runs(jobs["artifacts"], "test wheel")
-    assert any("handoff-wheel-check" in str(step.get("run", "")) for step in jobs["pypi"]["steps"])
+    assert any("handoff-wheel-check" in str(step.get("env", "")) for step in jobs["pypi"]["steps"])
 
 
 # --- decisions 2 and 3: producers after a promotion, bound per branch ---------------------------------------------

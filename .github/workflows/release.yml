@@ -67,8 +67,11 @@ jobs:
       contents: write
       actions: read
     timeout-minutes: 120
+    # si#1311: this job can publish, so the kernel's container builds run in a throwaway copy of the
+    # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      DELIVERY_BUILD_COPY: '1'
     steps:
       # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
       # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
@@ -214,6 +217,54 @@ jobs:
           fi
           echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
           exit 1
+      # si#1311: this job can publish, and on a machine that outlives the job the workspace still holds what
+      # the last job left. actions/checkout cleans the files and keeps `.git`, its hooks and its configuration
+      # included. So the workspace is emptied here, `.git` too, and the checkout after this fetches all of it again.
+      # A GitHub-hosted machine starts empty, so the step is skipped there. It is skipped on a self-hosted Windows machine
+      # too, where bash is not a given: there this job starts from what the last one left. It is red when anything is left over.
+      #
+      # Like the two steps above it runs no program from the workspace. What the last job left outside the workspace
+      # (images, caches, the runner's home) is not looked at.
+      - name: Start from an empty workspace
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          if [ ! -e "$ws" ]; then
+            echo "nothing to empty: $ws does not exist yet"
+            exit 0
+          fi
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
+          if [ "$ws" = / ] || [ "$ws" = "${HOME:-/}" ]; then
+            echo "::error::the workspace is $ws, which this step does not empty"
+            exit 1
+          fi
+          # Never into another file system: a mount in the workspace is not this job's to empty. GNU and BSD spell it apart.
+          one="--one-file-system"
+          rm "$one" -f -- "$ws/.simplon-none" 2>/dev/null || one="-x"
+          if ! find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + 2>/dev/null; then
+            # A directory its owner may not write to (a module cache) keeps what it holds until the mode is given back.
+            find "$ws" -xdev -mindepth 1 -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
+            find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + || true
+          fi
+          left="$(find "$ws" -mindepth 1 -print -quit)"
+          if [ -n "$left" ]; then
+            echo "::error::the workspace is not empty: $(printf '%s' "$left" | tr '\n\r' '  ') is still there"
+            exit 1
+          fi
+          echo "empty: $ws"
       # The full history, and it is a precondition rather than an optimisation.
       # actions/checkout defaults to a shallow clone, which carries no tags at all - so anything
       # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
@@ -771,7 +822,7 @@ jobs:
       - run: exec ./simplon.sh build wheel
       # si#344 C.4: 'dist' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
       #
       # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
@@ -792,7 +843,7 @@ jobs:
         run: exec ./simplon.sh build image --tag "$RELEASE_VERSION"
       # si#344 C.4: 'kernel-oci' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
       #
       # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
@@ -811,7 +862,7 @@ jobs:
       - run: exec ./simplon.sh test image --tag "$RELEASE_VERSION"
       # si#344 C.4: 'kernel-checked' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
       #
       # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
@@ -830,7 +881,7 @@ jobs:
       - run: exec ./simplon.sh test wheel
       # si#344 C.4: 'wheel-checked' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
       #
       # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
@@ -864,8 +915,11 @@ jobs:
       contents: read
       id-token: write
     timeout-minutes: 120
+    # si#1311: this job can publish, so the kernel's container builds run in a throwaway copy of the
+    # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      DELIVERY_BUILD_COPY: '1'
     steps:
       # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
       # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
@@ -1011,6 +1065,54 @@ jobs:
           fi
           echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
           exit 1
+      # si#1311: this job can publish, and on a machine that outlives the job the workspace still holds what
+      # the last job left. actions/checkout cleans the files and keeps `.git`, its hooks and its configuration
+      # included. So the workspace is emptied here, `.git` too, and the checkout after this fetches all of it again.
+      # A GitHub-hosted machine starts empty, so the step is skipped there. It is skipped on a self-hosted Windows machine
+      # too, where bash is not a given: there this job starts from what the last one left. It is red when anything is left over.
+      #
+      # Like the two steps above it runs no program from the workspace. What the last job left outside the workspace
+      # (images, caches, the runner's home) is not looked at.
+      - name: Start from an empty workspace
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          if [ ! -e "$ws" ]; then
+            echo "nothing to empty: $ws does not exist yet"
+            exit 0
+          fi
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
+          if [ "$ws" = / ] || [ "$ws" = "${HOME:-/}" ]; then
+            echo "::error::the workspace is $ws, which this step does not empty"
+            exit 1
+          fi
+          # Never into another file system: a mount in the workspace is not this job's to empty. GNU and BSD spell it apart.
+          one="--one-file-system"
+          rm "$one" -f -- "$ws/.simplon-none" 2>/dev/null || one="-x"
+          if ! find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + 2>/dev/null; then
+            # A directory its owner may not write to (a module cache) keeps what it holds until the mode is given back.
+            find "$ws" -xdev -mindepth 1 -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
+            find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + || true
+          fi
+          left="$(find "$ws" -mindepth 1 -print -quit)"
+          if [ -n "$left" ]; then
+            echo "::error::the workspace is not empty: $(printf '%s' "$left" | tr '\n\r' '  ') is still there"
+            exit 1
+          fi
+          echo "empty: $ws"
       # An empty `ref:` would check out the run's own commit rather than the one handed on, and actions/checkout does not refuse it (si#1170).
       - name: The commit to check out is named
         env:
@@ -1034,7 +1136,7 @@ jobs:
           persist-credentials: false
       # si#344 C.4: 'dist' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
       #
       # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
@@ -1042,14 +1144,71 @@ jobs:
       #
       # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
       # upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dist
-          path: ${{ runner.temp }}
-      - run: tar -xf "${{ runner.temp }}/simplon-handoff-dist.tar"
+          path: ${{ runner.temp }}/simplon-received-dist
+      # si#1311: what crosses is a file another job wrote, after that job ran a build. So it is downloaded into a
+      # directory of its own, and only the one archive expected there is taken from it. The archive is unpacked in an empty directory, and only the declared path goes on into this checkout;
+      # whatever else it holds stays behind. The step is red when the download holds anything but that archive, when a part
+      # of the declared path is a link, when the path holds anything but files, directories and links, or when a link
+      # in it leads out of it. This says nothing about what the files contain: that is the consuming step's to check,
+      # against the test record it reads.
+      - name: Take dist into the checkout
+        shell: bash
+        env:
+          HANDOFF_FROM: simplon-received-dist
+          HANDOFF_ARCHIVE: simplon-handoff-dist.tar
+          HANDOFF_PATH: dist
+        run: |
+          temp="$(cd -- "${RUNNER_TEMP:?}" && pwd -P)"
+          into="$(mktemp -d "$temp/simplon-unpack.XXXXXX")"
+          trap 'rm -rf -- "$into"' EXIT
+          refuse() {
+            # One line whatever a name in the archive holds: the runner reads a line that starts with :: as a command.
+            echo "::error::the hand-off $HANDOFF_ARCHIVE is not taken into this checkout: $(printf '%s' "$1" | tr '\n\r' '  ')"
+            exit 1
+          }
+          from="$temp/$HANDOFF_FROM"
+          if [ -L "$from" ] || [ -L "$from/$HANDOFF_ARCHIVE" ] || [ ! -f "$from/$HANDOFF_ARCHIVE" ]; then
+            refuse "the download holds no such file"
+          fi
+          if [ "$(find "$from" -mindepth 1 -print0 | tr -dc '\0' | wc -c)" -ne 1 ]; then
+            refuse "the download holds more than that one file"
+          fi
+          (cd -- "$into" && tar -xf -) < "$from/$HANDOFF_ARCHIVE" || refuse "tar could not unpack it, and says why above"
+          at="$into"
+          rest="$HANDOFF_PATH/"
+          while [ -n "$rest" ]; do
+            at="$at/${rest%%/*}"
+            rest="${rest#*/}"
+            if [ -L "$at" ]; then refuse "$HANDOFF_PATH leads through a link, ${at#"$into"/}"; fi
+            if [ ! -e "$at" ]; then refuse "it holds no $HANDOFF_PATH"; fi
+          done
+          other="$(find "$at" ! -type f ! -type d ! -type l -print)"
+          if [ -n "$other" ]; then refuse "it holds something that is no file, directory or link: ${other#"$into"/}"; fi
+          if [ -d "$at" ]; then
+            while IFS= read -r -d '' link; do
+              to="$(readlink "$link")"
+              # A directory is entered; anything else is judged by the directory it would lie in, so a link to nothing is too.
+              if [ ! -d "$link" ]; then to="$(dirname -- "$to")"; fi
+              case "$to" in
+                /*) real="" ;;
+                *) real="$(cd -P -- "$(dirname -- "$link")/$to" 2>/dev/null && pwd -P)" || real="" ;;
+              esac
+              case "$real/" in
+                "$at"/*) ;;
+                *) refuse "the link ${link#"$into"/} leads out of $HANDOFF_PATH, or nowhere" ;;
+              esac
+            done < <(find "$at" -type l -print0)
+          fi
+          # A file runs as whoever starts it, never as its owner.
+          find "$at" ! -type l \( -perm -4000 -o -perm -2000 \) -exec chmod u-s,g-s {} +
+          tar -cf - -C "$into" "./$HANDOFF_PATH" | tar -xf -
+          echo "unpacked $HANDOFF_PATH"
       # si#344 C.4: 'wheel-checked' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
       #
       # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
@@ -1057,11 +1216,62 @@ jobs:
       #
       # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
       # upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: wheel-checked
-          path: ${{ runner.temp }}
-      - run: tar -xf "${{ runner.temp }}/simplon-handoff-wheel-checked.tar"
+          path: ${{ runner.temp }}/simplon-received-wheel-checked
+      - name: Take wheel-checked into the checkout
+        shell: bash
+        env:
+          HANDOFF_FROM: simplon-received-wheel-checked
+          HANDOFF_ARCHIVE: simplon-handoff-wheel-checked.tar
+          HANDOFF_PATH: build/test/wheel.json
+        run: |
+          temp="$(cd -- "${RUNNER_TEMP:?}" && pwd -P)"
+          into="$(mktemp -d "$temp/simplon-unpack.XXXXXX")"
+          trap 'rm -rf -- "$into"' EXIT
+          refuse() {
+            # One line whatever a name in the archive holds: the runner reads a line that starts with :: as a command.
+            echo "::error::the hand-off $HANDOFF_ARCHIVE is not taken into this checkout: $(printf '%s' "$1" | tr '\n\r' '  ')"
+            exit 1
+          }
+          from="$temp/$HANDOFF_FROM"
+          if [ -L "$from" ] || [ -L "$from/$HANDOFF_ARCHIVE" ] || [ ! -f "$from/$HANDOFF_ARCHIVE" ]; then
+            refuse "the download holds no such file"
+          fi
+          if [ "$(find "$from" -mindepth 1 -print0 | tr -dc '\0' | wc -c)" -ne 1 ]; then
+            refuse "the download holds more than that one file"
+          fi
+          (cd -- "$into" && tar -xf -) < "$from/$HANDOFF_ARCHIVE" || refuse "tar could not unpack it, and says why above"
+          at="$into"
+          rest="$HANDOFF_PATH/"
+          while [ -n "$rest" ]; do
+            at="$at/${rest%%/*}"
+            rest="${rest#*/}"
+            if [ -L "$at" ]; then refuse "$HANDOFF_PATH leads through a link, ${at#"$into"/}"; fi
+            if [ ! -e "$at" ]; then refuse "it holds no $HANDOFF_PATH"; fi
+          done
+          other="$(find "$at" ! -type f ! -type d ! -type l -print)"
+          if [ -n "$other" ]; then refuse "it holds something that is no file, directory or link: ${other#"$into"/}"; fi
+          if [ -d "$at" ]; then
+            while IFS= read -r -d '' link; do
+              to="$(readlink "$link")"
+              # A directory is entered; anything else is judged by the directory it would lie in, so a link to nothing is too.
+              if [ ! -d "$link" ]; then to="$(dirname -- "$to")"; fi
+              case "$to" in
+                /*) real="" ;;
+                *) real="$(cd -P -- "$(dirname -- "$link")/$to" 2>/dev/null && pwd -P)" || real="" ;;
+              esac
+              case "$real/" in
+                "$at"/*) ;;
+                *) refuse "the link ${link#"$into"/} leads out of $HANDOFF_PATH, or nowhere" ;;
+              esac
+            done < <(find "$at" -type l -print0)
+          fi
+          # A file runs as whoever starts it, never as its owner.
+          find "$at" ! -type l \( -perm -4000 -o -perm -2000 \) -exec chmod u-s,g-s {} +
+          tar -cf - -C "$into" "./$HANDOFF_PATH" | tar -xf -
+          echo "unpacked $HANDOFF_PATH"
       # si#718: the launcher's first run in a fresh checkout builds its venv - a pip install of the
       # kernel and its dependencies from PyPI. Here it happens in a step with no token in its environment, so
       # nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the
@@ -1110,7 +1320,7 @@ jobs:
           skip-existing: true
       # si#344 C.4: 'pypi-published' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
       #
       # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
@@ -1144,8 +1354,11 @@ jobs:
       contents: read
       packages: write
     timeout-minutes: 120
+    # si#1311: this job can publish, so the kernel's container builds run in a throwaway copy of the
+    # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      DELIVERY_BUILD_COPY: '1'
     steps:
       # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
       # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
@@ -1291,6 +1504,54 @@ jobs:
           fi
           echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
           exit 1
+      # si#1311: this job can publish, and on a machine that outlives the job the workspace still holds what
+      # the last job left. actions/checkout cleans the files and keeps `.git`, its hooks and its configuration
+      # included. So the workspace is emptied here, `.git` too, and the checkout after this fetches all of it again.
+      # A GitHub-hosted machine starts empty, so the step is skipped there. It is skipped on a self-hosted Windows machine
+      # too, where bash is not a given: there this job starts from what the last one left. It is red when anything is left over.
+      #
+      # Like the two steps above it runs no program from the workspace. What the last job left outside the workspace
+      # (images, caches, the runner's home) is not looked at.
+      - name: Start from an empty workspace
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          if [ ! -e "$ws" ]; then
+            echo "nothing to empty: $ws does not exist yet"
+            exit 0
+          fi
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
+          if [ "$ws" = / ] || [ "$ws" = "${HOME:-/}" ]; then
+            echo "::error::the workspace is $ws, which this step does not empty"
+            exit 1
+          fi
+          # Never into another file system: a mount in the workspace is not this job's to empty. GNU and BSD spell it apart.
+          one="--one-file-system"
+          rm "$one" -f -- "$ws/.simplon-none" 2>/dev/null || one="-x"
+          if ! find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + 2>/dev/null; then
+            # A directory its owner may not write to (a module cache) keeps what it holds until the mode is given back.
+            find "$ws" -xdev -mindepth 1 -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
+            find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + || true
+          fi
+          left="$(find "$ws" -mindepth 1 -print -quit)"
+          if [ -n "$left" ]; then
+            echo "::error::the workspace is not empty: $(printf '%s' "$left" | tr '\n\r' '  ') is still there"
+            exit 1
+          fi
+          echo "empty: $ws"
       # An empty `ref:` would check out the run's own commit rather than the one handed on, and actions/checkout does not refuse it (si#1170).
       - name: The commit to check out is named
         env:
@@ -1314,7 +1575,7 @@ jobs:
           persist-credentials: false
       # si#344 C.4: 'kernel-oci' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
       #
       # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
@@ -1322,14 +1583,71 @@ jobs:
       #
       # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
       # upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: kernel-oci
-          path: ${{ runner.temp }}
-      - run: tar -xf "${{ runner.temp }}/simplon-handoff-kernel-oci.tar"
+          path: ${{ runner.temp }}/simplon-received-kernel-oci
+      # si#1311: what crosses is a file another job wrote, after that job ran a build. So it is downloaded into a
+      # directory of its own, and only the one archive expected there is taken from it. The archive is unpacked in an empty directory, and only the declared path goes on into this checkout;
+      # whatever else it holds stays behind. The step is red when the download holds anything but that archive, when a part
+      # of the declared path is a link, when the path holds anything but files, directories and links, or when a link
+      # in it leads out of it. This says nothing about what the files contain: that is the consuming step's to check,
+      # against the test record it reads.
+      - name: Take kernel-oci into the checkout
+        shell: bash
+        env:
+          HANDOFF_FROM: simplon-received-kernel-oci
+          HANDOFF_ARCHIVE: simplon-handoff-kernel-oci.tar
+          HANDOFF_PATH: build/image
+        run: |
+          temp="$(cd -- "${RUNNER_TEMP:?}" && pwd -P)"
+          into="$(mktemp -d "$temp/simplon-unpack.XXXXXX")"
+          trap 'rm -rf -- "$into"' EXIT
+          refuse() {
+            # One line whatever a name in the archive holds: the runner reads a line that starts with :: as a command.
+            echo "::error::the hand-off $HANDOFF_ARCHIVE is not taken into this checkout: $(printf '%s' "$1" | tr '\n\r' '  ')"
+            exit 1
+          }
+          from="$temp/$HANDOFF_FROM"
+          if [ -L "$from" ] || [ -L "$from/$HANDOFF_ARCHIVE" ] || [ ! -f "$from/$HANDOFF_ARCHIVE" ]; then
+            refuse "the download holds no such file"
+          fi
+          if [ "$(find "$from" -mindepth 1 -print0 | tr -dc '\0' | wc -c)" -ne 1 ]; then
+            refuse "the download holds more than that one file"
+          fi
+          (cd -- "$into" && tar -xf -) < "$from/$HANDOFF_ARCHIVE" || refuse "tar could not unpack it, and says why above"
+          at="$into"
+          rest="$HANDOFF_PATH/"
+          while [ -n "$rest" ]; do
+            at="$at/${rest%%/*}"
+            rest="${rest#*/}"
+            if [ -L "$at" ]; then refuse "$HANDOFF_PATH leads through a link, ${at#"$into"/}"; fi
+            if [ ! -e "$at" ]; then refuse "it holds no $HANDOFF_PATH"; fi
+          done
+          other="$(find "$at" ! -type f ! -type d ! -type l -print)"
+          if [ -n "$other" ]; then refuse "it holds something that is no file, directory or link: ${other#"$into"/}"; fi
+          if [ -d "$at" ]; then
+            while IFS= read -r -d '' link; do
+              to="$(readlink "$link")"
+              # A directory is entered; anything else is judged by the directory it would lie in, so a link to nothing is too.
+              if [ ! -d "$link" ]; then to="$(dirname -- "$to")"; fi
+              case "$to" in
+                /*) real="" ;;
+                *) real="$(cd -P -- "$(dirname -- "$link")/$to" 2>/dev/null && pwd -P)" || real="" ;;
+              esac
+              case "$real/" in
+                "$at"/*) ;;
+                *) refuse "the link ${link#"$into"/} leads out of $HANDOFF_PATH, or nowhere" ;;
+              esac
+            done < <(find "$at" -type l -print0)
+          fi
+          # A file runs as whoever starts it, never as its owner.
+          find "$at" ! -type l \( -perm -4000 -o -perm -2000 \) -exec chmod u-s,g-s {} +
+          tar -cf - -C "$into" "./$HANDOFF_PATH" | tar -xf -
+          echo "unpacked $HANDOFF_PATH"
       # si#344 C.4: 'kernel-checked' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
       #
       # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
@@ -1337,14 +1655,65 @@ jobs:
       #
       # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
       # upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: kernel-checked
-          path: ${{ runner.temp }}
-      - run: tar -xf "${{ runner.temp }}/simplon-handoff-kernel-checked.tar"
+          path: ${{ runner.temp }}/simplon-received-kernel-checked
+      - name: Take kernel-checked into the checkout
+        shell: bash
+        env:
+          HANDOFF_FROM: simplon-received-kernel-checked
+          HANDOFF_ARCHIVE: simplon-handoff-kernel-checked.tar
+          HANDOFF_PATH: build/test/kernel-image.json
+        run: |
+          temp="$(cd -- "${RUNNER_TEMP:?}" && pwd -P)"
+          into="$(mktemp -d "$temp/simplon-unpack.XXXXXX")"
+          trap 'rm -rf -- "$into"' EXIT
+          refuse() {
+            # One line whatever a name in the archive holds: the runner reads a line that starts with :: as a command.
+            echo "::error::the hand-off $HANDOFF_ARCHIVE is not taken into this checkout: $(printf '%s' "$1" | tr '\n\r' '  ')"
+            exit 1
+          }
+          from="$temp/$HANDOFF_FROM"
+          if [ -L "$from" ] || [ -L "$from/$HANDOFF_ARCHIVE" ] || [ ! -f "$from/$HANDOFF_ARCHIVE" ]; then
+            refuse "the download holds no such file"
+          fi
+          if [ "$(find "$from" -mindepth 1 -print0 | tr -dc '\0' | wc -c)" -ne 1 ]; then
+            refuse "the download holds more than that one file"
+          fi
+          (cd -- "$into" && tar -xf -) < "$from/$HANDOFF_ARCHIVE" || refuse "tar could not unpack it, and says why above"
+          at="$into"
+          rest="$HANDOFF_PATH/"
+          while [ -n "$rest" ]; do
+            at="$at/${rest%%/*}"
+            rest="${rest#*/}"
+            if [ -L "$at" ]; then refuse "$HANDOFF_PATH leads through a link, ${at#"$into"/}"; fi
+            if [ ! -e "$at" ]; then refuse "it holds no $HANDOFF_PATH"; fi
+          done
+          other="$(find "$at" ! -type f ! -type d ! -type l -print)"
+          if [ -n "$other" ]; then refuse "it holds something that is no file, directory or link: ${other#"$into"/}"; fi
+          if [ -d "$at" ]; then
+            while IFS= read -r -d '' link; do
+              to="$(readlink "$link")"
+              # A directory is entered; anything else is judged by the directory it would lie in, so a link to nothing is too.
+              if [ ! -d "$link" ]; then to="$(dirname -- "$to")"; fi
+              case "$to" in
+                /*) real="" ;;
+                *) real="$(cd -P -- "$(dirname -- "$link")/$to" 2>/dev/null && pwd -P)" || real="" ;;
+              esac
+              case "$real/" in
+                "$at"/*) ;;
+                *) refuse "the link ${link#"$into"/} leads out of $HANDOFF_PATH, or nowhere" ;;
+              esac
+            done < <(find "$at" -type l -print0)
+          fi
+          # A file runs as whoever starts it, never as its owner.
+          find "$at" ! -type l \( -perm -4000 -o -perm -2000 \) -exec chmod u-s,g-s {} +
+          tar -cf - -C "$into" "./$HANDOFF_PATH" | tar -xf -
+          echo "unpacked $HANDOFF_PATH"
       # si#344 C.4: 'pypi-published' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
       #
       # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
@@ -1352,11 +1721,62 @@ jobs:
       #
       # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
       # upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: pypi-published
-          path: ${{ runner.temp }}
-      - run: tar -xf "${{ runner.temp }}/simplon-handoff-pypi-published.tar"
+          path: ${{ runner.temp }}/simplon-received-pypi-published
+      - name: Take pypi-published into the checkout
+        shell: bash
+        env:
+          HANDOFF_FROM: simplon-received-pypi-published
+          HANDOFF_ARCHIVE: simplon-handoff-pypi-published.tar
+          HANDOFF_PATH: build/release/pypi.json
+        run: |
+          temp="$(cd -- "${RUNNER_TEMP:?}" && pwd -P)"
+          into="$(mktemp -d "$temp/simplon-unpack.XXXXXX")"
+          trap 'rm -rf -- "$into"' EXIT
+          refuse() {
+            # One line whatever a name in the archive holds: the runner reads a line that starts with :: as a command.
+            echo "::error::the hand-off $HANDOFF_ARCHIVE is not taken into this checkout: $(printf '%s' "$1" | tr '\n\r' '  ')"
+            exit 1
+          }
+          from="$temp/$HANDOFF_FROM"
+          if [ -L "$from" ] || [ -L "$from/$HANDOFF_ARCHIVE" ] || [ ! -f "$from/$HANDOFF_ARCHIVE" ]; then
+            refuse "the download holds no such file"
+          fi
+          if [ "$(find "$from" -mindepth 1 -print0 | tr -dc '\0' | wc -c)" -ne 1 ]; then
+            refuse "the download holds more than that one file"
+          fi
+          (cd -- "$into" && tar -xf -) < "$from/$HANDOFF_ARCHIVE" || refuse "tar could not unpack it, and says why above"
+          at="$into"
+          rest="$HANDOFF_PATH/"
+          while [ -n "$rest" ]; do
+            at="$at/${rest%%/*}"
+            rest="${rest#*/}"
+            if [ -L "$at" ]; then refuse "$HANDOFF_PATH leads through a link, ${at#"$into"/}"; fi
+            if [ ! -e "$at" ]; then refuse "it holds no $HANDOFF_PATH"; fi
+          done
+          other="$(find "$at" ! -type f ! -type d ! -type l -print)"
+          if [ -n "$other" ]; then refuse "it holds something that is no file, directory or link: ${other#"$into"/}"; fi
+          if [ -d "$at" ]; then
+            while IFS= read -r -d '' link; do
+              to="$(readlink "$link")"
+              # A directory is entered; anything else is judged by the directory it would lie in, so a link to nothing is too.
+              if [ ! -d "$link" ]; then to="$(dirname -- "$to")"; fi
+              case "$to" in
+                /*) real="" ;;
+                *) real="$(cd -P -- "$(dirname -- "$link")/$to" 2>/dev/null && pwd -P)" || real="" ;;
+              esac
+              case "$real/" in
+                "$at"/*) ;;
+                *) refuse "the link ${link#"$into"/} leads out of $HANDOFF_PATH, or nowhere" ;;
+              esac
+            done < <(find "$at" -type l -print0)
+          fi
+          # A file runs as whoever starts it, never as its owner.
+          find "$at" ! -type l \( -perm -4000 -o -perm -2000 \) -exec chmod u-s,g-s {} +
+          tar -cf - -C "$into" "./$HANDOFF_PATH" | tar -xf -
+          echo "unpacked $HANDOFF_PATH"
       # si#718: the launcher's first run in a fresh checkout builds its venv - a pip install of the
       # kernel and its dependencies from PyPI. Here it happens in a step with no token in its environment, so
       # nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the
@@ -1394,7 +1814,7 @@ jobs:
         run: exec ./simplon.sh release push-image --tag "$RELEASE_VERSION"
       # si#344 C.4: 'kernel-pushed' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
       #
       # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
@@ -1429,8 +1849,11 @@ jobs:
       pull-requests: write
       actions: write
     timeout-minutes: 120
+    # si#1311: this job can publish, so the kernel's container builds run in a throwaway copy of the
+    # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      DELIVERY_BUILD_COPY: '1'
     steps:
       # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
       # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
@@ -1576,6 +1999,54 @@ jobs:
           fi
           echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
           exit 1
+      # si#1311: this job can publish, and on a machine that outlives the job the workspace still holds what
+      # the last job left. actions/checkout cleans the files and keeps `.git`, its hooks and its configuration
+      # included. So the workspace is emptied here, `.git` too, and the checkout after this fetches all of it again.
+      # A GitHub-hosted machine starts empty, so the step is skipped there. It is skipped on a self-hosted Windows machine
+      # too, where bash is not a given: there this job starts from what the last one left. It is red when anything is left over.
+      #
+      # Like the two steps above it runs no program from the workspace. What the last job left outside the workspace
+      # (images, caches, the runner's home) is not looked at.
+      - name: Start from an empty workspace
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          if [ ! -e "$ws" ]; then
+            echo "nothing to empty: $ws does not exist yet"
+            exit 0
+          fi
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
+          if [ "$ws" = / ] || [ "$ws" = "${HOME:-/}" ]; then
+            echo "::error::the workspace is $ws, which this step does not empty"
+            exit 1
+          fi
+          # Never into another file system: a mount in the workspace is not this job's to empty. GNU and BSD spell it apart.
+          one="--one-file-system"
+          rm "$one" -f -- "$ws/.simplon-none" 2>/dev/null || one="-x"
+          if ! find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + 2>/dev/null; then
+            # A directory its owner may not write to (a module cache) keeps what it holds until the mode is given back.
+            find "$ws" -xdev -mindepth 1 -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
+            find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + || true
+          fi
+          left="$(find "$ws" -mindepth 1 -print -quit)"
+          if [ -n "$left" ]; then
+            echo "::error::the workspace is not empty: $(printf '%s' "$left" | tr '\n\r' '  ') is still there"
+            exit 1
+          fi
+          echo "empty: $ws"
       # An empty `ref:` would check out the run's own commit rather than the one handed on, and actions/checkout does not refuse it (si#1170).
       - name: The commit to check out is named
         env:
@@ -1599,7 +2070,7 @@ jobs:
           persist-credentials: false
       # si#344 C.4: 'kernel-pushed' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
       #
       # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
@@ -1607,11 +2078,68 @@ jobs:
       #
       # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
       # upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: kernel-pushed
-          path: ${{ runner.temp }}
-      - run: tar -xf "${{ runner.temp }}/simplon-handoff-kernel-pushed.tar"
+          path: ${{ runner.temp }}/simplon-received-kernel-pushed
+      # si#1311: what crosses is a file another job wrote, after that job ran a build. So it is downloaded into a
+      # directory of its own, and only the one archive expected there is taken from it. The archive is unpacked in an empty directory, and only the declared path goes on into this checkout;
+      # whatever else it holds stays behind. The step is red when the download holds anything but that archive, when a part
+      # of the declared path is a link, when the path holds anything but files, directories and links, or when a link
+      # in it leads out of it. This says nothing about what the files contain: that is the consuming step's to check,
+      # against the test record it reads.
+      - name: Take kernel-pushed into the checkout
+        shell: bash
+        env:
+          HANDOFF_FROM: simplon-received-kernel-pushed
+          HANDOFF_ARCHIVE: simplon-handoff-kernel-pushed.tar
+          HANDOFF_PATH: build/release/kernel-image.json
+        run: |
+          temp="$(cd -- "${RUNNER_TEMP:?}" && pwd -P)"
+          into="$(mktemp -d "$temp/simplon-unpack.XXXXXX")"
+          trap 'rm -rf -- "$into"' EXIT
+          refuse() {
+            # One line whatever a name in the archive holds: the runner reads a line that starts with :: as a command.
+            echo "::error::the hand-off $HANDOFF_ARCHIVE is not taken into this checkout: $(printf '%s' "$1" | tr '\n\r' '  ')"
+            exit 1
+          }
+          from="$temp/$HANDOFF_FROM"
+          if [ -L "$from" ] || [ -L "$from/$HANDOFF_ARCHIVE" ] || [ ! -f "$from/$HANDOFF_ARCHIVE" ]; then
+            refuse "the download holds no such file"
+          fi
+          if [ "$(find "$from" -mindepth 1 -print0 | tr -dc '\0' | wc -c)" -ne 1 ]; then
+            refuse "the download holds more than that one file"
+          fi
+          (cd -- "$into" && tar -xf -) < "$from/$HANDOFF_ARCHIVE" || refuse "tar could not unpack it, and says why above"
+          at="$into"
+          rest="$HANDOFF_PATH/"
+          while [ -n "$rest" ]; do
+            at="$at/${rest%%/*}"
+            rest="${rest#*/}"
+            if [ -L "$at" ]; then refuse "$HANDOFF_PATH leads through a link, ${at#"$into"/}"; fi
+            if [ ! -e "$at" ]; then refuse "it holds no $HANDOFF_PATH"; fi
+          done
+          other="$(find "$at" ! -type f ! -type d ! -type l -print)"
+          if [ -n "$other" ]; then refuse "it holds something that is no file, directory or link: ${other#"$into"/}"; fi
+          if [ -d "$at" ]; then
+            while IFS= read -r -d '' link; do
+              to="$(readlink "$link")"
+              # A directory is entered; anything else is judged by the directory it would lie in, so a link to nothing is too.
+              if [ ! -d "$link" ]; then to="$(dirname -- "$to")"; fi
+              case "$to" in
+                /*) real="" ;;
+                *) real="$(cd -P -- "$(dirname -- "$link")/$to" 2>/dev/null && pwd -P)" || real="" ;;
+              esac
+              case "$real/" in
+                "$at"/*) ;;
+                *) refuse "the link ${link#"$into"/} leads out of $HANDOFF_PATH, or nowhere" ;;
+              esac
+            done < <(find "$at" -type l -print0)
+          fi
+          # A file runs as whoever starts it, never as its owner.
+          find "$at" ! -type l \( -perm -4000 -o -perm -2000 \) -exec chmod u-s,g-s {} +
+          tar -cf - -C "$into" "./$HANDOFF_PATH" | tar -xf -
+          echo "unpacked $HANDOFF_PATH"
       # si#718: the launcher's first run in a fresh checkout builds its venv - a pip install of the
       # kernel and its dependencies from PyPI. Here it happens in a step with no token in its environment, so
       # nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the
@@ -1667,8 +2195,11 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 120
+    # si#1311: this job can publish, so the kernel's container builds run in a throwaway copy of the
+    # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
     env:
       RELEASE_VERSION: ${{ inputs.version }}
+      DELIVERY_BUILD_COPY: '1'
     steps:
       # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
       # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
@@ -1814,6 +2345,54 @@ jobs:
           fi
           echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
           exit 1
+      # si#1311: this job can publish, and on a machine that outlives the job the workspace still holds what
+      # the last job left. actions/checkout cleans the files and keeps `.git`, its hooks and its configuration
+      # included. So the workspace is emptied here, `.git` too, and the checkout after this fetches all of it again.
+      # A GitHub-hosted machine starts empty, so the step is skipped there. It is skipped on a self-hosted Windows machine
+      # too, where bash is not a given: there this job starts from what the last one left. It is red when anything is left over.
+      #
+      # Like the two steps above it runs no program from the workspace. What the last job left outside the workspace
+      # (images, caches, the runner's home) is not looked at.
+      - name: Start from an empty workspace
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          if [ ! -e "$ws" ]; then
+            echo "nothing to empty: $ws does not exist yet"
+            exit 0
+          fi
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
+          if [ "$ws" = / ] || [ "$ws" = "${HOME:-/}" ]; then
+            echo "::error::the workspace is $ws, which this step does not empty"
+            exit 1
+          fi
+          # Never into another file system: a mount in the workspace is not this job's to empty. GNU and BSD spell it apart.
+          one="--one-file-system"
+          rm "$one" -f -- "$ws/.simplon-none" 2>/dev/null || one="-x"
+          if ! find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + 2>/dev/null; then
+            # A directory its owner may not write to (a module cache) keeps what it holds until the mode is given back.
+            find "$ws" -xdev -mindepth 1 -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
+            find "$ws" -mindepth 1 -maxdepth 1 -exec rm "$one" -rf -- {} + || true
+          fi
+          left="$(find "$ws" -mindepth 1 -print -quit)"
+          if [ -n "$left" ]; then
+            echo "::error::the workspace is not empty: $(printf '%s' "$left" | tr '\n\r' '  ') is still there"
+            exit 1
+          fi
+          echo "empty: $ws"
       # An empty `ref:` would check out the run's own commit rather than the one handed on, and actions/checkout does not refuse it (si#1170).
       - name: The commit to check out is named
         env:
@@ -1837,7 +2416,7 @@ jobs:
           persist-credentials: false
       # si#344 C.4: 'dist' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
       #
       # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
@@ -1845,14 +2424,71 @@ jobs:
       #
       # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
       # upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dist
-          path: ${{ runner.temp }}
-      - run: tar -xf "${{ runner.temp }}/simplon-handoff-dist.tar"
+          path: ${{ runner.temp }}/simplon-received-dist
+      # si#1311: what crosses is a file another job wrote, after that job ran a build. So it is downloaded into a
+      # directory of its own, and only the one archive expected there is taken from it. The archive is unpacked in an empty directory, and only the declared path goes on into this checkout;
+      # whatever else it holds stays behind. The step is red when the download holds anything but that archive, when a part
+      # of the declared path is a link, when the path holds anything but files, directories and links, or when a link
+      # in it leads out of it. This says nothing about what the files contain: that is the consuming step's to check,
+      # against the test record it reads.
+      - name: Take dist into the checkout
+        shell: bash
+        env:
+          HANDOFF_FROM: simplon-received-dist
+          HANDOFF_ARCHIVE: simplon-handoff-dist.tar
+          HANDOFF_PATH: dist
+        run: |
+          temp="$(cd -- "${RUNNER_TEMP:?}" && pwd -P)"
+          into="$(mktemp -d "$temp/simplon-unpack.XXXXXX")"
+          trap 'rm -rf -- "$into"' EXIT
+          refuse() {
+            # One line whatever a name in the archive holds: the runner reads a line that starts with :: as a command.
+            echo "::error::the hand-off $HANDOFF_ARCHIVE is not taken into this checkout: $(printf '%s' "$1" | tr '\n\r' '  ')"
+            exit 1
+          }
+          from="$temp/$HANDOFF_FROM"
+          if [ -L "$from" ] || [ -L "$from/$HANDOFF_ARCHIVE" ] || [ ! -f "$from/$HANDOFF_ARCHIVE" ]; then
+            refuse "the download holds no such file"
+          fi
+          if [ "$(find "$from" -mindepth 1 -print0 | tr -dc '\0' | wc -c)" -ne 1 ]; then
+            refuse "the download holds more than that one file"
+          fi
+          (cd -- "$into" && tar -xf -) < "$from/$HANDOFF_ARCHIVE" || refuse "tar could not unpack it, and says why above"
+          at="$into"
+          rest="$HANDOFF_PATH/"
+          while [ -n "$rest" ]; do
+            at="$at/${rest%%/*}"
+            rest="${rest#*/}"
+            if [ -L "$at" ]; then refuse "$HANDOFF_PATH leads through a link, ${at#"$into"/}"; fi
+            if [ ! -e "$at" ]; then refuse "it holds no $HANDOFF_PATH"; fi
+          done
+          other="$(find "$at" ! -type f ! -type d ! -type l -print)"
+          if [ -n "$other" ]; then refuse "it holds something that is no file, directory or link: ${other#"$into"/}"; fi
+          if [ -d "$at" ]; then
+            while IFS= read -r -d '' link; do
+              to="$(readlink "$link")"
+              # A directory is entered; anything else is judged by the directory it would lie in, so a link to nothing is too.
+              if [ ! -d "$link" ]; then to="$(dirname -- "$to")"; fi
+              case "$to" in
+                /*) real="" ;;
+                *) real="$(cd -P -- "$(dirname -- "$link")/$to" 2>/dev/null && pwd -P)" || real="" ;;
+              esac
+              case "$real/" in
+                "$at"/*) ;;
+                *) refuse "the link ${link#"$into"/} leads out of $HANDOFF_PATH, or nowhere" ;;
+              esac
+            done < <(find "$at" -type l -print0)
+          fi
+          # A file runs as whoever starts it, never as its owner.
+          find "$at" ! -type l \( -perm -4000 -o -perm -2000 \) -exec chmod u-s,g-s {} +
+          tar -cf - -C "$into" "./$HANDOFF_PATH" | tar -xf -
+          echo "unpacked $HANDOFF_PATH"
       # si#344 C.4: 'pypi-published' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
-      # and downloaded under the artifact's name, unpacked before the consuming step. The consuming job `needs:` this one.
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
       #
       # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
@@ -1860,11 +2496,62 @@ jobs:
       #
       # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
       # upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: pypi-published
-          path: ${{ runner.temp }}
-      - run: tar -xf "${{ runner.temp }}/simplon-handoff-pypi-published.tar"
+          path: ${{ runner.temp }}/simplon-received-pypi-published
+      - name: Take pypi-published into the checkout
+        shell: bash
+        env:
+          HANDOFF_FROM: simplon-received-pypi-published
+          HANDOFF_ARCHIVE: simplon-handoff-pypi-published.tar
+          HANDOFF_PATH: build/release/pypi.json
+        run: |
+          temp="$(cd -- "${RUNNER_TEMP:?}" && pwd -P)"
+          into="$(mktemp -d "$temp/simplon-unpack.XXXXXX")"
+          trap 'rm -rf -- "$into"' EXIT
+          refuse() {
+            # One line whatever a name in the archive holds: the runner reads a line that starts with :: as a command.
+            echo "::error::the hand-off $HANDOFF_ARCHIVE is not taken into this checkout: $(printf '%s' "$1" | tr '\n\r' '  ')"
+            exit 1
+          }
+          from="$temp/$HANDOFF_FROM"
+          if [ -L "$from" ] || [ -L "$from/$HANDOFF_ARCHIVE" ] || [ ! -f "$from/$HANDOFF_ARCHIVE" ]; then
+            refuse "the download holds no such file"
+          fi
+          if [ "$(find "$from" -mindepth 1 -print0 | tr -dc '\0' | wc -c)" -ne 1 ]; then
+            refuse "the download holds more than that one file"
+          fi
+          (cd -- "$into" && tar -xf -) < "$from/$HANDOFF_ARCHIVE" || refuse "tar could not unpack it, and says why above"
+          at="$into"
+          rest="$HANDOFF_PATH/"
+          while [ -n "$rest" ]; do
+            at="$at/${rest%%/*}"
+            rest="${rest#*/}"
+            if [ -L "$at" ]; then refuse "$HANDOFF_PATH leads through a link, ${at#"$into"/}"; fi
+            if [ ! -e "$at" ]; then refuse "it holds no $HANDOFF_PATH"; fi
+          done
+          other="$(find "$at" ! -type f ! -type d ! -type l -print)"
+          if [ -n "$other" ]; then refuse "it holds something that is no file, directory or link: ${other#"$into"/}"; fi
+          if [ -d "$at" ]; then
+            while IFS= read -r -d '' link; do
+              to="$(readlink "$link")"
+              # A directory is entered; anything else is judged by the directory it would lie in, so a link to nothing is too.
+              if [ ! -d "$link" ]; then to="$(dirname -- "$to")"; fi
+              case "$to" in
+                /*) real="" ;;
+                *) real="$(cd -P -- "$(dirname -- "$link")/$to" 2>/dev/null && pwd -P)" || real="" ;;
+              esac
+              case "$real/" in
+                "$at"/*) ;;
+                *) refuse "the link ${link#"$into"/} leads out of $HANDOFF_PATH, or nowhere" ;;
+              esac
+            done < <(find "$at" -type l -print0)
+          fi
+          # A file runs as whoever starts it, never as its owner.
+          find "$at" ! -type l \( -perm -4000 -o -perm -2000 \) -exec chmod u-s,g-s {} +
+          tar -cf - -C "$into" "./$HANDOFF_PATH" | tar -xf -
+          echo "unpacked $HANDOFF_PATH"
       # si#718: the launcher's first run in a fresh checkout builds its venv - a pip install of the
       # kernel and its dependencies from PyPI. Here it happens in a step with no token in its environment, so
       # nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the

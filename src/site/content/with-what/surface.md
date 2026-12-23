@@ -144,7 +144,7 @@ take.
 
 The line that does hold inside `simplon/tasks/` is **named versus unnamed**: a module some catalogue
 coordinate points its body at is reachable, by coordinate first and by import where a composition
-root has reason to. A module in there that **no** coordinate names is innards (`allure`, `automerge`, `binary`, `cipipeline`, `dockercontainer`, `firneditor`, `gitops`,
+root has reason to. A module in there that **no** coordinate names is innards (`allure`, `automerge`, `binary`, `buildcopy`, `cipipeline`, `dockercontainer`, `firneditor`, `gitops`,
 `handoff`, `homebrewclosure`, `profiles`, `proxmoxapi`, `releasepipeline` and `surfacediff` today), and nothing outside the directory imports any of them.
 `cipipeline` decides what a product's derived CI workflow contains (si#858); only `tasks.workflows`, the body of `support github workflows`, calls it.
 `dockercontainer` is the kernel's `backend: docker` (si#880); only `deploy.drivable_backends` names it.
@@ -152,7 +152,8 @@ root has reason to. A module in there that **no** coordinate names is innards (`
 `releasepipeline` derives a product's dispatch release workflow through the workflow model (si#862); only `cipipeline` calls it.
 `surfacediff` lists the promised names (`LIBRARY`) removed or changed since the previous tag, for the releaser to check against the notes (si#1062); only `releasenotes`, the body of `release:notes`, calls it.
 `firneditor` drives `support install`'s three firn editor gates (si#900): the VS Code extension, the runtime (local or docker, remembered per host) and the workspace; only `hosttools` calls it.
-`handoff` works out which artifacts cross a job boundary of a generated workflow; only `workflowgen` calls it.
+`handoff` works out which artifacts cross a job boundary of a generated workflow; `workflowgen` calls it, and `buildcopy` asks it which paths cover what a job runs.
+`buildcopy` gives a container build a throwaway copy of the product tree in a job that can publish, and brings its declared output back (si#1311); the bodies that start such a build call it, and `workflowgen` for the rule that goes with it.
 `binary` reads a `kind: binary` entry and the platform a file's header names (si#447); `hostnative`, the body of `build:compile` since si#1233, and `testrun`, the body of `test:gate`, call it.
 `homebrewclosure` measures a wheel's install closure in the pinned brew image; only `build:homebrew-formula`'s
 body calls it.
