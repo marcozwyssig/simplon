@@ -73,7 +73,7 @@ an argument.
 | --- | --- | --- |
 | diagnosis | 620 | nothing - the declaration had no working meaning |
 | expression rule | 83 | something it could otherwise have said |
-| **all load-time refusals** | **699** | |
+| **all load-time refusals** | **703** | |
 
 si#1239 added one diagnosis: a snapshot version handed to `test:maven` or `release:maven`, which Gradle stages
 under timestamped names, so no test of it could be green and no release could publish it.
