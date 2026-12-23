@@ -1934,7 +1934,7 @@ DIST_CACHE_KEY = "simplon-dist-{sha256}-{source}"
 DIST_CACHE_RESTORE_NOTE = """si#1265: `{names}` is fetched in this job by url and pinned sha256, and a GitHub-hosted
 machine starts with an empty download cache, so every run downloaded it again and one stalled transfer turned the
 cell red (firn run 50295149501). The kernel's download cache directory for that sha256 is
-restored from the run's cache first, keyed by the sha256 and a short hash of the url and the file name - what a cache
+restored from the run's cache first, keyed by the sha256 and a short hash of the url, the file name and the mirrors - what a cache
 entry must match to be used, so a key that hits is an entry the kernel takes. A hit is still no verdict: `build:fetch`'s body copies
 the file out and checks its sha256 on the copy before anything uses it, and a cold cache still downloads. Not
 retried: Marco chose the cache over a retry policy (si#1265); a stall on a cold cache is red with the url, the one
@@ -1969,7 +1969,9 @@ def dist_cache_steps(names: "Sequence[str]",
         entry = artifacts.get(name)
         if entry is not None and entry.kind == "file" and entry.sha256:
             # The url as declared: a `{version}` read at run time cannot move the bytes without moving the sha256.
-            source = hashlib.sha256(f"{entry.url}\n{entry.path.rsplit('/', 1)[-1]}".encode()).hexdigest()[:12]
+            # si#1299: the mirrors too, or an entry one delivered would be restored, and refused, after it was renamed.
+            source = hashlib.sha256("\n".join((entry.url, entry.path.rsplit("/", 1)[-1], *entry.mirrors))
+                                    .encode()).hexdigest()[:12]
             pinned.setdefault((entry.sha256, source), []).append(name)
     for (sha256, source), named in pinned.items():
         step_id = f"dist_{sha256[:12]}_{source}"

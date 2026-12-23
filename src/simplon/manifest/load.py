@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from typing import Any, Callable, NamedTuple, cast
 
 import yaml
@@ -1084,7 +1085,8 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # registered and runnable but were invisible to the taxonomy, so they were never env-gated and never
     # counted towards ambiguity. A typo in a nested path has to fail at load, not disable a gate.
     taxonomy = CommandTaxonomy.from_tree(tree)
-    commands = {group: {name: _command(spec, group, name, taxonomy, areas, product_tasks)
+    mirrored = artifactsection.mirrored_on_github(data)
+    commands = {group: {name: _reads_its_mirror(_command(spec, group, name, taxonomy, areas, product_tasks), mirrored)
                         for name, spec in members.items()}
                 for group, members in model.groups.items()}
     for name in groups:
@@ -1760,6 +1762,20 @@ def _ci_params(value: object, where: str) -> dict[str, str | EnvValue]:
             f"mapping of parameter names to values, e.g. `{{ platform: linux/amd64 }}`")
     return {str(key): param_value(item, where=f"'{where}', `ci: params: {key}`")
             for key, item in value.items()}
+
+
+#: The coordinate that fetches a declared file, and the only one a mirror's token is derived for (si#1299).
+FETCH = "build:fetch"
+
+
+def _reads_its_mirror(command: Command, mirrored: frozenset[str]) -> Command:
+    """`command`, with `token: github` where it fetches one of `mirrored` and declares no token (si#1299). Derived and
+    not the catalogue's, so a fetch of a public file runs without a token it has no use for."""
+    if (isinstance(command, TaskCommand) and command.task == FETCH and not command.token
+            and any(isinstance(name, str) and name in mirrored
+                    for name in (command.with_.get("name"), command.ci.params.get("name")))):
+        return replace(command, token="github")
+    return command
 
 
 def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: CommandTaxonomy,

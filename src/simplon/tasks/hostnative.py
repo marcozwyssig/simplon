@@ -17,7 +17,7 @@ binary on Windows, and the GitHub-hosted machines that offer those (`runners.fir
 `test:file`) starts a container, so none of them could run there (firn#1133, #1134, #1136 asked for this).
 
 WHAT IS PINNED, AND HOW. Each `toolchains:` name is a `kind: file` entry with `url:` and `sha256:` - the checksum
-policy of si#668: nothing downloaded runs unchecked. It is fetched by `build:fetch`'s own body (`fetchfile.fetch`:
+policy of si#668: nothing downloaded runs unchecked. It is fetched by `build:fetch`'s own body, without its token (`without_token`:
 the url record, the download cache under RUNNER_TOOL_CACHE on a runner, the checksum before anything is renamed
 into place) and unpacked under `<output>/toolchains/<name>/`, once per sha256: a marker beside the tree names the
 archive it came from, and a tree whose marker names another archive is unpacked again. Each toolchain's `bin/`
@@ -322,7 +322,7 @@ def _toolchain_env(toolchains: Sequence[tuple[str, fetchfile.File]], base: Path,
     entries: list[str] = []
     env: dict[str, str] = {}
     for name, spec in toolchains:
-        if fetchfile.fetch(name) != 0:
+        if fetchfile.without_token(name, where) != 0:
             log.error(f"{where}: toolchain '{name}' could not be fetched (above); nothing ran")
             return None
         root = context.current().root

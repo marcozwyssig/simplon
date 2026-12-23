@@ -28,8 +28,10 @@ are HANDED and give `entry` the SECTION; the census walks them from that hand-of
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import NamedTuple, TypeVar
+from urllib.parse import unquote
 
 from pydantic import ValidationError
 
@@ -132,15 +134,19 @@ class Declared(NamedTuple):
     #: si#1265: a `kind: file` entry's `url:` as written (a `{version}` left in), "" for none - with the file name, the
     #: rest of what a download cache entry must match (`fetchfile._restore`), so it is part of the cache key too.
     url: str = ""
+    #: si#1299: a `kind: file` entry's `mirrors:` as written, () for none: a cache entry one of them delivered is
+    #: recorded for it, so they are part of the cache key as the url is.
+    mirrors: tuple[str, ...] = ()
 
 
-def _platforms(kind: str, body: Mapping[str, object]) -> tuple[str, ...]:
-    """`platforms:` as the kind's model reads it - stripped and deduplicated by the schema (`artifactschema`'s
-    `texts` shape), the one rule `image.Image` reads too - () for none. si#1094: a raw list would tell
-    `[linux/amd64, linux/amd64]` from the one platform it is. `check` validated the entry before this is asked."""
-    if "platforms" not in body:
+def _texts(kind: str, body: Mapping[str, object], key: str) -> tuple[str, ...]:
+    """`key` (`platforms:`, `mirrors:`) as the kind's model reads it - stripped and deduplicated by the schema
+    (`artifactschema`'s `texts` shape), the one rule `image.Image` reads too - () for none. si#1094: a raw list
+    would tell `[linux/amd64, linux/amd64]` from the one platform it is. `check` validated the entry before this is
+    asked."""
+    if key not in body:
         return ()
-    return tuple(getattr(artifactschema.validate(kind, body), "platforms", None) or ())
+    return tuple(getattr(artifactschema.validate(kind, body), key, None) or ())
 
 
 def declared(document: Mapping[str, object]) -> dict[str, Declared]:
@@ -150,9 +156,45 @@ def declared(document: Mapping[str, object]) -> dict[str, Declared]:
     if not isinstance(section, Mapping):
         return {}
     return {str(name): Declared(str(body["kind"]), bool(body.get("registry")), str(body.get("path") or ""),
-                                _platforms(str(body["kind"]), body), str(body.get("sha256") or "").strip().lower(),
-                                str(body.get("url") or "").strip())
+                                _texts(str(body["kind"]), body, "platforms"),
+                                str(body.get("sha256") or "").strip().lower(),
+                                str(body.get("url") or "").strip(), _texts(str(body["kind"]), body, "mirrors"))
             for name, body in section.items() if isinstance(body, Mapping) and "kind" in body}
+
+
+class ReleaseAsset(NamedTuple):
+    """The release asset a browser url names (si#1299)."""
+
+    repository: str
+    tag: str
+    name: str
+
+
+#: The one form, as a person writes it.
+RELEASE_ASSET_FORM = "https://github.com/<owner>/<repo>/releases/download/<tag>/<name>"
+
+#: Nothing else as the host, no query; the case of scheme and host says nothing. `releases/latest/download/` is not it.
+_RELEASE_ASSET = re.compile(r"(?i:https://github\.com)/(?P<repository>[A-Za-z0-9-]+/[A-Za-z0-9._-]+)/releases/download/"
+                            r"(?P<tag>[^?#]+)/(?P<name>[^/?#]+)")
+
+
+def release_asset(url: str) -> ReleaseAsset | None:
+    """The GitHub release asset `url` names, or None for any other url. The parts become the path of a request that
+    carries a token, so one that could climb out of the repository's own path (`..`) names no asset."""
+    found = _RELEASE_ASSET.fullmatch(url)
+    if found is None:
+        return None
+    asset = ReleaseAsset(found["repository"], unquote(found["tag"]), unquote(found["name"]))
+    parts = (*asset.repository.split("/"), *asset.tag.split("/"), asset.name)
+    return None if "/" in asset.name or any(part in ("", ".", "..") for part in parts) else asset
+
+
+def mirrored_on_github(document: Mapping[str, object]) -> frozenset[str]:
+    """si#1299: the entries with a mirror that is a GitHub release asset. A `build:fetch` of one is the only one whose
+    step gets the run's token. WHOSE repository it is is not asked: a workflow rendered from the manifest may not differ
+    by the checkout that renders it. The body asks (`fetchfile._not_ours`), before it reads the token."""
+    return frozenset(name for name, entry in declared(document).items()
+                     if any(release_asset(mirror) for mirror in entry.mirrors))
 
 
 def image_coordinates(document: Mapping[str, object], name: str) -> tuple[str, str, str]:

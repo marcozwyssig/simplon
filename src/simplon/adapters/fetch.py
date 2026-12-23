@@ -125,6 +125,12 @@ class DownloadError(RuntimeError):
     """
 
 
+class LocalFault(DownloadError):
+    """A `DownloadError` this machine caused - a full disk, a directory it may not write - and not the server
+    (si#1299). A subclass, so the one type still catches everything; asked for by a caller with a second source,
+    which another source could not help."""
+
+
 # --- what the numbers look like -------------------------------------------------------------------
 
 
@@ -629,7 +635,8 @@ def download(url: str, dest: str | Path, *, label: str = "",
     private release asset is the case (see `_request`).
 
     Raises `DownloadError` - and only `DownloadError` - for a refused scheme, an HTTP error, a timeout,
-    a truncated body or any transport failure, with the original exception attached as its cause.
+    a truncated body or any transport failure, with the original exception attached as its cause. One this
+    machine caused while writing is the subclass `LocalFault`.
 
     On any of those, nothing is left on disk: not under `dest`, and not under the temporary name
     either. The ONE exception is the point of `resume=True`, where a failed transfer deliberately leaves
@@ -653,8 +660,12 @@ def download(url: str, dest: str | Path, *, label: str = "",
     # and deleting four and a half gigabytes over somebody else's misconfiguration is the behaviour this
     # whole change exists to stop.
     keep = offset > 0
+    # si#1299: whether the network is being asked right now. An `OSError` at any other moment is this machine's, and the
+    # exception alone cannot say so: a reset connection and a full disk are both an `OSError` with an errno.
+    asking = True
     try:
         with _respond(url, timeout, offset, validator, headers) as response:
+            asking = False
             _refuse_other_schemes(response.url, after_redirect=True)
             offset = _served_offset(response, offset)
             total = _served_total(response, offset)
@@ -679,7 +690,9 @@ def download(url: str, dest: str | Path, *, label: str = "",
                 progress = _Progress(name, total, started)
                 progress.step(received, time.monotonic())
                 while True:
+                    asking = True
                     chunk = response.read(_CHUNK)
+                    asking = False
                     if not chunk:
                         break
                     sink.write(chunk)
@@ -718,9 +731,10 @@ def download(url: str, dest: str | Path, *, label: str = "",
         # both still worth reading; `filelock.explain` adds the part neither of them says, which is
         # which process is likely holding the file and what to exclude.
         held = filelock.explain(failure, dest)
-        raise DownloadError(f"could not download {url}: "
-                            f"{type(failure).__name__}: {failure}"
-                            + (f" {held}" if held is not None else "")) from failure
+        kind = LocalFault if isinstance(failure, OSError) and not asking else DownloadError
+        raise kind(f"could not download {url}: "
+                   f"{type(failure).__name__}: {failure}"
+                   + (f" {held}" if held is not None else "")) from failure
     finally:
         if progress is not None:
             progress.close()
