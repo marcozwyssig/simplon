@@ -52,6 +52,12 @@ This release closes M2.2 (the model as an interface). A product can write its ma
   `info.zwyssig.simplon:simplon-m2` in this repository's Maven registry, at the kernel's version. It is read with firn's
   `-cp`, and every reader needs a token with `read:packages`. `build:m2-library` is new and writes the same jar from the
   installed kernel, and `test:manifest-model` takes it as `library` and is red when it is another kernel's.
+- **`release:nuget` sends the package itself, with the credential from the first byte** (si#1340, reported by firn).
+  `dotnet nuget push` sends the whole package without credentials first, and a feed that does not read that request held
+  the push until its time limit. The kernel makes one upload now, with a time limit that grows with the package, and
+  then asks the feed for the version: one that does not appear with the tested content is red. A push needs no `image:`,
+  no `nuget.config` and no docker any more; an entry that has them keeps working. `--dry-run` finds the push address
+  and says that the write itself is not rehearsed. A push to GitHub's own feed is measured only by a real release.
 - **`deploy up` on an existing Portainer stack deploys the `repository:` the manifest names** (si#1337, reported by
   biz-cockpit). Until now a changed `ref:` ran the old one while the message named the new. A changed `url:` or
   `compose:` is written to the stack first: Portainer 2.45.0 takes it, 2.27.0 and 2.33.0 do not, and there `deploy up`
