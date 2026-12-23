@@ -9,7 +9,8 @@ product's is DATA, and all of it arrives through the manifest's `artifacts:` sec
 WHY THE TAG MAY COME FROM EITHER SIDE. Most products know their tag as a constant ("latest", a release
 number in the manifest). cleon does not: its version is generated INTO a feature jar by the model and is
 only readable after a build, so a manifest key could not hold it. The task therefore takes `--tag`, and
-falls back to the section's own `tag:`. A task that only supported the manifest would have excluded the
+falls back to the section's own `tag:`, or to `tag_from: { file:, key: }` (si#1286), the `KEY=value` line a build
+wrote it on. A task that only supported the manifest would have excluded the
 product that asked for this.
 
 WHAT IT DOES NOT DO: decide the version, name the media type, or know what a p2 repository is. Those are
@@ -47,12 +48,13 @@ def _declared(document: Mapping[str, Any], name: str) -> artifactschema.Director
 
 def _to_publish(document: Mapping[str, Any], name: str, tag: str) -> tuple[artifactschema.DirectoryEntry, str]:
     """`release:artifact`'s manifest half, decided with nothing running (si#928): the entry and its tag."""
-    spec = _declared(document, name)
-    resolved = tag or spec.tag or ""
+    spec, ctx = _declared(document, name), context.current()
+    given = artifactsection.tag_from(spec.tag, spec.tag_from, f"{ctx.manifest_path.name}: '{SECTION}.{name}'")
+    resolved = tag or spec.tag or (artifactsection.read_tag(given, ctx.root) if given is not None else "")
     if not resolved:
         raise ValueError(
             f"artifact '{name}' has no tag: declare `tag:` in the `{SECTION}:` section for a constant "
-            f"one, or pass --tag for a version that is only known after a build")
+            f"one, or `tag_from: {{ file:, key: }}` or --tag for a version that is only known after a build")
     return spec, resolved
 
 

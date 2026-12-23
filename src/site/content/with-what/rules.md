@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 633 | nothing - the declaration had no working meaning |
-| expression rule | 90 | something it could otherwise have said |
-| **all load-time refusals** | **723** | |
+| diagnosis | 647 | nothing - the declaration had no working meaning |
+| expression rule | 92 | something it could otherwise have said |
+| **all load-time refusals** | **739** | |
 
 si#1299 added four diagnoses and two expression rules around a `kind: file` entry's `mirrors:`. The diagnoses: an empty
 list, a mirror written twice, a mirror that is not https and so could never be fetched, and a malformed url, `url:`
@@ -438,6 +438,14 @@ Since si#1319 a publishing leaf in a matrix job is a diagnosis too, a member of 
 its own: the job's token only reads, so the push would fail in every cell. One that publishes with a secret of its own
 (`env: pass:`) is let stand. So is an aggregate with `platforms:` that a release aggregate plans: the release runs its
 members in one job on one machine, so it would run on one of the named cells and nothing would say so.
+Since si#1286 a release per platform is derived too, and brings two expression rules: beside a release aggregate that
+names a release, or beside a second aggregate with `platforms:`, the cells are refused, because each would derive the
+same release.yml. Measured over every reachable manifest: none declares `ci: platforms:` under `ci release`. The
+diagnoses: `ci: cells:` with no cells to take files from, or naming one the release does not build; a member that is
+not `unattended: true`, or whose task needs a version, which such a release never has; a declared job under a derived
+job's name; `platforms:` or `cells:` where the file is the product's own exception, or beside a `ci:` key nothing would
+read. Seven more are `tag_from:`'s: it stands beside a `tag:`, or is not a file and a key; and, when the task reads the
+file, it is absent, unreadable, without the key, with it twice, or with it empty.
 Since si#887 a leaf whose catalogue task cannot run without a parameter that neither `with:` nor
 `ci: { params: }` binds is a diagnosis too, in the main, cadence and gate files alike.
 Since si#862 the release job is derived by the same verb, through the workflow model, so its refusals are
@@ -667,7 +675,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 82 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 84 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

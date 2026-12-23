@@ -166,6 +166,8 @@ class Image:
     context: str
     build_args: dict[str, str] = field(default_factory=dict)
     tag: str = ""
+    #: si#1286. Where a build writes the tag, `tag_from:`, beside no `tag:`; read when a tag is asked for.
+    tag_from: artifactsection.TagFrom | None = None
     #: si#347. Empty is the single-platform image this module always built, with the argv it always had.
     platforms: tuple[str, ...] = ()
     #: si#347. The declared images this one is built FROM, as (name, image) pairs in declaration order,
@@ -392,6 +394,7 @@ def declared_image(section: Mapping, name: str, source: str, chain: tuple[str, .
         context=_inside_the_product(entry.context or "", "context", where),
         build_args=dict(entry.build_args or {}),
         tag=entry.tag or "",
+        tag_from=artifactsection.tag_from(entry.tag, entry.tag_from, where),
         platforms=platforms,
         contexts=_contexts(section, entry.contexts or (), (*chain, name), where, source, coordinate),
         files=_file_contexts(section, entry.contexts or (), where),
@@ -551,11 +554,14 @@ def resolve_tag(cfg: Image, tag: str, derived: str = "") -> str:
     stating `build_args: { VERSION: ... }` moves the tag with it, which is the property that keeps one
     number in one place whichever place that turns out to be.
     """
-    resolved = tag or cfg.tag or derived
+    # si#1286: `tag_from:` stands where `tag:` does, before the derived VERSION, and is red rather than falling to it.
+    read = (artifactsection.read_tag(cfg.tag_from, context.current().root)
+            if cfg.tag_from is not None and not tag else "")
+    resolved = tag or cfg.tag or read or derived
     if not resolved:
         raise ValueError(
-            f"no tag: declare `tag:` in the `{SECTION}:` section for a constant one, or pass --tag for a "
-            f"version that is only known after a build. Neither is needed in a git checkout - the tag "
+            f"no tag: declare `tag:` in the `{SECTION}:` section for a constant one, or `tag_from:` or --tag for a "
+            f"version that is only known after a build. None is needed in a git checkout - the tag "
             f"then defaults to the derived {VERSION_ARG} - and this tree is not one, or has no commit "
             f"yet (the warning above says which)")
     return resolved

@@ -442,3 +442,54 @@ def test_an_undeclared_asset_lists_the_ones_that_are(api):
 def test_asking_for_no_asset_at_all_names_where_one_is_pinned(api):
     with pytest.raises(ValueError, match="with:"):
         asset.publish(tag="0.4.149")
+
+
+# --- a release per platform (si#1286) ---------------------------------------------------------------------------------
+
+def _created(api) -> dict:
+    (made,) = [body for method, path, body in api["requests"] if method == "POST" and path.endswith("/releases")]
+    return made
+
+
+def test_the_tag_a_build_wrote_is_the_releases(api, product, capsys):
+    _declare(product, _BUNDLE, _BUNDLE + "    tag_from: { file: build-out/tags.env, key: TAG }\n")
+    (product / "build-out/tags.env").write_text("TAG=2026-3.0\n")
+
+    assert asset.publish(name="bundle") == 0, _said(capsys)
+
+    assert _created(api)["tag_name"] == "2026-3.0"
+
+
+def test_a_tag_no_build_wrote_is_red_before_github_is_asked(api, product):
+    _declare(product, _BUNDLE, _BUNDLE + "    tag_from: { file: build-out/tags.env, key: TAG }\n")
+
+    with pytest.raises(ValueError, match="reads TAG from build-out/tags.env, and there is no such file"):
+        asset.publish(name="bundle")
+
+    assert api["requests"] == []
+
+
+def test_a_release_a_cell_creates_is_cut_on_the_commit_the_cells_build(api, monkeypatch, capsys):
+    monkeypatch.setenv(asset.COMMIT_ENV, "c" * 40)
+
+    assert asset.publish(name="bundle", tag="1") == 0, _said(capsys)
+
+    assert _created(api)["target_commitish"] == "c" * 40
+
+
+def test_without_cells_github_chooses_the_commit_as_before(api, monkeypatch, capsys):
+    monkeypatch.delenv(asset.COMMIT_ENV, raising=False)
+
+    assert asset.publish(name="bundle", tag="1") == 0, _said(capsys)
+
+    assert "target_commitish" not in _created(api)
+
+
+def test_another_repository_is_not_handed_a_commit_of_this_one(api, monkeypatch, product, capsys):
+    monkeypatch.setenv(asset.COMMIT_ENV, "c" * 40)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "else/where")
+    _declare(product, _BUNDLE, _BUNDLE + f"    repository: {githubstandin.REPO}\n")
+
+    assert asset.publish(name="bundle", tag="1") == 0, _said(capsys)
+
+    assert "target_commitish" not in _created(api)

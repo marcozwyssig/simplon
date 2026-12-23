@@ -904,6 +904,23 @@ the build's name would be a second source beside `settings.gradle`. Reopen it if
 build's publications kept OUT of the staging path. Reading `settings.gradle(.kts)` in the kernel is rejected
 too: a Kotlin settings script computes its includes (firn's does), and Gradle answers the question itself.
 
+### `tag_from:`: a tag the build computes
+
+A product whose version falls out of its own build has no constant `tag:`, and nobody to type `--tag`. Its
+`kind: directory` or `kind: image` entry, or its `assets:` entry, says where the build wrote it (si#1286):
+
+```yaml
+assets:
+  bundle:
+    source: "build/dist/*.zip"
+    tag_from: { file: build/dist/coordinates.env, key: RELEASE_TAG }
+```
+
+`file:` is a file of `KEY=value` lines under the product root, read when the task needs the tag, and taken as written (no
+quotes, no `export`). `--tag` wins over it, `tag:` and `tag_from:` are not declared together, and for an image it stands
+before the derived `VERSION`. A missing file, a missing key, one written twice and an empty value are red, each naming
+the file and the key: none of them falls back to another tag.
+
 ### `kind: image` - the container image
 
 `build:image`, `test:image` and `release:image` read one `artifacts:` entry of
@@ -918,7 +935,7 @@ artifacts:
     repository: myctl
     dockerfile: Dockerfile
     context: .
-    tag: latest                 # optional; `--tag` overrides it
+    tag: latest                 # optional; `--tag` overrides it, and `tag_from:` may stand in its place
     build_args:                 # optional; yours, on top of the two the kernel derives
       PYTHON_VERSION: "3.12"
 ```
@@ -3316,7 +3333,49 @@ workflow runs a gated matrix, and so is an axis whose file the product declares 
 Nothing publishes from such a job (si#1319): its token only reads and its steps are handed no version, so a publishing
 member that would push with the run's own token is refused. Nor does a release aggregate plan an aggregate with
 `platforms:`: the release runs its members in one job on one machine. For one machine per platform there, give each
-its own aggregate with `ci: { cadence:, runner: }` (si#686).
+its own aggregate with `ci: { cadence:, runner: }` (si#686), or make the release itself one per platform.
+
+#### A release per platform: `platforms:` and `cells:` under `ci release`
+
+A product whose artifact is native to its platform, and whose version its own build computes, has no one tag to cut
+and no one job to publish from. For it an aggregate under `ci release` declares `ci: { platforms: [...] }` (si#1286),
+and the derived release.yml runs its members once on each platform, building ones and publishing ones together. An
+aggregate with `ci: { cells: [...] }` is a job that runs once after them and takes files from the cells it names:
+
+```yaml
+ci:
+  release:
+    commands:
+      platforms:
+        help: "Build, check and publish the bundle on each platform."
+        depends_on: [assemble, package, test bundle, release bundle, release asset]
+        stop_on_failure: true
+        ci: { platforms: [linux-x64, linux-arm64, windows-x64], timeout_minutes: 45 }
+      linux-image:
+        help: "One image from the two Linux bundles."
+        depends_on: [stage-image, build image, release image]
+        ci: { cells: [linux-x64, linux-arm64], timeout_minutes: 30 }
+```
+
+- **The dispatch asks for the platforms**, `cells`: names separated by spaces, or `all`. It has no default, and an
+  empty or unknown name is red before anything is built. `dry_run` builds and checks everything and publishes nothing.
+  There is no `version` input, no release line and no "newest" decision: this release orders no versions.
+- **Every job builds the run's own commit**, and the first job, `plan`, is red unless ci.yml is green on it. No run
+  found, a run still going, a red run and a question GitHub did not answer are four messages. A nightly file the
+  product derives runs on the same commit before any cell.
+- **The tag comes from the build:** [`tag_from:`](#tag_from-a-tag-the-build-computes) on the `artifacts:` or `assets:`
+  entry. A release that `release:asset` creates here is cut on the commit the cells built.
+- **A red cell stops neither the others nor what they published.** The jobs after the cells are skipped then; start the
+  release again with that platform alone, and once more with every platform those jobs need.
+- **What the job after the cells gets** is what its members consume and the cells produce. From one named cell it lies at
+  the artifact's own `path:`. From several, each cell's lies at `build/cells/<cell>/<path>`, and a member of your own
+  puts it where the next one reads it. When the dispatch leaves a named cell out, the job is skipped and the summary of
+  `plan` says so.
+- **Beside `platforms:`** `ci:` holds `timeout_minutes:` and `env:`; **beside `cells:`** also `runner:` and `emulates:`.
+  The scopes come from `workflows: release: permissions:`, raised to what the kernel's own tasks need. A product
+  task that publishes needs its scope written there, and `publishes: true` to be skipped on a dry run.
+- **Every member is `unattended: true`** and needs no version: `release:check`, `release:tag` and the
+  `release:github-*` tasks belong to a release aggregate, and a manifest has one or the other.
 
 #### `--check`, and the file nobody owns
 

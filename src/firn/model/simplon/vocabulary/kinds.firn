@@ -36,6 +36,12 @@ image typeOf simplon.pipeline.ArtifactKind {
     key = "tag"
     shape = "text"
   }
+  // si#1286 (Marco, 2026-12-23): `{ file:, key: }`, where a build writes the tag it computed (`KEY=value` lines), read
+  // when the task runs. Beside no `tag:`; an explicit `--tag` wins over either.
+  field f_tag_from typeOf simplon.pipeline.ArtifactField {
+    key = "tag_from"
+    shape = "table"
+  }
   field f_platforms typeOf simplon.pipeline.ArtifactField {
     key = "platforms"
     shape = "texts"
@@ -80,6 +86,12 @@ directory typeOf simplon.pipeline.ArtifactKind {
   field f_tag typeOf simplon.pipeline.ArtifactField {
     key = "tag"
     shape = "text"
+  }
+  // si#1286 (Marco, 2026-12-23): `{ file:, key: }`, where a build writes the tag it computed (`KEY=value` lines), read
+  // when the task runs. Beside no `tag:`; an explicit `--tag` wins over either.
+  field f_tag_from typeOf simplon.pipeline.ArtifactField {
+    key = "tag_from"
+    shape = "table"
   }
   field f_archive typeOf simplon.pipeline.ArtifactField {
     key = "archive"

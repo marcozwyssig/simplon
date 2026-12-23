@@ -246,3 +246,46 @@ def test_every_reader_module_names_exactly_the_coordinates_the_catalogue_routes_
     # assert
     assert named == routed
 
+
+
+# --- `tag_from:` (si#1286) --------------------------------------------------------------------------------------------
+
+_FROM = {"file": "build/tags.env", "key": "TAG"}
+
+
+def test_a_tag_is_read_off_the_line_the_build_wrote(tmp_path):
+    (tmp_path / "build").mkdir()
+    (tmp_path / "build/tags.env").write_text("OTHER_TAG=no\n# TAG\nTAG = v1.2-3.4 \n")
+
+    spec = artifactsection.tag_from("", _FROM, "demo.yaml: 'assets.bundle'")
+
+    assert artifactsection.read_tag(spec, tmp_path) == "v1.2-3.4"
+
+
+@pytest.mark.parametrize("text, says", [
+    (None, "there is no such file"), ("OTHER=1\nTAG\n", r"no line of it is `TAG=<value>`"), ("TAG=\n", "its value there is empty"),
+    ("TAG=1\nTAG=2\n", "writes TAG 2 times"), (b"TAG=\xff\n", "could not be read")])
+def test_a_file_without_one_tag_is_red_and_names_the_file_and_the_key(tmp_path, text, says):
+    (tmp_path / "build").mkdir()
+    if text is not None:
+        (tmp_path / "build/tags.env").write_bytes(text if isinstance(text, bytes) else text.encode())
+
+    with pytest.raises(ValueError, match=r"'assets.bundle': `tag_from:` reads TAG from build/tags.env, and .*" + says):
+        artifactsection.read_tag(artifactsection.tag_from("", _FROM, "demo.yaml: 'assets.bundle'"), tmp_path)
+
+
+def test_a_tag_and_a_place_to_read_it_from_are_not_both_declared():
+    with pytest.raises(ValueError, match="declares `tag:` and `tag_from:`"):
+        artifactsection.tag_from("latest", _FROM, "demo.yaml: 'assets.bundle'")
+
+
+@pytest.mark.parametrize("declared", ["build/tags.env", {"file": "x"}, {**_FROM, "more": "x"}, {"file": "x", "key": ""},
+                                      {"file": "x", "key": 1}])
+def test_a_place_that_is_not_a_file_and_a_key_is_refused(declared):
+    with pytest.raises(ValueError, match="is exactly { file: "):
+        artifactsection.tag_from("", declared, "demo.yaml: 'assets.bundle'")
+
+
+def test_a_file_outside_the_product_is_refused():
+    with pytest.raises(ValueError, match="tag_from.file"):
+        artifactsection.tag_from("", {"file": "../tags.env", "key": "TAG"}, "demo.yaml: 'assets.bundle'")

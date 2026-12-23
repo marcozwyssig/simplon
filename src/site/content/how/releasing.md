@@ -658,6 +658,13 @@ history carries, and the patch being prepared there is the next one above them; 
 patch of an older line is accepted as being prepared, measured over its line's branch as origin has it
 (`origin/release/vX.Y`), which the checkout must carry.
 
+## A release per platform is not this one
+
+A product that computes its version in its build and publishes per platform declares
+[a release per platform](manifest.md#a-release-per-platform-platforms-and-cells-under-ci-release) (si#1286) in
+place of a release aggregate. It types no version and cuts no tag of its own, so the checks above on versions,
+lines and "newest" do not apply to it. ci.yml green on the commit does.
+
 ## A dispatch release that stopped half-way
 
 A workflow declared with [`release:`](../manifest/) runs the release as one job, started by dispatch. It

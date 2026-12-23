@@ -967,7 +967,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#860 final review: `ci: {}` is neither a skip nor a variant, so it is inert, and said so rather than read
     # as a skip whose reason is missing.
     ("load", "_ci_skip", "says nothing: write a key"): DIAGNOSIS,
-    ("load", "_ci_platforms", "`ci: platforms:` is a non-empty list of distinct cells"): DIAGNOSIS,
+    ("load", "_ci_platforms", "`ci: {key}:` is a non-empty list of distinct cells"): DIAGNOSIS,
     ("load", "_ci_platforms", "which is no platform cell this kernel knows"): DIAGNOSIS,
     ("load", "_ci_python", "3.10 unquoted reads as 3.1: quote the version"): DIAGNOSIS,
     ("load", "_ci_python", "`ci: python:` is a non-empty list of distinct versions"): DIAGNOSIS,
@@ -1755,6 +1755,28 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # each (one with a secret of its own is let stand); a `platforms:` aggregate in the release ran on one platform.
     ("cipipeline", "_refuse_publishing_in_cells", "so it would fail in every cell"): DIAGNOSIS,
     ("releasepipeline", "_refuse_platform_cells", "so it would run once and not on each of them"): DIAGNOSIS,
+    # si#1286: a release per platform. Two rules cost a statement that could have worked, a second release in one
+    # manifest: EXPRESSION, for the reason `_the_release` is one below, and measured over every reachable manifest:
+    # none declares `ci: platforms:` under `ci release`. The rest name a job that would never run, a member that would
+    # be skipped or red in every cell, a key nothing reads, or a job of whose two one would be lost.
+    ("releasecells", "_refuse_a_second_release", "each derives release.yml, and a file has one owner"): EXPRESSION,
+    ("releasecells", "_refuse_a_second_release", "more than one aggregate under `ci release` declares"): EXPRESSION,
+    ("releasecells", "declared", "so there are no cells to take files from"): DIAGNOSIS,
+    ("releasecells", "declared", "does not build (its `ci: platforms:` are"): DIAGNOSIS,
+    ("releasecells", "_refuse_a_member_that_cannot_run", "cannot run in the release unattended"): DIAGNOSIS,
+    ("releasecells", "_refuse_a_member_that_cannot_run", "is started with no version to hand it"): DIAGNOSIS,
+    ("releasecells", "_refuse_beside_the_cells", "the name of a job derived from"): DIAGNOSIS,
+    ("releasecells", "refuse_where_declined", "so the kernel derives no release.yml"): DIAGNOSIS,
+    ("load", "_ci_skip", "and any other key would shape nothing - take it off"): DIAGNOSIS,
+    # si#1286: `tag_from:`. Of two tags one would be ignored, and half a place names nothing to read. `read_tag` asks
+    # the file the build wrote, at run time; it stands in a module the walk covers, and each answer is its own.
+    ("artifactsection", "tag_from", "and an entry has one tag"): DIAGNOSIS,
+    ("artifactsection", "tag_from", "`tag_from:` is exactly"): DIAGNOSIS,
+    ("artifactsection", "read_tag", "there is no such file"): DIAGNOSIS,
+    ("artifactsection", "read_tag", "it could not be read"): DIAGNOSIS,
+    ("artifactsection", "read_tag", "no line of it is"): DIAGNOSIS,
+    ("artifactsection", "read_tag", "so which one is the tag is not said"): DIAGNOSIS,
+    ("artifactsection", "read_tag", "its value there is empty"): DIAGNOSIS,
     # Review of si#993, decision F1 for an aggregate member: one with its own axis would run its leaves in both
     # matrix jobs, and the outer axis would not be the one it names.
     ("cipipeline", "_refuse_nested_axis", "a member of an aggregate with a matrix axis carries none"): DIAGNOSIS,
@@ -1788,11 +1810,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # are expression rules (decision 1 of 2026-10-17, and the concurrency ruled with it). The rest name a
     # declaration with no working reading: a rollout and a release deriving two triggers into one file, a job name
     # already taken, a version the job would shadow, a `permissions:` that is no default for any job.
-    ("releasepipeline", "_refuse_beside_the_release", "and the trigger is derived from the release aggregate"):
+    ("releasepipeline", "refuse_a_second_shape", "and the trigger is derived from the release aggregate"):
         EXPRESSION,
-    ("releasepipeline", "_refuse_beside_the_release", "is derived from the release aggregate '{words}' - one release"):
+    ("releasepipeline", "refuse_a_second_shape", "is derived from the release aggregate '{words}' - {queued}"):
         EXPRESSION,
-    ("releasepipeline", "_refuse_beside_the_release", "one workflow is a rollout or a release"): DIAGNOSIS,
+    ("releasepipeline", "refuse_a_second_shape", "one workflow is a rollout or a release"): DIAGNOSIS,
     ("releasepipeline", "_refuse_beside_the_release", "and the derived job is named"): DIAGNOSIS,
     # si#789: the derived `artifacts` job's name, as `release`'s above; none of the eight reachable manifests
     # declares a release job by that name (measured 2026-11-27).
@@ -1830,7 +1852,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # (2026-12-16): every promotion leaf binds its ports; no product task runs as a promotion.
     ("releasepipeline", "_refuse_unbound_input", "what the task reads there would never reach the job"): DIAGNOSIS,
     ("releasepipeline", "_refuse_beside_the_release", "is the dispatch input's"): DIAGNOSIS,
-    ("releasepipeline", "_refuse_beside_the_release", "is a mapping of scope -> level"): DIAGNOSIS,
+    ("releasepipeline", "refuse_a_second_shape", "is a mapping of scope -> level"): DIAGNOSIS,
     # si#862, plan decision 3: two ReleaseCommands would each derive release.yml. A product could declare two
     # release aggregates before (only a `workflows:` entry named one), and both loaded and ran from a terminal:
     # EXPRESSION. Measured before it shipped over the reachable manifests: none declares two (simplon and firn one
@@ -2370,14 +2392,17 @@ REACH: dict[tuple[str, str, str], str] = {
     # si#490, moved by si#862. MERGED as a claim about the parser: every manifest's `workflows: release:` goes
     # through these two rules beside its ReleaseCommand, this kernel's own manifest included (its `ci release all`
     # derives its release.yml). The catalogue declares no ReleaseCommand, so it is not a placement.
-    ("releasepipeline", "_refuse_beside_the_release", "and the trigger is derived from the release aggregate"):
+    ("releasepipeline", "refuse_a_second_shape", "and the trigger is derived from the release aggregate"):
         REACH_MERGED,
-    ("releasepipeline", "_refuse_beside_the_release", "is derived from the release aggregate '{words}' - one release"):
+    ("releasepipeline", "refuse_a_second_shape", "is derived from the release aggregate '{words}' - {queued}"):
         REACH_MERGED,
     # si#862. MERGED as a claim about the parser: `_the_release` is handed the loaded manifest, the catalogue's
     # placements with the product's, so a ReleaseCommand the catalogue declared would be counted with the
     # product's. The catalogue declares none, so it is not a placement.
     ("releasepipeline", "_the_release", "more than one release aggregate"): REACH_MERGED,
+    # si#1286, the same claim: the cells are looked for in the loaded manifest, the catalogue's placements with it.
+    ("releasecells", "_refuse_a_second_release", "each derives release.yml, and a file has one owner"): REACH_MERGED,
+    ("releasecells", "_refuse_a_second_release", "more than one aggregate under `ci release` declares"): REACH_MERGED,
     ("carrierspec", "_block", "does not take"): REACH_MERGED,
     # si#781, the same claim about the same parser: a `runner:` under a carrier of simplon's own would be
     # refused the same way. simplon declares no carrier, so it is a claim about the parser, not a placement.

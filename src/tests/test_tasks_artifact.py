@@ -222,3 +222,16 @@ def test_a_registry_that_is_not_githubs_pushes_with_the_operators_own_stored_log
     # assert
     assert seen == [str(tmp_path / "operator")]
     assert "registry.example.com is not GitHub Packages" in capsys.readouterr().out
+
+
+def test_the_tag_a_build_wrote_is_the_one_published(published, _product):
+    """si#1286: asbundle's tag is known when its build is done, and nobody types it."""
+    (_product / "demo.yaml").write_text(_MANIFEST.replace(
+        "    path: build-out/site\n", "    path: build-out/site\n    tag_from: { file: build-out/tags.env, key: TAG }\n"))
+    (_product / "build-out/tags.env").write_text("TAG=1.2-linux-x64\n")
+
+    artifact.publish(name="updatesite")
+    artifact.publish(name="updatesite", tag="typed")
+
+    assert [ref for ref, *_ in published] == ["ghcr.io/owner/demo-updatesite:1.2-linux-x64",
+                                              "ghcr.io/owner/demo-updatesite:typed"]

@@ -438,6 +438,8 @@ CiGate typeOf firn.core.Class extends firn.core.NamedResource {
 // either, and `env` (si#1018) the literals of the one job it runs in, gated or matrix. `runner` (si#1049) is the
 // machine of a gate's gated job; its decide job stays on the product's machine. si#1167: or `cadence` alone, a
 // scheduled aggregate whose one job runs on that cadence and never on a pull request, `runner` its machine too.
+// si#1286: under `ci release` it is a release per platform: `platforms` the release's cells, or `cells` the ones of them
+// a later job takes files from, with the `emulates` and the `runner` of that job.
 CiMatrix typeOf firn.core.Class extends simplon.pipeline.CiSection {
   property gate typeOf firn.core.Composition {
     range = simplon.pipeline.CiGate
@@ -453,6 +455,14 @@ CiMatrix typeOf firn.core.Class extends simplon.pipeline.CiSection {
     subjectCardinality = 0..N
   }
   property routes typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property cells typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property emulates typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..N
   }

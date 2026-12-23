@@ -2365,21 +2365,45 @@ def _cell_note(words: str, matrix: workflowschema.Matrix) -> str:
         "cell, and `fail-fast` is off, so one red cell cancels none of the others.", width=95)
 
 
+#: What a platform cell's job reads off its row (`rows`): its machine, its shell and its launcher.
+CELL_MACHINE = "${{ matrix.os }}"
+CELL_DEFAULTS: Mapping[str, object] = {"run": {"shell": "${{ matrix.shell }}"}}
+CELL_ENTRY = "${{ matrix.entry }}"
+
+
+def windows_among(matrix: workflowschema.Matrix) -> bool:
+    return any(workflowschema.PLATFORMS[name].windows for name in matrix.platform)
+
+
+def arch_check_step(ident: str = "") -> workflowgen.Step:
+    """si#860: a platform cell's first step, with the id later steps read where one is given."""
+    return workflowgen.Step(note=ARCH_CHECK_NOTE, verbatim={
+        "name": ARCH_CHECK_NAME, **({"id": ident} if ident else {}), "shell": "bash",
+        "env": {"EXPECTED_ARCH": "${{ matrix.arch }}", "CELL": "${{ matrix.cell }}"}, "run": ARCH_CHECK_SCRIPT})
+
+
 def _matrix(matrix: workflowschema.Matrix, product: str) -> dict[str, object]:
-    """The `strategy:` of a cell job. A platform row carries what its cell differs in; `entry` is the launcher the
-    product's checkout carries for that shell, `<product>.cmd` on Windows (scaffolded from launch.cmd.j2)."""
+    """The `strategy:` of a cell job. si#1286: `rows_from` is the job output a run's rows are read from instead."""
+    if matrix.rows_from:
+        return {"fail-fast": False, "matrix": {"include": f"${{{{ fromJSON({matrix.rows_from}) }}}}"}}
     if matrix.python:
         return {"fail-fast": False, "matrix": {"python": list(matrix.python)}}
     if matrix.route:
         return {"fail-fast": False, "matrix": {"route": list(matrix.route)}}
-    rows = []
-    for cell in matrix.platform:
+    return {"fail-fast": False, "matrix": {"include": rows(matrix.platform, product)}}
+
+
+def rows(cells: Sequence[str], product: str) -> list[dict[str, str]]:
+    """A matrix row per platform cell: what the cell differs in. `entry` is the launcher the product's checkout
+    carries for that shell, `<product>.cmd` on Windows (scaffolded from launch.cmd.j2)."""
+    out = []
+    for cell in cells:
         platform = workflowschema.PLATFORMS[cell]
-        rows.append({"cell": cell, "os": platform.label, "arch": platform.arch, "shell": platform.shell,
+        out.append({"cell": cell, "os": platform.label, "arch": platform.arch, "shell": platform.shell,
                      # si#666's `exec` on every bash row, so the launcher is the step's process and a cancel
                      # reaches the kernel; `cmd` has no exec builtin, so the Windows row is the bare launcher.
                      "entry": f"{product}.cmd" if platform.windows else f"exec {workflowgen.launcher(product)}"})
-    return {"fail-fast": False, "matrix": {"include": rows}}
+    return out
 
 
 def _derived_note(selection: Selection, cadence: str = "") -> str:
@@ -2742,10 +2766,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
             if also:
                 steps.append(workflowgen.evidence_upload(named, also))
         elif step.kernel_step == ARCH_CHECK:
-            steps.append(workflowgen.Step(note=ARCH_CHECK_NOTE, verbatim={
-                "name": ARCH_CHECK_NAME, **({"id": PREPARE["arch"]} if chain is not None else {}), "shell": "bash",
-                "env": {"EXPECTED_ARCH": "${{ matrix.arch }}", "CELL": "${{ matrix.cell }}"},
-                "run": ARCH_CHECK_SCRIPT}))
+            steps.append(arch_check_step(PREPARE["arch"] if chain is not None else ""))
         elif step.kernel_step == ANONYMOUS_PULL:
             steps.append(workflowgen.Step(note=ANONYMOUS_PULL_NOTE, verbatim={
                 "name": ANONYMOUS_PULL_NAME, **({"id": PREPARE["pull"]} if pulls else {}), "if": ANONYMOUS_PULL_IF,
@@ -2846,7 +2867,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         if job.timeout_minutes is not None:
             cell["timeout-minutes"] = job.timeout_minutes
         if platform:
-            cell["defaults"] = {"run": {"shell": "${{ matrix.shell }}"}}
+            cell["defaults"] = CELL_DEFAULTS
         if route:
             cell["env"] = {**{env.env_name: env.env_value for env in job.env}, ROUTE_VARIABLE: "${{ matrix.route }}"}
         leaf = leaves[0]
@@ -2867,13 +2888,11 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
                     and other.spec.ci.cadence in ("", cadence)]
             parts.append(_orphan_note(selection, cadence, last))
         note = "\n\n".join(part for part in parts if part)
-        runs_on = ("${{ matrix.os }}" if platform else labels if route and len(labels) > 1 else labels[0])
+        runs_on = (CELL_MACHINE if platform else labels if route and len(labels) > 1 else labels[0])
         return workflowgen.Job(name=job.key, runs_on=runs_on,
                                steps=tuple(steps), note=note, runner=runner, prepared=True,
                                python="" if platform else python if route else "${{ matrix.python }}",
-                               entry="${{ matrix.entry }}" if platform else "",
-                               windows_cells=platform and any(workflowschema.PLATFORMS[name].windows
-                                                              for name in job.matrix.platform),
+                               entry=CELL_ENTRY if platform else "", windows_cells=windows_among(job.matrix),
                                extras=workflowgen._with_runner_env(runner, cell, where))
     if run is not None:
         notes = GATED_NOTE if run.ci.gate is not None else SCHEDULED_NOTE
@@ -2993,18 +3012,26 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
     `ci:` key is then refused as shaping nothing). Jobs rather than a file of their own because PyPI's Trusted
     Publishing is bound to the file name release.yml. Without a ReleaseCommand the entry is an ordinary declared
     workflow. The derived file stands where the entry stood, or after the declared ones."""
-    from simplon.tasks import releasepipeline  # it writes its trigger with this module's `_on`
+    from simplon.tasks import releasecells, releasepipeline  # they write their trigger with this module's `_on`
     entry = next((workflow for workflow in declared if workflow.key == workflowgen.RELEASE_KEY), None)
     # si#786: the rollouts a derived release dispatches once it has published.
     rollouts = [workflow for workflow in declared if workflow.generated and workflow.flow]
+    # si#1286: or the release per platform, which owns release.yml the same way.
+    cells = releasecells.declared(manifest)
     if not releasepipeline.release_commands(manifest):
-        if entry is not None:
+        if entry is not None and cells is None:
             releasepipeline.refuse_an_empty_entry(entry)
+        if entry is not None and not entry.generated:
+            releasecells.refuse_where_declined(manifest, entry)
         releasepipeline.refuse_promotion_limits_nobody_reads(manifest, data, "this manifest declares no ReleaseCommand")
         releasepipeline.refuse_tag_leaves_nothing_runs(manifest, data, "this manifest declares no ReleaseCommand")
         releasepipeline.refuse_pages_nobody_derives(data, "this manifest declares no ReleaseCommand")
         releasepipeline.refuse_untriggered_rollouts(rollouts, "this manifest declares no ReleaseCommand")
-        return tuple(declared)
+        if cells is None:
+            return tuple(declared)
+        return _among(declared, entry, releasecells.to_workflow(
+            releasecells.derive(manifest, data, entry, cells, nightlies=_nightlies(manifest, data, declared)),
+            manifest, data, entry, cells, product=product))
     if entry is not None and not entry.generated:
         releasepipeline.refuse_ci_where_declined(manifest, entry)
         why = (f"`{workflowgen.SECTION}: {entry.key}:` is an `{workflowgen.EXCEPTION_KEY}:` without jobs, so the kernel "
@@ -3016,18 +3043,28 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
         return tuple(declared)
     releasepipeline.refuse_promotion_limits_nobody_reads(manifest, data)
     releasepipeline.refuse_tag_leaves_nothing_runs(manifest, data)
-    # si#1167 (Marco, 2026-12-14, option A): the nightlies the release runs before it publishes, with the token scopes
-    # each file's jobs ask for, which the calling job must grant (a called workflow can only lower them).
-    nightlies = tuple((run.path, _called_scopes(manifest, data, run))
-                      for run in nightly_runs(manifest, {workflow.key for workflow in declared}))
     release = releasepipeline.to_workflow(
-        releasepipeline.derive(manifest, data, entry, rollouts=tuple(w.path for w in rollouts), nightlies=nightlies),
+        releasepipeline.derive(manifest, data, entry, rollouts=tuple(w.path for w in rollouts),
+                               nightlies=_nightlies(manifest, data, declared)),
         manifest, data, entry, product=product)
     started = {workflow.key: releasepipeline.started_by_the_release(workflow, release.path) for workflow in rollouts}
-    declared = [started.get(workflow.key, workflow) for workflow in declared]
+    return _among([started.get(workflow.key, workflow) for workflow in declared], entry, release)
+
+
+def _among(declared: Sequence[workflowgen.Workflow], entry: workflowgen.Workflow | None,
+           release: workflowgen.Workflow) -> tuple[workflowgen.Workflow, ...]:
+    """The derived release.yml where its entry stood, or after the declared workflows."""
     if entry is None:
         return (*declared, release)
     return tuple(release if workflow.key == entry.key else workflow for workflow in declared)
+
+
+def _nightlies(manifest: Manifest, data: Mapping[str, object], declared: Sequence[workflowgen.Workflow]
+               ) -> tuple[tuple[str, Mapping[str, str]], ...]:
+    """si#1167 (Marco, 2026-12-14, option A): the nightlies a derived release runs before it publishes, with the token
+    scopes each file's jobs ask for, which the calling job must grant (a called workflow can only lower them)."""
+    return tuple((run.path, _called_scopes(manifest, data, run))
+                 for run in nightly_runs(manifest, {workflow.key for workflow in declared}))
 
 
 def _called_scopes(manifest: Manifest, data: Mapping[str, object], run: GateRun) -> dict[str, str]:
