@@ -2576,10 +2576,12 @@ build_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
 // macOS machine runs before it (Marco, 2026-12-19, topology A). `where: host` on the binary's own machine: a twin of
 // the formula with a `file://` url to the binary, installed and tested with the host's brew in a throwaway tap. The
 // download strategy does not run there. `where: image` in the release job: the formula `build:homebrew-binary-formula`
-// rendered, `brew audit --strict`, `brew style` and `brew fetch` in the pinned brew image, the fetch through the
-// strategy against the draft's asset with the run's GITHUB_TOKEN. Only the image run's record is evidence for
-// `release:homebrew-tap`: it names the formula's digest. On a dry run (si#1300) there is no asset: the image run audits
-// and styles the placeholder formula the build's dry run rendered, and names what it did not check.
+// rendered. The host downloads the draft's asset with the run's GITHUB_TOKEN and compares its sha256; the pinned brew image
+// runs `brew audit --strict`, `brew style` and `brew fetch`, the fetch through the strategy from a stand-in in the
+// container that answers as GitHub does, so the token never enters it (si#1316). Only the image run's record is evidence
+// for `release:homebrew-tap`: it names the formula's digest. On a dry run (si#1300) there is no asset: the image run
+// checks the placeholder formula the build's dry run rendered the same way, but for the download on the host, and names
+// what it did not check.
 test_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
   key = "test:homebrew-binary-formula"
   body = "simplon.tasks.homebrewbinary:check"
@@ -2599,7 +2601,7 @@ test_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
   params p_where typeOf simplon.pipeline.TaskParam {
     key = "where"
     required = true
-    help = "host: install and test a twin with this machine's brew; image: audit, style and fetch the formula in the brew image"
+    help = "host: install and test a twin with this machine's brew; image: download the asset here, then audit, style and fetch the formula in the brew image, which gets no token"
   }
   params p_tag typeOf simplon.pipeline.TaskParam {
     key = "tag"
@@ -2611,7 +2613,7 @@ test_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
   }
   params p_dry_run typeOf simplon.pipeline.TaskParam {
     key = "dry_run"
-    help = "With `where: image`, audit and style the formula a dry run rendered, fetch nothing, and say what was not checked. `where: host` runs for real."
+    help = "With `where: image`, check the formula a dry run rendered in the brew image, ask GitHub nothing, and say what was not checked. `where: host` runs for real."
     short = "-n"
   }
   input binary typeOf simplon.pipeline.Port {

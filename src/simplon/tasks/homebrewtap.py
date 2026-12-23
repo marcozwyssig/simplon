@@ -27,7 +27,7 @@ evidence bound at all, is refused before GitHub is asked. AND ONLY WHAT PYPI SER
 dry-run placeholder url is refused, and right before the commit its url and sha256 are compared with PyPI's
 file for the wheel, because evidence from an `online: false` run never asked PyPI. A lookup that fails is a
 refusal too, never a commit. A FORMULA FOR A NATIVE BINARY (si#1268, url a release asset's API URL) asks no PyPI:
-its evidence fetched the asset; the kernel's download strategy is committed before it (`homebrewbinary`). One with its
+its evidence downloaded the asset; the kernel's download strategy is committed before it (`homebrewbinary`). One with its
 dry run's placeholder url is refused as the wheel's is (si#1300).
 """
 from __future__ import annotations
@@ -352,8 +352,8 @@ def tap(formula: str = "", repository: str = "", branch: str = "main") -> int:
 
 
 def _tap_binary(repository: str, branch: str, path: Path, raw: bytes, token: str) -> int:
-    """si#1268: a formula whose url is a release asset's API URL. NO PYPI: the evidence's run fetched that asset in the
-    brew image through the strategy and compared its sha256 (`where: image`), so the url and the digest were asked.
+    """si#1268: a formula whose url is a release asset's API URL. NO PYPI: the evidence's run downloaded that asset
+    and compared its sha256 (`where: image`), so the url and the digest were asked.
     The kernel's strategy goes first, as `lib/<file>`, so the tap never holds a formula requiring a file it lacks;
     each write has its own three outcomes, and either refused is red."""
     version = homebrewbinary.version_line(raw.decode("utf-8")) or "(no version)"
