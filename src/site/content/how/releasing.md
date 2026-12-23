@@ -665,7 +665,7 @@ patch of an older line is accepted as being prepared, measured over its line's b
 ## A release per platform is not this one
 
 A product that computes its version in its build and publishes per platform declares
-[a release per platform](manifest.md#a-release-per-platform-platforms-and-cells-under-ci-release) (si#1286) in
+[a release per platform](../manifest/#a-release-per-platform-platforms-and-cells-under-ci-release) (si#1286) in
 place of a release aggregate. It types no version and cuts no tag of its own, so the checks above on versions,
 lines and "newest" do not apply to it. ci.yml green on the commit does.
 

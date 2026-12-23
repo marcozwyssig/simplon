@@ -505,8 +505,51 @@ def test_said_not_to_publish_it_runs_on_a_dry_run_and_said_to_publish_it_is_skip
     assert _step(pushes, "build fetch")["if"] == "${{ !inputs.dry_run }}"
 
 
+_ATTESTS = """
+workflows:
+  release:
+    permissions: { contents: read, id-token: write, attestations: write }
+"""
+
+
+@pytest.mark.parametrize("task, command, arrives", [
+    (", publishes: true", "{ task: fetch }", True),
+    (", publishes: false", "{ task: fetch, env: { pass: [KEY] } }", True),
+    (", token: github, publishes: false", "{ task: fetch }", True),
+    (", publishes: false", "{ task: fetch }", False), ("", "{ task: fetch }", False)],
+    ids=["it-publishes", "it-is-handed-a-secret", "it-is-handed-the-token", "it-says-it-does-not", "it-says-nothing"])
+def test_the_entrys_writes_reach_a_job_whose_own_command_may_need_them(task, command, arrives):
+    """A command that signs keyless declares no `token:`: the runner hands `id-token: write` to every step of the job."""
+    text = (_fetching(task, command) + _ATTESTS).replace("depends_on: [build stage, release image]", "depends_on: [build stage]")
+    jobs = _release(text)["jobs"]
+    whole = {"id-token": "write", "attestations": "write"}
+
+    assert whole.items() <= jobs["cells"]["permissions"].items() if arrives else "id-token" not in jobs["cells"]["permissions"]
+    assert jobs["cells"]["permissions"].get("attestations") == ("write" if arrives else "read")
+    assert "id-token" not in jobs["release-later"]["permissions"] and "id-token" not in jobs["plan"]["permissions"]
+
+
 def test_without_a_token_or_a_secret_nothing_has_to_be_said():
     assert "if" not in _step(_release(_fetching(""))["jobs"]["cells"], "build fetch")
+
+
+# --- the job's title, and "newest" ---------------------------------------------------------------------------------
+
+def test_github_titles_a_cells_job_with_the_cell_and_not_the_whole_row():
+    jobs = _release(_text())["jobs"]
+
+    assert jobs["cells"]["name"] == "cells (${{ matrix.cell }})"
+    assert "name" not in jobs["release-later"]
+
+
+def test_no_job_here_is_handed_a_newest_so_a_task_that_moves_a_pointer_asks_origin():
+    """si#1322: "newest" is an answer of the `release` job, and there is none here. `release:artifact` asks by itself."""
+    text = _with_site(_text(), "[build stage, release image]")
+    jobs = _release(text)["jobs"]
+
+    assert "release dist" in str(jobs["cells"]) and "also" in text
+    assert "RELEASE_NEWEST" not in str(jobs) and "outputs.newest" not in str(jobs)
+    assert not [name for name, job in jobs.items() if "newest" in job.get("outputs", {})]
 
 
 # --- the tag, before the real run ---------------------------------------------------------------------------------
@@ -522,17 +565,19 @@ def test_a_dry_run_reads_the_tag_where_the_publishing_step_would_have():
 
 
 @pytest.mark.parametrize("text", [
-    None, "TAG=v1\n", "TAG = v1 \r\nX=2\n", "OTHER=1\nTAG\n", "TAG=\n", "TAG=1\nTAG=2\n", "TAG=1\nTAG=\n", 'TAG="v1"\n',
+    None, "TAG=v1\n", "TAG = v1 \r\nX=2\n", "TAG=v1\u00a0\n", "TAG=\u00a0v1\n", "TAG=v\u00fc\n", "TAG=v1\u2028X=2\n",
+    b"TAG=v\xff\n", b"OTHER=\xff\nTAG=v1\n", b"T\xffG=v1\n", "TAG=v1\x0bX=2\n", "TAG=v1\rX=2\n", "TAG=v1\x7f\n", "TAG=v1+b/~!@\n",
+    "\ufeffTAG=v1\n", "TAG=v1\n".encode("utf-16"), "OTHER=1\nTAG\n", "TAG=\n", "TAG=1\nTAG=2\n", "TAG=1\nTAG=\n", 'TAG="v1"\n',
     "TAG=v1 # x\n", "TAG='v1'\n", "MYTAG=1\nTAG.X=2\n", "TAG=a=b\n", "export TAG=1\n", "TAG=v1"])
 def test_the_dry_runs_question_and_the_real_runs_answer_agree(tmp_path, text):
     (tmp_path / "build/dist").mkdir(parents=True)
     if text is not None:
-        (tmp_path / "build/dist/tags.env").write_bytes(text.encode())
+        (tmp_path / "build/dist/tags.env").write_bytes(text if isinstance(text, bytes) else text.encode())
     (asked,) = [step for step in _release(_text())["jobs"]["cells"]["steps"]
                 if step.get("name") == "Read the tag release asset would publish under"]
 
     done = subprocess.run(["bash", "-eo", "pipefail", "-c", asked["run"]], cwd=tmp_path, capture_output=True, text=True,
-                          env={**os.environ, **asked["env"]})
+                          errors="replace", env={**os.environ, **asked["env"]})
     try:
         real = artifactsection.read_tag(artifactsection.TagFrom("build/dist/tags.env", "TAG", "assets.dist"), tmp_path)
     except ValueError:
@@ -540,7 +585,7 @@ def test_the_dry_runs_question_and_the_real_runs_answer_agree(tmp_path, text):
 
     assert (done.returncode == 0) == (real is not None), done.stdout + done.stderr
     assert real is None or f"the tag is {real}," in done.stdout
-    assert ("more than once" in done.stdout) == ((text or "").count("TAG=") == 2)
+    assert ("more than once" in done.stdout) == (isinstance(text, str) and text.count("TAG=") == 2)
     assert real is not None or "assets.dist: tag_from: reads TAG from build/dist/tags.env, and" in done.stdout
 
 

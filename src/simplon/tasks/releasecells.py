@@ -293,7 +293,7 @@ echo "{NAMES_OUTPUT}=$names" >> "$GITHUB_OUTPUT"
   echo "- **commit**: \\`$GITHUB_SHA\\`, green in {CI_WORKFLOW}"
   jq -r '"- **platforms**: " + join(", ")' <<< "$names"
   jq -r --argjson names "$names" '.[] | (.cells - $names) as $left | "- **\\(.words)**: " + (if $left == [] then "runs after \\(.cells | join(", "))" else "skipped, it takes files from \\($left | join(", ")), which this run leaves out" end)' <<< "$LATER"
-  jq -r --argjson names "$names" 'map(select(.cells - $names != []) | .words) | select(. != []) | "- **website**: not built again after this run, because \(join(", ")) is skipped. If another job published what the site includes, start {releasepipeline.PAGES_KEY}.yml"' <<< "$REFRESH"
+  jq -r --argjson names "$names" 'map(select(.cells - $names != []) | .words) | select(. != []) | "- **website**: not built again after this run, because \\(join(", ")) is skipped. If another job published what the site includes, start {releasepipeline.PAGES_KEY}.yml"' <<< "$REFRESH"
 }} >> "$GITHUB_STEP_SUMMARY"
 """
 
@@ -351,7 +351,8 @@ def derive(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.Wo
 
     A job's token starts from the entry's `permissions:` (else `contents: read`) and is raised to what the catalogue
     gives its tasks, as the release job's is (si#984). The entry's writes reach only a job with a command of the product's
-    own that is handed the token, which is what they are written for: elsewhere the catalogue knows each task's needs.
+    own that may need one: it is handed the token or a secret, or it publishes, which with `id-token: write` takes no
+    `token:` (the runner hands that scope to every step). Elsewhere the catalogue knows each task's needs.
     `plan` reads, whatever the entry says."""
     release, later = found
     for each in (release, *later):
@@ -363,7 +364,8 @@ def derive(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.Wo
               else dict(workflowgen._WORKFLOW_DEFAULT_PERMISSIONS))
 
     def token(planned: Planned) -> tuple[workflowschema.Permission, ...]:
-        whole = any(leaf.token == "github" and _the_products_own(leaf) for _, leaf in planned.leaves)
+        whole = any(_the_products_own(leaf) and (leaf.token == "github" or leaf.publishes or leaf.env_pass)
+                    for _, leaf in planned.leaves)
         base = {scope: access if whole or access != "write" else "read" for scope, access in scopes.items()
                 if whole or scope != "id-token"}  # which has no `read`
         return releasepipeline._permissions(releasepipeline._raised(
@@ -487,7 +489,9 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
             jobs.append(releasepipeline._call_job(job))
             continue
         made = releasepipeline._to_job(job, manifest, data, None, product=product, emulates=emulates.get(job.key, ()))
-        jobs.append(replace(made, note=notes.get(job.key, made.note)))
+        # GitHub titles a matrix job with every value of its row; the platform is what tells the cells apart.
+        title = {"name": f"{CELLS_JOB} (${{{{ matrix.cell }}}})"} if job.key == CELLS_JOB else {}
+        jobs.append(replace(made, note=notes.get(job.key, made.note), extras={**title, **made.extras}))
     extras = {"permissions": {p.scope: p.access for p in model.permission}, "concurrency": dict(_CONCURRENCY),
               **{key: value for key, value in base.extras.items() if key != "permissions"}}
     return replace(base, name=model.title, path=model.path, on=cipipeline._on(model.trigger), extras=extras,

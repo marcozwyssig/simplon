@@ -297,25 +297,28 @@ def read_tag(spec: TagFrom, root: Path) -> str:
     """The tag `spec` names, read off the product tree when a task needs it: the value of the file's one `KEY=value` line.
     A file that is not there, one without the key, one that writes it twice, an empty value and one no tag can be are
     answers of their own, each red with the file and the key: none of them is "no tag declared", which would fall back
-    to another one. `releasepipeline.TAG_FROM_SCRIPT` asks the same on a release's dry run, before the step that reads it."""
+    to another one. `releasepipeline.TAG_FROM_SCRIPT` asks the same on a release's dry run, before the step that reads it,
+    so both read bytes: a line ends at a newline, only blanks and tabs around the value are cut off, and a tag is
+    printable ASCII with no quote. What else the file holds is not judged.
+    One difference stays: a NUL byte in the value is red here, and the shell drops it."""
     asks = f"{spec.where}: `tag_from:` reads {spec.key} from {spec.file}, and"
     try:
-        lines = (root / spec.file).read_text(encoding="utf-8").splitlines()
+        lines = (root / spec.file).read_bytes().decode("utf-8", "surrogateescape").split("\n")
     except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
         raise ValueError(f"{asks} there is no such file: the build that writes it has not run here") from None
-    except (OSError, UnicodeDecodeError) as unread:
+    except OSError as unread:
         raise ValueError(f"{asks} it could not be read: {unread}") from None
-    values = [value.strip() for name, given, value in (line.partition("=") for line in lines)
-              if given and name.strip() == spec.key]
+    values = [value.strip(" \t") for name, given, value in (line.removesuffix("\r").partition("=") for line in lines)
+              if given and name.strip(" \t") == spec.key]
     if not values:
         raise ValueError(f"{asks} no line of it is `{spec.key}=<value>`")
     if len(values) > 1:
         raise ValueError(f"{asks} it writes {spec.key} {len(values)} times, so which one is the tag is not said")
     if not values[0]:
         raise ValueError(f"{asks} its value there is empty")
-    if re.search(r"[\s\"']", values[0]):
-        raise ValueError(f"{asks} its value there is {values[0]!r}: a line is taken as written, so quotes and a comment "
-                         f"behind the value would be part of the tag - write `{spec.key}=<value>` and nothing else")
+    if re.search(r"[^!-~]|[\"']", values[0]):
+        raise ValueError(f"{asks} its value there is {values[0]!r}: a tag is printable ASCII, and a line is taken as "
+                         f"written, so quotes and a comment behind the value would be part of the tag - write `{spec.key}=<value>` and nothing else")
     return values[0]
 
 

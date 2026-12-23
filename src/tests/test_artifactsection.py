@@ -265,13 +265,22 @@ def test_a_tag_is_read_off_the_line_the_build_wrote(tmp_path):
 @pytest.mark.parametrize("text, says", [
     (None, "there is no such file"), ("OTHER=1\nTAG\n", r"no line of it is `TAG=<value>`"), ("TAG=\n", "its value there is empty"),
     ("TAG=1\nTAG=2\n", "writes TAG 2 times"),
-    ('TAG="v1"\n', "quotes and a comment"), ("TAG=v1 # the tag\n", "quotes and a comment"), (b"TAG=\xff\n", "could not be read")])
+    ('TAG="v1"\n', "quotes and a comment"), ("TAG=v1 # the tag\n", "quotes and a comment"), ("TAG=v1\u00a0\n", "printable ASCII"), (b"TAG=\xff\n", "printable ASCII")])
 def test_a_file_without_one_tag_is_red_and_names_the_file_and_the_key(tmp_path, text, says):
     (tmp_path / "build").mkdir()
     if text is not None:
         (tmp_path / "build/tags.env").write_bytes(text if isinstance(text, bytes) else text.encode())
 
     with pytest.raises(ValueError, match=r"'assets.bundle': `tag_from:` reads TAG from build/tags.env, and .*" + says):
+        artifactsection.read_tag(artifactsection.tag_from("", _FROM, "demo.yaml: 'assets.bundle'"), tmp_path)
+
+
+def test_a_file_that_cannot_be_opened_is_not_a_file_without_a_tag(tmp_path, monkeypatch):
+    def denied(self):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("pathlib.Path.read_bytes", denied)
+    with pytest.raises(ValueError, match="it could not be read: .*Permission denied"):
         artifactsection.read_tag(artifactsection.tag_from("", _FROM, "demo.yaml: 'assets.bundle'"), tmp_path)
 
 

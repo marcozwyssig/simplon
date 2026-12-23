@@ -967,7 +967,7 @@ assets:
 `file:` is a file of `KEY=value` lines under the product root, read when the task needs the tag, and taken as written (no
 quotes, no `export`). `--tag` wins over it, `tag:` and `tag_from:` are not declared together (where a site
 includes the package at a constant `tag:`, that is a second entry for the same package), and for an image it stands
-before the derived `VERSION`. Quotes and a comment behind the value are refused, not cut off. A missing file, a missing
+before the derived `VERSION`. A tag is printable ASCII. Quotes and a comment behind the value are refused, not cut off. A missing file, a missing
 key, one written twice and an empty value are red, each naming the file and the key: none of them falls back to
 another tag.
 
@@ -3430,7 +3430,8 @@ ci:
   the summary of `plan` says so.
 - **Beside `platforms:`** `ci:` holds `timeout_minutes:` and `env:`; **beside `cells:`** also `runner:` and `emulates:`.
   Each job's token gets what the kernel's own tasks in it need. The writes of `workflows: release: permissions:` reach
-  only a job with a command of your own that is handed `token: github`.
+  only a job with a command of your own that is handed `token: github` or a secret (`env: pass:`), or that says
+  `publishes: true`, so keyless signing with `id-token: write` works without a `token:`.
 - **A command of your own that is handed a token or a secret says whether it publishes**: `publishes: true`, and a dry
   run skips it, or `publishes: false`, and a dry run runs it. `toolchain:run` runs your line, so it is one of them. One
   that is handed neither says nothing. A member carries no `platforms:`, `python:`, `routes:` or `runner:` of its own.

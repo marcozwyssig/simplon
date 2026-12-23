@@ -1811,7 +1811,7 @@ def test_a_release_with_no_leaf_for_ci_yml_is_refused_naming_the_way_out():
     # arrange: a ReleaseCommand, and `ci build` / `ci test` hold no unattended leaf, so no ci.yml is derived
 
     # act / assert
-    with pytest.raises(ValueError, match=r"'release all' derives release.yml, whose `release:check` asks "
+    with pytest.raises(ValueError, match=r"'release all' derives release.yml, which asks "
                                          r"\.github/workflows/ci\.yml.*no workflow is written there.*"
                                          r"`unattended: true` under `ci build` or `ci test`"):
         _workflows(PRODUCT)

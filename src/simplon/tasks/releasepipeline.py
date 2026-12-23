@@ -832,7 +832,8 @@ FORMULA_NOT_CHECKED = "formula-not-checked"
 #: si#1286: on a dry run of a release per platform, before each publishing step whose entry says `tag_from:`: the tag can
 #: be read. `artifactsection.read_tag` is what the skipped step would ask, and a test holds the two to one verdict.
 TAG_FROM = "tag-from"
-TAG_FROM_SCRIPT = r"""red() { echo "::error::$WHERE: tag_from: reads $KEY from $FILE, and $1"; exit 1; }
+TAG_FROM_SCRIPT = r"""export LC_ALL=C  # bytes, on every machine
+red() { echo "::error::$WHERE: tag_from: reads $KEY from $FILE, and $1"; exit 1; }
 if [ ! -f "$FILE" ]; then red "there is no such file: the build that writes it has not run here"; fi
 values="$(awk '{ sub(/\r$/, ""); at = index($0, "=") }
   at { name = substr($0, 1, at - 1); value = substr($0, at + 1); gsub(/^[ \t]+|[ \t]+$/, "", name)
@@ -841,7 +842,7 @@ case "$values" in
   "") red "no line of it is $KEY=<value>" ;;
   *$'\n'*) red "it writes $KEY more than once, so which one is the tag is not said" ;;
   "=") red "its value there is empty" ;;
-  *[[:space:]\"\']*) red "its value there is ${values#=}: quotes and a comment would be part of the tag" ;;
+  *[!!-~]*|*[\"\']*) red "its value there is ${values#=}: a tag is printable ASCII, and quotes and a comment would be part of it" ;;
 esac
 echo "$WHERE: the tag is ${values#=}, read from $KEY in $FILE"
 """
