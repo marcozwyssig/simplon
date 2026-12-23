@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 615 | nothing - the declaration had no working meaning |
-| expression rule | 83 | something it could otherwise have said |
-| **all load-time refusals** | **698** | |
+| diagnosis | 627 | nothing - the declaration had no working meaning |
+| expression rule | 86 | something it could otherwise have said |
+| **all load-time refusals** | **713** | |
 
 si#1239 added one diagnosis: a snapshot version handed to `test:maven` or `release:maven`, which Gradle stages
 under timestamped names, so no test of it could be green and no release could publish it.
@@ -254,6 +254,14 @@ Python literal, two commands rendering one function, a parameter both pinned by 
 `params:`, an undeclared group selected for generation, and a `passes:` aggregate a generated module
 cannot dispatch. All of these are diagnoses: the module would not parse, or would dispatch or describe the
 wrong thing.
+
+si#1313 raised the count without one new rule: the census now sees refusals that were always there. An
+environment's `servers:` is kept as written when the matrix is read and ruled on later, where the dev servers
+start, and the walk lost the value on the way. It now follows a value carried on a field nobody has read yet. Most
+of what came in is diagnosis: a server with no `argv:`, a port that is none, two servers on one port. The
+**expression rules** are three: an unknown key of a server, a `cwd:` outside the product root, and a `venv:` outside
+the server's `cwd`. Each could have started. Measured 2026-12-23 over the ten reachable manifests, only biz-cockpit
+declares `servers:` and it violates none of them. For the last two no ticket states a measured cause.
 
 si#1303 changed the count without changing a refusal. A refusal raised in an `except` is either the same failure
 said again, or a diagnosis of its own that starts from a foreign exception (a number that is none, a file that is
@@ -607,9 +615,9 @@ different population with a different cost, and are not counted here.
 {{< callout type="info" >}}
 **None of these three numbers is typed.** They are computed by walking out from the two places a manifest
 enters the kernel - `manifest.load(text)` and `ProductContext.manifest_data()` - and from where a workflow
-or a task module is rendered from it (`workflowgen.render`, `taskgen.render`), and compared with this
-table by `tests/test_refusal_census.py`, which is also what makes a new refusal impossible to add quietly:
-an unclassified one has no census entry, and the suite goes red naming it until somebody says which kind
+or a task module is rendered from it (`workflowgen.render`, `taskgen.render`) or a value it left unread on a
+field is read, and compared with this table by `tests/test_refusal_census.py`, which is also what makes a new
+refusal impossible to add quietly: an unclassified one has no census entry, and the suite goes red naming it until somebody says which kind
 it is. A number typed onto a page is wrong on the first day nobody checks it, and this repository has
 proved that twice.
 {{< /callout >}}
@@ -639,7 +647,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 75 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 78 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

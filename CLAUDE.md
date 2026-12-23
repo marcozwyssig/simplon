@@ -227,8 +227,9 @@ weighed until then.
 this paragraph used to carry (61) was the wrong population: six of those
 raises run at plan or run time, or only re-raise. The live count, split by
 kind, is computed by `tests/test_refusal_census.py` - walking out from the two
-places a manifest enters the kernel, and from where a workflow or a task module
-is rendered from it - and published on `with-what/rules.md`. A new
+places a manifest enters the kernel, from where a workflow or a task module is
+rendered from it, and from where a value it left unread on a field is read
+(si#1313) - and published on `with-what/rules.md`. A new
 refusal with no census entry turns that suite red until somebody says which
 kind it is, which is the point - a number typed into a document instead is
 wrong on the first day nobody checks it, and this repository has now proved

@@ -59,7 +59,17 @@ may be a run-time verdict, or stand in a module class B does not follow into.
 TWO SHAPES IT DOES NOT SEE: `raise _helper(x)`, where the helper RETURNS the exception (no refusal type is named at
 the raise, in an `except` or out of one), and a `with:` refusal raised in a helper the handler CALLS (it is judged
 in the helper, where no `except` is around it).
-OPEN GAP beside this one: the refusals of `devservers.parse_servers` are in neither set, `except` or not (si#1313).
+
+si#1313 ADDED A FOURTH STARTING POINT, A RAW VALUE CARRIED ON A FIELD (`_carried`). `environments.parse_data` keeps
+`servers:` as written on `Environment.servers`, and `devservers.parse_servers` rules on it later, in a function no
+seam hands the document to: fifteen refusals outside the count. The rule: a field typed `object` or `Any` says
+that nobody has read its value yet, so whoever is handed `x.<field>` is the one that reads it.
+What it does not see: a field with a TYPE (`Environment.carrier`, `.container`) was read when it was built, and a task body that later refuses because it is empty or absent
+(`portainer._target_for`, `dockercontainer._container`, `deploy._portainer_target`, `carrier._token`,
+`image._release_archive`) is not counted, nor is one that tests the raw field itself (`devservers.dev_servers` on
+an environment without `servers:`). Following those needs the type of every receiver, measured and not built.
+A refusal whose condition reads `os.environ` is the environment's and not the manifest's, so it is left out
+(`_asks_the_environment`): the dev servers' refusal of the container route.
 
 NOT COUNTED BY RULING, and named so nobody adds it back: `workflowgen._refuse_foreign_files` (si#858), the
 refusal to overwrite a file at the derived ci.yml's path that this kernel did not generate. It is decided by
@@ -600,6 +610,40 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # nothing that exists; a product backend is handed `servers:` and not refused.
     ("environments", "parse_data", "runs the `servers:` it declares, and it declares none"): DIAGNOSIS,
     ("environments", "parse_data", "backend runs servers, so nothing would start them"): DIAGNOSIS,
+
+    # --- devservers.py, the `servers:` of an environment (si#881/si#921), counted since si#1313 ----------------
+    # Fifteen. Twelve diagnosis and three expression rules; none is new, `Environment.servers` carried them past
+    # the walk. Diagnosis: a value nothing can be started from (no mapping, no server, no `argv:`, a port that is
+    # none), a `ready:` nothing can ask, two servers on one port, and an `env:` that names nothing, no value, or
+    # one name with a value AND passed through - two answers of which the fixed one would win without a word, as a
+    # name in both `required:` and `optional:` is.
+    ("devservers", "parse_servers", "`servers:` must be a mapping"): DIAGNOSIS,
+    ("devservers", "parse_servers", "needs at least one server"): DIAGNOSIS,
+    ("devservers", "parse_servers", "two servers cannot listen on one port"): DIAGNOSIS,
+    ("devservers", "_server", "must be a mapping with `argv:`"): DIAGNOSIS,
+    ("devservers", "_words", "starting with the program"): DIAGNOSIS,
+    ("devservers", "_port", "must be an integer from 1 to 65535"): DIAGNOSIS,
+    ("devservers", "_ready", "`ready` must be"): DIAGNOSIS,
+    ("devservers", "_env", "`env` must be a mapping"): DIAGNOSIS,
+    ("devservers", "_env", "`pass` must be a list"): DIAGNOSIS,
+    ("devservers", "_env", "is not an environment variable name"): DIAGNOSIS,
+    ("devservers", "_env", "has no value"): DIAGNOSIS,
+    ("devservers", "_env", "both with a value and under `pass`"): DIAGNOSIS,
+    # THE THREE EXPRESSION RULES, measured 2026-12-23 over the ten reachable manifests: biz-cockpit alone declares
+    # `servers:` (two of them, on `dev`), and all three rules accept it.
+    #   - an UNKNOWN KEY of a server (`prot:`): ignored, the server would start without what the key meant. The
+    #     rule `_repository` and `_container` carry, for their reason.
+    #   - a `cwd:` that is absolute or leaves the product root (`../api`): the server would have started there.
+    #     NO MEASURED CAUSE in ticket, commit or docstring: si#921's spec states the shape and no reason for it.
+    #     Reopens when a product keeps a server beside its tree.
+    #   - a `venv:` with a path outside the server's `cwd` (`../.venv`): the venv would have worked. NO
+    #     MEASURED CAUSE stated either. What it keeps out is a deletion outside the server's directory
+    #     (`ensure_venv` deletes an unhealthy venv before it builds one), though `_provision` already refuses an
+    #     existing directory that is no venv. Reopens when two servers want one venv. The same line refuses a
+    #     `venv:` without its two keys, a diagnosis; a site is one kind, so it takes the one that costs something.
+    ("devservers", "_server", "unknown key"): EXPRESSION,
+    ("devservers", "_cwd", "must be a plain relative path under the product root"): EXPRESSION,
+    ("devservers", "_venv", "both plain relative paths under"): EXPRESSION,
 
     # --- environments.py, the carrier directories a stack binds (si#782, from biz-cockpit#273) -------
     # Nine. Five diagnosis and four expression rules.
@@ -2318,6 +2362,10 @@ REACH: dict[tuple[str, str, str], str] = {
     # si#880, the same claim about the same parser: simplon's own `cd:` goes through `parse_data` too.
     ("environments", "parse_data", "an environment takes"): REACH_MERGED,
     ("environments", "_container", "`container:` does not take"): REACH_MERGED,
+    # si#1313: the servers of any environment, simplon's own `cd:` too if it declared some.
+    ("devservers", "_server", "unknown key"): REACH_MERGED,
+    ("devservers", "_cwd", "must be a plain relative path under the product root"): REACH_MERGED,
+    ("devservers", "_venv", "both plain relative paths under"): REACH_MERGED,
     ("environments", "_docker_words", "must be quoted"): REACH_MERGED,
     # si#809, the same claim about the same parser.
     ("environments", "directory_path", "name a value only as"): REACH_MERGED,
@@ -2981,6 +3029,51 @@ def _closure(entries):
     return bodies
 
 
+@functools.lru_cache(maxsize=None)
+def _raw_fields() -> dict[str, set[tuple[str, str]]]:
+    """field -> the (module, class) that carry a value on it unread: a field typed `object` or `Any` (si#1313). Of
+    every kernel class, not only those built from a manifest: a value from elsewhere that reaches a refusal goes
+    red as unclassified, where a class left out by mistake would be silent."""
+    out: dict[str, set[tuple[str, str]]] = {}
+    for dotted in _kernel_modules():
+        for name, klass in _module(dotted).classes.items():
+            for field in klass.body:
+                if (isinstance(field, ast.AnnAssign) and isinstance(field.target, ast.Name)
+                        and re.search(r"\b(object|Any)\b", ast.unparse(field.annotation))):
+                    out.setdefault(field.target.id, set()).add((dotted, name))
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def _carried() -> tuple[set[tuple[str, str]], set[tuple[str, str, str]]]:
+    """The functions handed a raw field, `f(env.servers)`, as (module, name) - and the hand-offs whose receiver is
+    not placed, as (handing module, field, function): the field's name fits, but the module names no class that
+    carries it, so it may be another class's field of the same name."""
+    fields = _raw_fields()
+    placed: set[tuple[str, str]] = set()
+    unplaced: set[tuple[str, str, str]] = set()
+    for dotted in _kernel_modules():
+        module = _module(dotted)
+        named = set(module.names.values()) | {(dotted, name) for name in module.classes}
+        for call in ast.walk(module.tree):
+            if not isinstance(call, ast.Call):
+                continue
+            targets, _ = _calls_out_of(ast.Call(func=call.func, args=[], keywords=[]), module)
+            for value in [*call.args, *(keyword.value for keyword in call.keywords)] if targets else []:
+                if isinstance(value, ast.Attribute) and value.attr in fields:
+                    if fields[value.attr] & named:
+                        placed.update(targets)
+                    else:
+                        unplaced.update((dotted, value.attr, name) for _, name in targets)
+    return placed, unplaced
+
+
+@functools.lru_cache(maxsize=None)
+def _entries() -> tuple[tuple[str, str], ...]:
+    """Everywhere the walk starts: the two seams, the generators, and whoever is handed a raw field."""
+    return tuple(sorted({LOADER_ENTRY, *_document_entries(), *GENERATION_ENTRIES, *_carried()[0]}))
+
+
 def _calls_out_of(scope: ast.AST, module: _Module) -> tuple[list[tuple[str, str]], list[str]]:
     """What `scope` calls: the kernel functions as (module, name), and the Pydantic models it constructs."""
     entries: list[tuple[str, str]] = []
@@ -3145,6 +3238,16 @@ def _says_again(statement: ast.AST, function: ast.AST, module: _Module) -> bool:
     return any(True for _, body in bodies for inner in _with_nested(body) for _ in _own_raises(inner))
 
 
+def _asks_the_environment(statement: ast.AST, function: ast.AST) -> bool:
+    """Does the nearest `if` around the refusal read `os.environ`? Then the manifest did not decide it (si#1313)."""
+    parents = _parents(function)
+    at = parents.get(id(statement))
+    while at is not None and not isinstance(at, ast.If):
+        at = parents.get(id(at))
+    return at is not None and any(isinstance(node, ast.Attribute) and ast.unparse(node) == "os.environ"
+                                  for node in ast.walk(at.test))
+
+
 def _raise_sites(bodies) -> list[tuple[str, str, str]]:
     """(module file stem, the function that writes the refusal, the source of its message)."""
     found: list[tuple[str, str, str]] = []
@@ -3156,24 +3259,26 @@ def _raise_sites(bodies) -> list[tuple[str, str, str]]:
 
 
 def _said_first(bodies) -> list[tuple[str, str, str]]:
-    """`_raise_sites` without the refusals that only say an earlier one again (`_says_again`, si#1303)."""
+    """`_raise_sites` without the refusals that only say an earlier one again (`_says_again`, si#1303) or ask the
+    environment (`_asks_the_environment`, si#1313)."""
     found: list[tuple[str, str, str]] = []
     for dotted, function in bodies:
         for inner in _with_nested(function):
-            again = {True: set(), False: set()}
+            out = {True: set(), False: set()}
             for statement, message in _refusal_statements(inner):
-                again[_says_again(statement, inner, _module(dotted))].add(message)
+                out[_says_again(statement, inner, _module(dotted))
+                    or _asks_the_environment(statement, inner)].add(message)
             found.extend((dotted.rsplit(".", 1)[-1], inner.name, message) for message in _own_raises(inner)
-                         if message not in again[True] - again[False])
+                         if message not in out[True] - out[False])
     return list(dict.fromkeys(found))
 
 
 @functools.lru_cache(maxsize=None)
 def _all_refusals() -> tuple[tuple[str, str, str], ...]:
     """The whole population, as (module file stem, enclosing function, the source of its message): everything
-    reached from the two seams and from where a workflow or a task module is generated (`GENERATION_ENTRIES`,
-    si#1010)."""
-    found = _said_first(_closure([LOADER_ENTRY, *_document_entries(), *GENERATION_ENTRIES]))
+    reached from the two seams, from where a workflow or a task module is generated (`GENERATION_ENTRIES`,
+    si#1010) and from where a raw value carried on a field is read (`_carried`, si#1313)."""
+    found = _said_first(_closure(_entries()))
     if not found:
         raise ValueError("the walk found no refusals at all - it is broken, not the kernel")
     return tuple(found)
@@ -3639,6 +3744,34 @@ def test_the_walk_also_starts_where_a_workflow_or_a_task_module_is_generated():
     assert ("taskgen", "receivers") in population
 
 
+#: Hand-offs of a field that only shares its NAME with a raw one, by (handing module, field, function), and why.
+SAME_NAME_ONLY = {
+    ("tasks.testrun", "command", "_command"):
+        "`gate.command` is testrun's own `Gate.command`, a `str` that `testrun.declared` read; the raw `command` "
+        "is `workflowschema.Step`'s",
+}
+
+
+def test_a_raw_value_carried_on_a_field_is_followed_to_its_reader():
+    """si#1313: `Environment.servers` is typed `object`, the value as written, and `devservers.parse_servers` rules
+    on it. Red when the walk stops following such a field, and red when a hand-off it cannot place would reach
+    refusals nobody counts - then import the carrying class where the field is handed on, or name it above."""
+    # arrange
+    without = {site[:2] for site in _said_first(_closure([LOADER_ENTRY, *_document_entries(), *GENERATION_ENTRIES]))}
+
+    # act
+    placed, unplaced = _carried()
+    added = {site[:2] for site in _all_refusals()} - without
+    uncounted = {hand_off for hand_off in unplaced for target in [hand_off[2]]
+                 if set(_said_first(_closure([(hand_off[0], target)]))) - set(_all_refusals())}
+
+    # assert
+    assert ("tasks.devservers", "_parsed") in placed
+    assert ("devservers", "parse_servers") in added and ("devservers", "_env") in added
+    assert uncounted == set(SAME_NAME_ONLY), (
+        f"a field named like a raw one is handed to a reader outside the count, or an entry is stale: {uncounted}")
+
+
 def test_the_callers_of_the_generation_entries_add_only_refusals_decided_on_disk():
     """The other generation entries, said rather than assumed (si#1010). The `render`s are called by `write`,
     `check` and `lost_support`, and those by the task bodies; walked, they reach the refusal to overwrite a file
@@ -3954,7 +4087,7 @@ def test_a_refusal_that_only_says_an_earlier_one_again_is_not_counted():
     from either seam, so nothing has to remember to exclude them.
     """
     # arrange: the walk with nothing dropped
-    everything = _raise_sites(_closure([LOADER_ENTRY, *_document_entries(), *GENERATION_ENTRIES]))
+    everything = _raise_sites(_closure(_entries()))
 
     # act
     dropped = sorted(site for site in everything if site not in _all_refusals())
@@ -3963,12 +4096,15 @@ def test_a_refusal_that_only_says_an_earlier_one_again_is_not_counted():
     # functions is a new one. This is the only thing that watches `_says_again`'s known limit
     expected = [("artifactsection", "_validated", "{_validation_message(error)}"),
                 ("cipipeline", "_reports", "archives `suites: reports:`, and it cannot be read: {missing}"),
+                # si#1313: the container route is the run's (`os.environ`), and `str(exc)` is `parse_servers` again
+                ("devservers", "_parsed", "this run is in the kernel's container"),
+                ("devservers", "_parsed", "str(exc)"),
                 ("load", "load", "_validation_message(exc)")]
     assert len(dropped) == len(expected) and all(
         site[:2] == (module, function) and fragment in site[2]
         for site, (module, function, fragment) in zip(dropped, expected)), (
-        "the refusals the census leaves out as said again are not the ones named here. Either the new one "
-        "repeats a refusal that is counted at its own site: name it here. Or it is a new diagnosis: split its "
+        "the refusals the census leaves out, as said again or as the environment's, are not the ones named here. "
+        "Either the new one repeats a refusal that is counted at its own site: name it here. Or it is a new diagnosis: split its "
         "`try`, so that no kernel refusal can be raised in the part it answers for, and classify it in CENSUS. "
         f"Dropped: {dropped}")
 
