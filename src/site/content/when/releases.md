@@ -27,8 +27,13 @@ it is the one section held only to existing.
 
 This release opens M2.3 (simplon starts from its model).
 
-**What a product has to do:** nothing. A manifest that pins a single value to a list parameter is refused with the line to
-write; no manifest we could read does.
+**What a product has to do:**
+
+- **A product that commits `editor/`** runs its `support firn editor` again and commits what it wrote, before it raises
+  firn to v0.29.0 (si#1350). From that version on firn's builder image gives `firnBinary` only to a build that applies
+  firn's Gradle plugin, so `build:editor-binary` is red with the old file.
+- A manifest that pins a single value to a list parameter is refused with the line to write; no manifest we could read
+  does.
 
 **What changed in every release:**
 
@@ -43,6 +48,9 @@ write; no manifest we could read does.
 - **A single value pinned where a command takes a list is refused at load** (si#1347), with the line to write. Until now
   `with: { extra: "x.db" }` was taken apart into letters.
 - An empty repository no longer turns the workflow census red (si#1348).
+- **The firn editor's project applies firn's Gradle plugin** (si#1350, reported by cleon-firn), without a version: the
+  builder image resolves the one it holds. Every builder the kernel accepts (v0.27.1 or later) holds it, so the oldest
+  accepted version stays the same.
 
 ## 0.80.0
 

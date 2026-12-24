@@ -19,8 +19,12 @@ template EditorAggregate {
     file "build.gradle.kts" language kotlin {
       |// The firn editor's aggregate project (firn docs/05 section 7). Written by `support firn editor`; commit
       |// it, and do not edit it: run the command again. It puts each dependency's jar on the runtime classpath
-      |// and runs no firn gen and no firn library, since it has neither a model nor Java of its own.
-      |plugins { java }
+      |// and runs no firn gen and no firn library, since it has neither a model nor Java of its own. firn's Gradle
+      |// plugin gives it `firnBinary`; it names no version, since the builder image resolves the one it holds.
+      |plugins {
+      |    java
+      |    id("info.zwyssig.firn")
+      |}
       |
       |val firnSdk: FileCollection by extra
       |

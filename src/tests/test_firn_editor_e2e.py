@@ -62,6 +62,9 @@ def test_the_four_files_are_rendered_by_firn_and_then_current(product, capfd):
     gradle = (editor / "build.gradle.kts").read_text()
     assert 'implementation(fileTree("../src/firn/common/xml/build/libs") { include("*.jar") })' in gradle
     assert "compileOnly(firnSdk)" in gradle
+    # firn's plugin, which alone gives `firnBinary` from firn v0.29.0 on (firn#1630); no version, since the builder
+    # image resolves the one it holds
+    assert 'plugins {\n    java\n    id("info.zwyssig.firn")\n}\n' in gradle
     assert 'rootProject.name = "editor"' in (editor / "settings.gradle.kts").read_text()
     assert (editor / ".gitignore").read_text().splitlines()[1:3] == ["/build/", "/.gradle/"]
     for name in firnaggregate.FILES:

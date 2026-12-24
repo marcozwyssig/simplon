@@ -52,6 +52,7 @@ SINCE = (0, 21, 0)
 #: si#1262: the firn release whose `firn projects run --only <project>` builds the named project alone and its
 #: dependencies only as jars (firn#1598). `build` passes `--only editor`; an older firn answers it with
 #: "E500: Unknown option", rc 2, the same rc as E535 (an unknown project), so the tag decides before a run.
+#: This floor also covers firn's Gradle plugin, which editor.firnt applies: firn-builder v0.27.1 holds it (si#1350).
 ONLY_SINCE = (0, 27, 1)
 BUILDER_REPOSITORY = "ghcr.io/marcozwyssig/firn-builder"
 #: A project's own build script; firn's `binary` step applies to a project with either (docs/05 section 7).
