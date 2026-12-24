@@ -51,6 +51,10 @@ _STEPS = [f"step{n}" for n in range(1, 6)]
 _MODEL = ("package demo\n\n" + "".join(f"{name} typeOf p.Step {{\n}}\n\n" for name in _STEPS)
           + "all typeOf p.Step {\n  needs = " + ", ".join(f'"{name}"' for name in _STEPS) + "\n}\n")
 
+#: A step renamed from `former`, and one that still names the old name; the metamodel then needs the relation.
+_RENAMED = "\nlate typeOf p.Step {\n  alias = \"demo.former\"\n}\n\nlater typeOf p.Step {\n  after = demo.former\n}\n"
+_LINKED = _FILES["m2/p.firn"].rstrip()[:-1] + "  property after typeOf firn.core.Association { range = p.Step subjectCardinality = 0..1 objectCardinality = 0..N }\n}\n"
+
 #: Counts every process that starts firn, and hands the kernel the files above.
 _SITE = """
 import json, os
@@ -103,6 +107,7 @@ def test_show_prints_what_firn_made_and_help_works(product):
     root, call = product
     shown, starts = call("support", "model", "show")
     assert shown.returncode == 0 and starts == 1, shown.stdout + shown.stderr
+    assert "firn accepts" not in shown.stderr          # nothing wrong, so firn's tally is not shown either
     assert list(yaml.safe_load(shown.stdout)["ci"]["test"]["commands"]) == sorted([*_STEPS, "all"], key=shown.stdout.index)
     assert call("support", "model", "show")[0].stdout == shown.stdout
     helped, _ = call("help")
@@ -116,6 +121,20 @@ def test_a_plan_of_five_steps_starts_firn_once_and_leaves_no_file(product):
     assert (done.stdout + done.stderr).count("probe ran") >= 5
     assert starts == 1
     assert _left(root) == []
+
+
+def test_a_warning_is_shown_once_for_a_whole_plan_and_the_exit_code_stays(product):
+    # a reference through the old name of a renamed step is firn's W200, which it writes to stdout
+    root, call = product
+    model = root / "delivery" / "model" / "demo.firn"
+    model.write_text(model.read_text() + _RENAMED, encoding="utf-8")
+    done, starts = call("--no-tui", "test", "all", E2E_FILES=json.dumps({**_FILES, "m2/p.firn": _LINKED}))
+    assert done.returncode == 0 and starts == 1, done.stdout + done.stderr
+    assert (done.stdout + done.stderr).count("probe ran") >= 5
+    assert (done.stdout + done.stderr).count("warning[W200]") == 1 and "warning[W200]" in done.stderr
+    assert "delivery/model/demo.firn:" in done.stderr and "output file" not in done.stderr
+    shown, _ = call("support", "model", "show", E2E_FILES=json.dumps({**_FILES, "m2/p.firn": _LINKED}))
+    assert shown.returncode == 0 and "W200" not in shown.stdout and "W200" in shown.stderr
 
 
 def test_a_wrong_model_is_red_with_firns_text_and_the_path_in_the_checkout(product):

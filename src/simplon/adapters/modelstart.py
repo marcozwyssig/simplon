@@ -15,6 +15,10 @@ that wrote the file removes it when it ends, stopped or not; after a SIGKILL it 
 NOTHING FALLS BACK. A start that fails is refused with its own message (`context.ManifestUnreadable`), and the
 same refusal answers every later question of this process.
 
+WHAT FIRN SAYS ABOUT A MODEL IT ACCEPTS, a warning above all, goes to stderr and changes no exit code (si#1346).
+Everything but firn's own tally is shown, not only what looks like a warning, so another firn's wording cannot hide
+one. `SAID_ENV` tells the children what was shown, so a child that runs firn again repeats nothing.
+
 A TEST SUITE hands a ready result over with `hand_over`, by the same variable and checksum, and starts no firn.
 """
 from __future__ import annotations
@@ -51,6 +55,9 @@ FIRN_IMAGE = docker.pinned_image(f"{FIRN_IMAGE_REPOSITORY}:v0.27.1", "simplon.ad
 #: What a parent hands its children: JSON with `product`, `root` (the host's side), `path` below it, `sha256`.
 RESULT_ENV = "DELIVERY_MODEL_RESULT"
 
+#: The digest of what this process tree has shown of firn's words about an accepted model.
+SAID_ENV = "DELIVERY_MODEL_SAID"
+
 #: Where the result lies, below the product's output root.
 RESULT_DIR = "run"
 
@@ -66,6 +73,8 @@ _OFFLINE = re.compile(r"no such host|connection refused|network is unreachable|n
                       r"TLS handshake timeout|context deadline exceeded|Client\.Timeout|"
                       r"[Tt]emporary failure in name resolution|server misbehaving")
 _MODEL_FILE = re.compile(rf"(?<![\w./-])({modelfiles.MODEL_DIR}/[^\s:'\"]+\.firn)")
+#: What `firn gen` says when nothing is wrong, measured with v0.27.1: its count of the files it wrote.
+_TALLY = re.compile(r"^\d+ output files?: .*$", re.MULTILINE)
 _NO_SUCH_TAG = re.compile(r": not found\s*$|manifest unknown", re.MULTILINE)
 
 _Key = tuple[str, str]
@@ -176,10 +185,30 @@ def _handed(product: str, root: Path) -> str | None:
 
 
 def _started(product: str, root: Path) -> str:
-    """firn's answer, handed on to the children of this process."""
-    manifest = _generated(product, root)
+    """firn's answer, handed on to the children of this process, and its warnings, shown."""
+    manifest, said = _generated(product, root)
+    _show(product, root, said)
     hand_over(product, root, manifest)
     return manifest
+
+
+def generated(product: str, root: Path) -> str:
+    """The manifest firn makes of the model at `root`, for a reader of ANOTHER product's model (the workflow
+    census): nothing is handed on, and what firn says about a model it accepts is not this run's to show."""
+    return _generated(product, root)[0]
+
+
+def _show(product: str, root: Path, said: str) -> None:
+    """What firn said about a model it accepted, on stderr and once per process tree."""
+    remark = _TALLY.sub("", said).strip()
+    if not remark:
+        return
+    digest = hashlib.sha256(f"{product}\n{_host_side(root)}\n{remark}".encode("utf-8")).hexdigest()
+    if os.environ.get(SAID_ENV) == digest:
+        return
+    os.environ[SAID_ENV] = digest
+    print(f"simplon: firn accepts the model of {product} and says (paths are below {root}):\n{remark}",
+          file=sys.stderr)
 
 
 def _packed(product: str, root: Path) -> tuple[str, str]:
@@ -197,9 +226,9 @@ def _packed(product: str, root: Path) -> tuple[str, str]:
     return base64.b64encode(packed.getvalue()).decode("ascii"), output
 
 
-def _generated(product: str, root: Path) -> str:
-    """Run firn on the model. Four things can be wrong, and each has its own message: the docker client and its
-    daemon, the image, the model, and a firn that does not answer."""
+def _generated(product: str, root: Path) -> tuple[str, str]:
+    """Run firn on the model: the manifest, and what firn said beside it. Four things can be wrong, and each has
+    its own message: the docker client and its daemon, the image, the model, and a firn that does not answer."""
     firn = image(root)
     model = root / modelfiles.PROJECT_DIR / modelfiles.MODEL_DIR
     try:
@@ -218,10 +247,10 @@ def _generated(product: str, root: Path) -> str:
     if result.rc == 125 and not result.timed_out and docker.reachable() and not _present(firn):
         _pull(firn, root)
         result = _run_firn(product, firn, project, output)
-    if result.ok and result.out.strip():
-        return result.out
     # firn names a file by its path in the project, and a person opens it by its path in the checkout.
     said = _MODEL_FILE.sub(rf"{modelfiles.PROJECT_DIR}/\1", (result.err or "").strip())
+    if result.ok and result.out.strip():
+        return result.out, said
     if result.timed_out:
         _refuse(f"firn gave no answer after {limits.FIRN_START:g} s and was stopped ({firn}, reading the model of "
                 f"{product})")

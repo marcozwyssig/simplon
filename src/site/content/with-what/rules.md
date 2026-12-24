@@ -633,7 +633,8 @@ si#578 added one diagnosis: a pinned `with:` value whose type contradicts the sc
 body's parameter, such as an unquoted `bootstrap: true` for a `str`. Nothing converts a `with:` value, so
 it reached the body as a bool and failed there as a traceback. The same check runs when the CLI is
 assembled and when a gate runs a command, so one manifest line gets one answer. Over the nine reachable
-manifests it refuses none of the pins whose body imports here.
+manifests it refuses none of the pins whose body imports here. si#1347 widened it to a value that is no list
+where the body takes one, which was read letter by letter; it too refuses no pin of a reachable manifest.
 
 si#433 added one diagnosis: `passes:` on a leaf. A leaf plans no other command, so it has nothing to
 pass a value to. Whether a leaf takes what its aggregate passes is a question about the leaf's body, so it

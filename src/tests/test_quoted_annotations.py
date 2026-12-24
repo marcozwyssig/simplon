@@ -100,6 +100,23 @@ def test_deploy_run_hands_the_callers_words_on_whole(build, monkeypatch, typed, 
     assert seen == [["python", "-m", "app.backup", "restore", *handed]]
 
 
+def _assembled(text: str, *, validate_with: bool) -> None:
+    loaded = manifest.load(text, catalogue=catalogue.load(), validate_with=validate_with)
+    cli.assemble(typer.Typer(), loaded, product="demo", step_context=lambda *a, **k: None)
+
+
+@pytest.mark.parametrize("validate_with", [False, True], ids=["the CLI's assembly", "the generator's load"])
+def test_a_text_pinned_to_the_tail_is_refused_before_a_command_runs(validate_with) -> None:
+    # arrange: si#1347, the pinned side of the same parameter; the list form next to it loads
+    pinned = _RESTORE.replace("restore] }", 'restore], extra: "x.db" }')
+    _assembled(pinned.replace('"x.db"', "[x.db]"), validate_with=validate_with)
+
+    # act / assert
+    with pytest.raises(ValueError, match=r"deploy restore.* pins extra: 'x\.db', a str, but .* takes a list there - "
+                                         r"write `extra: \[x\.db\]`"):
+        _assembled(pinned, validate_with=validate_with)
+
+
 #: Every catalogue parameter that takes a caller's tail: a positional list of words.
 _TAILS = {"deploy:run": "extra", "toolchain:run": "extra", "vcs:commit": "message"}
 
@@ -202,6 +219,53 @@ def test_a_quoted_scalar_is_checked_against_a_pinned_value_like_an_unquoted_one(
     # act / assert
     with pytest.raises(ValueError, match="name: True, a bool, but demo:it takes a str there"):
         signatures.check_pinned_types(params, {"name": True}, where="build it", impl="demo:it")
+
+
+@pytest.mark.parametrize("written", ["list[str] | None", "'list[str] | None'", list[str], Sequence[str] | None])
+@pytest.mark.parametrize("value, got, way_out", [
+    ("x.db", "a str", "write `extra: [x.db]`"),
+    ("a b", "a str", "write `extra: [a b]`"),               # one word of two, not two
+    ("", "a str", "write `extra: ['']`"),
+    ("a: b", "a str", "write `extra: ['a: b']`"),           # quoted where YAML would read something else
+    (7, "an int", "write `extra: ['7']`"),
+    (True, "a bool", "write `extra: ['true']`"),
+    ({"a": 1}, "a dict", "write a list, as `"),
+])
+def test_a_value_that_is_no_list_is_refused_where_the_body_takes_one(written, value, got, way_out) -> None:
+    # arrange: si#1347
+    params = [signatures.Parameter("extra", None, False, written)]
+
+    # act
+    with pytest.raises(ValueError) as refused:
+        signatures.check_pinned_types(params, {"extra": value}, where="`deploy restore`", impl="demo:it")
+
+    # assert
+    said = str(refused.value)
+    assert said.startswith(f"`deploy restore` pins extra: {value!r}, {got}, but demo:it takes a list there - ")
+    assert way_out in said
+
+
+@pytest.mark.parametrize("written", [list, "list[dict[str, str]] | None", "Sequence[Mapping[str, str]]"])
+def test_a_text_for_a_list_of_anything_is_refused_with_the_annotation(written) -> None:
+    # arrange
+    params = [signatures.Parameter("extra", None, False, written)]
+
+    # act / assert
+    with pytest.raises(ValueError, match="takes a list there - write a list, as `.+` says"):
+        signatures.check_pinned_types(params, {"extra": "x.db"}, where="it", impl="demo:it")
+
+
+@pytest.mark.parametrize("written, value", [
+    ("list[str] | None", ["x.db"]), ("list[str]", []), ("list[str] | None", None), ("list[dict[str, str]]", [{"a": "b"}]),
+    ("Sequence[str] | str", "x.db"), ("object", "x.db"), (inspect.Parameter.empty, "x.db"), ("Mapping[str, str]", {}),
+    ("not python (", "x.db"),
+])
+def test_what_the_annotation_takes_or_does_not_say_is_let_through(written, value) -> None:
+    # arrange
+    params = [signatures.Parameter("extra", None, False, written)]
+
+    # act / assert
+    signatures.check_pinned_types(params, {"extra": value}, where="it", impl="demo:it")
 
 
 def test_a_products_own_quoted_annotations_are_options_of_their_types(build, product) -> None:

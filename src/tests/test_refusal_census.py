@@ -1121,6 +1121,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # 0.38.0). Counted as diagnosis because the annotation is the body's own declared contract. The honest
     # edge: a body that only formats the value would have worked with the wrong type. Measured before
     # shipping: over the nine reachable manifests, 0 of the 196 pins whose body imports here were refused.
+    # si#1347 added the list to the same raise: a text pinned where the body takes a list was read letter by letter.
     ("signatures", "check_pinned_types", "pins"): DIAGNOSIS,
     ("task", "resolve_ref", "cannot import module"): DIAGNOSIS,
     ("task", "resolve_ref", "has no attribute"): DIAGNOSIS,
