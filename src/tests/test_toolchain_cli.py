@@ -204,7 +204,7 @@ def test_a_manifest_may_pin_the_network_and_it_reaches_the_docker_line(product, 
 # --- defect 4: no `instance:` section until a cache needs one -----------------------------------------
 
 def test_a_command_declaring_no_cache_runs_without_an_instance_section(product, docker_lines):
-    # arrange: `simplon init` writes no `instance:` section, and neither does simplon.yaml itself
+    # arrange: `simplon init` writes no `instance:` section, and neither does simplon.firn itself
     _write(product, _COMPILE)
 
     # act

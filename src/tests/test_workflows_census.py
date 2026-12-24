@@ -22,8 +22,8 @@ import threading
 
 import pytest
 
-from simplon.adapters import github, githubpackages
-from simplon.manifest import context
+from simplon.adapters import github, githubpackages, modelstart
+from simplon.manifest import context, modelfiles
 from simplon.manifest.context import ProductContext
 from simplon.tasks import gitops, workflowscensus
 
@@ -76,6 +76,7 @@ def _two_products() -> dict[str, object]:
         "/repos/me/swi-repo/contents/": [{"name": "swi.sh", "type": "file"}, {"name": "swi.yaml", "type": "file"}],
         "/repos/me/swi-repo/contents/swi.yaml": _file("product: swi\n"),
         "/repos/me/notes/contents/": [{"name": "init.sh", "type": "file"}, {"name": "hiera.yaml", "type": "file"}],
+        "/repos/me/notes/contents/init.sh": _file("#!/bin/sh\necho hello\n"),
     }
 
 
@@ -92,7 +93,7 @@ def test_every_workflow_and_every_entry_gets_its_class_and_an_exception_keeps_it
     get = _api(_two_products())
 
     # act
-    products = workflowscensus.measure(get, "me")
+    products = workflowscensus.measure(get, "me").products
 
     # assert: the population is computed, and the stem is not the repository's name
     assert [(p.repository, p.manifest) for p in products] == [("me/alpha", "alpha.yaml"),
@@ -114,12 +115,115 @@ def test_every_workflow_and_every_entry_gets_its_class_and_an_exception_keeps_it
     assert "/repos/me/swi-repo/contents/.github" not in get.asked  # type: ignore[attr-defined]
 
 
-def test_the_document_counts_every_class_so_the_page_types_none():
+def _moved(answers: dict[str, object], *, launcher: str = "#!/usr/bin/env bash\nLAUNCH_PRODUCT=swi\n") -> None:
+    """`me/swi-repo` after `support model migrate`: the YAML is gone and the model, here in two files, is there. The
+    root holds a second script, which is no launcher."""
+    repo = "/repos/me/swi-repo/contents"
+    answers[f"{repo}/"] = [{"name": "swi.sh", "type": "file"}, {"name": "helper.sh", "type": "file"},
+                           {"name": "delivery", "type": "dir"}]
+    answers |= {
+        f"{repo}/swi.sh": _file(launcher), f"{repo}/helper.sh": _file("echo LAUNCH_PRODUCT\n"),
+        f"{repo}/delivery": [{"name": "model", "type": "dir"}, {"name": ".gitignore", "type": "file"}],
+        f"{repo}/delivery/model": [{"name": "swi.firn", "type": "file"}, {"name": "ci", "type": "dir"},
+                                   {"name": "notes.md", "type": "file"}],
+        f"{repo}/delivery/model/ci": [{"name": "more.firn", "type": "file"}],
+        f"{repo}/delivery/model/swi.firn": _file("package swi\n"),
+        f"{repo}/delivery/model/ci/more.firn": _file("package swi.ci\n"),
+    }
+    del answers[f"{repo}/swi.yaml"]
+
+
+@pytest.fixture
+def firn(monkeypatch):
+    """firn's answer, staged: what it was given, and a manifest with one entry. The real one is in the e2e."""
+    given: list[tuple[str, dict[str, bytes]]] = []
+
+    def generated(product, root):
+        given.append((product, modelfiles.model_files(root)))
+        return f"product: {product}\nworkflows:\n  pub: {{ exception: 'because (#1)' }}\n"
+    monkeypatch.setattr(modelstart, "generated", generated)
+    return given
+
+
+@pytest.mark.parametrize("launcher", ["LAUNCH_PRODUCT=swi\n", 'export LAUNCH_PRODUCT="swi"\n'])
+def test_a_product_that_moved_to_a_model_stays_in_the_census(firn, launcher):
     # arrange
-    products = workflowscensus.measure(_api(_two_products()), "me")
+    answers = _two_products()
+    _moved(answers, launcher=launcher)
 
     # act
-    data = workflowscensus.document(products, "me", datetime.date(2026, 12, 9))
+    found = workflowscensus.measure(_api(answers), "me")
+
+    # assert: both files of the model went to firn, and its manifest was classified like a YAML
+    assert [(p.repository, p.manifest) for p in found.products] == [
+        ("me/alpha", "alpha.yaml"), ("me/swi-repo", "delivery/model/swi.firn")]
+    assert found.products[1].rows == (workflowscensus.Row(".github/workflows/pub.yml", "missing", "pub",
+                                                          "because (#1)", ("#1",)),)
+    assert firn == [("swi", {"model/swi.firn": b"package swi\n", "model/ci/more.firn": b"package swi.ci\n"})]
+    assert found.left_out == ()
+
+
+def test_a_launcher_with_neither_form_is_named_and_not_dropped(monkeypatch, tmp_path, capsys):
+    # arrange
+    answers = _two_products()
+    answers["/repos/me/notes/contents/init.sh"] = _file("LAUNCH_PRODUCT=init\n")
+
+    # act
+    rc = _run(monkeypatch, tmp_path, answers)
+
+    # assert
+    data = json.loads((tmp_path / "site/data/census.json").read_text(encoding="utf-8"))
+    assert rc == 0 and len(data["products"]) == 2
+    assert data["left_out"] == ["me/notes has the launcher init.sh and neither init.yaml nor a firn model"]
+    said = " ".join("".join(capsys.readouterr()).split())
+    assert "me/notes has the launcher init.sh" in said
+
+
+def test_a_model_without_a_launcher_is_named_too(firn):
+    # arrange
+    answers = _two_products()
+    _moved(answers, launcher="echo nothing\n")
+
+    # act
+    found = workflowscensus.measure(_api(answers), "me")
+
+    # assert
+    assert [p.repository for p in found.products] == ["me/alpha"]
+    assert found.left_out == ("me/swi-repo has a firn model below delivery/model/ and no launcher",)
+
+
+def test_a_product_with_both_forms_is_red(firn):
+    # arrange
+    answers = _two_products()
+    _moved(answers)
+    answers["/repos/me/swi-repo/contents/swi.yaml"] = _file("product: swi\n")
+    answers["/repos/me/swi-repo/contents/"].append({"name": "swi.yaml", "type": "file"})
+
+    # act / assert
+    with pytest.raises(github.Unanswered, match="carries swi.yaml and a firn model"):
+        workflowscensus.measure(_api(answers), "me")
+
+
+def test_a_model_that_gives_no_manifest_is_red_with_the_reason(monkeypatch, tmp_path):
+    # arrange
+    def refused(product, root):
+        raise context.ManifestUnreadable("simplon: docker is missing")
+    monkeypatch.setattr(modelstart, "generated", refused)
+    answers = _two_products()
+    _moved(answers)
+
+    # act / assert
+    with pytest.raises(github.Unanswered, match="me/swi-repo: its firn model gives no manifest.*docker is missing"):
+        workflowscensus.measure(_api(answers), "me")
+    assert _run(monkeypatch, tmp_path, answers) == 1 and not (tmp_path / "site/data/census.json").exists()
+
+
+def test_the_document_counts_every_class_so_the_page_types_none():
+    # arrange
+    found = workflowscensus.measure(_api(_two_products()), "me")
+
+    # act
+    data = workflowscensus.document(found, "me", datetime.date(2026, 12, 9))
 
     # assert
     assert data["measured"] == "2026-12-09"
@@ -312,7 +416,7 @@ def test_an_installation_token_lists_the_same_products_through_the_installation(
     get = _api_as_app(_as_installation(_two_products()))
 
     # act
-    products = workflowscensus.measure(get, "me")
+    products = workflowscensus.measure(get, "me").products
 
     # assert
     assert [p.repository for p in products] == ["me/alpha", "me/swi-repo"]
@@ -484,6 +588,47 @@ def test_the_probe_over_real_http_takes_the_installation_route_on_a_403_from_use
 
     # assert
     assert names == ["me/a"]
+
+
+#: GitHub's own answers for the root listing, read 2026-12-24: a repository without a commit, and one that is not there.
+_EMPTY = (404, {"message": "This repository is empty.", "status": "404"})
+_NOT_FOUND = (404, {"message": "Not Found", "status": "404"})
+
+
+def _with_one_more(answer: tuple[int, object]) -> dict[str, tuple[int, object]]:
+    """`_two_products` over real HTTP with a fourth repository, `me/fresh`, whose root listing gets `answer`."""
+    answers = _two_products()
+    listed = answers[f"/user/repos?affiliation=owner&per_page={workflowscensus.PER_PAGE}&page=1"]
+    listed.append({"full_name": "me/fresh"})                                            # type: ignore[attr-defined]
+    return {**{path: (200, body) for path, body in answers.items()}, "/repos/me/fresh/contents/": answer}
+
+
+def test_an_empty_repository_is_passed_over_and_the_others_are_counted():
+    # arrange: si#1348
+    with _routes(_with_one_more(_EMPTY)) as api:
+        # act
+        found = workflowscensus.measure(workflowscensus._http(api, TOKEN), "me")
+
+    # assert
+    assert [p.repository for p in found.products] == ["me/alpha", "me/swi-repo"] and found.left_out == ()
+
+
+@pytest.mark.parametrize("answer", [_NOT_FOUND, (409, _EMPTY[1]), (404, {"message": "This repository is empty"})])
+def test_any_other_refusal_of_a_root_listing_stays_red(answer):
+    # arrange: a bare 404, the words with another status, and words GitHub does not use
+    with _routes(_with_one_more(answer)) as api:
+        # act / assert
+        with pytest.raises(github.Unanswered, match=f"/repos/me/fresh/contents/ answered {answer[0]}"):
+            workflowscensus.measure(workflowscensus._http(api, TOKEN), "me")
+
+
+def test_the_words_for_an_empty_repository_excuse_no_other_path():
+    # arrange: the root listing was answered, so a file below it cannot be missing for that reason
+    answers = {**_with_one_more((200, [])), "/repos/me/alpha/contents/alpha.yaml": _EMPTY}
+    with _routes(answers) as api:
+        # act / assert
+        with pytest.raises(github.Unanswered, match="alpha.yaml answered 404"):
+            workflowscensus.measure(workflowscensus._http(api, TOKEN), "me")
 
 
 def test_the_probe_over_real_http_is_red_when_both_routes_refuse():

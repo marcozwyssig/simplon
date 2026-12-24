@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+import ownmanifest
 from conftest import ROOT, docker_is_usable
 from firnrun import firn_result, said
 from simplon.cli import bootstrap
@@ -52,7 +53,7 @@ def _generated(root: Path, model: str) -> str:
 @pytest.mark.parametrize("name", ["simplon", "shapes"])
 def test_a_manifest_becomes_a_model_that_gives_it_back(tmp_path, monkeypatch, name):
     # arrange
-    text = SHAPES if name == "shapes" else (ROOT / "simplon.yaml").read_text(encoding="utf-8")
+    text = SHAPES if name == "shapes" else ownmanifest.FROZEN.read_text(encoding="utf-8")
     source = _product(monkeypatch, tmp_path, name, text)
 
     # act

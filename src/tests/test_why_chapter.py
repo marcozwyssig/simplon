@@ -200,7 +200,7 @@ def _unpinned_image_refusal() -> str:
     """The real load error for an image reference that names no version, normalised to one line."""
     try:
         site_mod.declared({"website": {"image": "hugomods/hugo", "source": "s", "output": "o"}},
-                          source="simplon.yaml")
+                          source="myctl.yaml")
     except ValueError as caught:
         return " ".join(str(caught).split())
     raise AssertionError("an unpinned image was accepted - the page's quoted refusal no longer happens")

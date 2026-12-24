@@ -249,7 +249,7 @@ becomes "is docker there?", and that second question has an answer a script can 
 brings whatever a moving tag points at today has relocated the problem rather than solved it - the
 machine no longer decides what the build uses, but the calendar does:
 
-> simplon.yaml: 'website': 'image' must pin a version ('<image>:<tag>'), got 'hugomods/hugo' - an untagged
+> myctl.yaml: 'website': 'image' must pin a version ('<image>:<tag>'), got 'hugomods/hugo' - an untagged
 > image means ':latest', which moves under the build; pin it as '<image>:<tag>' (e.g.
 > 'hugomods/hugo:exts-0.148.2'), or by digest
 
@@ -344,7 +344,8 @@ than in a person's memory.
 
 ## The kernel is its own first product
 
-`simplon.yaml` in the kernel's own repository declares its own build, test and support commands, and the
+The manifest in the kernel's own repository, a [firn model](../../how/manifest/#the-manifest-as-a-firn-model),
+declares its own build, test and support commands, and the
 CLI that runs them is assembled by the very kernel that repository builds. That is not a demonstration.
 It is a guard, and it exists because of a specific class of defect: the code path that only a *consumer*
 walks is the one no test in the repository reaches.

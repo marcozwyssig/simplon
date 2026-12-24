@@ -5,7 +5,7 @@ Today a product's manifest points `impl:` at a kernel MODULE PATH, so moving a b
 breaks the product's manifest. A coordinate `<namespace>:<name>` is the indirection: the catalogue maps
 it to whatever module currently holds the body, and the product never names one.
 
-The kernel is a product of itself too (simplon.yaml, deploy/orchestrator/): its own build/test/support
+The kernel is a product of itself too (delivery/model/simplon.firn, deploy/orchestrator/): its own build/test/support
 commands are assembled from this same catalogue, exactly like any other *ctl product. That reverses an
 earlier rule ("only a product generates, because only a product has a surface") - the reversal exists
 because a spike found this catalogue resolved by walking five directories up to the old monorepo's

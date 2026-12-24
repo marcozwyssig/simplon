@@ -27,10 +27,11 @@ from simplon.adapters import docker, githubpackages
 from simplon.manifest import catalogue as catalogue_mod, load as manifest_mod
 from simplon.tasks import image, workflows
 
+import ownmanifest
 from conftest import ROOT
 
 #: The product's own manifest and the pin beside its Dockerfile - the two files this module is about.
-MANIFEST = ROOT / "simplon.yaml"
+MANIFEST = ownmanifest.PATH
 PIN = ROOT / "deploy" / "image" / "image.pin"
 
 #: The name simplon's manifest gives its one image, and the string both commands pin with `with:`.
@@ -38,15 +39,16 @@ IMAGE = "kernel"
 
 
 def _manifest() -> dict:
-    return yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))
+    return ownmanifest.document()
 
 
 def _ci_steps() -> list:
     """Every step of simplon's ci.yml as the `support github workflows` verb assembles it (si#863): the file is
     derived from the command tree, so `workflows: ci:` is no longer where its steps are read."""
-    text = MANIFEST.read_text(encoding="utf-8")
+    text = ownmanifest.TEXT
     loaded = manifest_mod.load(text, catalogue=catalogue_mod.load())
-    (ci,) = [w for w in workflows.assemble(loaded, yaml.safe_load(text), product="simplon", root=ROOT)
+    (ci,) = [w for w in workflows.assemble(loaded, yaml.safe_load(text), product="simplon", root=ROOT,
+                                            start_image=ownmanifest.START_IMAGE)
              if w.key == "ci"]
     return [step for job in ci.jobs for step in job.steps]
 
@@ -171,7 +173,7 @@ def _pin_fault(text: str, cfg) -> str:
     except ValueError as refusal:
         return str(refusal)
     if not reference.startswith(f"{cfg.registry}/{cfg.repository}:"):
-        return (f"{PIN} names {reference}, which is not the image simplon.yaml builds "
+        return (f"{PIN} names {reference}, which is not the image simplon.firn builds "
                 f"({cfg.registry}/{cfg.repository})")
     return ""
 

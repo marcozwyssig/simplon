@@ -111,8 +111,8 @@ def test_the_vocabulary_is_twenty_kinds_each_reaching_artifact_and_refining_only
     # assert: both queries exited clean, so an empty answer cannot be a failed query passing as green
     assert rc == 0
     assert rc_refines == 0
-    # the vocabulary is the simplon.vocabulary.* set; the product models beside it (product.simplon, the
-    # exported manifest) are left out of the count by the prefix filter on purpose
+    # the vocabulary is the simplon.vocabulary.* set; anything beside it is left out of the count by the
+    # prefix filter on purpose
     root = "simplon.vocabulary.artifact"
     names = {n for n in kinds.split() if n.startswith("simplon.vocabulary.")}
     assert len(names) == 20   # github-release joined in si#486, homebrew-formula in si#536 (refining file), release-assets in si#553,

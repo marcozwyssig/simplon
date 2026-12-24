@@ -69,6 +69,7 @@ with `latest`, is refused.
 | the model is wrong | firn's own message follows, with the file and the line in the checkout |
 | firn gave no answer in time | the container was stopped; start again |
 | the file is not the manifest this run began with | start the command again |
+| firn accepts the model and says something, a warning above all | nothing has to be done for this run: the text is on stderr, once per run, and no exit code changes (si#1346) |
 
 A start that fails is an error, and no earlier result is used in its place. A model changed while a run is going on
 does not change that run: it keeps the manifest it began with.
@@ -154,6 +155,8 @@ A pinned value keeps the type YAML gave it, and nothing converts it on the way t
 body declares a parameter `str`, `bool`, `int` or `float`, a value of another type is refused when the
 manifest is loaded, before any command runs. The usual case is an unquoted `true` or a number for a `str`
 parameter: `with: { bootstrap: true }` is refused, and `with: { bootstrap: "true" }` loads (si#578).
+Where the body takes a list, a single value is refused too: `with: { extra: "x.db" }` on `deploy:run` was read
+letter by letter, and the message names the form that works, `extra: [x.db]` (si#1347).
 
 `params:` is the other half, and it is strictly about **presentation**: help text, the short flag, the
 metavar, the order the declarations render in. The signature - name, type, default - is read off the
@@ -293,7 +296,7 @@ earlier build no longer reads as green:
 - **never tested:** "... was never tested: the evidence ran ..." - the record is about another tag
 - **rebuilt since:** "... was rebuilt after it was tested: the test ran ..., and it is ... now"
 
-This is simplon's own `simplon.yaml`:
+This is simplon's own chain, in the YAML form:
 
 ```yaml
 ci:
@@ -4568,6 +4571,11 @@ place.
 **Comments are carried**, each above the entry it stood at; one behind a value moves above it. The migration lists the
 paragraphs that are still the text of `simplon init`, which describe the YAML: delete them by hand if they no longer
 help. Anchors are written out, because firn has none.
+
+**The commands that write a manifest** (si#1346): `support toolchain <language>` does not edit a model. It prints the
+lines to add, as firn, and is red with the model's name; where nothing is missing it is green. `simplon init --force`
+writes what is missing beside a model and no `<product>.yaml`, and renders the launchers from the model. `simplon init`
+for a new product writes YAML.
 
 ## The flat form, and how to leave it
 

@@ -9,9 +9,8 @@ the fake answers the way the measurement did. AAA throughout.
 from __future__ import annotations
 
 import pytest
-import yaml
 
-from conftest import ROOT
+import ownmanifest
 from simplon.adapters import gh
 from simplon.adapters.hostinstall import State
 from simplon.kernel.run import Result
@@ -94,7 +93,7 @@ def test_a_repo_named_twice_is_refused_whatever_its_pins_and_case():
 
 def test_simplons_own_manifest_declares_gh_stack():
     # arrange
-    data = yaml.safe_load((ROOT / "simplon.yaml").read_text(encoding="utf-8"))
+    data = ownmanifest.document()
 
     # act
     extensions = gh.declared_extensions(data, tuple(data["toolchains"]))

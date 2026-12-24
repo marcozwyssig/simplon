@@ -17,11 +17,46 @@ that release, and `./simplon.sh test release-notes` measures it against the
 merges in the release's own range, so a change cannot go out undescribed. That
 command is the catalogue's `test:release-notes`, so the rule is the kernel's
 and every product that keeps release notes can run it; what is simplon's own is
-the `releases:` section in `simplon.yaml` naming this page and those two
+the `releases` section in its manifest naming this page and those two
 numbers. The numbers below are issues and pull requests in [this
 repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
+
+## 0.81.0
+
+This release opens M2.3 (simplon starts from its model).
+
+**What a product has to do:**
+
+- **A product that commits `editor/`** runs its `support firn editor` again and commits what it wrote, before it raises
+  firn to v0.29.0 (si#1350). From that version on firn's builder image gives `firnBinary` only to a build that applies
+  firn's Gradle plugin, so `build:editor-binary` is red with the old file.
+- A manifest that pins a single value to a list parameter is refused with the line to write; no manifest we could read
+  does.
+
+**What changed in every release:**
+
+- **simplon's own manifest is a firn model** (si#1345, part of si#456): `delivery/model/simplon.firn` replaced
+  `simplon.yaml`, written by `support model migrate`. The manifest is the same document and `help` is the same. In a
+  checkout of simplon every command now needs docker, `help` included.
+  The export of the same manifest that simplon committed beside it (si#346) is gone: every start checks the model.
+- **The commands around a product know a manifest that is a firn model** (si#1346): `simplon init` writes no YAML beside
+  a model, `support toolchain` prints the firn lines to add and names the file, and the workflow census counts a product
+  in either form. It now names a repository that has a launcher and neither form. What firn says about a model it
+  accepts, a warning above all, is shown at the start.
+- **A single value pinned where a command takes a list is refused at load** (si#1347), with the line to write. Until now
+  `with: { extra: "x.db" }` was taken apart into letters.
+- An empty repository no longer turns the workflow census red (si#1348).
+- **The firn editor's project applies firn's Gradle plugin** (si#1350, reported by cleon-firn), without a version: the
+  builder image resolves the one it holds. Every builder the kernel accepts (v0.27.1 or later) holds it, so the oldest
+  accepted version stays the same.
+- **`test:release-notes` tells another repository's ticket from the product's own** (si#1352, reported by cleon-firn).
+  `netctl#12` and `owner/repo#12` are no longer asked for as `#12`, and no longer stand for it in the notes. `#12`, a
+  two-letter prefix such as `si#12`, and the product's or repository's own name count as before. A merge that names only
+  a foreign ticket counts as naming none.
+
+**Also in this release:** the kernel pins its own 0.80.0 image (#1344).
 
 ## 0.80.0
 

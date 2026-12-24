@@ -30,6 +30,7 @@ import yaml
 
 from simplon.tasks import cipipeline, testrun, workflowgen
 
+import ownmanifest
 from conftest import ROOT  # noqa: E402 - the one product-root anchor (si#283)
 WORKFLOWS = ROOT / ".github" / "workflows"
 REPORT_COMMAND = "exec ./simplon.sh test report"
@@ -47,13 +48,13 @@ def _uploads_the_report(step: dict) -> bool:
 
 
 def _manifest() -> dict:
-    return yaml.safe_load((ROOT / "simplon.yaml").read_text(encoding="utf-8"))
+    return ownmanifest.document()
 
 
 def _suites() -> testrun.Suites:
     """The manifest's taxonomy through the KERNEL's own loader, not through a second reading of the YAML:
     a section this test accepted and the kernel refused would say nothing about what runs."""
-    return testrun.declared(_manifest(), "simplon.yaml")
+    return testrun.declared(_manifest(), ownmanifest.PATH.name)
 
 
 def _steps() -> list[tuple[str, dict]]:

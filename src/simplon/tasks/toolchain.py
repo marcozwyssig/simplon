@@ -33,6 +33,10 @@ that honest - the shape is located by indentation only (no reflow, no reindent o
 and the result is PARSED BACK and compared against what the old loader-based path would have produced
 before a single byte is written. A splice that would change anything but the commands it adds never
 reaches the disk.
+
+A FIRN MODEL IS NOT EDITED (si#1346). It may be several files, a group may stand in any of them, and the kernel has
+no reader that says where: the lines to write are rendered with the exporter `support model migrate` uses, printed,
+and the command is red with the model's name.
 """
 from __future__ import annotations
 
@@ -47,7 +51,7 @@ from typing import NoReturn
 import typer
 import yaml
 
-from simplon.manifest import context, launcherenv, layout, outputs, yamllines
+from simplon.manifest import catalogue, context, deliverymodel, launcherenv, layout, outputs, yamllines
 from simplon.adapters import cachedir, docker, hostpath, labinstance
 from simplon.kernel import log
 from simplon.tasks import buildcopy, profiles
@@ -626,11 +630,8 @@ def scaffold(language: str, version: str = "") -> int:
     `KeyError: 'version'` on the first line. A parameter the CLI can carry has to be a parameter.
     """
     path = _manifest_path()
-    if path.suffix == ".firn":
-        # si#1333: what this command splices is YAML, and the manifest of this product is a firn model.
-        log.die(f"`support toolchain {language}` writes YAML, and this product's manifest is the firn model {path}: "
-                f"nothing was written. Write the toolchain and its commands into the model")
-    text = path.read_text(encoding="utf-8")
+    modelled = path.suffix == ".firn"
+    text = context.current().manifest_text() if modelled else path.read_text(encoding="utf-8")
     # EVERY TOOLCHAIN IS NAMED IN `toolchains:` (si#525), the host ones too: it is the list the kernel
     # reads to know what is on, so a language scaffolded here also turns its Claude LSP set on. Named
     # FIRST, so an unknown name is refused before anything is written.
@@ -639,11 +640,14 @@ def scaffold(language: str, version: str = "") -> int:
         if version:
             # A host toolchain has no image to pin, so a version here would be dropped silently (si#921).
             # Node's version is the manifest's own key, and the message names the line to write.
-            where = (f'write `node: {{ version: "{version}" }}` into {path.name} instead' if language == "node"
+            line = f'node {{ version = "{version}" }}' if modelled else f'node: {{ version: "{version}" }}'
+            where = (f'write `{line}` into {path.name} instead' if language == "node"
                      else "drop the version")
             log.die(f"`support toolchain {language}` takes no version: {language} is a host toolchain, "
                     f"not a pinned image; {where}")
             raise SystemExit(1)
+        if modelled and listed != text:
+            _refuse_a_model(language, path, listed, {})
         _report_listed(language, listed != text)
         if listed != text:
             path.write_text(listed, encoding="utf-8")
@@ -670,6 +674,10 @@ def scaffold(language: str, version: str = "") -> int:
         by_phase.setdefault(phase, {})[name] = {"task": body.get("task", "toolchain:run"),
                                                 **({"with": pins} if pins else {})}
         written.append(label)
+    if modelled and (by_phase or listed != text):
+        for name in kept:
+            log.info(f"your own '{name}' is not among the lines: scaffolding never overwrites an edited command")
+        _refuse_a_model(language, path, listed if listed != text else "", by_phase)
     # ALL OR NOTHING (si#371). Every phase is spliced into the text before anything is written, so a
     # phase the splice cannot place refuses the whole profile: a `build model` without the `test model`
     # that checks it would be half a toolchain, written silently.
@@ -685,6 +693,26 @@ def scaffold(language: str, version: str = "") -> int:
     for name in kept:
         log.info(f"kept your own '{name}' - scaffolding never overwrites an edited command")
     return 0
+
+
+def _refuse_a_model(language: str, path: Path, listed: str, by_phase: Mapping[str, Mapping[str, object]]) -> NoReturn:
+    """Print, as a firn model, what `support toolchain` would have added to a YAML manifest, and end red with the
+    model's name (si#1346). `listed` is the manifest text whose `toolchains:` is the new list, "" when it is
+    complete already."""
+    document: dict = {"product": context.current().name}
+    for phase, commands in by_phase.items():
+        node = document
+        for key in _path(phase):
+            node = node.setdefault(key, {})
+        node.update(commands)
+    if listed:
+        document["toolchains"] = yaml.safe_load(listed)["toolchains"]
+    text = yaml.safe_dump(document, sort_keys=False)
+    print(deliverymodel.export(text, deliverymodel.written_out(document), catalogue.load()).text, flush=True)
+    into = (["`toolchains` takes the place of the one that is there"] if listed else []) + (
+        ["the commands go into the group of that name where the model has it"] if by_phase else [])
+    log.die(f"`support toolchain {language}` does not edit a firn model, and nothing was written. Put the printed lines "
+            f"into {path}: {', and '.join(into)}")
 
 
 def _report_listed(name: str, added: bool) -> None:

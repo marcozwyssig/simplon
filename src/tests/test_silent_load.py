@@ -7,13 +7,12 @@ import re
 
 import pytest
 
+import ownmanifest
 import realmanifests
 
 from simplon.manifest import catalogue
 from simplon.manifest import load as manifest
 from simplon.tasks.migrate import migrate_text
-
-_SIMPLON = (pathlib.Path(__file__).resolve().parents[2] / "simplon.yaml").read_text(encoding="utf-8")
 
 
 _OK_PRODUCT = "product: demo\n"
@@ -21,14 +20,14 @@ _OK_PRODUCT = "product: demo\n"
 
 def _misspell(text: str, area: str, typo: str) -> str:
     new, count = re.subn(rf"^{area}:", f"{typo}:", text, count=1, flags=re.M)
-    assert count == 1, f"simplon.yaml has no top-level `{area}:` to misspell"
+    assert count == 1, f"the manifest has no top-level `{area}:` to misspell"
     return new
 
 
 @pytest.mark.parametrize("area, typo", [("ci", "ic"), ("support", "suport")])
 def test_a_misspelt_area_is_refused_with_the_area_it_meant(area, typo):
     with pytest.raises(ValueError) as refused:
-        manifest.load(_misspell(_SIMPLON, area, typo), catalogue=catalogue.load())
+        manifest.load(_misspell(ownmanifest.TEXT, area, typo), catalogue=catalogue.load())
     assert f"declares `{typo}:`, which is not an area, yet it carries `{typo}." in str(refused.value)
     assert f"Did you mean `{area}:`?" in str(refused.value)
 
@@ -44,7 +43,7 @@ def test_a_misspelt_cd_with_its_matrix_is_refused():
 def test_a_data_section_without_commands_still_loads():
     # #159: a top-level key the kernel does not read is product data, and stays so - even one with
     # `impl:` inside it, which netctl's and swi's `suites:` gates carry.
-    text = _SIMPLON + "\npacker:\n  default: dev\n  build: { cpus: 2 }\n  gates:\n    - { impl: \"x.y:z\" }\n"
+    text = ownmanifest.TEXT + "\npacker:\n  default: dev\n  build: { cpus: 2 }\n  gates:\n    - { impl: \"x.y:z\" }\n"
     manifest.load(text, catalogue=catalogue.load())
 
 

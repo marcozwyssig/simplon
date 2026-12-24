@@ -185,10 +185,10 @@ import re
 from typing import NamedTuple
 
 import pytest
-import yaml
 
 from simplon.manifest import catalogue as catalogue_mod
 
+import ownmanifest
 import sitepages
 from conftest import ROOT
 
@@ -1121,6 +1121,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # 0.38.0). Counted as diagnosis because the annotation is the body's own declared contract. The honest
     # edge: a body that only formats the value would have worked with the wrong type. Measured before
     # shipping: over the nine reachable manifests, 0 of the 196 pins whose body imports here were refused.
+    # si#1347 added the list to the same raise: a text pinned where the body takes a list was read letter by letter.
     ("signatures", "check_pinned_types", "pins"): DIAGNOSIS,
     ("task", "resolve_ref", "cannot import module"): DIAGNOSIS,
     ("task", "resolve_ref", "has no attribute"): DIAGNOSIS,
@@ -2393,7 +2394,7 @@ REACH: dict[tuple[str, str, str], str] = {
     # stray key under a carrier of simplon's own would be refused exactly the same way. It declares no
     # carrier today, which is why the claim is about the parser rather than about a placement.
     # si#267. MERGED, and it is a placement rather than a claim about a parser: this kernel's own
-    # `simplon.yaml` names `runner: { kind: self-hosted-debian, labels: ghr-8 }`, so both rules rule on
+    # `simplon.firn` names `runner: { kind: self-hosted-debian, labels: ghr-8 }`, so both rules rule on
     # the kernel's own CI job every time the workflows are generated.
     ("workflowgen", "_machine", "declares both"): REACH_MERGED,
     ("workflowgen", "_with_runner_env", "already sets"): REACH_MERGED,
@@ -2508,7 +2509,7 @@ REACH: dict[tuple[str, str, str], str] = {
     ("fetchfile", "_mirrors", "names the entry's own `url:` again"): REACH_MERGED,
     ("devservers", "_refuse_unless_local", "the dev servers serve the local tree"): REACH_MERGED,
     ("releasenotes", "declared", "which is outside the product root"): REACH_MERGED,
-    # si#916 F10: MERGED - `website:` is read from the manifest a product loads, and the kernel's own simplon.yaml
+    # si#916 F10: MERGED - `website:` is read from the manifest a product loads, and the kernel's own simplon.firn
     # is the one manifest that wrote `after:`; it moved to the `published` kind in the same change.
     ("site", "pages", "`after:` is retired (si#916)"): REACH_MERGED,
 }
@@ -4379,7 +4380,7 @@ def _the_kernels_own_coordinates() -> tuple[str, ...]:
     placed: set[str] = set()
     for node in (getattr(cat, "groups", {}) or {}).values():
         placed |= _catalogue_placements(node)
-    document = yaml.safe_load((ROOT / "simplon.yaml").read_text(encoding="utf-8")) or {}
+    document = ownmanifest.document()
     own: set[str] = set()
     # The product's tree in the ci / cd / support form (si#344): the phase groups stand under the two
     # areas, `support` on its own, and `cd:`'s data keys (`default`, `environments`) place nothing.
@@ -4392,7 +4393,7 @@ def _the_kernels_own_coordinates() -> tuple[str, ...]:
     # happened when simplon.yaml left `groups:` and this read stayed on it. Refused rather than trusted.
     if not own:
         raise ValueError(
-            "simplon.yaml places no coordinate under ci / cd / support as read here, so the subtraction "
+            "simplon.firn places no coordinate under ci / cd / support as read here, so the subtraction "
             "below would remove nothing - the read is broken, not the manifest")
     coordinates = placed - own
     if not coordinates:
@@ -4461,7 +4462,7 @@ def _populations(monkeypatch) -> dict[str, list[str]]:
         return original_validate(data, *args, **kwargs)
 
     monkeypatch.setattr(manifest_mod._ManifestModel, MODEL_ENTRY, validate)
-    manifest_mod.load((ROOT / "simplon.yaml").read_text(encoding="utf-8"), catalogue=catalogue_mod.load())
+    ownmanifest.loaded()
     return seen
 
 
@@ -4612,8 +4613,7 @@ def test_the_kernels_own_manifest_violates_none_of_its_own_expression_rules():
     from simplon.manifest import load as manifest_mod
 
     # act
-    loaded = manifest_mod.load((ROOT / "simplon.yaml").read_text(encoding="utf-8"),
-                               catalogue=catalogue_mod.load())
+    loaded = ownmanifest.loaded()
 
     # assert: it really loaded a tree rather than an empty one that would satisfy this vacuously
     assert loaded.groups
@@ -4711,7 +4711,7 @@ def test_the_page_prints_the_catalogues_own_size_and_what_it_places():
     The number this pair replaced - 14 of 22 - was typed onto this page, into `CLAUDE.md` and into the
     commit that struck the rule, and nothing anywhere read it back. These two are read back: the size of
     the catalogue and how much of it the catalogue's own tree places are both computed from
-    `catalogue.yaml` and `simplon.yaml`, so a coordinate added tomorrow makes the page wrong and the suite
+    `catalogue.yaml` and `simplon.firn`, so a coordinate added tomorrow makes the page wrong and the suite
     red on the same day.
     """
     # arrange

@@ -45,13 +45,14 @@ from simplon.manifest import catalogue as catalogue_mod
 from simplon.model import command
 from simplon.manifest import load as manifest_mod
 
+import ownmanifest
 from conftest import ROOT
 
 #: The Hugo content tree - every page the site renders lives under it.
 CONTENT = ROOT / "src" / "site" / "content"
 
 #: The product manifest, which is where a GENERATED content page is declared.
-MANIFEST = ROOT / "simplon.yaml"
+MANIFEST = ownmanifest.PATH
 
 #: The catalogue coordinates whose tasks write a Markdown page INTO the content tree. Named rather than
 #: matched on an impl string: a coordinate is the kernel's own vocabulary, the impl behind it is an
@@ -281,7 +282,7 @@ def generated_pages() -> frozenset[Path]:
         raise ValueError(f"the catalogue carries no {missing}, so no generated page could be "
                          f"identified from the manifest")
     impls = {catalogue.tasks[task]["impl"] for task in GENERATING_TASKS}
-    parsed = manifest_mod.load(MANIFEST.read_text(encoding="utf-8"), catalogue=catalogue)
+    parsed = manifest_mod.load(ownmanifest.TEXT, catalogue=catalogue)
     found: set[Path] = set()
     for members in parsed.commands.values():
         for spec in members.values():

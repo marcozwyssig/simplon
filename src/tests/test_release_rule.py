@@ -6,6 +6,8 @@ import pytest
 
 from simplon.manifest import catalogue, load as manifest
 
+import ownmanifest
+
 HEAD = """
 product: demo
 artifacts:
@@ -123,9 +125,8 @@ def test_simplons_image_release_needs_its_port_to_declare_the_verification(monke
     """The declaration is what lets simplon's `release push-image` take `kernel-oci` on `kernel-checked`: without
     it, simplon's own manifest is refused by rule 6."""
     # arrange
-    from conftest import ROOT
     from simplon.model import artifactschema
-    text = (ROOT / "simplon.yaml").read_text(encoding="utf-8")
+    text = ownmanifest.TEXT
     _load(text)  # loads as it is
     monkeypatch.setattr(artifactschema, "VERIFIED_AGAINST_EVIDENCE", frozenset())
 

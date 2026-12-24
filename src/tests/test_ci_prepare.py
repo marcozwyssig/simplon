@@ -14,6 +14,8 @@ import yaml
 from simplon.manifest import artifactsection, catalogue, load as manifest_mod, manifestmodel
 from simplon.tasks import cipipeline, workflowgen
 
+import ownmanifest
+
 _HEAD = """
 product: demo
 tasks:
@@ -371,8 +373,7 @@ def _launcher_runs(job: dict, product: str) -> list[str]:
 
 
 def _simplon_text() -> str:
-    from conftest import ROOT
-    return (ROOT / "simplon.yaml").read_text(encoding="utf-8")
+    return ownmanifest.TEXT
 
 
 def _promotion_text() -> str:
@@ -413,10 +414,7 @@ def test_the_preparation_runs_after_the_launcher_is_provisioned_and_before_the_c
 
 def _on_a_platform_runner(text: str) -> str:
     """`text` with its top-level `runner:` the platform kind `github-macos-arm64`, written or replaced."""
-    import re
-    if re.search(r"^runner:.*$", text, flags=re.M):
-        return re.sub(r"^runner:.*$", "runner: github-macos-arm64", text, count=1, flags=re.M)
-    return text.replace("\nci:\n", "\nrunner: github-macos-arm64\nci:\n", 1)
+    return yaml.safe_dump({**yaml.safe_load(text), "runner": "github-macos-arm64"}, sort_keys=False)
 
 
 @pytest.mark.parametrize("text, product, hosted", [

@@ -24,7 +24,7 @@ PROJECT_DIR = "delivery"
 MODEL_DIR = "model"
 #: The manifest firn writes, below the project.
 OUTPUT = "out/manifest.yaml"
-#: The packages of the M2 a product's model names (measured over the export of simplon.yaml, si#522).
+#: The packages of the M2 a product's model names (measured over the export of simplon's manifest, si#522).
 M2_PACKAGES = ("catalogue", "manifest", "pipeline", "vocabulary")
 #: The staged M2 project's `name`, and so the dependency's key: firn refuses a key that is not the dependency's own
 #: name (E183, si#565).

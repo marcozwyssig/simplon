@@ -344,6 +344,7 @@ PLAIN: dict[str, str] = {
     "DELIVERY_DIR_CACHE": _PATH,
     "DELIVERY_MODEL_RESULT": "si#1333: where a run's manifest lies and its sha256, handed from a command to the ones "
                              "it starts",
+    "DELIVERY_MODEL_SAID": "si#1346: the sha256 of what this process tree has shown of firn's words about a model",
     "DELIVERY_FORWARDED": "the fixed names the launcher was rendered to forward, as a list (si#1156)",
     "DELIVERY_DIR_CACHE_HOST": _PATH,
     "DELIVERY_DIST_CACHE": _PATH,
@@ -595,6 +596,9 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.adapters.modelstart", "hand_over"):
         "the manifest of this run, which its children compare with a sha256: the committed model as firn renders it "
         "(si#1333)",
+    ("simplon.tasks.workflowscensus", "_from_model"):
+        "another product's committed model as GitHub serves it, in a temporary directory firn reads and the call "
+        "removes (si#1346)",
     ("simplon.tasks.dockerpreflight", "_hand_static_client_to_the_job"):
         "one line naming the kernel's own tool directory, appended to `$GITHUB_PATH` (si#1141)",
     ("simplon.adapters.oras", "_fetch_release"): _FETCHED,

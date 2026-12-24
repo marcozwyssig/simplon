@@ -2,7 +2,7 @@
 
 WHY THIS FILE EXISTS SEPARATELY from test_workflowgen.py. That module proves the generator works on a
 fixture. This one proves it is USED - that the files in `.github/workflows/` are the ones
-`simplon.yaml` describes, and that none of them has quietly stopped being either generated or
+`simplon.firn` describes, and that none of them has quietly stopped being either generated or
 declared. It is the drift gate itself, run by the product's own unit suite, exactly as
 `tasks:generate --check` is meant to be.
 
@@ -27,14 +27,13 @@ existed and by somebody who was not trying to make it pass.
 
 import yaml
 
-from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import artifactsection
 from simplon.tasks import cipipeline, workflowgen, workflows
-from simplon.manifest import load as manifest_mod
 
+import ownmanifest
 from conftest import ROOT
 
-MANIFEST = ROOT / "simplon.yaml"
+MANIFEST = ownmanifest.PATH
 
 #: The product token the launcher carries, and therefore the one the generated steps must use.
 PRODUCT = "simplon"
@@ -50,7 +49,7 @@ MODEL_LEFT_OUT = ("it is the `by:` of a `generated:` entry, which `test generate
                   "and compares with the committed tree itself; run before it in the same job, it would leave that "
                   "gate comparing the regenerated tree with itself (si#886)")
 
-#: Why both homebrew leaves stay out of ci.yml, as simplon.yaml states it: the formula refuses a local-version wheel.
+#: Why both homebrew leaves stay out of ci.yml, as simplon.firn states it: the formula refuses a local-version wheel.
 HOMEBREW_SKIP = ("needs a tagged commit: the formula refuses a wheel with a local version (si#543), measured on "
                  "ghr-8 in PR #890; the release checks the formula")
 
@@ -61,18 +60,19 @@ HANDOFF_PREFIX = workflowgen.HANDOFF_ARCHIVE.split("{artifact}")[0].format()
 def _declared():
     """What the `support github workflows` verb assembles (si#863): the declared entries and the derived
     ci.yml, through the verb's own function, so the gate cannot read a narrower set than the verb writes."""
-    data = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))
-    return workflows.assemble(_loaded(), data, product=PRODUCT, root=ROOT)
+    data = ownmanifest.document()
+    return workflows.assemble(_loaded(), data, product=PRODUCT, root=ROOT,
+                              start_image=ownmanifest.START_IMAGE)
 
 
 def _loaded():
-    return manifest_mod.load(MANIFEST.read_text(encoding="utf-8"), catalogue=catalogue_mod.load())
+    return ownmanifest.loaded()
 
 
 def _report():
     """Every input from MANIFEST, none from the registered ProductContext: which context an earlier test left
     registered must not decide this gate (it did, for #620's first push)."""
-    data = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))
+    data = ownmanifest.document()
     return workflowgen.check(_declared(), ROOT, manifest=_loaded(), product=PRODUCT, source=MANIFEST.name,
                              artifacts=artifactsection.declared(data), reports=workflowgen.report_dir(data))
 
@@ -92,7 +92,7 @@ def test_the_committed_workflows_agree_with_the_manifest():
 
     # Assert
     assert [drift.path for drift in report.drifted] == [], (
-        "a committed workflow no longer says what simplon.yaml says; regenerate with "
+        "a committed workflow no longer says what simplon.firn says; regenerate with "
         "`./simplon.sh support github workflows`\n" + "\n".join(d.diff for d in report.drifted))
 
 
@@ -158,7 +158,7 @@ def test_no_checkout_in_this_repository_leaves_the_job_token_in_git_config():
 
 
 def test_the_generated_workflow_carries_the_prose_it_was_written_with():
-    """The reasons stated in simplon.yaml reach the files that act on them.
+    """The reasons stated in simplon.firn reach the files that act on them.
 
     si#40's second hard question, checked on the real files rather than on a fixture: a generator that
     dropped the reasoning would have made these files worse than the hand-written ones they replaced. Since
@@ -439,11 +439,11 @@ def test_simplon_without_its_ci_entry_derives_every_leaf_report_last():
     completed by their ports, the `after_all` leaf (`test report`) last - not that each would run bare: two of
     the D13 leaves do not (si#537, above) and say `ci: { skip: }`.
     """
-    text = MANIFEST.read_text(encoding="utf-8")
     manifest = _loaded()
-    data = yaml.safe_load(text)
+    data = ownmanifest.document()
 
-    (ci,) = [w for w in cipipeline.workflows(manifest, data, product=PRODUCT) if w.key == cipipeline.KEY]
+    (ci,) = [w for w in cipipeline.workflows(manifest, data, product=PRODUCT, start_image=ownmanifest.START_IMAGE)
+             if w.key == cipipeline.KEY]
     rendered = workflowgen.render(ci, manifest=manifest, product=PRODUCT, source=MANIFEST.name,
                                   artifacts=artifactsection.declared(data), reports=workflowgen.report_dir(data))
     job = yaml.safe_load(rendered)["jobs"][cipipeline.KEY]
@@ -508,9 +508,32 @@ def test_simplon_without_its_ci_entry_derives_every_leaf_report_last():
 def test_the_gate_assembles_the_workflows_the_verb_writes():
     """si#863: with `workflows.ci` gone from the manifest, ci.yml is still among what the gate reads, because
     the verb derives it; and the files on disk are all accounted for by that set."""
-    data = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))
-    assembled = workflows.assemble(_loaded(), data, product=PRODUCT, root=ROOT)
+    data = ownmanifest.document()
+    assembled = _declared()
     (ci,) = [w for w in assembled if w.path == ".github/workflows/ci.yml"]
     assert "ci" not in data.get("workflows", {})
     assert ci.derived and ci.generated
     assert workflowgen.unmanaged(assembled, ROOT) == ()
+
+
+def test_every_committed_job_has_the_firn_image_before_its_first_launcher_start():
+    """si#1345: simplon's manifest is a firn model, so a job that starts the launcher before the image is there fails
+    on a private package, and only a release would show it for release.yml."""
+    # Arrange
+    rows = []
+    for path in WORKFLOW_PATHS:
+        for name, job in yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))["jobs"].items():
+            steps = job["steps"]
+            starts = [at for at, step in enumerate(steps) if any(
+                line.strip().removeprefix("exec ").startswith(f"./{PRODUCT}.sh")
+                for line in str(step.get("run", "")).splitlines())]
+            asks = [at for at, step in enumerate(steps)
+                    if ownmanifest.START_IMAGE in str((step.get("env") or {}).get("IMAGES", "")).split()]
+            rows.append((path, name, starts, asks))
+
+    # Act
+    late = [(path, name) for path, name, starts, asks in rows if starts and not (asks and asks[0] < starts[0])]
+
+    # Assert: a population, and the one job that starts nothing
+    assert late == []
+    assert [name for _, name, starts, _ in rows if not starts] == ["pages"]

@@ -10,6 +10,8 @@ from simplon.model import command, task
 from simplon.model.task import mangle
 from simplon.tasks.image import build
 
+import ownmanifest
+
 
 def test_a_catalogue_coordinate_names_its_generated_class():
     # act / assert
@@ -89,8 +91,8 @@ def test_assembling_the_cli_imports_the_class_of_a_placed_coordinate_only():
             "print('\\n'.join(sorted(seen)))\n")
     classes = {f"simplon.tasks.{mangle(c)}" for c in catalogue.load().tasks}
     from simplon.manifest import load as manifest_mod
-    mf = manifest_mod.load((ROOT / "simplon.yaml").read_text(encoding="utf-8"), catalogue=catalogue.load())
-    # placed by simplon.yaml or by the catalogue's own tree: the merged manifest's commands
+    mf = ownmanifest.loaded()
+    # placed by simplon.firn or by the catalogue's own tree: the merged manifest's commands
     placed = {f"simplon.tasks.{mangle(spec.task)}" for members in mf.commands.values()
               for spec in members.values() if isinstance(spec, command.TaskCommand) and spec.task}
 

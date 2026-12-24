@@ -9,7 +9,8 @@ kernel task `docs:workflows-census` (si#1022) writes from the GitHub API, and th
 measured.
 
 **The population is computed.** A product is every repository of the owner that carries a root
-`<stem>.sh` beside a root `<stem>.yaml`, the launcher and the manifest `init` writes. A run that cannot
+`<stem>.sh`, the launcher, beside its manifest: a root `<stem>.yaml`, or a firn model below `delivery/model/`
+(si#1346). A launcher without either, or a model without a launcher, is named below the table. A run that cannot
 read every one of them writes nothing, so this page shows the last complete measurement, never a short one.
 It reads with the owner's own token, or with a GitHub App token minted for the owner (`token: app` with
 `owner:`, si#1026); which of the two it holds is asked of GitHub, and an App installed on selected
@@ -55,4 +56,12 @@ Each workflow file, and each entry of the product's `workflows:` section, is one
 {{- end }}
 </tbody>
 </table>
+{{- with $census.left_out }}
+<p>Not in the table:</p>
+<ul>
+{{- range . }}
+<li>{{ . }}</li>
+{{- end }}
+</ul>
+{{- end }}
 {{< /workflow-census.inline >}}

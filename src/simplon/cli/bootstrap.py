@@ -51,7 +51,9 @@ Design / scope (best-effort MINIMAL slice; netctl#651 strand 4 is under-specifie
         `./<product>.sh help` runs on a fresh clone with nothing to vendor;
       - PURE render (text only, no I/O, no yaml/pydantic import) split from the file-writing, so the manifest
         can be validated and the file set asserted in unit tests;
-      - clobber-safety: refuses to overwrite an existing file unless `--force`.
+      - clobber-safety: refuses to overwrite an existing file unless `--force`;
+      - a product whose manifest is a firn model gets everything but the YAML (si#1346): the kernel refuses a
+        product with both.
 
     DEFERRED to a fuller scaffolder (documented, deliberately NOT built here)
       - a `bootstrap`/`init` subcommand woven into an assembled product CLI (the `simplon` console
@@ -71,7 +73,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import simplon
-from simplon.manifest import launcherenv, layout, starter
+from simplon.manifest import context, launcherenv, layout, modelfiles, starter
 from simplon.tasks import gitops
 # si#690: the launchers' renderer lives one layer down, so `support launchers` can reach it; the
 # scaffold and `--launchers-only` use it from there, under the names they always had.
@@ -498,6 +500,26 @@ layout:
 """
 
 
+#: The same advice for a product whose manifest is a firn model (si#1346).
+_LAYOUT_IN_YAML = """in `@@PRODUCT@@.yaml` rather than
+working around it per command:
+
+```yaml
+layout:
+  tests: test
+```
+"""
+_LAYOUT_IN_MODEL = """in the model below `delivery/model/` rather than
+working around it per command:
+
+```firn
+layout {
+  tests = "test"
+}
+```
+"""
+
+
 _SRC_README = """\
 # src/
 
@@ -627,6 +649,26 @@ def apply_ignore_block(path: Path, block: str) -> bool:
     return True
 
 
+def model_of(name: str, target: Path) -> Path | None:
+    """The firn model that is the manifest of the product `name` at `target`, or None (si#1346). A product with a
+    model AND a YAML is refused, as every start refuses it."""
+    product = context.ProductContext(name=name, root=target, manifest_path=target / f"{name}.yaml")
+    try:
+        return context.model_path(name, target) if product.from_model() else None
+    except context.ManifestUnreadable as both:
+        raise ValueError(f"simplon init: nothing was written. {both}") from None
+
+
+def _beside_a_model(files: dict[str, str], product: str, target: Path, orch_dir: str) -> None:
+    """Make the rendered skeleton one for a product with a firn model (si#1346): no YAML, since the kernel refuses
+    a product with both, and launchers that carry what the MODEL names rather than what the starter does."""
+    del files[f"{product}.yaml"]
+    readme = f"{layout.DEFAULT_TESTS}/README.md"
+    files[readme] = files[readme].replace(_LAYOUT_IN_YAML.replace("@@PRODUCT@@", product), _LAYOUT_IN_MODEL)
+    for rel, encoded in launcher_bytes(product, target, orch_dir).items():
+        files[rel] = encoded.decode("utf-8").replace("\r\n", "\n")
+
+
 def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAULT_ORCH_DIR,
           templated: bool = True) -> list[Path]:
     """Render the skeleton and write it under ``target``, returning the written paths (sorted). Creates parent
@@ -636,11 +678,16 @@ def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAU
     and writes nothing (si#506): ``force`` writes what is missing next to files the scaffold wrote as they are.
 
     Line endings come from `newline_for`, so what is written is decided by the host the file will RUN on and
-    not by the one it was scaffolded on (si#57)."""
+    not by the one it was scaffolded on (si#57).
+
+    A product with a firn model gets no YAML, forced or not (`_beside_a_model`)."""
     product = validate_product_name(name)
+    modelled = model_of(product, target) is not None
     # render() validates `orch_dir`, and it does so before any directory is created: a refused path must
     # leave no half-scaffold behind.
     files = render(product, orch_dir=orch_dir, templated=templated, env_pass=starter_env_pass(product))
+    if modelled:
+        _beside_a_model(files, product, target, orch_dir)
     # Taken OUT of the clobber rule and out of the write loop both, because it is the one rendered path
     # the product may already own - see `apply_ignore_block`. Leaving it in would mean a scaffold into
     # any existing repository refuses everything over a file the scaffold is not entitled to anyway.
@@ -683,15 +730,19 @@ def next_steps(name: str, target: Path, *, orch_dir: str = DEFAULT_ORCH_DIR) -> 
     the launcher provisions its own venv and installs the pinned kernel from PyPI on first run."""
     product = validate_product_name(name)
     block = validate_orch_dir(orch_dir)
+    model = model_of(product, target)
+    manifest = f"{product}.yaml" if model is None else model.relative_to(target).as_posix()
+    fill_in = (f"fill in {manifest} with your real commands, under `ci:` / `cd:` / `support:`" if model is None else
+               f"your manifest is the firn model {manifest}, so no {product}.yaml was written")
     return "\n".join([
         f"Scaffolded '{product}' under {target}",
         "",
         "Next steps:",
         f"  1. cd {target}",
         "  2. git init  (if this is a fresh repo)",
-        f"  3. fill in {product}.yaml with your real commands, under `ci:` / `cd:` / `support:`",
+        f"  3. {fill_in}",
         f"  4. run the CLI:  ./{product}.sh help",
-        f"  5. grow it: add commands in {product}.yaml, and a body of your own as a function in a module under",
+        f"  5. grow it: add commands in {manifest}, and a body of your own as a function in a module under",
         f"       {block}/",
     ])
 
@@ -724,6 +775,12 @@ def _manifest_migrate(args: list[str]) -> int:
         return migrate_mod.migrate(args[0])
     candidates = [p for p in sorted(Path.cwd().glob("*.yaml"))
                   if re.search(r"(?m)^product:", p.read_text(encoding="utf-8", errors="replace"))]
+    if not candidates and modelfiles.model_files(Path.cwd()):
+        # si#1346: "found no *.yaml" would read as a broken checkout.
+        print(f"simplon manifest migrate: nothing to migrate - the manifest here is the firn model below "
+              f"{modelfiles.PROJECT_DIR}/{modelfiles.MODEL_DIR}/, and this command rewrites the older forms of a "
+              f"YAML manifest", file=sys.stderr)
+        return 2
     if len(candidates) != 1:
         print(f"simplon manifest migrate: name the manifest - found "
               f"{', '.join(p.name for p in candidates) or 'no *.yaml with a top-level product:'} here",

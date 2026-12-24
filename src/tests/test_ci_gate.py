@@ -17,6 +17,7 @@ from simplon.manifest import catalogue
 from simplon.manifest import load as manifest
 from simplon.model.command import AggregateCommand, CiGate, CiMatrix, CiRunner
 
+import ownmanifest
 from conftest import ROOT
 from ghstub import calls_made, gh_on_path
 
@@ -226,7 +227,7 @@ def test_an_env_value_with_an_expression_points_at_the_secrets_module():
 
 
 def test_the_kernels_own_catalogue_and_manifest_declare_no_gate():
-    loaded = manifest.load((ROOT / "simplon.yaml").read_text(), catalogue=catalogue.load())
+    loaded = ownmanifest.loaded()
     assert all(getattr(command, "gate", None) is None
                for group in loaded.commands.values() for command in group.values())
 

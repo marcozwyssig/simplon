@@ -13,7 +13,7 @@ publish and never write a word.
 WHAT IS LEFT HERE IS WHAT IS SIMPLON'S. Five assertions, and each is a statement about THIS page, THIS
 manifest or THIS repository's own number:
 
-  * the page's prose names the same floor `simplon.yaml` declares, and its introduction names the same
+  * the page's prose names the same floor `simplon.firn` declares, and its introduction names the same
     completeness floor. Two sources for one number is the defect this whole suite exists to hunt, and the
     kernel cannot hold them together - it has no idea how a given product phrases its own prose;
   * exactly ONE section is excused from completeness, and it is the page's own floor. The kernel takes no
@@ -49,6 +49,7 @@ from simplon.manifest import catalogue as catalogue_mod, context
 from simplon.manifest import load as manifest_mod
 from simplon.tasks import releasenotes
 
+import ownmanifest
 import sitepages
 from conftest import ROOT
 
@@ -63,14 +64,14 @@ def _declared(monkeypatch) -> releasenotes.Declared:
     it. pytest reverts the attribute at the end of the test that set it.
     """
     monkeypatch.setattr(context, "_current",
-                        context.ProductContext("simplon", ROOT, ROOT / "simplon.yaml"))
+                        ownmanifest.CONTEXT)
     spec = releasenotes.declared(context.current().manifest_data())
-    assert spec is not None, "simplon.yaml's own `releases:` section must load - the gate reads it too"
+    assert spec is not None, "simplon.firn's own `releases:` section must load - the gate reads it too"
     return spec
 
 
 def test_the_page_states_the_floor_the_manifest_holds_it_to(monkeypatch):
-    """The floor lives in two places - `simplon.yaml` and the page's own prose - so it is pinned here.
+    """The floor lives in two places - `simplon.firn` and the page's own prose - so it is pinned here.
 
     Without this, moving the floor in the manifest alone would quietly excuse a missing section while the
     page still promised to cover it. The kernel cannot hold these two together: it reads the manifest and
@@ -93,7 +94,7 @@ def test_the_page_states_the_floor_the_manifest_holds_it_to(monkeypatch):
     # assert
     assert floor in intro, (
         f"the page's introduction must name {floor} as the first release with notes, because that is "
-        f"the floor simplon.yaml holds it to")
+        f"the floor simplon.firn holds it to")
 
 
 def test_the_page_says_from_which_release_every_ticket_is_named(monkeypatch):
@@ -113,7 +114,7 @@ def test_the_page_says_from_which_release_every_ticket_is_named(monkeypatch):
     # assert
     assert boundary in intro, (
         f"the page's introduction must name {boundary} as the release from which every merged ticket is "
-        f"listed, because that is the boundary simplon.yaml holds it to")
+        f"listed, because that is the boundary simplon.firn holds it to")
 
 
 def test_exactly_one_section_is_excused_from_completeness(monkeypatch):
@@ -150,7 +151,7 @@ def test_the_excused_section_really_is_the_one_that_could_not_pass(monkeypatch):
     An exemption is worth nothing if the thing it excuses would have passed anyway - it then guards
     nothing and merely stands there looking justified. So the excused section is required to be genuinely
     incomplete. The day somebody writes those numbers into it, this goes red and says the useful thing:
-    the exemption has outlived its reason, so move `complete_from:` down in `simplon.yaml` and delete it.
+    the exemption has outlived its reason, so move `complete_from:` down in `simplon.firn` and delete it.
 
     Same shape as `REFUSED_VERSION` in `test_case_python_chapter.py`, where a version exempted from "must
     be a tag" is required, in its own assertion, to really never have been cut.
@@ -161,16 +162,17 @@ def test_the_excused_section_really_is_the_one_that_could_not_pass(monkeypatch):
     start, end = releasenotes.ranges_under_test(ROOT, body, spec.first)[spec.first]
 
     # act
+    own = releasenotes.own_of(ROOT, "simplon")
     merged = {number for sha, subject in releasenotes.merges_in(ROOT, start, end)
-              for number in releasenotes.tickets_of(ROOT, sha, subject)}
-    named = releasenotes.tickets_in(releasenotes.sections(body)[spec.first])
+              for number in releasenotes.tickets_of(ROOT, sha, subject, own)}
+    named = releasenotes.tickets_in(releasenotes.sections(body)[spec.first], own)
 
     # assert
     assert merged, f"no ticket was merged into {start}..{end}, so the exemption rules on nothing"
     assert merged - named, (
         f"the {releasenotes.tag_of(spec.first)} section now names every one of the {len(merged)} tickets "
         f"merged into {start}..{end}, so its exemption guards nothing: set `complete_from:` to "
-        f"{releasenotes.spell(spec.first)} in simplon.yaml and delete it")
+        f"{releasenotes.spell(spec.first)} in simplon.firn and delete it")
 
 
 def test_the_local_gate_reaches_the_notes_guard():
@@ -196,7 +198,7 @@ def test_the_local_gate_reaches_the_notes_guard():
     `releasenotes.declared()`, so there is no process-global product to register and nothing to revert.
     """
     # arrange
-    source = (ROOT / "simplon.yaml").read_text(encoding="utf-8")
+    source = ownmanifest.TEXT
     raw = yaml.safe_load(source)
     mf = manifest_mod.load(source, catalogue=catalogue_mod.load())
 

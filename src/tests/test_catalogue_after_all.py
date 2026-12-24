@@ -13,7 +13,7 @@ import pytest
 
 from simplon.manifest import catalogue
 from simplon.manifest import load as manifest
-from conftest import ROOT
+import ownmanifest
 
 
 def _loaded(text: str):
@@ -21,7 +21,7 @@ def _loaded(text: str):
 
 
 def test_the_report_task_runs_after_all():
-    loaded = manifest.load((ROOT / "simplon.yaml").read_text(), catalogue=catalogue.load())
+    loaded = ownmanifest.loaded()
     placed = [c for group in loaded.commands.values() for c in group.values()
               if getattr(c, "task", "") == "test:report"]
     assert placed, "simplon's manifest places test:report"

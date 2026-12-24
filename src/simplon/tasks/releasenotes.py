@@ -111,7 +111,16 @@ _HEADING = re.compile(r"^## (\d+\.\d+\.\d+)\s*$", re.MULTILINE)
 #: THE LIMIT IS RECORDED RATHER THAN IMPLIED. A subject is what the rule can read, so a ticket closed
 #: inside another ticket's merge is invisible to it. That is a floor on what the notes must say, not a
 #: claim that it is the ceiling.
-_TICKET = re.compile(r"(?:si)?#(\d+)\b")
+#:
+#: WHAT STANDS BEFORE THE `#` DECIDES WHOSE TICKET IT IS (si#1352): `netctl#12` and `owner/repo#12` are another
+#: repository's. The first group takes that word, `_references` judges it.
+_TICKET = re.compile(r"([\w./-]*)#(\d+)\b")
+
+#: A house prefix, `si#N` here and `ac#N` in agile-cockpit: two letters and nothing else. A RULE BY LENGTH,
+#: because no product declares its prefix, so there is no value to compare with. What it costs, both ways: a
+#: product whose own prefix is longer has it read as another repository's and writes `#N` or its own name,
+#: `<product>#N`, which always count; and `si#N` in another product's text is still read as that product's ticket.
+_PREFIX = re.compile(r"[A-Za-z]{2}")
 _BRANCH = re.compile(r"\bsi(\d+)-")
 
 #: The two spellings of the kernel's own house, `si#N` and a `si<N>-` branch (si#1138). A missing number is
@@ -145,6 +154,20 @@ class Declared:
     page: Path
     first: Version
     complete_from: Version
+
+
+@dataclass(frozen=True)
+class Own:
+    """What a `name#N` may say before the `#` and still mean this product's ticket (si#1352): the product's name,
+    and its repository as the origin URL spells it, `github.com/owner/repo` - "" when there is no origin."""
+
+    product: str
+    origin: str = ""
+
+    def named(self, name: str) -> bool:
+        """`repo` and `owner/repo` are both ends of the origin's path; GitHub reads them in any case."""
+        said = name.casefold()
+        return said == self.product.casefold() or f"/{self.origin}".casefold().endswith(f"/{said}")
 
 
 def version_of(text: str) -> Version | None:
@@ -377,12 +400,60 @@ def syncs_in(root: Path, start: str, end: str) -> set[str]:
     return found
 
 
-def tickets_in(text: str) -> set[int]:
-    """Every ticket number a piece of text names, in either spelling."""
-    return {int(n) for n in _TICKET.findall(text)} | {int(n) for n in _BRANCH.findall(text)}
+def own_of(root: Path, product: str) -> Own:
+    """The product's own names: `product` from its context, the repository from `remote.origin.url` in `root`.
+
+    Said on every run, because it decides which references are asked for at all. Without an origin the
+    repository's name is unknown and only the product's counts, which is a warning and not a quiet guess. Read
+    here and not through `github.where`: this needs a name, not an API, so any host will do.
+    """
+    result = gitops.git(root, "config", "--get", "remote.origin.url")
+    if result.rc not in (0, 1):  # 1 is git's "not set"; anything else is a question it did not answer
+        raise RuntimeError(f"`git config --get remote.origin.url` failed in {root} (rc={result.rc}): "
+                           f"{result.err.strip() or 'no output'}")
+    # The URL without its scheme and its credentials, which must not reach a log; `host:owner/repo` is one path.
+    path = re.sub(r"^(?:[A-Za-z+]+://)?(?:[^/]*@)?", "", result.out.strip()).replace(":", "/").rstrip("/")
+    path = path.removesuffix(".git").strip("/") if result.ok else ""
+    if path:
+        repository = "/".join(path.split("/")[-2:])
+        log.info(f"own tickets: `#N`, two letters before it (`si#N`), `{product}#N` and `{repository}#N`; any other "
+                 f"name before the `#` is another repository's ticket")
+    else:
+        log.warn(f"this checkout has no `origin` URL, so its repository's name is unknown: `#N`, two letters before "
+                 f"it (`si#N`) and `{product}#N` are its own tickets, and every other `name#N` or `owner/repo#N` is "
+                 f"read as another repository's, this one's included")
+    return Own(product, path)
 
 
-def tickets_of(root: Path, sha: str, subject: str) -> set[int]:
+def _references(text: str, own: Own) -> tuple[set[int], dict[str, int]]:
+    """The product's own `#N` in `text`, and the other repositories' as written (`netctl#12`) with their number."""
+    mine: set[int] = set()
+    foreign: dict[str, int] = {}
+    for before, digits in _TICKET.findall(text):
+        # `si#1/si#2` is two tickets, so what joins one reference to the last is no part of a name; and a word
+        # that ends in a joint (`pre-#12`) names no repository.
+        name = before.lstrip("._/-")
+        if not name or name[-1] in "._/-" or _PREFIX.fullmatch(name) or own.named(name):
+            mine.add(int(digits))
+        else:
+            foreign[f"{name}#{digits}"] = int(digits)
+    return mine, foreign
+
+
+def tickets_in(text: str, own: Own) -> set[int]:
+    """Every ticket of this product a piece of text names, in any spelling."""
+    return _references(text, own)[0] | {int(n) for n in _BRANCH.findall(text)}
+
+
+def foreign_of(root: Path, sha: str, subject: str, own: Own) -> dict[str, int]:
+    """The other repositories' tickets a merge names, read where `tickets_of` reads (si#1352): the reason a
+    finding gives for a merge that names something and still names no ticket of this product."""
+    if not _GITHUB_PR_MERGE.fullmatch(subject):
+        return _references(subject, own)[1]
+    return _references(_git(root, "log", "--no-merges", "--format=%s", f"{sha}^1..{sha}^2"), own)[1]
+
+
+def tickets_of(root: Path, sha: str, subject: str, own: Own) -> set[int]:
     """The tickets a merge NAMES, reading one level down when GitHub wrote the subject (si#103).
 
     An authored merge subject is a statement about the work, and it is read as one. GitHub's
@@ -394,7 +465,7 @@ def tickets_of(root: Path, sha: str, subject: str) -> set[int]:
     the author wrote it, which for a web-interface merge is the commits the merge brought in.
     """
     if not _GITHUB_PR_MERGE.fullmatch(subject):
-        return tickets_in(subject)
+        return tickets_in(subject, own)
     if brought_nothing(root, sha, subject):
         return set()
     # `^1..^2` names the first two parents, so an octopus merge's third branch would be invisible here.
@@ -403,11 +474,11 @@ def tickets_of(root: Path, sha: str, subject: str) -> set[int]:
     written = {number
                for line in _git(root, "log", "--no-merges", "--format=%s", f"{sha}^1..{sha}^2",
                                 must_answer=True).splitlines()
-               for number in tickets_in(line)}
+               for number in tickets_in(line, own)}
     # The author's statement if there is one, else the only number there is. The fallback keeps the older
     # ranges honest - several merges from before the convention name nothing in their commits either, and
     # dropping them would excuse work rather than describe it.
-    return written or tickets_in(subject)
+    return written or tickets_in(subject, own)
 
 
 def brought_nothing(root: Path, sha: str, subject: str) -> bool:
@@ -436,7 +507,7 @@ def brought_nothing(root: Path, sha: str, subject: str) -> bool:
                        f"{result.err.strip() or 'no output'}")
 
 
-def fell_back_to_the_pull_request(root: Path, sha: str, subject: str) -> bool:
+def fell_back_to_the_pull_request(root: Path, sha: str, subject: str, own: Own) -> bool:
     """True when the only number `tickets_of` could find is the PULL REQUEST's own (si#270).
 
     The distinction is not pedantry, it is what the notes end up asserting. `si#262` is this house's
@@ -455,10 +526,10 @@ def fell_back_to_the_pull_request(root: Path, sha: str, subject: str) -> bool:
     return not {number
                 for line in _git(root, "log", "--no-merges", "--format=%s",
                                  f"{sha}^1..{sha}^2", must_answer=True).splitlines()
-                for number in tickets_in(line)}
+                for number in tickets_in(line, own)}
 
 
-def branch_tickets(root: Path, end: str) -> set[int]:
+def branch_tickets(root: Path, end: str, own: Own) -> set[int]:
     """The tickets the branch under test names, when `end` is GitHub's own merge - si#270's cause A.
 
     THE GATE COULD ONLY EVER FAIL AFTER THE MERGE, and that is what this repairs. `merges_in` walks
@@ -487,7 +558,7 @@ def branch_tickets(root: Path, end: str) -> set[int]:
     return {number
             for line in _git(root, "log", "--no-merges", "--format=%s",
                              f"{end}^1..{end}^2", must_answer=True).splitlines()
-            for number in tickets_in(line)}
+            for number in tickets_in(line, own)}
 
 
 def head_note(root: Path) -> str:
@@ -588,7 +659,7 @@ def check() -> int:
         spec = declared(context.current().manifest_data())
         if spec is None:
             return 1
-        return _assess(context.current().root, spec)
+        return _assess(context.current().root, spec, context.current().name)
     except RuntimeError as exc:
         # `ProductContext.manifest_data()` raises this for a manifest it cannot read or parse, and `_git`
         # raises it for a repository git refuses to open. Both are inside the try for the same reason:
@@ -618,6 +689,11 @@ def _spell(number: int, is_a_pull_request: bool, house: bool) -> str:
     return f"si#{number}" if house else f"#{number}"
 
 
+def _why_foreign(foreign: Mapping[str, int]) -> str:
+    """What to say beside a merge that names another repository's tickets and none of this product's (si#1352)."""
+    return f" (it names only another repository's: {', '.join(foreign)})" if foreign else ""
+
+
 def _plural(count: int, noun: str) -> str:
     """`1 merge` rather than `1 merges`. A report is read by people, and this one is read while somebody
     is already annoyed at it."""
@@ -644,7 +720,7 @@ def _page_text(spec: Declared) -> str | None:
         return None
 
 
-def _assess(root: Path, spec: Declared) -> int:
+def _assess(root: Path, spec: Declared, product: str) -> int:
     """The four verdicts over one product, separated from `check` so the manifest and the git failures
     are handled once, at the seam, rather than in the middle of the rule."""
     body = _page_text(spec)
@@ -671,6 +747,7 @@ def _assess(root: Path, spec: Declared) -> int:
     log.info(f"{spec.page.name}: {len(documented)} documented, {len(released)} tagged, notes from "
              f"{spell(spec.first)}, complete from {spell(spec.complete_from)}")
     log.info(head_note(root))
+    own = own_of(root, product)
 
     findings: list[str] = []
     ruled = 0
@@ -746,22 +823,24 @@ def _assess(root: Path, spec: Declared) -> int:
     for version, (start, end) in sorted(ranges.items()):
         merges = merges_in(root, start, end)
         syncs = syncs_in(root, start, end)
-        silent = [subject for sha, subject in merges
+        silent = [(sha, subject) for sha, subject in merges
                   if sha not in syncs
-                  and not tickets_of(root, sha, subject) and not brought_nothing(root, sha, subject)]
-        merged = {number for sha, subject in merges for number in tickets_of(root, sha, subject)}
+                  and not tickets_of(root, sha, subject, own) and not brought_nothing(root, sha, subject)]
+        merged = {number for sha, subject in merges for number in tickets_of(root, sha, subject, own)}
         # si#270 cause A: on a `pull_request` run the branch's own commits are in range and are not
         # merges, so nothing read them and the branch could not fail on its own ticket.
-        merged |= branch_tickets(root, end)
+        merged |= branch_tickets(root, end, own)
         # si#270 cause B: which of these numbers are a pull request's rather than a ticket's, so the
         # finding can ask for the spelling that is true.
-        vorgang = {number
-                   for sha, subject in merges if fell_back_to_the_pull_request(root, sha, subject)
-                   for number in tickets_of(root, sha, subject)}
-        named = tickets_in(body_of[version])
+        vorgang = {number: foreign_of(root, sha, subject, own)
+                   for sha, subject in merges if fell_back_to_the_pull_request(root, sha, subject, own)
+                   for number in tickets_of(root, sha, subject, own)}
+        named = tickets_in(body_of[version], own)
         held = version >= spec.complete_from
         missing = sorted(merged - named) if held else []
         house = house_spelled(root, start, end) if missing else set()
+        lookalike = {name: number for name, number in _references(body_of[version], own)[1].items()
+                     if number in missing}
         ruled += len(merges)
         log.info(f"  {tag_of(version):<10} {start}..{end}  {_plural(len(merges), 'merge')}, "
                  f"{_plural(len(merged), 'ticket')}, "
@@ -769,7 +848,8 @@ def _assess(root: Path, spec: Declared) -> int:
         if silent:
             findings.append(
                 f"{start}..{end}: these merges name no ticket in their subject, so no release section "
-                f"can be asked to describe them: " + "; ".join(repr(s) for s in silent)
+                f"can be asked to describe them: " + "; ".join(repr(subject) + _why_foreign(foreign_of(root, sha, subject, own))
+                                                              for sha, subject in silent)
                 + ". A merge subject is where a release range says what it carries - write the number "
                   "into it (`#42`, `si#42`, or a `si42-` branch name), or this gate cannot see the "
                   "change at all")
@@ -777,10 +857,13 @@ def _assess(root: Path, spec: Declared) -> int:
             findings.append(
                 f"the {tag_of(version)} section names {len(merged) - len(missing)} of the {len(merged)} "
                 f"changes merged into {start}..{end}; missing: "
-                + ", ".join(_spell(number, number in vorgang, number in house) for number in missing)
+                + ", ".join(_spell(number, number in vorgang, number in house)
+                            + _why_foreign(vorgang.get(number, {})) for number in missing)
                 + (". A `#N` there is a PULL REQUEST and not a ticket - write it in that spelling, "
                    "because `si#N` would assert an issue of that number and there is none"
-                   if vorgang & set(missing) else ""))
+                   if vorgang.keys() & set(missing) else "")
+                + (f". The section does write {', '.join(lookalike)}, which is read as another repository's ticket: "
+                   f"write `#N` or `{own.product}#N` for this product's" if lookalike else ""))
 
     if findings:
         for finding in findings:
@@ -794,7 +877,7 @@ def _assess(root: Path, spec: Declared) -> int:
 
 # --- release:notes - the notes generated from the same walk (si#344 C.3, decision 16) ---------------------
 
-def render(root: Path, tag: str) -> str:
+def render(root: Path, tag: str, own: Own) -> str:
     """The notes for `tag`: one bullet per merge in the range `range_of` gives it, newest first. Pure over git.
 
     A `tag` that is not a `vX.Y.Z` version cannot be placed among the tags, so it is measured from the
@@ -807,7 +890,7 @@ def render(root: Path, tag: str) -> str:
     if not merges:
         lines.append(f"no merge since {previous}." if previous else "no merge in this repository yet.")
     for sha, subject in merges:
-        tickets = sorted(tickets_of(root, sha, subject))
+        tickets = sorted(tickets_of(root, sha, subject, own))
         lines.append(f"- {subject}" + (f" ({', '.join(f'#{n}' for n in tickets)})" if tickets else ""))
     return "\n".join(lines) + "\n"
 
@@ -936,7 +1019,7 @@ def write(name: str = "", tag: str = "", source: str = "merges") -> int:
             return 1
         origin = f"its section of {spec.page.name}"
     else:
-        text = render(ctx.root, tag.strip())
+        text = render(ctx.root, tag.strip(), own_of(ctx.root, ctx.name))
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
     log.ok(f"wrote the notes for {tag.strip()} from {origin} to {entry.path}")

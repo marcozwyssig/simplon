@@ -2,7 +2,7 @@
 
 WHY A TEST AND NOT PROOFREADING. `src/site/content/what/case-python.md` is a walk through one delivery
 loop, and a walk is made of second sources: command names the manifest already carries, catalogue
-coordinates `catalogue.yaml` already declares, image pins `simplon.yaml` already states, a version
+coordinates `catalogue.yaml` already declares, image pins `simplon.firn` already states, a version
 derived by a scheme `pyproject.toml` already configures, and a count of its own rows. Every one of
 those is a fact stated twice, and this repository has measured twice what an unwatched copy does - the
 paraphrases of si#46 and the typed count of si#35, the second one written six paragraphs under the
@@ -23,7 +23,7 @@ WHAT THE CHAPTER PROMISES ITS READER, and therefore what has to be held:
   * THE VERSION TRANSCRIPT. `git describe` and the wheel name are shown one under the other; the two
     halves are compared with each other and with the scheme `pyproject.toml` declares. A copied
     transcript with one half edited is exactly how such a block goes wrong.
-  * THE PINS AND THE TAGS. The images the transcript shows are compared with `simplon.yaml`; every
+  * THE PINS AND THE TAGS. The images the transcript shows are compared with `simplon.firn`; every
     `vX.Y.Z` the page names has to be a tag this checkout carries.
   * THE LINKS. The chapter's whole design is to point at the pages that own each detail instead of
     telling it a second time - so a link that does not resolve is not a typo here, it is the design
@@ -47,12 +47,11 @@ import re
 import subprocess
 
 import pytest
-import yaml
 
 from simplon.manifest import catalogue as catalogue_mod
-from simplon.manifest import load as manifest_mod
 from simplon.kernel.verdict import Verdict
 
+import ownmanifest
 import sitepages
 from conftest import ROOT
 
@@ -63,7 +62,7 @@ CHAPTER = sitepages.chapter("case-python.md")
 INDEX = sitepages.index("what")
 
 #: The product manifest the chapter's commands and image pins are measured against.
-MANIFEST = ROOT / "simplon.yaml"
+MANIFEST = ownmanifest.PATH
 
 #: The build configuration the version transcript is measured against.
 PYPROJECT = ROOT / "pyproject.toml"
@@ -144,7 +143,7 @@ def _outcomes() -> dict[str, tuple[str, str]]:
 
 
 def _manifest():
-    return manifest_mod.load(MANIFEST.read_text(encoding="utf-8"), catalogue=catalogue_mod.load())
+    return ownmanifest.loaded()
 
 
 # --- the chapter exists, and is placed -----------------------------------------------------------------
@@ -499,10 +498,10 @@ def test_the_version_the_chapter_shows_being_refused_was_really_never_cut():
 
 
 def test_the_images_the_transcript_shows_are_the_ones_the_manifest_pins():
-    """The docs transcript prints the Hugo image and the theme module. Both are pinned in `simplon.yaml`
+    """The docs transcript prints the Hugo image and the theme module. Both are pinned in `simplon.firn`
     and a pin moves; a transcript that kept the old one would show a build that no longer happens."""
     # arrange
-    site = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))["website"]
+    site = ownmanifest.document()["website"]
     body = _text()
 
     # act / assert

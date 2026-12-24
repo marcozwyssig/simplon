@@ -1,6 +1,6 @@
-# GENERATED from simplon.yaml by `simplon support completion`. Do not edit.
+# GENERATED from simplon.firn by `simplon support completion`. Do not edit.
 #
-# The command tree below is simplon.yaml's, resolved once here so that a TAB costs a `case`
+# The command tree below is simplon.firn's, resolved once here so that a TAB costs a `case`
 # statement in the shell you are already running - no interpreter start, no virtualenv check.
 # Regenerate it with `./simplon.sh support completion`; `--check` reports drift and writes nothing.
 #

@@ -1,4 +1,4 @@
-"""Tests for THIS repository's own manifest - simplon.yaml - and specifically for the documentation
+"""Tests for THIS repository's own manifest - simplon.firn - and specifically for the documentation
 website it declares (#2, task 3).
 
 WHY A TEST OVER A PRODUCT MANIFEST AT ALL, when every other test here covers the kernel. Because the two
@@ -22,14 +22,13 @@ import subprocess
 
 import pytest
 
-from simplon.manifest import catalogue as catalogue_mod
-from simplon.manifest import load as manifest_mod
 from simplon.manifest import outputs
 from simplon.tasks import site as site_task
 
+import ownmanifest
 from conftest import ROOT
 
-MANIFEST = ROOT / "simplon.yaml"
+MANIFEST = ownmanifest.PATH
 
 #: The aggregate that ties the documentation commands together, and the order it must plan them in.
 #: Spelled out rather than derived from the manifest, because a test that read the order out of the
@@ -45,15 +44,14 @@ EXPECTED_PLAN = ("reference", "acceptance", "site")
 @pytest.fixture(scope="module")
 def product():
     """This repository's own manifest, loaded the way the CLI loads it."""
-    return manifest_mod.load(MANIFEST.read_text(encoding="utf-8"),
-                             catalogue=catalogue_mod.load())
+    return ownmanifest.loaded()
 
 
 def test_the_site_section_is_declared_and_valid(product):
     """The `site:` section parses through the very validator `docs:site` runs it through."""
     # Arrange: the raw manifest data, as simplon.manifest.context.manifest_data would hand it to the task.
     import yaml
-    data = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))
+    data = ownmanifest.document()
 
     # Act
     declared = site_task.declared(data, source=str(MANIFEST))
@@ -80,7 +78,7 @@ def test_simplon_names_its_own_site_source_and_the_default_is_unchanged():
     # `docs/site`, because it is every product's (si#183); simplon now names its path instead.
     from simplon.tasks import site
     import yaml
-    data = yaml.safe_load((ROOT / "simplon.yaml").read_text(encoding="utf-8"))
+    data = ownmanifest.document()
 
     # act
     declared = data["website"].get("source")
@@ -99,7 +97,7 @@ def test_the_image_and_the_theme_are_pinned(product):
     """
     # Arrange / Act
     import yaml
-    declared = site_task.declared(yaml.safe_load(MANIFEST.read_text(encoding="utf-8")))
+    declared = site_task.declared(ownmanifest.document())
 
     # Assert
     assert ":" in declared.image and not declared.image.endswith(":latest")
@@ -117,7 +115,7 @@ def test_the_reference_is_written_where_hugo_reads_it(product):
     """
     # Arrange
     import yaml
-    declared = site_task.declared(yaml.safe_load(MANIFEST.read_text(encoding="utf-8")))
+    declared = site_task.declared(ownmanifest.document())
 
     # Act
     pinned = product.commands["build"]["reference"].with_
@@ -191,7 +189,7 @@ def test_the_generated_half_of_the_site_is_not_committed(product):
     """
     # Arrange
     import yaml
-    data = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))
+    data = ownmanifest.document()
     declared = site_task.declared(data)
     paths = [f"{declared.output}/index.html", str(product.commands["build"]["reference"].with_["output"])]
 

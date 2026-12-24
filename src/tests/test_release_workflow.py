@@ -32,13 +32,17 @@ from simplon.tasks import site as site_task
 from simplon.tasks import cipipeline, releasepipeline, workflowgen, workflows
 
 from simplon.manifest import artifactsection
-from simplon.manifest import catalogue as catalogue_mod
-from simplon.manifest import load as manifest_mod
 
+import ownmanifest
 from conftest import ROOT
 
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
-MANIFEST = ROOT / "simplon.yaml"
+MANIFEST = ownmanifest.PATH
+
+#: si#1345: simplon starts from its firn model, so every job that starts the launcher pulls the firn image first, and
+#: its token reads packages for that. test_own_workflows.py holds the order.
+START_IMAGE_PULL = cipipeline.REGISTRY_PULL_NAME
+START_IMAGE_SCOPE = {"packages": "read"}
 PYPROJECT = ROOT / "pyproject.toml"
 
 #: The job that publishes the website, the one command it is allowed to run, and what that command must
@@ -80,7 +84,7 @@ def pages_job(workflow):
 @pytest.fixture(scope="module")
 def product():
     """This repository's own manifest, loaded the way the CLI loads it."""
-    return manifest_mod.load(MANIFEST.read_text(encoding="utf-8"), catalogue=catalogue_mod.load())
+    return ownmanifest.loaded()
 
 
 def _walk(node):
@@ -157,8 +161,8 @@ def test_simplons_release_yml_is_derived():
     `release` beside `pypi`, the job that writes the `published` record (si#916; it was `publish`), sets up no python of its own and carries the release job's
     `timeout-minutes`, and `pages`, which starts no container, carries no reap step."""
     # arrange
-    data = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))
-    loaded = manifest_mod.load(MANIFEST.read_text(encoding="utf-8"), catalogue=catalogue_mod.load())
+    data = ownmanifest.document()
+    loaded = ownmanifest.loaded()
     (release,) = [w for w in workflows.assemble(loaded, data, product="simplon", root=ROOT)
                   if w.path == ".github/workflows/release.yml"]
     old = _old_release_jobs()
@@ -314,7 +318,7 @@ def test_the_documentation_job_runs_exactly_one_build_command(docs_job):
     # Arrange / Act
     opening = ("Cut the tag in this checkout", "The tag is on origin at this commit",
                *workflowgen.PRE_CHECKOUT_NAMES,  # si#756 and si#991, held in test_workflow_reap.py and _reclaim.py
-               workflowgen.EMPTY_REF_NAME)  # si#1170, held in test_release_line.py
+               workflowgen.EMPTY_REF_NAME, START_IMAGE_PULL)  # si#1170, held in test_release_line.py
     commands = [str(step["run"]).strip() for step in docs_job["steps"]
                 if "run" in step and step.get("name") not in opening
                 and step.get("id") != releasepipeline.NEWEST_OUTPUT]  # si#1322, held in test_release_newest.py
@@ -384,7 +388,7 @@ def test_the_deployment_is_the_workflows_and_carries_the_rights(docs_job, pages_
     # Assert
     assert any(u.startswith("actions/upload-pages-artifact") for u in uploads)
     assert any(u.startswith("actions/deploy-pages") for u in deploys)
-    assert docs_job["permissions"] == {"contents": "read"}
+    assert docs_job["permissions"] == {"contents": "read", **START_IMAGE_SCOPE}
     assert pages_job["permissions"] == {"pages": "write", "id-token": "write"}
     assert pages_job["environment"]["name"] == "github-pages"
     assert "environment" not in docs_job
@@ -426,7 +430,7 @@ def test_the_artifact_is_taken_from_the_directory_the_manifest_builds_into(docs_
     must hold is that the workflow uploads what the build WRITES - not that two literals match.
     """
     # Arrange
-    manifest = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))
+    manifest = ownmanifest.document()
     upload = next(step for step in docs_job["steps"]
                   if str(step.get("uses", "")).startswith("actions/upload-pages-artifact"))
 
@@ -554,11 +558,11 @@ def test_the_documentation_checkout_also_carries_the_history(docs_job):
 
 def test_the_project_page_links_the_documentation_website():
     """The address appears in two files that cannot read each other - pyproject.toml, where PyPI reads it,
-    and simplon.yaml, where Hugo needs it to write absolute links. Neither is derivable from the other, so
+    and simplon.firn, where Hugo needs it to write absolute links. Neither is derivable from the other, so
     what holds them together is this."""
     # Arrange
     project = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]
-    manifest = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))
+    manifest = ownmanifest.document()
 
     # Act
     linked = project["urls"]["Documentation"]
@@ -675,10 +679,10 @@ PROVISION = "Provision the launcher before any step holds a token"
 
 
 def _opening(steps):
-    """A product job's steps after si#756's reap, the checkout, the interpreter, the hand-off (si#789) and the
-    launcher's provisioning (si#916)."""
+    """A product job's steps after si#756's reap, the checkout, the interpreter, the start image (si#1345), the hand-off
+    (si#789) and the launcher's provisioning (si#916)."""
     return [step for step in steps if step.get("name") not in (*workflowgen.KERNEL_STEP_NAMES, PROVISION,
-                                                                workflowgen.EMPTY_REF_NAME)
+                                                                workflowgen.EMPTY_REF_NAME, START_IMAGE_PULL)
             and not str(step.get("uses", "")).startswith(("actions/checkout", "actions/setup-python",
                                                            workflowgen.DOWNLOAD_ACTION))
             and step.get("run") != workflowgen.UNPACK_SCRIPT + "\n"]
@@ -928,7 +932,7 @@ def test_the_pypi_job_holds_what_trusted_publishing_and_its_evidence_need(workfl
 
     # assert
     assert job["environment"] == "pypi"
-    assert job["permissions"] == {"contents": "read", "id-token": "write"}
+    assert job["permissions"] == {"contents": "read", "id-token": "write", **START_IMAGE_SCOPE}
     assert upload < handed_on
     assert {"dist", "wheel-checked"} <= set(fetched)
 
@@ -947,7 +951,8 @@ def test_the_pin_pr_job_can_push_open_its_pull_request_and_rehearse(workflow):
     fetched = [s.get("with", {}).get("name") for s in _downloads(workflow, "pin-pr")]
 
     # assert
-    assert job["permissions"] == {"contents": "write", "pull-requests": "write", "actions": "write"}
+    assert job["permissions"] == {"contents": "write", "pull-requests": "write", "actions": "write",
+                                  **START_IMAGE_SCOPE}
     assert real["env"] == {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}
     assert rehearsal["if"] == "${{ inputs.dry_run }}" and "env" not in rehearsal
     assert fetched == ["kernel-pushed"]

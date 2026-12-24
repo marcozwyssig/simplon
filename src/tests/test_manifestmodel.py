@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+import ownmanifest
 import realmanifests
 from simplon.manifest import catalogue, manifestmodel
 from simplon.model.task import mangle
@@ -148,9 +149,8 @@ def test_an_image_is_an_artifact_of_the_image_kind():
 def _own() -> str:
     """simplon's own live manifest, exported: the one that declares a test result and a release bundle
     (si#344 C.3), so the export of both is asked of the manifest that ships them."""
-    text = (Path(__file__).resolve().parents[2] / "simplon.yaml").read_text(encoding="utf-8")
-    loaded = manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="simplon.yaml")
-    return manifestmodel.export(loaded, yaml.safe_load(text), "simplon", manifestmodel.KERNEL_SECTIONS)
+    loaded = ownmanifest.loaded()
+    return manifestmodel.export(loaded, ownmanifest.document(), "simplon", manifestmodel.KERNEL_SECTIONS)
 
 
 def test_a_test_result_is_exported_as_a_test_result():

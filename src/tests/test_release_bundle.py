@@ -10,6 +10,8 @@ import pytest
 from simplon.manifest import catalogue, load as manifest, runners
 from simplon.tasks import releasepipeline
 
+import ownmanifest
+
 ROOT = Path(__file__).resolve().parents[2]
 
 HEAD = """
@@ -110,7 +112,7 @@ def test_an_aggregate_consuming_is_still_refused():
 
 def test_the_kernels_own_release_aggregate_loads():
     # act
-    loaded = _load((ROOT / "simplon.yaml").read_text(encoding="utf-8"))
+    loaded = _load(ownmanifest.TEXT)
 
     # assert
     spec = loaded.spec_for("release", "all")
@@ -148,7 +150,7 @@ def test_a_release_aggregate_that_does_not_stop_on_failure_is_refused():
 
 def test_the_kernels_own_release_aggregate_stops_on_failure():
     # act
-    loaded = _load((ROOT / "simplon.yaml").read_text(encoding="utf-8"))
+    loaded = _load(ownmanifest.TEXT)
 
     # assert
     assert loaded.spec_for("release", "all").stop_on_failure is True

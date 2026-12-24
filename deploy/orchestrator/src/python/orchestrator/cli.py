@@ -1,4 +1,4 @@
-"""The simplon host CLI (Typer), assembled from simplon.yaml by Simplon.
+"""The simplon host CLI (Typer), assembled from its firn model by Simplon.
 
 Scaffolded by `python -m simplon.cli.bootstrap` (netctl#651 strand 4), then filled in with simplon's OWN
 commands: this is the kernel building and testing itself with the kernel. It is the product's composition
@@ -6,9 +6,9 @@ root: it creates the root Typer app, ships the command-impl callables the manife
 resolve to, and hands the app + product context + environments + aliases to Simplon's binding layer
 (simplon.cli). The generic assembly (a sub-app per group, hidden flat aliases, the flat-group collapse,
 the CI/CD panels) and the env-first dispatch live in the kernel, driven entirely by the manifest - so a
-fresh product adds groups/commands in simplon.yaml and impl callables HERE, and nowhere else.
+fresh product adds groups/commands in delivery/model/simplon.firn and impl callables HERE, and nowhere else.
 
-build.wheel, test.suite and support.doctor below are simplon.yaml's BODIES; keep them as
+build.wheel, test.suite and support.doctor below are the manifest's BODIES; keep them as
 module-level callables so the manifest's impl refs resolve (simplon.manifest.load.resolve_impl
 imports THIS module and getattrs the function named after the `:`). Each shells out to the working tree at
 ROOT (a subprocess, not an in-process call) so `./simplon.sh build wheel` / `test suite` / `support doctor`
@@ -126,7 +126,7 @@ def doctor() -> int:
 _MANIFEST = paths.CONTEXT.manifest()
 
 # The step-factory seam (#895/#896): it turns an impl-less aggregate's plan into live-streamed
-# `./simplon.sh <cmd>` steps. simplon.yaml has two of those - `build docs` and, since si#156, `test all` -
+# `./simplon.sh <cmd>` steps. The manifest has two of those - `build docs` and, since si#156, `test all` -
 # so this is load-bearing rather than provisional; assemble() takes a step_context either way.
 # StepFactoryContext is simplon.kernel.product's step-factory seam (kept
 # distinct from the identity context in simplon.manifest.context, netctl#737); `for_shim` is the kernel's own
