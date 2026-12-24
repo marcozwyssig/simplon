@@ -12,6 +12,7 @@ import keyword
 from typing import Callable, Mapping, NamedTuple
 
 import click
+import yaml
 
 # Parameter names a body uses for the CLI context (a `typer.Context`). Recognised BY NAME rather than
 # by position: the kernel's own command bodies do not all take one (simplon.tasks.vcs:push takes
@@ -103,8 +104,9 @@ def _spelling(annotation: object) -> str | None:
     return text if len(kinds) == 1 and text in _TYPES else None
 
 
-# The scalar annotations a pinned `with:` value is checked against (si#578). Anything else - a list, an
-# unannotated parameter, a type nobody spelt here - is not checked: a refusal that guesses is worse than none.
+# The scalar annotations a pinned `with:` value is checked against (si#578). A list is checked for being one
+# (`_takes_a_list`, si#1347). Anything else - an unannotated parameter, a type nobody spelt here - is not checked: a
+# refusal that guesses is worse than none.
 _SCALAR = frozenset({"str", "bool", "int", "float", "str | None"})
 _ARTICLE = {"bool": "a bool", "int": "an int", "float": "a float", "str": "a str", "NoneType": "a null"}
 
@@ -113,6 +115,29 @@ def _scalar(annotation: object) -> str | None:
     """The `_SCALAR` spelling of an annotation, or None when it is not one this check rules on."""
     spelling = _spelling(annotation)
     return spelling if spelling in _SCALAR else None
+
+
+def _takes_a_list(annotation: object) -> bool:
+    """Whether an annotation takes a list and nothing else but None, whatever the list holds (si#1347)."""
+    if annotation is inspect.Parameter.empty:
+        return False
+    kinds = {member.partition("[")[0].rpartition(".")[2] for member in _parsed(source(annotation))} - {"None"}
+    return bool(kinds) and kinds <= _LISTS
+
+
+def _list_fault(value: object, param: Parameter, impl: str) -> str | None:
+    """Why `value` is no list for a parameter that takes one, with the way out, or None. A null is left to the
+    body: many read it as "none given"."""
+    if value is None or isinstance(value, (list, tuple)) or not _takes_a_list(param.annotation):
+        return None
+    got = _ARTICLE.get(type(value).__name__, f"a {type(value).__name__}")
+    if annotation(param) is None or isinstance(value, Mapping):
+        way_out = f"write a list, as `{source(param.annotation)}` says"
+    else:
+        text = str(value).lower() if isinstance(value, bool) else str(value)
+        words = yaml.safe_dump([text], default_flow_style=True, width=float("inf")).strip()
+        way_out = f"write `{param.name}: {words}`"
+    return f"{param.name}: {value!r}, {got}, but {impl} takes a list there - {way_out}"
 
 
 def _fits(value: object, want: str) -> bool:
@@ -135,10 +160,17 @@ def check_pinned_types(params: list[Parameter], pinned: Mapping[str, object], *,
     `true` as a bool, and `with: { bootstrap: true }` reached `bootstrap: str` as Python True and died in
     `.strip()` as a traceback naming neither the command nor the key. Every seam that checks a `with:` KEY
     calls this too, so the same manifest line gets the same answer wherever it is run.
+
+    And a value that is no list where the body takes one (si#1347): `with: { extra: "x.db" }` reached `deploy:run`
+    as a text, and `[*argv, *extra]` took it apart into letters.
     """
     by_name = {p.name: p for p in params}
     wrong = []
     for name, value in pinned.items():
+        no_list = _list_fault(value, by_name[name], impl) if name in by_name else None
+        if no_list:
+            wrong.append(no_list)
+            continue
         want = _scalar(by_name[name].annotation) if name in by_name else None
         if want is None or _fits(value, want):
             continue

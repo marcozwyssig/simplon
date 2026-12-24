@@ -155,6 +155,8 @@ A pinned value keeps the type YAML gave it, and nothing converts it on the way t
 body declares a parameter `str`, `bool`, `int` or `float`, a value of another type is refused when the
 manifest is loaded, before any command runs. The usual case is an unquoted `true` or a number for a `str`
 parameter: `with: { bootstrap: true }` is refused, and `with: { bootstrap: "true" }` loads (si#578).
+Where the body takes a list, a single value is refused too: `with: { extra: "x.db" }` on `deploy:run` was read
+letter by letter, and the message names the form that works, `extra: [x.db]` (si#1347).
 
 `params:` is the other half, and it is strictly about **presentation**: help text, the short flag, the
 metavar, the order the declarations render in. The signature - name, type, default - is read off the
