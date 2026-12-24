@@ -53,6 +53,9 @@ This release opens M2.3.1 (the artifact kinds as firn classes).
   as `library` and hand it to firn as `-cp`. `build:model-binary` passes its path to the project's Gradle build as the
   property `library`, with no network. A jar that is not there or is no firn library is red and named before firn
   starts.
+- **`release:maven` survives a lost connection** (si#1355, seen in firn's release). A file whose upload got no answer is
+  read back and, when it is not there, sent again, up to four attempts, each one printed. If it still gets no answer,
+  the message says so; until now it said "HTTP 1" and pointed at token scopes. A refusal by the registry is not repeated.
 
 **Also in this release:** the kernel pins its own 0.81.0 image (#1353).
 
