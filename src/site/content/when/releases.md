@@ -27,7 +27,8 @@ it is the one section held only to existing.
 
 This release opens M2.3 (simplon starts from its model).
 
-**What a product has to do:** nothing.
+**What a product has to do:** nothing. A manifest that pins a single value to a list parameter is refused with the line to
+write; no manifest we could read does.
 
 **What changed in every release:**
 
@@ -35,6 +36,13 @@ This release opens M2.3 (simplon starts from its model).
   `simplon.yaml`, written by `support model migrate`. The manifest is the same document and `help` is the same. In a
   checkout of simplon every command now needs docker, `help` included.
   The export of the same manifest that simplon committed beside it (si#346) is gone: every start checks the model.
+- **The commands around a product know a manifest that is a firn model** (si#1346): `simplon init` writes no YAML beside
+  a model, `support toolchain` prints the firn lines to add and names the file, and the workflow census counts a product
+  in either form. It now names a repository that has a launcher and neither form. What firn says about a model it
+  accepts, a warning above all, is shown at the start.
+- **A single value pinned where a command takes a list is refused at load** (si#1347), with the line to write. Until now
+  `with: { extra: "x.db" }` was taken apart into letters.
+- An empty repository no longer turns the workflow census red (si#1348).
 
 ## 0.80.0
 
