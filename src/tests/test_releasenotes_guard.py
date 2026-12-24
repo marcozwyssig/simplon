@@ -745,11 +745,11 @@ def test_a_released_range_is_untouched_by_the_branch_reading(tmp_path, capsys, m
            "merge: the branch, as a person would write it")
 
     # act
-    carried = releasenotes.branch_tickets(root, "HEAD")
+    carried = releasenotes.branch_tickets(root, "HEAD", releasenotes.Own("sample"))
 
     # assert
     assert carried == set(), "an authored merge at HEAD was read as a pull request checkout"
-    assert releasenotes.branch_tickets(root, "v0.5.0") == set(), "a tag was read as a pull request"
+    assert releasenotes.branch_tickets(root, "v0.5.0", releasenotes.Own("sample")) == set(), "a tag was read as a pull request"
 
 
 def test_a_merge_that_names_only_its_pull_request_is_asked_for_in_that_spelling(tmp_path, capsys,
@@ -821,7 +821,7 @@ def test_a_merge_whose_commits_name_a_ticket_is_still_asked_for_as_a_ticket(tmp_
     ("merge: si77-thing", "missing: si#77"),
     ("feat(si#77): the thing", "missing: si#77"),
     ("feat(#77): the thing", "missing: #77"),
-    ("feat(asi#77): the thing", "missing: #77"),
+    ("feat(ac#77): the thing", "missing: #77"),
 ])
 def test_a_missing_ticket_is_asked_for_in_the_spelling_its_merge_used(tmp_path, capsys, monkeypatch,
                                                                       subject, asked):
@@ -845,6 +845,73 @@ def test_a_missing_ticket_is_asked_for_in_the_spelling_its_merge_used(tmp_path, 
     assert asked in said, said
     if asked == "missing: #77":
         assert "si#77" not in said
+
+
+# --- another repository's ticket (si#1352) --------------------------------------------------------------------
+
+def test_another_repositorys_ticket_is_not_asked_for(tmp_path, capsys, monkeypatch):
+    """cleon-firn's v0.3.0 was asked for `#1350` because a commit said `simplon#1350`."""
+    # arrange
+    root = _complete_release(tmp_path)
+    _merge(root, "pin", ["chore: the pin"], "merge: the pin for simplon#1350 and acme/netctl#2174 (#61)")
+    _product(monkeypatch, root, COMPLETE_PAGE)
+
+    # act
+    rc = releasenotes.check()
+
+    # assert
+    said = capsys.readouterr()
+    assert rc == 0, said.out + said.err
+
+
+def test_another_repositorys_ticket_in_the_notes_does_not_stand_for_the_products_own(tmp_path, capsys, monkeypatch):
+    """The quiet half: `netctl#61` in the section satisfied the demand for this product's 61."""
+    # arrange
+    root = _complete_release(tmp_path)
+    _product(monkeypatch, root, COMPLETE_PAGE.replace("it carries si#61", "it carries netctl#61"))
+
+    # act
+    rc = releasenotes.check()
+
+    # assert
+    said = capsys.readouterr().err
+    assert rc == 1
+    assert "missing: si#61" in said
+    assert "The section does write netctl#61, which is read as another repository's ticket" in said
+
+
+def test_a_merge_that_names_only_another_repositorys_ticket_names_none_and_hears_why(tmp_path, capsys, monkeypatch):
+    # arrange
+    root = _complete_release(tmp_path)
+    _merge(root, "pin", ["chore: the pin"], "merge: the pin for simplon#1350")
+    _product(monkeypatch, root, COMPLETE_PAGE)
+
+    # act
+    rc = releasenotes.check()
+
+    # assert
+    said = capsys.readouterr().err
+    assert rc == 1
+    assert "these merges name no ticket in their subject" in said
+    assert "'merge: the pin for simplon#1350' (it names only another repository's: simplon#1350)" in said
+
+
+def test_a_pull_request_whose_commits_name_only_another_repositorys_ticket_is_asked_for_by_its_number(
+        tmp_path, capsys, monkeypatch):
+    """GitHub's button: the commits name nothing of this product, so the pull request's number is what is left,
+    as for a pull request whose commits name nothing at all."""
+    # arrange
+    root = _complete_release(tmp_path)
+    _merge(root, "pin", ["chore: the pin (simplon#1350)"], "Merge pull request #90 from acme/pin")
+    _product(monkeypatch, root, COMPLETE_PAGE)
+
+    # act
+    rc = releasenotes.check()
+
+    # assert
+    said = capsys.readouterr().err
+    assert rc == 1
+    assert "missing: #90 (pull request) (it names only another repository's: simplon#1350)" in said
 
 
 # --- si#1193: a patch of an older line ------------------------------------------------------------------------

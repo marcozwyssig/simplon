@@ -354,6 +354,17 @@ It reads nothing of your prose. What it holds you to is that each release at or 
 section, that the page promises no version nobody can install, and that from your completeness floor on
 each section names the number of every ticket merged into its range.
 
+What stands before the `#` says whose ticket it is, in a commit and in the notes alike (si#1352):
+
+- `#42`, a two-letter house prefix (`si#42`, `ac#42`), and your product's or repository's own name
+  (`myctl#42`, `acme/myctl#42`) are your ticket 42.
+- Any other name, `othertool#42` or `acme/othertool#42`, is another repository's. It is not asked for, it
+  does not satisfy the demand for your own 42, and a merge that names nothing else counts as naming no ticket.
+
+Two letters is a rule by length, because no product declares its prefix. If yours is longer, write `#42` or your
+product's name. The repository's name is read off the `origin` URL; every run prints the names it counts as own,
+and warns when there is no origin to read.
+
 **Write the notes before the tag.** That is not a preference, it is the mechanism: the tag points at a
 tree, so the tree has to already carry them. The section for the release you are preparing is measured
 against `<last tag>..HEAD`, which is exactly what the tag will point at, so it is checkable before there

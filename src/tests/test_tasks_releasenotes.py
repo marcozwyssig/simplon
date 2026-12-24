@@ -27,6 +27,9 @@ from simplon.kernel.run import Result
 
 from conftest import ROOT  # noqa: F401  (keeps the src tree on sys.path)
 
+#: The product every test here is, as its context and its origin URL would name it.
+OWN = releasenotes.Own("sample", "github.com/marcozwyssig/sample")
+
 
 # --- a real repository, built for each test ---------------------------------------------------------
 
@@ -321,7 +324,7 @@ def test_a_subject_a_person_wrote_is_never_mistaken_for_githubs_own(tmp_path):
                if releasenotes.is_githubs_own_merge(subject)]
 
     # assert
-    assert not any(releasenotes.tickets_in(subject) for subject in written_by_a_human), \
+    assert not any(releasenotes.tickets_in(subject, OWN) for subject in written_by_a_human), \
         "the premise: none of these names a ticket, so each one is a merge the rule has to catch"
     assert skipped == []
 
@@ -338,7 +341,94 @@ def test_the_three_spellings_a_subject_names_a_ticket_in(subject, expected):
     spellings together produce exactly the fourteen merges, `#N` alone leaves one merge naming nothing,
     and reading BODIES adds five tickets from earlier releases that the section correctly never names."""
     # arrange / act / assert
-    assert releasenotes.tickets_in(subject) == expected
+    assert releasenotes.tickets_in(subject, OWN) == expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("fix(#12): it", {12}),
+    ("fix(si#12): it", {12}),
+    ("fix(ac#12): it", {12}),
+    ("fix(AC#12): it", {12}),
+    ("si#1/si#2", {1, 2}),
+    ("#1/#2, #3-#4", {1, 2, 3, 4}),
+    ("the pre-#12 state", {12}),
+    ("sample#12", {12}),
+    ("Sample#12", {12}),
+    ("marcozwyssig/sample#12", {12}),
+    ("netctl#12", set()),
+    ("fix(netctl#12): it", set()),
+    ("cleon-firn#12", set()),
+    ("marcozwyssig/netctl#12", set()),
+    ("someone/sample#12", set()),
+    ("not-sample#12", set()),
+    ("cfn#12", set()),
+    ("[netctl#12](https://github.com/marcozwyssig/netctl/issues/12)", set()),
+    ("si#1/netctl#2", {1}),
+    ("netctl#2/si#1", {1}),
+])
+def test_what_stands_before_the_number_says_whose_ticket_it_is(text, expected):
+    """si#1352: another repository's ticket is not this product's, in a subject and in the notes alike."""
+    # arrange / act / assert
+    assert releasenotes.tickets_in(text, OWN) == expected
+
+
+@pytest.mark.parametrize("url", [
+    "https://github.com/acme/widgets.git",
+    "https://github.com/acme/widgets/",
+    "https://bot:s3cret@github.com/acme/widgets",
+    "git@github.com:acme/widgets.git",
+    "ssh://git@ghe.example.com:22/acme/widgets.git",
+])
+def test_the_repository_is_an_own_name_beside_the_products(tmp_path, capsys, url):
+    """A product `sample` in the repository `acme/widgets`: both names are its own, and the run says which."""
+    # arrange
+    root = _repo(tmp_path)
+    _git(root, "remote", "add", "origin", url)
+
+    # act
+    own = releasenotes.own_of(root, "sample")
+
+    # assert
+    said = capsys.readouterr()
+    assert releasenotes.tickets_in("sample#1 widgets#2 acme/widgets#3 other/widgets#4 gets#5", own) == {1, 2, 3}
+    assert "`acme/widgets#N`" in said.out + said.err
+    assert "s3cret" not in said.out + said.err
+
+
+def test_a_checkout_without_an_origin_says_which_names_it_cannot_know(tmp_path, capsys):
+    # arrange
+    root = _repo(tmp_path)
+
+    # act
+    own = releasenotes.own_of(root, "sample")
+
+    # assert
+    said = capsys.readouterr()
+    assert releasenotes.tickets_in("sample#1 #2 acme/sample#3", own) == {1, 2}
+    assert "no `origin` URL" in said.out + said.err
+
+
+def test_an_origin_git_could_not_read_is_no_missing_origin(tmp_path, monkeypatch):
+    # arrange
+    monkeypatch.setattr(releasenotes.gitops, "git", lambda root, *args: Result(rc=128, out="", err="fatal: bad config"))
+
+    # act / assert
+    with pytest.raises(RuntimeError, match="bad config"):
+        releasenotes.own_of(tmp_path, "sample")
+
+
+def test_the_generated_notes_do_not_list_another_repositorys_ticket_as_an_own_one(tmp_path):
+    # arrange
+    root = _repo(tmp_path)
+    _commit(root, "start")
+    _git(root, "tag", "v0.1.0")
+    _merge(root, "work", ["the work"], "Merge the pin (#12, netctl#34)")
+
+    # act
+    text = releasenotes.render(root, "v0.2.0", OWN)
+
+    # assert
+    assert "- Merge the pin (#12, netctl#34) (#12)\n" in text
 
 
 def test_a_web_merge_is_read_from_the_commits_it_brought_and_not_from_its_pull_request_number(tmp_path):
@@ -360,10 +450,10 @@ def test_a_web_merge_is_read_from_the_commits_it_brought_and_not_from_its_pull_r
     subject = "Merge pull request #94 from marcozwyssig/docs/92-the-0-8-0-notes"
 
     # act
-    named = releasenotes.tickets_of(root, sha, subject)
+    named = releasenotes.tickets_of(root, sha, subject, OWN)
 
     # assert
-    assert 94 in releasenotes.tickets_in(subject), "the premise: the PR number IS in the subject"
+    assert 94 in releasenotes.tickets_in(subject, OWN), "the premise: the PR number IS in the subject"
     assert named == {92}, "the author's own number, and not the one GitHub wrote"
 
 
@@ -377,7 +467,7 @@ def test_a_web_merge_whose_commits_name_nothing_falls_back_to_its_number(tmp_pat
                  "Merge pull request #72 from marcozwyssig/feat/release-asset")
 
     # act
-    named = releasenotes.tickets_of(root, sha, "Merge pull request #72 from marcozwyssig/feat/release-asset")
+    named = releasenotes.tickets_of(root, sha, "Merge pull request #72 from marcozwyssig/feat/release-asset", OWN)
 
     # assert
     assert named == {72}
@@ -393,7 +483,7 @@ def test_an_authored_merge_subject_is_still_read_exactly_as_written(tmp_path):
                  "merge: die Gruppenmitgliedschaft gehoert zum Install (#87)")
 
     # act
-    named = releasenotes.tickets_of(root, sha, "merge: die Gruppenmitgliedschaft gehoert zum Install (#87)")
+    named = releasenotes.tickets_of(root, sha, "merge: die Gruppenmitgliedschaft gehoert zum Install (#87)", OWN)
 
     # assert: the subject wins, and the un-numbered commit behind it is never consulted
     assert named == {87}
@@ -504,7 +594,7 @@ def test_a_branch_read_that_answers_nothing_is_refused_rather_than_read_as_no_ti
 
     # act
     with pytest.raises(RuntimeError) as refused:
-        releasenotes.tickets_of(root, sha, subject)
+        releasenotes.tickets_of(root, sha, subject, OWN)
 
     # assert: it says which command, and that this is not an empty answer
     said = str(refused.value)
@@ -540,7 +630,7 @@ def test_a_merge_that_really_names_no_ticket_still_falls_back_rather_than_raisin
     sha = _merge(root, "feat/release-asset", ["wip", "more wip"], subject)
 
     # act
-    named = releasenotes.tickets_of(root, sha, subject)
+    named = releasenotes.tickets_of(root, sha, subject, OWN)
 
     # assert
     assert named == {72}
@@ -573,8 +663,8 @@ def test_a_merge_that_brought_nothing_names_nothing_and_is_not_refused(tmp_path,
 
     # act / assert
     assert releasenotes.brought_nothing(root, sha, subject) is True
-    assert releasenotes.tickets_of(root, sha, subject) == set()
-    assert releasenotes.fell_back_to_the_pull_request(root, sha, subject) is False
+    assert releasenotes.tickets_of(root, sha, subject, OWN) == set()
+    assert releasenotes.fell_back_to_the_pull_request(root, sha, subject, OWN) is False
 
 
 def test_a_merge_that_brought_commits_did_bring_something(tmp_path):
@@ -586,7 +676,7 @@ def test_a_merge_that_brought_commits_did_bring_something(tmp_path):
 
     # act / assert
     assert releasenotes.brought_nothing(root, sha, subject) is False
-    assert releasenotes.tickets_of(root, sha, subject) == {92}
+    assert releasenotes.tickets_of(root, sha, subject, OWN) == {92}
 
 
 # --- release:notes - generating the notes from the same walk (si#344 C.3, spec decision 16) -------------
@@ -601,7 +691,7 @@ def test_the_notes_list_every_merge_since_the_previous_tag_with_its_tickets(tmp_
     _merge(root, "si13-other", ["fix(si#13): another"], "Merge si13-other (si#13, si#14)")
 
     # act
-    text = releasenotes.render(root, "v0.2.0")
+    text = releasenotes.render(root, "v0.2.0", OWN)
 
     # assert
     assert text.splitlines()[0] == "## v0.2.0"
@@ -618,7 +708,7 @@ def test_without_a_previous_tag_the_notes_cover_the_whole_history(tmp_path):
     _merge(root, "si12-thing", ["feat(si#12): a thing"], "Merge si12-thing (si#12)")
 
     # act
-    text = releasenotes.render(root, "v0.1.0")
+    text = releasenotes.render(root, "v0.1.0", OWN)
 
     # assert
     assert "- Merge si12-thing (si#12) (#12)" in text
@@ -631,7 +721,7 @@ def test_a_range_with_no_merge_says_so_rather_than_writing_an_empty_section(tmp_
     _git(root, "tag", "v0.1.0")
 
     # act
-    text = releasenotes.render(root, "v0.1.1")
+    text = releasenotes.render(root, "v0.1.1", OWN)
 
     # assert
     assert "no merge since v0.1.0" in text
@@ -651,7 +741,7 @@ def test_a_tag_already_cut_at_head_is_not_its_own_starting_point(tmp_path):
     _git(root, "tag", "v0.2.0")
 
     # act
-    text = releasenotes.render(root, "v0.2.0")
+    text = releasenotes.render(root, "v0.2.0", OWN)
 
     # assert
     assert "no merge since" not in text
@@ -675,7 +765,7 @@ def test_an_older_release_rendered_again_ends_at_its_own_tag_and_not_at_head(tmp
     _merge(root, "si14-unreleased", ["fix(si#14): unreleased"], "Merge si14-unreleased (si#14)")
 
     # act
-    text = releasenotes.render(root, "v0.2.0")
+    text = releasenotes.render(root, "v0.2.0", OWN)
 
     # assert
     assert "- Merge si12-thing (si#12) (#12)" in text
@@ -691,7 +781,7 @@ def test_the_first_release_already_tagged_still_covers_the_whole_history(tmp_pat
     _git(root, "tag", "v0.1.0")
 
     # act
-    text = releasenotes.render(root, "v0.1.0")
+    text = releasenotes.render(root, "v0.1.0", OWN)
 
     # assert
     assert "- Merge si12-thing (si#12) (#12)" in text
@@ -704,7 +794,7 @@ def test_the_first_release_with_no_merge_keeps_its_own_wording_once_tagged(tmp_p
     _git(root, "tag", "v0.1.0")
 
     # act
-    text = releasenotes.render(root, "v0.1.0")
+    text = releasenotes.render(root, "v0.1.0", OWN)
 
     # assert
     assert "no merge in this repository yet." in text
@@ -721,7 +811,7 @@ def test_a_tag_that_is_not_a_version_keeps_the_newest_tag_as_its_start(tmp_path)
     _merge(root, "si12-thing", ["feat(si#12): a thing"], "Merge si12-thing (si#12)")
 
     # act
-    text = releasenotes.render(root, "release-next")
+    text = releasenotes.render(root, "release-next", OWN)
 
     # assert
     assert "- Merge si12-thing (si#12) (#12)" in text

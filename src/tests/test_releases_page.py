@@ -162,9 +162,10 @@ def test_the_excused_section_really_is_the_one_that_could_not_pass(monkeypatch):
     start, end = releasenotes.ranges_under_test(ROOT, body, spec.first)[spec.first]
 
     # act
+    own = releasenotes.own_of(ROOT, "simplon")
     merged = {number for sha, subject in releasenotes.merges_in(ROOT, start, end)
-              for number in releasenotes.tickets_of(ROOT, sha, subject)}
-    named = releasenotes.tickets_in(releasenotes.sections(body)[spec.first])
+              for number in releasenotes.tickets_of(ROOT, sha, subject, own)}
+    named = releasenotes.tickets_in(releasenotes.sections(body)[spec.first], own)
 
     # assert
     assert merged, f"no ticket was merged into {start}..{end}, so the exemption rules on nothing"
