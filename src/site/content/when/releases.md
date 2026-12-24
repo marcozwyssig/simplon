@@ -51,6 +51,10 @@ This release opens M2.3 (simplon starts from its model).
 - **The firn editor's project applies firn's Gradle plugin** (si#1350, reported by cleon-firn), without a version: the
   builder image resolves the one it holds. Every builder the kernel accepts (v0.27.1 or later) holds it, so the oldest
   accepted version stays the same.
+- **`test:release-notes` tells another repository's ticket from the product's own** (si#1352, reported by cleon-firn).
+  `netctl#12` and `owner/repo#12` are no longer asked for as `#12`, and no longer stand for it in the notes. `#12`, a
+  two-letter prefix such as `si#12`, and the product's or repository's own name count as before. A merge that names only
+  a foreign ticket counts as naming none.
 
 **Also in this release:** the kernel pins its own 0.80.0 image (#1344).
 
