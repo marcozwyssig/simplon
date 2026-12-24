@@ -226,8 +226,8 @@ def _packed(product: str, root: Path) -> tuple[str, str]:
 
 
 def _generated(product: str, root: Path) -> tuple[str, str]:
-    """Run firn on the model: the manifest, and what firn said beside it. Four things can be wrong, and each has its own message: the docker client and its
-    daemon, the image, the model, and a firn that does not answer."""
+    """Run firn on the model: the manifest, and what firn said beside it. Four things can be wrong, and each has
+    its own message: the docker client and its daemon, the image, the model, and a firn that does not answer."""
     firn = image(root)
     model = root / modelfiles.PROJECT_DIR / modelfiles.MODEL_DIR
     try:

@@ -590,6 +590,47 @@ def test_the_probe_over_real_http_takes_the_installation_route_on_a_403_from_use
     assert names == ["me/a"]
 
 
+#: GitHub's own answers for the root listing, read 2026-12-24: a repository without a commit, and one that is not there.
+_EMPTY = (404, {"message": "This repository is empty.", "status": "404"})
+_NOT_FOUND = (404, {"message": "Not Found", "status": "404"})
+
+
+def _with_one_more(answer: tuple[int, object]) -> dict[str, tuple[int, object]]:
+    """`_two_products` over real HTTP with a fourth repository, `me/fresh`, whose root listing gets `answer`."""
+    answers = _two_products()
+    listed = answers[f"/user/repos?affiliation=owner&per_page={workflowscensus.PER_PAGE}&page=1"]
+    listed.append({"full_name": "me/fresh"})                                            # type: ignore[attr-defined]
+    return {**{path: (200, body) for path, body in answers.items()}, "/repos/me/fresh/contents/": answer}
+
+
+def test_an_empty_repository_is_passed_over_and_the_others_are_counted():
+    # arrange: si#1348
+    with _routes(_with_one_more(_EMPTY)) as api:
+        # act
+        found = workflowscensus.measure(workflowscensus._http(api, TOKEN), "me")
+
+    # assert
+    assert [p.repository for p in found.products] == ["me/alpha", "me/swi-repo"] and found.left_out == ()
+
+
+@pytest.mark.parametrize("answer", [_NOT_FOUND, (409, _EMPTY[1]), (404, {"message": "This repository is empty"})])
+def test_any_other_refusal_of_a_root_listing_stays_red(answer):
+    # arrange: a bare 404, the words with another status, and words GitHub does not use
+    with _routes(_with_one_more(answer)) as api:
+        # act / assert
+        with pytest.raises(github.Unanswered, match=f"/repos/me/fresh/contents/ answered {answer[0]}"):
+            workflowscensus.measure(workflowscensus._http(api, TOKEN), "me")
+
+
+def test_the_words_for_an_empty_repository_excuse_no_other_path():
+    # arrange: the root listing was answered, so a file below it cannot be missing for that reason
+    answers = {**_with_one_more((200, [])), "/repos/me/alpha/contents/alpha.yaml": _EMPTY}
+    with _routes(answers) as api:
+        # act / assert
+        with pytest.raises(github.Unanswered, match="alpha.yaml answered 404"):
+            workflowscensus.measure(workflowscensus._http(api, TOKEN), "me")
+
+
 def test_the_probe_over_real_http_is_red_when_both_routes_refuse():
     # arrange: a user's token GitHub no longer accepts, and the installation route refusing it as it does
     answers = {"/user": (401, {"message": "Bad credentials"}),

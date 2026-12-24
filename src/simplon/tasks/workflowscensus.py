@@ -32,7 +32,9 @@ runs and is not started here. A model they cannot read is red, like a YAML nobod
 A FAILED FETCH IS RED, NEVER AN EMPTY TABLE (the recurring defect). Every request either answers 200 or raises
 `github.Unanswered` with the status and GitHub's own message, and the task then writes NOTHING: the previous data
 file stays as it was, with its own date, and the run is rc 1. A path is followed only once its parent listing has
-named it, so a 404 is never read as "there is no such directory". And the token has to be the owner's own: GitHub
+named it, so a 404 is never read as "there is no such directory". The one refusal that is a result is GitHub's answer
+for the root of a repository without a commit, 404 with the words of `_EMPTY`: it holds no product and is passed over
+(si#1348). Every other 404 is red, and so is that one the day GitHub words it differently. And the token has to be the owner's own: GitHub
 lists another user's private repositories to nobody, so a population read through somebody else's token would be
 short by exactly the private products, without a word. The owner's own token without the `repo` scope is short
 the same way, so a classic token's `X-OAuth-Scopes` has to name it. A fine-grained or App token carries no such
@@ -90,6 +92,15 @@ _TICKET = re.compile(r"(?<![\w#/.-])(?:[\w.-]+/)?(?:[\w.-]+)?#\d+\b")
 #: How long one request may take; the calls are small, and a hung connection must not hold the run.
 TIMEOUT_S = 30
 PER_PAGE = 100
+
+
+#: GitHub's message for the contents of a repository without a commit, read 2026-12-24; a missing path or repository
+#: says "Not Found".
+_EMPTY = "This repository is empty."
+
+
+class EmptyRepository(github.Unanswered):
+    """The repository has no commit, so it has no contents: an answer about it, not a failed read (si#1348)."""
 
 
 @dataclass(frozen=True)
@@ -330,7 +341,10 @@ def measure(get: Get, owner: str) -> Census:
     products: list[Product] = []
     left_out: list[str] = []
     for repository in repositories(get, owner):
-        root = _listing(get, repository, "")
+        try:
+            root = _listing(get, repository, "")
+        except EmptyRepository:
+            continue
         names = _names(root, "file")
         written = stems(names)
         launchers = [name[:-3] for name in sorted(names) if name.endswith(".sh") and name[:-3] not in written
@@ -390,7 +404,8 @@ def _http(api: str, token: str) -> Get:
                 said = response.json().get("message", "")
             except ValueError:
                 said = response.text[:200]
-            raise github.Unanswered(f"GET {path} answered {response.status_code}: {said}")
+            refused = EmptyRepository if (response.status_code, said) == (404, _EMPTY) else github.Unanswered
+            raise refused(f"GET {path} answered {response.status_code}: {said}")
         scopes = response.headers.get("X-OAuth-Scopes")
         if scopes is not None and "repo" not in {scope.strip() for scope in scopes.split(",")}:
             raise github.Unanswered(
