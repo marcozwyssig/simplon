@@ -899,13 +899,6 @@ The release check refuses a commit without a green ci.yml run. Typed in a checko
       path = ".claude/settings.json"
       by = "support claude md"
     }
-    // simplon's own manifest as a firn model (si#346). `test generated` regenerates it and fails on drift;
-    // `test model` runs `firn validate` over it with the M2 beside it, so a manifest change the model cannot
-    // carry is red in CI rather than discovered when parts B and C generate from it.
-    entry firn-model typeOf simplon.manifest.GeneratedEntry {
-      path = "src/firn/model/product/simplon/simplon.firn"
-      by = "support manifest model src/firn/model/product/simplon/simplon.firn"
-    }
     // The kernel's catalogue (si#344 B1), generated WHOLE by firn since si#561: `kinds:` from
     // src/firn/model/simplon/vocabulary/kinds.firn, `groups:` and `tasks:` from src/firn/model/simplon/catalogue/.
     // It has no protected region, so a hand edit is red here first.

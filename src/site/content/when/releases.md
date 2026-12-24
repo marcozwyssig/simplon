@@ -34,6 +34,7 @@ This release opens M2.3 (simplon starts from its model).
 - **simplon's own manifest is a firn model** (si#1345, part of si#456): `delivery/model/simplon.firn` replaced
   `simplon.yaml`, written by `support model migrate`. The manifest is the same document and `help` is the same. In a
   checkout of simplon every command now needs docker, `help` included.
+  The export of the same manifest that simplon committed beside it (si#346) is gone: every start checks the model.
 
 ## 0.80.0
 

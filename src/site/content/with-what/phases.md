@@ -675,9 +675,9 @@ refuses leaves no file, so a model on disk is always one of a manifest that work
 the previous model in place, and the rc says whether it is the current one. Only the sections the
 kernel reads are modelled; a product's own sections are `ProductData` with their key and nothing else.
 firn names take no `-` yet (firn#962 will allow it), so names are mangled - the non-group children get a
-`t_`, `e_`, `i_`, `a_`, `s_` or `d_` prefix - and the original is kept in `key`. simplon checks its own
-model in CI: its manifest lists it under `generated:`, so `test generated` fails when the committed file
-is not what the command writes, and `test model` runs `firn validate` over it with the M2 packages beside it.
+`t_`, `e_`, `i_`, `a_`, `s_` or `d_` prefix - and the original is kept in `key`. A product on YAML
+that commits the export lists it under `generated:`, so `test generated` fails when the file is not what the command
+writes. simplon did so until its manifest became a model itself (si#1345); a product on a model needs no second one.
 A product's exported model names four of simplon's M2 packages, `simplon.manifest`, `simplon.pipeline`,
 `simplon.catalogue` and `simplon.vocabulary`, and since si#522 the wheel ships exactly those four as
 package data, `simplon/m2/simplon/`. Their source stays in this repository's `src/firn/`: firn refuses a
