@@ -90,6 +90,14 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         # si#1272: the metamodel's jar, written by one task and validated against by the other
         "build:m2-library": (P("library", "output", "file", "library", ("path",)),),
         "test:manifest-model": (P("library", "input", "file", "library", ("path",)),),
+        # si#1341: a library jar on the classpath of every firn command that loads the project, and of the Gradle build
+        "build:model": (P("library", "input", "file", "library", ("path",)),),
+        "build:model-binary": (P("library", "input", "file", "library", ("path",)),),
+        "build:model-decorate": (P("library", "input", "file", "library", ("path",)),),
+        "test:model": (P("library", "input", "file", "library", ("path",)),),
+        "test:model-format": (P("library", "input", "file", "library", ("path",)),),
+        "test:model-verify": (P("library", "input", "file", "library", ("path",)),),
+        "support:firn-fmt": (P("library", "input", "file", "library", ("path",)),),
         "build:maven-pack": (P("maven", "output", "maven", "name", ("image", "group", "modules", "path")),),
         "test:maven": (P("maven", "input", "maven", "name", ("group", "modules", "path")),
                        P("test-result", "output", "test-result", "results", ("path",))),   # si#1239

@@ -13,6 +13,7 @@ import re
 import shutil
 import stat
 import subprocess
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -1236,3 +1237,109 @@ def test_an_unknown_rc_1_does_not_claim_the_named_file_changed(ran, tmp_path, ca
     assert firngen.format_write(_Fmt(), cwd="m") == 1
     out = capsys.readouterr().out
     assert "may not have written the last" in out and "changed" not in out
+
+
+# --- si#1341: a library jar on firn's classpath ----------------------------------------------------------
+# firn v0.27.1 skips a classpath entry that is not there, is no archive or carries no description, in silence.
+
+ENTRY = "product: sample\nartifacts:\n  shop: { kind: file, path: build/lib/shop.jar }\n"
+
+
+def _library(root, path="build/lib/shop.jar"):
+    jar = root / path
+    jar.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(jar, "w") as archive:
+        archive.writestr(firngen.MARKER, 'name = "shop"\nversion = "1.2.0"\n')
+    return jar
+
+
+@pytest.mark.parametrize("task", [t for k, t in FIRN_TASKS.items() if k != "build:model-binary"],
+                         ids=[k for k in FIRN_TASKS if k != "build:model-binary"])
+def test_a_bound_library_reaches_firn_on_its_classpath(ran, tmp_path, task):
+    # arrange
+    calls, _ = ran
+    _binary(tmp_path)
+    (tmp_path / "sample.yaml").write_text(ENTRY)
+    _library(tmp_path)
+
+    # act
+    task(_Ctx(), image="firn:v0.27.1", cwd="src")
+    task(_Ctx(), image="firn:v0.27.1", cwd="src", library="shop")
+
+    # assert: the same run but for the jar, whose path does not depend on where firn starts
+    without, given = calls
+    assert given.pop("argv") == [*without.pop("argv"), "-cp", "/workspace/build/lib/shop.jar"]
+    assert given == without
+
+
+def test_the_model_binarys_build_is_told_where_the_library_is(ran, tmp_path):
+    # arrange
+    calls, _ = ran
+    _binary(tmp_path)
+    (tmp_path / "sample.yaml").write_text(ENTRY)
+    jar = _library(tmp_path)
+
+    # act
+    rc = firngen.model_binary(_Ctx(), image="firn-builder:v0.28.1", cwd="src", library="shop")
+
+    # assert: Gradle's run alone, still offline and without a network
+    assert rc == 0 and calls[0]["network"] == "none"
+    assert calls[0]["argv"] == ["gradle", "--offline", f"-Plibrary={jar}", "firnBinary"]
+    assert calls[1]["argv"] == ["--version"]
+
+
+@pytest.mark.parametrize("write, said", [
+    (lambda jar: jar.unlink(), "is not there"),
+    (lambda jar: jar.write_text("no zip"), "cannot be read"),
+    (lambda jar: zipfile.ZipFile(jar, "w").close(), "is no firn library"),
+], ids=["absent", "no-zip", "no-marker"])
+@pytest.mark.parametrize("task", FIRN_TASKS.values(), ids=FIRN_TASKS.keys())
+def test_a_jar_that_is_no_library_is_named_and_starts_nothing(ran, tmp_path, capsys, task, write, said):
+    # arrange
+    calls, _ = ran
+    _binary(tmp_path)
+    (tmp_path / "sample.yaml").write_text(ENTRY)
+    jar = _library(tmp_path)
+    write(jar)
+
+    # act
+    rc = task(_Ctx(), image="firn:v0.27.1", cwd="src", library="shop")
+
+    # assert
+    err = capsys.readouterr().err
+    assert rc == 1 and calls == []
+    assert str(jar) in err and said in err
+
+
+def test_a_library_whose_path_holds_the_separator_is_one_entry(ran, tmp_path):
+    calls, _ = ran
+    (tmp_path / "sample.yaml").write_text(ENTRY.replace("build/lib/shop.jar", "'build/a:b/shop.jar'"))
+    _library(tmp_path, "build/a:b/shop.jar")
+
+    assert firngen.validate(_Ctx(), image="firn:v0.27.1", library="shop") == 0
+    assert calls[0]["argv"][-2:] == ["--classpath-entry", "/workspace/build/a:b/shop.jar"]
+
+
+@pytest.mark.parametrize("binding, said", [
+    ("", "support firn tidy --library shop` and commit"),
+    (", consumes: { library: shop }", "support firn tidy` and commit"),
+    (None, "place `support:firn-fmt` with this command's `with:` and `consumes:` under"),
+], ids=["unbound", "bound", "no-command"])
+def test_the_cited_format_command_gets_the_library_too(ran, tmp_path, capsys, binding, said):
+    # arrange
+    _, answer = ran
+    _formattable(tmp_path)
+    _library(tmp_path)
+    command = "" if binding is None else (
+        "support:\n  groups:\n    firn:\n      commands:\n        tidy: { task: 'support:firn-fmt', "
+        f"with: {{ image: 'firn:1', cwd: m }}{binding} }}\n"
+        "ci:\n  build:\n    commands:\n      shop: { task: 'build:m2-library', with: { image: 'firn:1' }, "
+        "produces: { library: shop } }\n")
+    (tmp_path / "sample.yaml").write_text(ENTRY + command)
+    answer.update(rc=1, out="model/a.firn\n")
+
+    # act
+    firngen.format_check(_Ctx(), image="firn:1", cwd="m", library="shop")
+
+    # assert
+    assert said in capsys.readouterr().err

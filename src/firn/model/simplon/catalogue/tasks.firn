@@ -600,6 +600,16 @@ test_model typeOf simplon.pipeline.CatalogueTask {
     key = "timeout"
     help = "seconds firn may run (default 900); a run past it is red and its container removed"
   }
+  // si#1341: a jar on firn's classpath, which firn.toml cannot name (E106).
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
+  }
+  input library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.file
+    param = "library"
+    needs = simplon.vocabulary.artifact.f_path
+  }
 }
 
 test_model_format typeOf simplon.pipeline.CatalogueTask {
@@ -623,6 +633,16 @@ test_model_format typeOf simplon.pipeline.CatalogueTask {
   params p_timeout typeOf simplon.pipeline.TaskParam {
     key = "timeout"
     help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
+  // si#1341: a jar on firn's classpath, which firn.toml cannot name (E106).
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
+  }
+  input library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.file
+    param = "library"
+    needs = simplon.vocabulary.artifact.f_path
   }
 }
 
@@ -656,6 +676,16 @@ test_model_verify typeOf simplon.pipeline.CatalogueTask {
   params p_timeout typeOf simplon.pipeline.TaskParam {
     key = "timeout"
     help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
+  // si#1341: a jar on firn's classpath, which firn.toml cannot name (E106).
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
+  }
+  input library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.file
+    param = "library"
+    needs = simplon.vocabulary.artifact.f_path
   }
 }
 
@@ -798,6 +828,16 @@ support_firn_fmt typeOf simplon.pipeline.CatalogueTask {
   params p_timeout typeOf simplon.pipeline.TaskParam {
     key = "timeout"
     help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
+  // si#1341: a jar on firn's classpath, which firn.toml cannot name (E106).
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
+  }
+  input library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.file
+    param = "library"
+    needs = simplon.vocabulary.artifact.f_path
   }
 }
 
@@ -1946,6 +1986,16 @@ build_model typeOf simplon.pipeline.CatalogueTask {
     key = "timeout"
     help = "seconds firn may run (default 900); a run past it is red and its container removed"
   }
+  // si#1341: a jar on firn's classpath, which firn.toml cannot name (E106).
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
+  }
+  input library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.file
+    param = "library"
+    needs = simplon.vocabulary.artifact.f_path
+  }
 }
 
 // THE PRODUCT'S OWN FIRN (si#568): firn with the project's Java functions, built by the product's own Gradle
@@ -1979,6 +2029,16 @@ build_model_binary typeOf simplon.pipeline.CatalogueTask {
   params p_timeout typeOf simplon.pipeline.TaskParam {
     key = "timeout"
     help = "seconds each run, the gradle build and the binary's `--version`, may take (default 900); a run past it is red and its container removed"
+  }
+  // si#1341: a jar on firn's classpath, which firn.toml cannot name (E106).
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    help = "the library jar the project builds on, a file artifact whose absolute path the build script reads as the Gradle property library; red when it is not there or is no firn library (normally bound with `consumes:`)"
+  }
+  input library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.file
+    param = "library"
+    needs = simplon.vocabulary.artifact.f_path
   }
 }
 
@@ -2081,6 +2141,16 @@ build_model_decorate typeOf simplon.pipeline.CatalogueTask {
   params p_timeout typeOf simplon.pipeline.TaskParam {
     key = "timeout"
     help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
+  // si#1341: a jar on firn's classpath, which firn.toml cannot name (E106).
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
+  }
+  input library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.file
+    param = "library"
+    needs = simplon.vocabulary.artifact.f_path
   }
 }
 

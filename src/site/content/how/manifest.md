@@ -1021,6 +1021,40 @@ ci:
 publishes what it wrote. Without `library` the check stages the installed kernel's metamodel as before, so there the two
 are one version by construction.
 
+The project that builds on the library gets it the same way (si#1341). `build:model`, `test:model`, `test:model-verify`,
+`test:model-format`, `support:firn-fmt` and `build:model-decorate` take `library` and hand the jar to firn as `-cp`.
+All of them need it, the two format commands too: firn resolves every name before it formats a file. It may be any firn
+library, not only simplon's. A jar that is not there, or is no firn library, is red and named before firn starts; firn
+itself skips such a jar in silence and then reports each name it cannot resolve. These tasks do not compare the jar with
+the installed kernel; `test:manifest-model` does.
+
+```yaml
+ci:
+  build:
+    commands:
+      model:
+        task: "build:model"
+        with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1", cwd: src/app, network: none }
+        consumes: { library: m2 }
+      binary:
+        task: "build:model-binary"
+        with: { image: "ghcr.io/marcozwyssig/firn-builder:v0.28.1", cwd: src/app, bootstrap: "false" }
+        consumes: { library: m2 }
+```
+
+`build:model-binary` runs Gradle, which decides on the classpath. The task passes the jar's absolute path as the Gradle
+property `library`, and the project's build script names that file as a dependency. A file needs no repository, so the
+build stays offline and without a network:
+
+```kotlin
+dependencies {
+    implementation(files(providers.gradleProperty("library").get()))
+}
+```
+
+A script that writes the path itself, `files("../../build/m2/simplon-m2.jar")`, works too. Bind `library` all the same:
+Gradle skips a file that is not there, and the build is green without the library.
+
 ### `tag_from:`: a tag the build computes
 
 A product whose version falls out of its own build has no constant `tag:`, and nobody to type `--tag`. Its

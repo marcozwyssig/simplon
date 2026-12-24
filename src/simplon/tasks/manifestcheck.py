@@ -24,8 +24,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import tomllib
-import zipfile
 from importlib.resources.abc import Traversable
 from importlib.resources import as_file
 from pathlib import Path
@@ -45,9 +43,9 @@ STAGE = "manifest-check"
 
 #: The coordinate, and its parameter that names the library.
 COORDINATE = "test:manifest-model"
-LIBRARY_PARAM = "library"
+LIBRARY_PARAM = firngen.LIBRARY_PARAM
 #: Where a firn library's description and model are inside its jar (firn docs/05 §4; `firn library` writes them).
-MARKER = "META-INF/firn/firn.toml"
+MARKER = firngen.MARKER
 LIBRARY_MODEL = "META-INF/firn/model"
 #: The library's name in the stage.
 STAGED_LIBRARY = f"{M2_PROJECT}.jar"
@@ -83,19 +81,10 @@ def m2_files(m2: Traversable) -> dict[str, bytes]:
 def library_fault(jar: Path, m2: Traversable, version: str) -> str:
     """"" when `jar` is the firn library of the installed kernel's M2, else the reason. The version is asked before
     the files, so a jar of another kernel is named by both versions rather than by the files that differ."""
-    try:
-        with zipfile.ZipFile(jar) as archive:
-            names = set(archive.namelist())
-            if MARKER not in names:
-                return f"{jar} is no firn library: it carries no {MARKER}"
-            described = tomllib.loads(archive.read(MARKER).decode("utf-8"))
-            prefix = f"{LIBRARY_MODEL}/simplon/"
-            held = {name.removeprefix(prefix): archive.read(name) for name in sorted(names)
-                    if name.startswith(prefix) and not name.endswith("/")}
-    except FileNotFoundError:
-        return f"{jar} is not there: write it with the command that runs `build:m2-library`"
-    except (OSError, zipfile.BadZipFile, ValueError) as exc:
-        return f"{jar} cannot be read as a firn library: {exc}"
+    read = firngen.read_library(jar, f"{LIBRARY_MODEL}/simplon/")
+    if isinstance(read, str):
+        return read
+    described, held = read
     if described.get("name") != M2_PROJECT:
         return f"{jar} is the firn library {described.get('name')!r}, not {M2_PROJECT!r}"
     if described.get("version") != version:
