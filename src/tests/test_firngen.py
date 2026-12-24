@@ -342,7 +342,6 @@ def test_a_renamed_task_is_refused_against_the_real_firn(tmp_path):
     shutil.copytree(SRC / "simplon", project / "simplon", ignore=shutil.ignore_patterns("__pycache__"))
     (project / "site" / "content" / "with-what").mkdir(parents=True)
     (project / "tests" / "generated").mkdir(parents=True)
-    shutil.rmtree(project / "firn" / "model" / "product")   # its commands reference the instance by name
     tasks = project / "firn" / "model" / "simplon" / "catalogue" / "tasks.firn"
     tasks.write_text(tasks.read_text().replace("vcs_push typeOf", "vcs_pushed typeOf", 1))
     # si#561: the catalogue's placed `push` names the instance too, so the rename reaches it as a rename would

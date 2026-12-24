@@ -201,6 +201,10 @@ simplon typeOf simplon.manifest.Product {
     //
     // firn v0.22.0 on (firn#1478, si#918): a checkout, rebase or merge that brings another firn output back is
     // regenerated, not a hand edit, so `build:model` keeps firn's cache (src/.firn-cache/) between runs again.
+    //
+    // Renaming or removing a catalogue task this file places takes three steps (si#1345), because this file is read with
+    // the metamodel of the checkout and loaded against the committed catalogue: add the new task beside the old one and
+    // run this, place the new one here, then remove the old one and run this again. In one step no command starts.
     run model typeOf simplon.pipeline.TaskCommand {
       help = """Generate the catalogue and its code from simplon's firn model
 

@@ -19,6 +19,8 @@ template Docs {
     |that reads a name the generated files do not have yet stops every command, the one that would generate
     |it included. The launcher then names the missing name and its module; set aside the change that reads
     |it, run `build model`, and bring the change back (si#919).
+    |A catalogue task that simplon's own manifest places is renamed in three steps: add the new one and run `build model`,
+    |place it, then remove the old one and run `build model` again (si#1345).
     |
     |An artifact names its kind; a port accepts a kind and every kind that refines it.
     |
