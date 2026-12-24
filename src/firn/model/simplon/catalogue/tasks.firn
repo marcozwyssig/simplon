@@ -841,6 +841,56 @@ support_firn_fmt typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// `firn regions move` (si#1351, demand from cleon-firn): after a rename `firn gen` keeps the old file for its protected
+// regions. The pairs are given and never derived: firn names no replacement, and its report is the same for a rename
+// and for a deletion beside a new resource. DECLARED, NOT PLACED, and under `support`, for `support:firn-fmt`'s reasons.
+support_firn_regions_move typeOf simplon.pipeline.CatalogueTask {
+  key = "support:firn-regions-move"
+  body = "simplon.tasks.firngen:regions_move"
+  help = "Move hand-written regions after a rename in the firn model"
+  details = "Runs firn regions move: each protected region of a file no template produces any more goes into the file that replaces it, and the old file is deleted. A refused pair changes nothing."
+  unattended = true
+  params p_image typeOf simplon.pipeline.TaskParam {
+    key = "image"
+    required = true
+    help = "the pinned firn image, v0.29.0 or later, the same as build:model's"
+  }
+  params p_cwd typeOf simplon.pipeline.TaskParam {
+    key = "cwd"
+    help = "the directory under the root where firn.toml is (a plain relative path)"
+  }
+  params p_network typeOf simplon.pipeline.TaskParam {
+    key = "network"
+    help = "the docker network firn runs on ('none' for no networking)"
+  }
+  params p_binary typeOf simplon.pipeline.TaskParam {
+    key = "binary"
+    help = "the product's own firn, relative to cwd (build:model-binary leaves it at build/firn/firn)"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
+  params p_pairs typeOf simplon.pipeline.TaskParam {
+    key = "pairs"
+    help = "<old>=<new>, once for each move: the file firn gen keeps and the file that replaces it, relative to cwd; without it the kept files are only listed, red when there is one"
+  }
+  params p_check typeOf simplon.pipeline.TaskParam {
+    key = "check"
+    help = "list what would move and write nothing; red (4) when something would"
+  }
+  // si#1341: a jar on firn's classpath, which firn.toml cannot name (E106).
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
+  }
+  input library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.File
+    param = "library"
+    needs = simplon.vocabulary.Artifact.path
+  }
+}
+
 support_environments typeOf simplon.pipeline.CatalogueTask {
   key = "support:environments"
   body = "simplon.tasks.env:environments"

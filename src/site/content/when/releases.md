@@ -53,6 +53,11 @@ This release opens M2.3.1 (the artifact kinds as firn classes).
   as `library` and hand it to firn as `-cp`. `build:model-binary` passes its path to the project's Gradle build as the
   property `library`, with no network. A jar that is not there or is no firn library is red and named before firn
   starts.
+- **`support:firn-regions-move` is new** (si#1351, asked for by cleon-firn): after a rename in the model it carries the
+  hand-written regions of the old file into the new one and deletes the old file, with firn's `regions move`. Name each
+  move as `--pairs <old>=<new>`; `--check` lists them and writes nothing. Without pairs it says "nothing to move" or
+  names the files firn keeps. It is offered, not placed, and needs firn v0.29.0; an older firn is told so
+  ([what it answers](../../with-what/phases/#support)).
 
 **Also in this release:** the kernel pins its own 0.81.0 image (#1353).
 

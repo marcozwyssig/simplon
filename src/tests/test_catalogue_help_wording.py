@@ -29,7 +29,7 @@ LIMIT = 60
 VERBS = frozenset({
     "Add", "Attach", "Audit", "Bring", "Build", "Check", "Commit", "Copy", "Create", "Cut", "Delete", "Deploy",
     "Download", "Fetch", "Format", "Generate", "Give", "Grant", "Initialise", "Install", "List", "Maintain", "Make",
-    "Measure", "Merge", "Migrate", "Open", "Pack", "Package", "Print", "Produce", "Prune", "Publish", "Pull",
+    "Measure", "Merge", "Migrate", "Move", "Open", "Pack", "Package", "Print", "Produce", "Prune", "Publish", "Pull",
     "Push", "Put", "Re-render", "Regenerate", "Remove", "Rename", "Render", "Replace", "Restore", "Rewrite", "Run", "Set",
     "Show", "Stage", "Start", "Stop", "Type-check", "Upload", "Validate", "Verify", "Walk", "Watch", "Work",
     "Write", "Cap", "Drive",

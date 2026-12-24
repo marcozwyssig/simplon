@@ -660,6 +660,45 @@ support:
           with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1", network: none }
 ```
 
+`support:firn-regions-move` (si#1351) runs `firn regions move`, which firn has from v0.29.0 on. After a resource is
+renamed in the model, `firn gen` writes the new file and keeps the old one, because its protected regions hold
+hand-written lines; `build:model` and `test:model-verify` are red until those lines are in the new file and the old one
+is gone. The task does both. It takes the parameters of `build:model`, and:
+
+- `pairs`, one `<old>=<new>` for each move, relative to `cwd`. A pair firn refuses changes nothing, and with several
+  pairs all are checked before the first is moved.
+- `check`, which lists the moves and writes nothing.
+
+```yaml
+support:
+  groups:
+    firn:
+      commands:
+        regions-move:
+          task: support:firn-regions-move
+          with: { image: "ghcr.io/marcozwyssig/firn:v0.29.0", network: none }
+```
+
+```
+./<product>.sh support firn regions-move --cwd src/app --pairs out/one.py=out/uno.py --check
+./<product>.sh support firn regions-move --cwd src/app --pairs out/one.py=out/uno.py
+```
+
+| Outcome | It says | rc |
+|---|---|---|
+| nothing to move | `nothing to move` | 0 |
+| moved | `moved <n> region(s) from <old> to <new>` | 0 |
+| would move (`check`) | `would move <n> region(s) from <old> to <new>` | 4, simplon's verdict |
+| failed | firn's code (E191, E192, E536 to E538, or a model error) with the file, and what the rc means | firn's |
+
+Without `pairs` the task asks `firn verify` which files are kept for their regions: none is "nothing to move", and any
+other answer names them and is red (4). It does not guess the new file. firn names no replacement, its report is the
+same for a rename and for a deletion beside a new resource, and it takes a wrong pair without a word.
+
+firn moves only a file it has a record of writing, and that record is its cache, `.firn-cache/`, which is not committed.
+In a fresh checkout run your `build:model` command once before you rename; without the record the move is refused with
+E537 and the lines are moved by hand.
+
 `support:model-show` (`support model show`, si#1333) prints the manifest a start works with as YAML on stdout: the
 file, or what firn makes of the product's model
 ([The manifest as a firn model](../../how/manifest/#the-manifest-as-a-firn-model)). Two commits compare by
