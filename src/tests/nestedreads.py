@@ -513,7 +513,7 @@ def _walk() -> tuple[NestedRead, ...]:
 M2 = Path(__file__).resolve().parents[1] / "firn" / "model" / "simplon"
 PRODUCT = "simplon.manifest.Product"
 COMMAND_BASE = "simplon.pipeline.Command"
-ARTIFACT = "simplon.pipeline.Artifact"
+ARTIFACT = "simplon.pipeline.ArtifactEntry"
 #: Beside the groups an area holds, the Product's own structure stands under it (`cd: environments:`).
 AREAS = ("ci", "cd", "support")
 
@@ -524,7 +524,8 @@ class Property(NamedTuple):
     many: bool     # 0..N or 1..N
 
 
-_CLASS = re.compile(r"^(\w+) typeOf firn\.core\.Class extends ([\w.]+) \{(|\n.*?^)\}", re.MULTILINE | re.DOTALL)
+_CLASS = re.compile(r"^(\w+) typeOf (?:firn\.core\.Class|simplon\.pipeline\.ArtifactKind) extends ([\w.]+) \{(|\n.*?^)\}",
+                    re.MULTILINE | re.DOTALL)
 _PROPERTY = re.compile(r"property (\w+) typeOf firn\.core\.(\w+)(?: extends [\w.]+)? \{(.*?)\}", re.DOTALL)
 
 
@@ -546,13 +547,6 @@ def model_classes() -> dict[str, tuple[str, dict[str, Property]]]:
             out[f"{package.group(1)}.{name}"] = (base, props)
     assert PRODUCT in out and COMMAND_BASE in out, "the M2 reader found neither Product nor Command"
     return out
-
-
-@functools.lru_cache(maxsize=None)
-def artifact_field_keys() -> frozenset[str]:
-    """The keys the vocabulary gives an `artifacts:` entry beyond its class (si#344 B2: ArtifactField.key)."""
-    text = (M2 / "vocabulary" / "kinds.firn").read_text(encoding="utf-8")
-    return frozenset(re.findall(r"typeOf simplon\.pipeline\.ArtifactField \{\s*key = \"([^\"]+)\"", text))
 
 
 def _ancestors(model, cls: str) -> list[str]:
@@ -590,17 +584,16 @@ def _mangle(step: str) -> str:
     return f"_{out}" if out[:1].isdigit() else out
 
 
-def unmodelled(path: tuple[str, ...], model=None, field_keys=None) -> str | None:
+def unmodelled(path: tuple[str, ...], model=None) -> str | None:
     """Why `path` has no property in the model, or None when each step it takes has one.
 
     From `Product` (or every Command class for `<command>`), each key must be a property, spelt as `mangle`
     spells a manifest name, of the class reached so far or of a subclass. A Composition steps into its range;
     an Attribute or an Association ends the walk, since what is below it is a value or a name the model does
     not structure. `*` is an element: of the 0..N property just taken, or of the class's 0..N Composition (the
-    entries of a mapping keyed by name, as `carriers:`). An `artifacts:` entry also takes every key the
-    vocabulary gives a kind (ArtifactField)."""
+    entries of a mapping keyed by name, as `carriers:`). An `artifacts:` entry's `kind:` is the
+    class of its resource (si#647), so it is modelled without a property."""
     model = model_classes() if model is None else model
-    field_keys = artifact_field_keys() if field_keys is None else field_keys
     if path[0] == COMMAND:
         classes, steps = _with_subclasses(model, {COMMAND_BASE}), path[1:]
     else:
@@ -620,7 +613,7 @@ def unmodelled(path: tuple[str, ...], model=None, field_keys=None) -> str | None
             continue
         found = _props(model, classes).get(_mangle(step), [])
         if not found:
-            if any(ARTIFACT in _ancestors(model, cls) for cls in classes) and step in field_keys:
+            if any(ARTIFACT in _ancestors(model, cls) for cls in classes) and step == "kind":
                 return None
             return f"`{'/'.join(path)}`: no property `{_mangle(step)}` on {here}"
         if at == 0 and classes == {PRODUCT} and step in AREAS:

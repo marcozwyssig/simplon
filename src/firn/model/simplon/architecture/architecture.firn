@@ -1,7 +1,7 @@
 // simplon.architecture (si#390 part 1): simplon's own components, the module each holds, and the named
 // exceptions to the layers. The M1 is simplon.components; src/tests/test_architecture.py holds the code to
 // it. Every spelling a firn name cannot carry (a dotted path, a component key) is an attribute, as
-// simplon.pipeline.ArtifactField carries `key`.
+// simplon.pipeline.TaskParam carries `key`.
 package simplon.architecture
 
 // One component on one layer. An import may stay inside its component or go to a strictly lower layer.

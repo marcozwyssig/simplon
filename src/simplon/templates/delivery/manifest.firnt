@@ -1,5 +1,6 @@
-// GENERATED from the classes of simplon.pipeline and simplon.manifest by `./simplon.sh build model`
-// (src/firn/templates/writer.firnt, si#1219). Do not edit. It writes a product's manifest from its delivery model.
+// GENERATED from the classes of simplon.pipeline, simplon.vocabulary and simplon.manifest by
+// `./simplon.sh build model` (src/firn/templates/writer.firnt, si#1219). Do not edit.
+// It writes a product's manifest from its delivery model.
 //
 // ONE KEY PER SHAPE. A value that says two things is written as two keys of one name, which the loader refuses by
 // name (simplon.manifest.yamlkeys); firn's own check of a Value (E025) comes first.
@@ -172,6 +173,226 @@ template Manifest {
     }
     if (x.help union x.entry union x.group union `simplon.pipeline.Command`[.owner() == x]).count() == 0 {
       |${@label("", x)}: {}
+    }
+  }
+
+  // An artifact (si#647): the class is the kind, and each kind writes the keys it adds to the one it extends. A
+  // cast holds for the kinds above the artifact's own too, so a kind without keys of its own needs no line here.
+  function pairArtifactEntry(k, x) {
+    |${@label(k, x)}:
+    |  kind: ${x.typeOf():ArtifactKind.word}
+    if (x:Artifact.path union x:Artifact.registry).count() > 0 {
+      |  ${@keysArtifact(x:Artifact)}
+    }
+    if (x:Image.repository union x:Image.dockerfile union x:Image.context union x:Image.tag union x:Image.tag_from union x:Image.platforms union x:Image.contexts union x:Image.build_args union x:Image.local union x:Image.name union x:Image.build_contexts union x:Image.visibility).count() > 0 {
+      |  ${@keysImage(x:Image)}
+    }
+    if (x:Directory.repository union x:Directory.media_type union x:Directory.tag union x:Directory.tag_from union x:Directory.archive union x:Directory.asset_name).count() > 0 {
+      |  ${@keysDirectory(x:Directory)}
+    }
+    if (x:File.url union x:File.mirrors union x:File.sha256 union x:File.version_from union x:File.platform union x:File.asset_name).count() > 0 {
+      |  ${@keysFile(x:File)}
+    }
+    if (x:Vsix.image union x:Vsix.extension union x:Vsix.readme union x:Vsix.beside union x:Vsix.open_vsx).count() > 0 {
+      |  ${@keysVsix(x:Vsix)}
+    }
+    if (x:Nuget.image union x:Nuget.project union x:Nuget.source_name union x:Nuget.tag).count() > 0 {
+      |  ${@keysNuget(x:Nuget)}
+    }
+    if (x:Maven.image union x:Maven.group union x:Maven.modules union x:Maven.gradle_plugins union x:Maven.tag).count() > 0 {
+      |  ${@keysMaven(x:Maven)}
+    }
+    if (x:Conan.repository union x:Conan.media_type union x:Conan.tag).count() > 0 {
+      |  ${@keysConan(x:Conan)}
+    }
+    for v : x.entry {
+      |  ${@pairValue("", v)}
+    }
+  }
+
+  function keysArtifact(x) {
+    for v : x.path {
+      |path: ${@quoted(v)}
+    }
+    for v : x.registry {
+      |registry: ${@quoted(v)}
+    }
+  }
+
+  function keysImage(x) {
+    for v : x.repository {
+      |repository: ${@quoted(v)}
+    }
+    for v : x.dockerfile {
+      |dockerfile: ${@quoted(v)}
+    }
+    for v : x.context {
+      |context: ${@quoted(v)}
+    }
+    for v : x.tag {
+      |tag: ${@quoted(v)}
+    }
+    if x.tag_from {
+      |tag_from:
+      for v : x.tag_from {
+        |  ${@pairValue("", v)}
+      }
+    }
+    if x.platforms {
+      |platforms:
+      for v : x.platforms {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.contexts {
+      |contexts:
+      for v : x.contexts {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.build_args {
+      |build_args:
+      for v : x.build_args {
+        |  ${@pairValue("", v)}
+      }
+    }
+    for v : x.local {
+      |local: ${@quoted(v)}
+    }
+    for v : x.name {
+      |${@pairValue("name", v)}
+    }
+    if x.build_contexts {
+      |build_contexts:
+      for v : x.build_contexts {
+        |  ${@pairValue("", v)}
+      }
+    }
+    for v : x.visibility {
+      |visibility: ${@quoted(v)}
+    }
+  }
+
+  function keysDirectory(x) {
+    for v : x.repository {
+      |repository: ${@quoted(v)}
+    }
+    for v : x.media_type {
+      |media_type: ${@quoted(v)}
+    }
+    for v : x.tag {
+      |tag: ${@quoted(v)}
+    }
+    if x.tag_from {
+      |tag_from:
+      for v : x.tag_from {
+        |  ${@pairValue("", v)}
+      }
+    }
+    for v : x.archive {
+      |archive: ${@quoted(v)}
+    }
+    for v : x.asset_name {
+      |asset_name: ${@quoted(v)}
+    }
+  }
+
+  function keysFile(x) {
+    for v : x.url {
+      |url: ${@quoted(v)}
+    }
+    if x.mirrors {
+      |mirrors:
+      for v : x.mirrors {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.sha256 {
+      |sha256: ${@quoted(v)}
+    }
+    if x.version_from {
+      |version_from:
+      for v : x.version_from {
+        |  ${@pairValue("", v)}
+      }
+    }
+    for v : x.platform {
+      |platform: ${@quoted(v)}
+    }
+    for v : x.asset_name {
+      |asset_name: ${@quoted(v)}
+    }
+  }
+
+  function keysVsix(x) {
+    for v : x.image {
+      |image: ${@quoted(v)}
+    }
+    for v : x.extension {
+      |extension: ${@quoted(v)}
+    }
+    for v : x.readme {
+      |readme: ${@quoted(v)}
+    }
+    if x.beside {
+      |beside:
+      for v : x.beside {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.open_vsx {
+      |open_vsx:
+      for v : x.open_vsx {
+        |  ${@pairValue("", v)}
+      }
+    }
+  }
+
+  function keysNuget(x) {
+    for v : x.image {
+      |image: ${@quoted(v)}
+    }
+    for v : x.project {
+      |project: ${@quoted(v)}
+    }
+    for v : x.source_name {
+      |source_name: ${@quoted(v)}
+    }
+    for v : x.tag {
+      |tag: ${@quoted(v)}
+    }
+  }
+
+  function keysMaven(x) {
+    for v : x.image {
+      |image: ${@quoted(v)}
+    }
+    for v : x.group {
+      |group: ${@quoted(v)}
+    }
+    for v : x.modules {
+      |${@pairValue("modules", v)}
+    }
+    if x.gradle_plugins {
+      |gradle_plugins:
+      for v : x.gradle_plugins {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.tag {
+      |tag: ${@quoted(v)}
+    }
+  }
+
+  function keysConan(x) {
+    for v : x.repository {
+      |repository: ${@quoted(v)}
+    }
+    for v : x.media_type {
+      |media_type: ${@quoted(v)}
+    }
+    for v : x.tag {
+      |tag: ${@quoted(v)}
     }
   }
 
@@ -1338,7 +1559,7 @@ template Manifest {
 
   function recordPort(x) {
     for v : x.accepts {
-      |accepts: ${v.name().replace("_", "-")}
+      |accepts: ${v.word}
     }
     for v : x.param {
       |param: ${@quoted(v)}
@@ -1474,31 +1695,6 @@ template Manifest {
       |  ${@recordParamPresentation(x)}
     }
     if (x.entry union x.help union x.short union x.metavar union x.argument).count() == 0 {
-      |${@label(k, x)}: {}
-    }
-  }
-
-  function recordArtifact(x) {
-    for v : x.path {
-      |path: ${@quoted(v)}
-    }
-    for v : x.kind {
-      |kind: ${v.name().replace("_", "-")}
-    }
-    for v : x.registry {
-      |registry: ${@quoted(v.host)}
-    }
-    for v : x.entry {
-      |${@pairValue("", v)}
-    }
-  }
-
-  function pairArtifact(k, x) {
-    if (x.entry union x.path union x.kind union x.registry).count() > 0 {
-      |${@label(k, x)}:
-      |  ${@recordArtifact(x)}
-    }
-    if (x.entry union x.path union x.kind union x.registry).count() == 0 {
       |${@label(k, x)}: {}
     }
   }
@@ -1887,31 +2083,6 @@ template Manifest {
     }
   }
 
-  function recordTestResult(x) {
-    for v : x.path {
-      |path: ${@quoted(v)}
-    }
-    for v : x.kind {
-      |kind: ${v.name().replace("_", "-")}
-    }
-    for v : x.registry {
-      |registry: ${@quoted(v.host)}
-    }
-    for v : x.entry {
-      |${@pairValue("", v)}
-    }
-  }
-
-  function pairTestResult(k, x) {
-    if (x.entry union x.path union x.kind union x.registry).count() > 0 {
-      |${@label(k, x)}:
-      |  ${@recordTestResult(x)}
-    }
-    if (x.entry union x.path union x.kind union x.registry).count() == 0 {
-      |${@label(k, x)}: {}
-    }
-  }
-
   function recordAggregateCommand(x) {
     for v : x.help {
       |help: ${@quoted(v)}
@@ -1957,31 +2128,6 @@ template Manifest {
       |  ${@recordAggregateCommand(x)}
     }
     if (x.entry union x.help union x.hidden union x.unattended union x.depends_on union x.passes union x.stop_on_failure union x.parallel union x.keep_awake union x.ci).count() == 0 {
-      |${@label(k, x)}: {}
-    }
-  }
-
-  function recordRelease(x) {
-    for v : x.path {
-      |path: ${@quoted(v)}
-    }
-    for v : x.kind {
-      |kind: ${v.name().replace("_", "-")}
-    }
-    for v : x.registry {
-      |registry: ${@quoted(v.host)}
-    }
-    for v : x.entry {
-      |${@pairValue("", v)}
-    }
-  }
-
-  function pairRelease(k, x) {
-    if (x.entry union x.path union x.kind union x.registry).count() > 0 {
-      |${@label(k, x)}:
-      |  ${@recordRelease(x)}
-    }
-    if (x.entry union x.path union x.kind union x.registry).count() == 0 {
       |${@label(k, x)}: {}
     }
   }
@@ -2352,7 +2498,7 @@ template Manifest {
       if p.artifacts {
         |artifacts:
         for v : p.artifacts {
-          |  ${@pairArtifact("", v)}
+          |  ${@pairArtifactEntry("", v)}
         }
       }
       for v : p.assets {
@@ -2451,4 +2597,4 @@ template Manifest {
     }
   }
 }
-// Generated by firn, do not edit outside protected regions. id=[Writer:,32e1cd3843bc01b3]
+// Generated by firn, do not edit outside protected regions. id=[Writer:,61ee1c2118f084dd]

@@ -27,11 +27,11 @@ template Docs {
     || Kind | Refines |
     ||---|---|
     for k : `simplon.pipeline.ArtifactKind` {
-      if k.refines {
-        || `${k.name.replace("_", "-")}` | <<for r : k.refines sep ", ">>`${r.name.replace("_", "-")}`<<end>> |
+      if k.extends:ArtifactKind {
+        || `${k.word}` | <<for r : k.extends:ArtifactKind sep ", ">>`${r.word}`<<end>> |
       }
-      if not k.refines {
-        || `${k.name.replace("_", "-")}` |  |
+      if not k.extends:ArtifactKind {
+        || `${k.word}` |  |
       }
     }
     |
@@ -50,18 +50,18 @@ template Docs {
     for t : `simplon.pipeline.CatalogueTask` {
       for p : t.input {
         if p.param {
-          || `${t.key}` | `${p.name.replace("_", "-")}` | input | `${p.accepts.name.replace("_", "-")}` | `${p.param}` |
+          || `${t.key}` | `${p.name.replace("_", "-")}` | input | `${p.accepts.word}` | `${p.param}` |
         }
         if not p.param {
-          || `${t.key}` | `${p.name.replace("_", "-")}` | input | `${p.accepts.name.replace("_", "-")}` |  |
+          || `${t.key}` | `${p.name.replace("_", "-")}` | input | `${p.accepts.word}` |  |
         }
       }
       for p : t.output {
         if p.param {
-          || `${t.key}` | `${p.name.replace("_", "-")}` | output | `${p.accepts.name.replace("_", "-")}` | `${p.param}` |
+          || `${t.key}` | `${p.name.replace("_", "-")}` | output | `${p.accepts.word}` | `${p.param}` |
         }
         if not p.param {
-          || `${t.key}` | `${p.name.replace("_", "-")}` | output | `${p.accepts.name.replace("_", "-")}` |  |
+          || `${t.key}` | `${p.name.replace("_", "-")}` | output | `${p.accepts.word}` |  |
         }
       }
     }

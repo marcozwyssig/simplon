@@ -22,9 +22,10 @@ SHAPES = {"text", "texts", "table", "untyped"}
 
 
 def _model_kinds() -> set[str]:
-    names = re.findall(r"^(\w+) typeOf simplon\.pipeline\.ArtifactKind", KINDS_MODEL.read_text(), re.M)
+    names = re.findall(r'^\w+ typeOf simplon\.pipeline\.ArtifactKind extends \S+ \{\n  word = "([^"]+)"',
+                       KINDS_MODEL.read_text(), re.M)
     assert names, "the model regex found no kinds - every test below would pass over nothing"
-    return {name.replace("_", "-") for name in names}
+    return set(names)
 
 
 def _class(kind: str) -> type:

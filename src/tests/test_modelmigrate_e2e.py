@@ -16,7 +16,8 @@ import ownmanifest
 from conftest import ROOT, docker_is_usable
 from firnrun import firn_result, said
 from simplon.cli import bootstrap
-from simplon.manifest import catalogue, context, deliverymodel, load, modelfiles, yamlkeys
+from simplon.manifest import catalogue, context, deliverymodel, load, modelfiles, modelschema, yamlkeys
+from simplon.model import artifactschema
 from simplon.tasks import modelmigrate
 from test_deliverymodel import SHAPES
 
@@ -181,12 +182,101 @@ def test_a_value_that_counts_as_nothing_is_one_shape(tmp_path, shape):
     assert "size" in yaml.safe_load(text)["theme"]
 
 
+# --- an artifact is of its kind (si#647) ----------------------------------------------------------------------
+
+#: A value of each shape the schema gives a key, as a manifest writes it.
+OF_SHAPE = {"text": "x", "texts": ["a", "b"], "table": {"a": "b", "c.d": 1}, "untyped": ["thing", 1]}
+
+
+@needs_docker
+def test_every_key_of_every_kind_goes_through_the_model(tmp_path):
+    # arrange: one artifact per kind with all of its keys, so a kind or a key the template forgets is a difference here
+    artifacts = {kind: {"kind": kind, **{key: OF_SHAPE[shape] for key, shape in schema.SHAPES.items() if key != "kind"}}
+                 for kind in artifactschema.REFINES for schema in (artifactschema.validate(kind, {"kind": kind}),)}
+    text = yaml.safe_dump({"product": "demo", "artifacts": artifacts}, sort_keys=False)
+
+    # act
+    exported = deliverymodel.export(text, yaml.safe_load(text), catalogue.load())
+    again = yaml.safe_load(_generated(tmp_path, exported.text))
+
+    # assert: and none of it needed an `entry`, which firn would not have checked
+    assert len(artifacts) == len(modelschema.KINDS) and "    entry " not in exported.text
+    assert deliverymodel.difference(yaml.safe_load(text), again, exported.ordered) == ""
+
+
+KINDS_DEMO = """package product.demo
+
+demo typeOf simplon.manifest.Product {
+  artifacts app typeOf simplon.vocabulary.Image {
+    dockerfile = "Dockerfile"
+    platforms = "a", "b"
+  }
+  artifacts notes typeOf simplon.vocabulary.File {}
+  artifacts formula typeOf simplon.vocabulary.HomebrewFormula {}
+  tasks pack {
+    input file { accepts = simplon.vocabulary.File }
+    output image { accepts = simplon.vocabulary.Image }
+  }
+  ci build {
+    run pack {
+      task = product.demo.demo.pack
+      input file { artifact = product.demo.demo.formula }
+      output image { artifact = product.demo.demo.app }
+    }
+    run image {
+      task = simplon.catalogue.build_image
+      output image { artifact = product.demo.demo.app }
+    }
+  }
+}
+"""
+
+
+@needs_docker
+def test_a_port_takes_the_kind_it_accepts_and_every_kind_below_it(tmp_path):
+    assert yaml.safe_load(_generated(tmp_path, KINDS_DEMO))["ci"]["build"]["commands"]["pack"]["consumes"] == {
+        "file": "formula"}
+
+
+@needs_docker
+@pytest.mark.parametrize("right, wrong, code, said_", [
+    ("dockerfile =", "dockerfil =", "E200", "'dockerfil'"),                                  # a misspelt key
+    ('platforms = "a", "b"', 'platforms { text = "a" }', "E204", "StringLiteral"),           # a mapping for a list
+    ('dockerfile = "Dockerfile"', 'dockerfile = "a", "b"', "E004", "Image.dockerfile"),      # a list for a text
+    ('dockerfile = "Dockerfile"', 'build_args = "a"', "E009", "build_args"),                 # a text for a mapping
+    ("notes typeOf simplon.vocabulary.File {}", "notes {}", "E202", "product.demo.demo.notes"),       # no kind
+    ("vocabulary.File {}", "vocabulary.Fil {}", "E200", "simplon.vocabulary.Fil"),           # a kind there is none of
+    ("accepts = simplon.vocabulary.Image", "accepts = simplon.pipeline.Task", "E003", "ArtifactKind"),
+    ("artifact = product.demo.demo.formula", "artifact = product.demo.demo.app", "E025",
+     "port 'file' of 'product.demo.demo.build.pack' takes the kind File, and 'app' is of the kind Image"),
+    ("build_image\n      output image { artifact = product.demo.demo.app }",
+     "build_image\n      output image { artifact = product.demo.demo.notes }", "E025",
+     "port 'image' of 'product.demo.demo.build.image' takes the kind Image, and 'notes' is of the kind File"),
+])
+def test_an_artifact_that_does_not_fit_its_kind_is_refused_with_its_line(tmp_path, right, wrong, code, said_):
+    # arrange
+    assert KINDS_DEMO.count(right) == 1
+    model = KINDS_DEMO.replace(right, wrong)
+    at = {number for number, (a, b) in enumerate(zip(KINDS_DEMO.splitlines(), model.splitlines()), start=1) if a != b}
+    # firn names the owner's line first where a property has too many values, and the values' own after it
+    line, = at
+
+    # act
+    result = firn_result(_project(tmp_path, model), "gen")
+
+    # assert
+    out = result.out + result.err
+    assert result.rc == 1 and f"[{code}]" in out and said_ in out, said(result)
+    assert f"--> model/demo.firn:{line}:" in out, said(result)
+    assert not (tmp_path / modelfiles.OUTPUT).exists()
+
+
 @needs_docker
 def test_a_port_is_one_name_and_a_list_for_evidence_or_several(tmp_path):
     # arrange
     two = "product.demo.demo.a, product.demo.demo.b"
-    model = (f"package product.demo\n\ndemo typeOf simplon.manifest.Product {{\n  artifacts a {{ kind = simplon.vocabulary.file }}\n"
-             f"  artifacts b {{ kind = simplon.vocabulary.file }}\n"
+    model = (f"package product.demo\n\ndemo typeOf simplon.manifest.Product {{\n  artifacts a typeOf simplon.vocabulary.File {{}}\n"
+             f"  artifacts b typeOf simplon.vocabulary.File {{}}\n"
              f"  ci build {{ run go {{ output one {{ artifact = product.demo.demo.a }} output two {{ artifact = {two} }}\n"
              f"    output evidence {{ artifact = product.demo.demo.b }} }} }}\n}}\n")
 

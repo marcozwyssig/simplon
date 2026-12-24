@@ -1017,8 +1017,8 @@ def test_a_checkout_of_another_firn_output_is_no_hand_edit_and_a_hand_edit_still
     _git(tmp_path, "commit", "-q", "-m", "A")
     kinds = project / "firn" / "model" / "simplon" / "vocabulary" / "kinds.firn"
     at_a = kinds.read_text(encoding="utf-8")
-    assert at_a.count('key = "dockerfile"') == 1
-    kinds.write_text(at_a.replace('key = "dockerfile"', 'key = "dockerfile_b"'), encoding="utf-8")
+    assert at_a.count("property visibility typeOf") == 1
+    kinds.write_text(at_a.replace("property visibility typeOf", "property visibility_b typeOf"), encoding="utf-8")
     assert firn_rc(tmp_path, "gen", "--format=json", cwd="src")[0] == 0
     _git(tmp_path, "commit", "-q", "-am", "B")
     changed = _git(tmp_path, "diff", "--name-only", "HEAD~1", "HEAD", "--", "src/simplon").split()

@@ -140,10 +140,10 @@ def test_environments_follow_the_matrix_and_promote_in_order():
 
 def test_an_image_is_an_artifact_of_the_image_kind():
     # act
-    block = _block(_export(), "artifacts a_kernel typeOf simplon.pipeline.Artifact {")
+    block = _block(_export(), "artifacts a_kernel typeOf simplon.vocabulary.Image {")
 
     # assert
-    assert 'key = "kernel"' in block and "kind = simplon.vocabulary.image" in block
+    assert 'key = "kernel"' in block
 
 
 def _own() -> str:
@@ -155,7 +155,7 @@ def _own() -> str:
 
 def test_a_test_result_is_exported_as_a_test_result():
     # act
-    block = _block(_own(), "artifacts a_kernel_checked typeOf simplon.pipeline.TestResult {")
+    block = _block(_own(), "artifacts a_kernel_checked typeOf simplon.vocabulary.TestResult {")
 
     # assert
     assert 'path = "build/test/kernel-image.json"' in block
@@ -169,8 +169,8 @@ def test_the_release_aggregate_is_exported_with_its_bundle_inside():
     # assert: the bundle is composed in its aggregate (ReleaseCommand.release), and nowhere else - firn would
     # otherwise hold two resources for one manifest entry
     assert command.lstrip().startswith('key = "all"')
-    bundle = _block(command, "release a_kernel_release typeOf simplon.pipeline.Release {")
-    assert 'key = "kernel-release"' in bundle and "kind = simplon.vocabulary.release" in bundle
+    bundle = _block(command, "release a_kernel_release typeOf simplon.vocabulary.Release {")
+    assert 'key = "kernel-release"' in bundle
     assert "artifacts a_kernel_release typeOf" not in text
     assert text.count("a_kernel_release typeOf") == 1
 
@@ -184,10 +184,10 @@ def test_an_artifacts_entry_carries_its_declared_kind_and_its_path():
     # act
     block = _block(manifestmodel.export(_load(DEMO), yaml.safe_load(text), "demo",
                                         manifestmodel.KERNEL_SECTIONS),
-                   "artifacts a_updatesite typeOf simplon.pipeline.Artifact {")
+                   "artifacts a_updatesite typeOf simplon.vocabulary.Directory {")
 
     # assert
-    assert 'key = "updatesite"' in block and "kind = simplon.vocabulary.directory" in block
+    assert 'key = "updatesite"' in block
     assert 'path = "build/site"' in block
 
 
@@ -198,23 +198,23 @@ def test_a_numeric_path_is_carried_as_text_like_the_readers_take_it():
     # act
     block = _block(manifestmodel.export(_load(text), yaml.safe_load(text), "demo",
                                         manifestmodel.KERNEL_SECTIONS),
-                   "artifacts a_updatesite typeOf simplon.pipeline.Artifact {")
+                   "artifacts a_updatesite typeOf simplon.vocabulary.Directory {")
 
     # assert
     assert 'path = "5"' in block
 
 
-def test_a_kind_with_a_dash_is_exported_by_its_firn_name():
-    # arrange: firn names have no `-` (firn#962)
+def test_a_kind_with_a_dash_is_exported_as_its_class():
+    # arrange
     text = DEMO.replace("artifacts:\n", "artifacts:\n  junit: { kind: test-result, path: build/junit }\n", 1)
 
     # act
     block = _block(manifestmodel.export(_load(DEMO), yaml.safe_load(text), "demo",
                                         manifestmodel.KERNEL_SECTIONS),
-                   "artifacts a_junit typeOf simplon.pipeline.TestResult {")   # a test result since si#344 C.3
+                   "artifacts a_junit typeOf simplon.vocabulary.TestResult {")   # a test result since si#344 C.3
 
     # assert
-    assert "kind = simplon.vocabulary.test_result" in block
+    assert 'key = "junit"' in block
 
 
 def test_a_product_section_is_opaque_product_data():
@@ -504,7 +504,7 @@ def test_a_product_tasks_ports_are_exported_on_its_task():
     # assert
     task = _block(out, "tasks t_pack typeOf simplon.pipeline.ProductTask {")
     assert "output bundle typeOf simplon.pipeline.Port {" in task
-    assert "accepts = simplon.vocabulary.directory" in task and 'param = "name"' in task
+    assert "accepts = simplon.vocabulary.Directory" in task and 'param = "name"' in task
 
 
 def test_two_product_tasks_on_one_impl_are_two_tasks_with_their_own_ports():

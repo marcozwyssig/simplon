@@ -94,10 +94,11 @@ def test_a_usage_error_comes_back_as_2(tree):
 
 @needs_docker
 def test_gen_writes_both_targets_and_the_fresh_catalogue_is_the_committed_one(tree):
-    # arrange: the kinds the model declares, in the kernel's spelling (firn#962: a firn name has no `-`)
+    # arrange: the kinds the model declares, each by its `word`, the kernel's spelling (si#647)
     kinds_model = tree / "src" / "firn" / "model" / "simplon" / "vocabulary" / "kinds.firn"
-    model = re.findall(r"^(\w+) typeOf simplon\.pipeline\.ArtifactKind", kinds_model.read_text(), re.M)
-    expected = {name.replace("_", "-") for name in model}
+    model = re.findall(r'^\w+ typeOf simplon\.pipeline\.ArtifactKind extends \S+ \{\n  word = "([^"]+)"',
+                       kinds_model.read_text(), re.M)
+    expected = set(model)
     catalogue_file = tree / "src" / "simplon" / "catalogue.yaml"
     page = tree / "src" / "site" / "content" / "with-what" / "kinds.md"
 

@@ -74,7 +74,7 @@ Product typeOf firn.core.Class extends simplon.pipeline.Keyed {
     objectCardinality = 0..1
   }
   property artifacts typeOf firn.core.Composition {
-    range = simplon.pipeline.Artifact
+    range = simplon.pipeline.ArtifactEntry
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }

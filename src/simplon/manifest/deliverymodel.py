@@ -7,7 +7,8 @@ template (`templates/delivery/manifest.firnt`) writes the same document back, an
 A PROPERTY WHERE THE M2 HAS ONE, A `Value` ELSEWHERE. `simplon.manifest.modelschema`, generated from the M2 with the
 template, says which key of which record has a property and in which shape. A key it does not know, or a value that is
 not of the shape (a number where the property holds a text), becomes an `entry`, which holds any value. So a manifest
-is never refused for a key: the loader judges keys, and it reads the same ones afterwards.
+is never refused for a key: the loader judges keys, and it reads the same ones afterwards. An artifact's `kind:` is the
+class of its resource (si#647), so it is the one value that must be known here.
 
 ORDER. The keys of a record (a command's `task:`, `with:`) are read by name, so they come in the M2's order. Names an
 author chose (commands, artifacts, tasks, `with:` keys) and lists keep the order written, and `Exported.ordered` names
@@ -35,7 +36,7 @@ from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 from simplon.manifest.catalogue import Catalogue
 from simplon.manifest.manifestmodel import KERNEL_SECTIONS, ModelExportError
-from simplon.manifest.modelschema import RECORDS, SECTIONS, Field
+from simplon.manifest.modelschema import KINDS, RECORDS, SECTIONS, Field
 from simplon.model.task import mangle
 
 Path = tuple[str | int, ...]
@@ -67,12 +68,13 @@ class _Assign:
 
 @dataclass
 class _Block:
-    """`prop name { ... }`."""
+    """`prop name { ... }`, with `typeOf cls` where the property's range does not say the class."""
 
     prop: str
     name: str
     path: Path
     items: list["_Assign | _Block"] = field(default_factory=list)
+    cls: str = ""
 
 
 _Item = _Assign | _Block
@@ -299,8 +301,7 @@ class _Export:
                                                              for v in value)
             return [self.texts(prop, value, path)] if fits else None  # type: ignore[arg-type]
         if shape == "kind":
-            return ([_Assign(prop, [(f"simplon.vocabulary.{mangle(value)}", path)], path)]
-                    if isinstance(value, str) and mangle(value).replace("_", "-") == value else None)
+            return [_Assign(prop, [(KINDS[value], path)], path)] if isinstance(value, str) and value in KINDS else None
         if shape == "task":
             ref = self.task(value)
             return [_Assign(prop, [(ref, path)], path)] if ref else None
@@ -320,7 +321,7 @@ class _Export:
             return [_Block("", "", path, self.renamed(prop, self.entries(value, path, known.range, names, prop)))]
         if shape == "list":
             return self.listed(prop, value, path, known.range, names)
-        return None  # an association a manifest does not spell (`artifacts`, `registry`): the entry holds it
+        return None  # an association a manifest does not spell (`artifacts`): the entry holds it
 
     @staticmethod
     def renamed(prop: str, blocks: list[_Item]) -> list[_Item]:
@@ -456,9 +457,23 @@ class _Export:
         self.ordered[path] = tuple(value)
         out: list[_Item] = []
         for key, entry in value.items():
-            block = _keyed(section.name, named[key].rpartition(".")[2], key, (*path, key))
-            out.append(self._with(block, self.record(entry, (*path, key), section.range)))
+            at = (*path, key)
+            block = _keyed(section.name, named[key].rpartition(".")[2], key, at)
+            if section.key == "artifacts":
+                block.cls = self.kind(entry, at)
+                out.append(self._with(block, self.record(entry, at, block.cls, ("kind",))))
+            else:
+                out.append(self._with(block, self.record(entry, at, section.range)))
         return out
+
+    @staticmethod
+    def kind(entry: Mapping, path: Path) -> str:
+        """The class of an artifact: its kind (si#647)."""
+        kind = entry.get("kind")
+        if not isinstance(kind, str) or kind not in KINDS:
+            raise ModelExportError(f"{spelled((*path, 'kind'))}: {kind!r} is no artifact kind, and the kind is an "
+                                   f"artifact's class in the model; the kinds are {', '.join(KINDS)}")
+        return KINDS[kind]
 
     def beside(self, area: str, node: Mapping) -> list[_Item]:
         """What stands under `ci:` and `cd:` beside the groups, each a property of the Product."""
@@ -637,7 +652,8 @@ class _Render:
             for inner in item.items:
                 self.item(inner, indent)
         else:
-            self.lines.append(f"{indent}{' '.join(part for part in (item.prop, item.name) if part)} {{")
+            typed = f"typeOf {item.cls}" if item.cls else ""
+            self.lines.append(f"{indent}{' '.join(part for part in (item.prop, item.name, typed) if part)} {{")
             for inner in item.items:
                 self.item(inner, indent + "  ")
             self.lines.append(f"{indent}}}")
