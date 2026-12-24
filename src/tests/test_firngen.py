@@ -671,9 +671,9 @@ ci:
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="no docker client on PATH")
 @pytest.mark.parametrize("task", [firngen.generate, firngen.validate, firngen.format_check, firngen.format_write,
-                                  firngen.verify],
+                                  firngen.verify, firngen.regions_move],
                          ids=["build:model", "test:model", "test:model-format", "support:firn-fmt",
-                              "test:model-verify"])
+                              "test:model-verify", "support:firn-regions-move"])
 def test_a_client_that_cannot_reach_the_daemon_is_not_named_as_firns_exit(tmp_path, monkeypatch, capsys, task):
     """CI run 42979640016 (ghr-8): the socket was not reachable, the client exited 1, and `build:model` said
     "firn exited 1, MODEL_ERROR". firn never ran. STAGED with the real toolchain line and the real client: the
@@ -881,7 +881,7 @@ def test_rc_0_without_a_decorate_report_is_simplons_rc_1_never_nothing_to_decora
 FIRN_TASKS = {"build:model": firngen.generate, "test:model": firngen.validate,
               "test:model-format": firngen.format_check, "build:model-binary": firngen.model_binary,
               "build:model-decorate": firngen.decorate, "support:firn-fmt": firngen.format_write,
-              "test:model-verify": firngen.verify}
+              "test:model-verify": firngen.verify, "support:firn-regions-move": firngen.regions_move}
 
 
 @pytest.mark.parametrize("task", FIRN_TASKS.values(), ids=FIRN_TASKS.keys())
@@ -910,7 +910,8 @@ def test_a_given_timeout_is_the_limit(ran, tmp_path, task):
 @pytest.mark.parametrize("task,what", [(firngen.generate, "firn"), (firngen.validate, "firn"),
                                        (firngen.format_check, "firn"),
                                        (firngen.model_binary, "gradle firnBinary"), (firngen.decorate, "firn"),
-                                       (firngen.format_write, "firn"), (firngen.verify, "firn")],
+                                       (firngen.format_write, "firn"), (firngen.verify, "firn"),
+                                       (firngen.regions_move, "firn")],
                          ids=FIRN_TASKS.keys())
 def test_a_run_past_its_limit_is_named_and_never_read_as_firns_exit(ran, tmp_path, capsys, task, what):
     """rc -9 is the killed client's, not firn's: it must not reach `name_rc`, nor `verdict` as a report."""
@@ -1343,3 +1344,100 @@ def test_the_cited_format_command_gets_the_library_too(ran, tmp_path, capsys, bi
 
     # assert
     assert said in capsys.readouterr().err
+
+
+# --- si#1351: support:firn-regions-move ------------------------------------------------------------------
+# What firn v0.29.0 printed; test_firn_regions_move_e2e.py holds the outcomes against the real one. Here is what a
+# real run cannot stage: an answer firn does not give, a stop at the limit, a failure between two pairs.
+
+class _Move:
+    command_path = "support firn regions-move"
+
+
+def _answers(monkeypatch, *results):
+    """Answer the runs in turn, and return the argv of each."""
+    asked: list[list[str]] = []
+    left = iter(results)
+    monkeypatch.setattr(firngen.toolchain, "invocation",
+                        lambda where, **kw: asked.append(kw["argv"]) or (["docker"], "c"))
+    monkeypatch.setattr(firngen.docker, "run_container", lambda *a, **kw: next(left))
+    return asked
+
+
+def _move_report(moved, check=False):
+    return Result(rc=0, out=json.dumps({"from": "a", "to": "b", "regions": ["body"], "moved": moved, "check": check,
+                                        "diagnostics": []}), err="")
+
+
+@pytest.mark.parametrize("pairs,said", [
+    (["one.py"], "'one.py', which is not <old>=<new>"),
+    (["=b"], "'=b', which is not"),
+    (["a="], "'a=', which is not"),
+    (["a=b=c"], "'a=b=c', which is not"),
+    ([""], "'', which is not"),
+    (["one=uno", "one=dos"], "one stands in `pairs` twice"),
+    (["one=uno", "two=./uno"], "./uno stands in `pairs` twice"),
+    (["one=one"], "one stands in `pairs` twice"),
+])
+def test_pairs_that_name_no_one_counterpart_are_refused_before_docker(ran, capsys, pairs, said):
+    calls, _ = ran
+
+    assert firngen.regions_move(_Move(), pairs=pairs) == 1
+
+    assert calls == [] and said in capsys.readouterr().err
+
+
+def test_one_pair_is_one_run_and_several_are_checked_whole_first(ran, monkeypatch, capsys):
+    one = _answers(monkeypatch, _move_report(True))
+    assert firngen.regions_move(_Move(), pairs=["a=b"]) == 0
+    several = _answers(monkeypatch, *[_move_report(False, check=True)] * 2, *[_move_report(True)] * 2)
+    capsys.readouterr()
+    assert firngen.regions_move(_Move(), pairs=["a=b", "c=d"]) == 0
+
+    move, dry = ["regions", "move"], ["regions", "move", "--check"]
+    assert one == [[*move, "a", "b", "--format=json"]]
+    assert several == [[*dry, "a", "b", "--format=json"], [*dry, "c", "d", "--format=json"],
+                       [*move, "a", "b", "--format=json"], [*move, "c", "d", "--format=json"]]
+    assert "would move" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("out", ["", "moved it\n", "[]", '{"moved": false, "regions": []}', '{"moved": true}'])
+def test_an_rc_0_that_does_not_report_the_move_is_no_move(monkeypatch, capsys, out):
+    _answers(monkeypatch, Result(rc=0, out=out, err=""))
+
+    assert firngen.regions_move(_Move(), pairs=["a=b"]) == 1
+
+    got = capsys.readouterr()
+    assert "move" not in got.out and "simplon's verdict, rc 1" in got.err
+
+
+@pytest.mark.parametrize("rc,out,want", [(0, "", 1), (0, "{}", 1), (4, "[]", 4), (4, "", 4), (3, "", 3), (70, "", 70)])
+def test_a_verify_without_its_report_is_never_nothing_to_move(monkeypatch, capsys, rc, out, want):
+    _answers(monkeypatch, Result(rc=rc, out=out, err=""))
+
+    assert firngen.regions_move(_Move()) == want
+
+    got = capsys.readouterr()
+    assert "nothing to move" not in got.out and got.err
+
+
+def test_a_failure_after_the_first_pair_says_what_was_moved(monkeypatch, capsys):
+    # arrange: both checks pass, the first move is made, firn cannot write the second
+    _answers(monkeypatch, *[_move_report(False, check=True)] * 2, _move_report(True), Result(rc=3, out="", err=""))
+
+    # act
+    rc = firngen.regions_move(_Move(), pairs=["a=b", "c=d"])
+
+    # assert
+    got = capsys.readouterr()
+    assert rc == 3 and "moved 1 region(s) from a to b" in got.out and "from c" not in got.out
+    assert "1 of 2 pair(s) had been moved" in got.err
+
+
+def test_a_move_stopped_at_its_limit_is_not_said_to_have_changed_nothing(monkeypatch, capsys):
+    _answers(monkeypatch, Result(rc=-9, out="", err="", timed_out=True))
+
+    assert firngen.regions_move(_Move(), pairs=["a=b"], timeout=7) == 1
+
+    err = capsys.readouterr().err
+    assert "did not finish within 7 s" in err and "may have been made, or begun" in err and "firn exited" not in err

@@ -98,6 +98,7 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         "test:model-format": (P("library", "input", "file", "library", ("path",)),),
         "test:model-verify": (P("library", "input", "file", "library", ("path",)),),
         "support:firn-fmt": (P("library", "input", "file", "library", ("path",)),),
+        "support:firn-regions-move": (P("library", "input", "file", "library", ("path",)),),
         "build:maven-pack": (P("maven", "output", "maven", "name", ("image", "group", "modules", "path")),),
         "test:maven": (P("maven", "input", "maven", "name", ("group", "modules", "path")),
                        P("test-result", "output", "test-result", "results", ("path",))),   # si#1239

@@ -71,6 +71,7 @@ import hashlib
 import http.client
 import json
 import shutil
+import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ElementTree
@@ -121,6 +122,15 @@ UNKNOWN = "unknown"
 
 #: How long the read-back waits on one HTTP request. A verification that hangs is a release that hangs.
 TIMEOUT = 30.0
+
+#: How long `upload` waits before each further attempt at a file whose PUT got no answer (si#1355), in seconds: as
+#: many attempts more as there are entries. firn's release lost one connection in 215 files.
+PAUSES = (5.0, 15.0, 30.0)
+
+#: The two ways an upload ends that are no HTTP status, so neither can be read as one (si#1355): a file whose PUT
+#: got no answer in any attempt, and a file the registry holds with other bytes after such a PUT.
+NO_ANSWER = -1
+OTHER_BYTES = -2
 
 #: Maven's own suffix for a mutable version, and the check against it is CASE-SENSITIVE because Maven's is:
 #: `0.1.0-Snapshot` is an ordinary release version to every tool in that ecosystem, which is a trap rather
@@ -474,22 +484,43 @@ def _put(url: str, data: bytes, token: str) -> int:
             return int(answer.status)
     except urllib.error.HTTPError as refused:
         return int(refused.code)
-    except (urllib.error.URLError, OSError, ValueError):
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
         return 0
 
 
 def upload(registry: str, bodies: Sequence[tuple[str, bytes]], token: str) -> tuple[int, str]:
-    """PUT each body at its path relative to the repository; `(0, "")`, or the first refusal and its path.
+    """PUT each body at its path relative to the repository; `(0, "")`, or how the first one that did not get there
+    ended and its path: the HTTP status of a refusal, `NO_ANSWER` or `OTHER_BYTES`.
+
+    A REFUSAL IS NEVER REPEATED, A LOST CONNECTION IS (si#1355), each further attempt with a line of its own.
 
     THE BODIES ARE BYTES ALREADY READ (si#1239), never paths: `release:maven` hands it the one reading it held
     against the evidence, and the checksums it derived from that reading, so nothing on disk is read again
     and nothing staged after the comparison can be sent."""
     base = repository_url(registry)
     for relative, data in bodies:
-        status = _put(f"{base}/{relative}", data, token)
+        status = _put(f"{base}/{relative}", data, token) or _again(f"{base}/{relative}", relative, data, token)
         if not 200 <= status < 300:
-            return status or 1, relative
+            return status, relative
     return 0, ""
+
+
+def _again(url: str, relative: str, data: bytes, token: str) -> int:
+    """How a file ends whose PUT got no answer (si#1355): an HTTP status, `NO_ANSWER` or `OTHER_BYTES`.
+
+    THE FILE IS READ BACK BEFORE IT IS SENT AGAIN, because no answer does not say it was not stored, and a version
+    is immutable (si#330): the tested bytes are done, other bytes stop the release. Any other answer to the reading
+    decides nothing, and the PUT is asked instead. `maven-metadata.xml` is not compared, for `held`'s reason."""
+    for attempt, pause in enumerate(PAUSES, start=2):
+        log.warn(f"no answer to the upload of {relative}; attempt {attempt} of {len(PAUSES) + 1} in {pause:g} s")
+        time.sleep(pause)
+        status, there = (0, b"") if _is_metadata(relative) else _get(url, token)
+        if 200 <= status < 300:
+            return status if there == data else OTHER_BYTES
+        status = _put(url, data, token)
+        if status:
+            return status
+    return NO_ANSWER
 
 
 def _modules(spec: artifactschema.MavenEntry, name: str) -> list[str]:
@@ -697,6 +728,16 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     log.info(f"uploading {len(there.missing)} file(s) of {counted} at {resolved} to "
              f"{repository_url(registry)}{already}")
     status, refused = upload(registry, there.missing, token)
+    if status == NO_ANSWER:
+        log.error(f"no answer to the upload of {refused} in {len(PAUSES) + 1} attempts: the connection to "
+                  f"{repository_url(registry)} was lost or timed out. Run it again: what is already there with the "
+                  f"tested bytes is not sent twice")
+        return 1
+    if status == OTHER_BYTES:
+        log.error(f"{repository_url(registry)} holds {refused} with other bytes than the tested ones, seen after an "
+                  f"upload of it got no answer. Nothing more was uploaded. If something else publishes this version, "
+                  f"stop it; a release version is immutable there")
+        return 1
     if status != 0:
         log.error(f"the registry refused {refused} (HTTP {status})\n"
                   f"if it refused rather than the network, the usual cause is a token without the package "

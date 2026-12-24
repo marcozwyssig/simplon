@@ -329,6 +329,174 @@ def _format_hint(image: str, cwd: str | None, library: str) -> str:
             + " under a command of `support:`, run that")
 
 
+#: The task that carries a kept file's protected regions over, and the first firn that has the command (si#1351).
+REGIONS_TASK = "support:firn-regions-move"
+REGIONS_SINCE = "v0.29.0"
+#: firn's refusals of a move, which exit 4, 2 and 3 (measured on v0.29.0); each leaves the tree as it was.
+_REGIONS_REFUSED = re.compile(r"E(191|192|536|537|538)")
+_NO_REGIONS = (f"USAGE - this firn has no `regions move`; it is in firn {REGIONS_SINCE} and later, so raise the "
+               "`image` (or build the `binary` with that version)")
+#: How `firn verify` labels a file no template produces that `firn gen` deletes by itself: it holds nothing to carry.
+_GEN_DELETES = "`firn gen` deletes it"
+
+
+def regions_move(ctx: typer.Context, image: str = "", cwd: str | None = None, network: str | None = None,
+                 binary: str = "", timeout: int = FIRN_TIMEOUT, pairs: list[str] | None = None, check: bool = False,
+                 library: str = "") -> int:
+    """`support:firn-regions-move`: run `firn regions move <old> <new>` for each `<old>=<new>` of `pairs`, the files
+    relative to `cwd`, and say which of the four outcomes it was: nothing to move, moved, would move, failed (si#1351).
+
+    THE PAIRS ARE GIVEN, NOT DERIVED: firn's reports name the kept file and never its replacement, and they are the
+    same for a rename and for a deletion beside a new resource (measured on v0.29.0). firn takes a wrong pair of one
+    target without a word, so a guess would put a person's code into another resource's file. Without pairs the task
+    therefore only reads `firn verify`: no file kept for its regions is "nothing to move", any other answer is red
+    and names the files.
+
+    WITH `check`, rc 4 WHEN SOMETHING WOULD MOVE: firn says 0 there; the verdict is simplon's. More than one pair is
+    checked whole before the first is moved, because firn answers for one pair only.
+    """
+    where = ctx.command_path or REGIONS_TASK
+    moves = _pairs(where, pairs)
+    if moves is None:
+        return 1
+
+    def started(*argv: str) -> Result | None:
+        return _started(where, image, [*argv, "--format=json"], cwd, network, binary, timeout, library, REGIONS_TASK)
+
+    def ran(*argv: str) -> Result | None:
+        result = started(*argv)
+        return None if result is None or past_limit(where, "firn", result, timeout) else result
+
+    if not moves:
+        return _nothing_kept(where, ran("verify"))
+    if check or len(moves) > 1:
+        red = 0
+        for old, new in moves:
+            rc = _moved(where, ran("regions", "move", "--check", old, new), old, new, check=True, say=check)
+            red = red or rc
+        if red:
+            if len(moves) > 1:
+                log.error(f"{where}: not every pair can be moved, so nothing was moved")
+            return red
+    if check:
+        log.error(f"{where}: {len(moves)} move(s) to make, listed above; run it without --check to make them "
+                  f"(simplon's verdict, rc {KEPT_RC}: firn said 0)")
+        return KEPT_RC
+    for done, (old, new) in enumerate(moves):
+        result = started("regions", "move", old, new)
+        if result is not None and past_limit(where, "firn", result, timeout):
+            log.error(f"{where}: the move from {old} may have been made, or begun, before the stop. Give the pair "
+                      "again: firn finishes it, or says E537 when the old file is gone and the move was whole")
+            result = None
+        rc = _moved(where, result, old, new, check=False)
+        if rc:
+            if done:
+                log.error(f"{where}: {done} of {len(moves)} pair(s) had been moved before this one, listed above; "
+                          "leave them out of the next run")
+            return rc
+    return 0
+
+
+def _pairs(where: str, pairs: list[str] | None) -> list[tuple[str, str]] | None:
+    """The moves `pairs` asks for, or None, said. A file in two pairs is refused here: each pair passes firn's
+    `--check` alone, and the second would be red after the first was written."""
+    moves: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for pair in pairs or []:
+        old, _, new = pair.partition("=")
+        if not old or not new or "=" in new:
+            log.error(f"{where}: `pairs` holds {pair!r}, which is not <old>=<new>: the file firn gen keeps, then the "
+                      "file that replaces it, both relative to `cwd`")
+            return None
+        for name in (old, new):
+            if posixpath.normpath(name) in seen:
+                log.error(f"{where}: {name} stands in `pairs` twice; give each file one counterpart. Nothing was moved")
+                return None
+            seen.add(posixpath.normpath(name))
+        moves.append((old, new))
+    return moves
+
+
+def _report(out: str) -> object:
+    """firn's JSON report, or None when it printed none."""
+    try:
+        return json.loads(out)
+    except ValueError:
+        return None
+
+
+def _say_diagnostics(report: object) -> list[str]:
+    """Print the diagnostics of a report, or the one error it holds in their place, and return their codes."""
+    if isinstance(report, dict):
+        for kind in ("usageError", "ioError"):
+            error = report.get(kind)
+            if isinstance(error, dict):
+                print(f"firn {error.get('message')}", file=sys.stderr)
+                return [str(error.get("code"))]
+        report = report.get("diagnostics")
+    codes = []
+    for d in report if isinstance(report, list) else []:
+        at = d.get("primary") or {}
+        print(f"firn {d.get('code')}: {at.get('file')}:{at.get('line')}:{at.get('column')}: {d.get('message')}"
+              + (f"; {d['label']}" if d.get("label") else ""), file=sys.stderr)
+        codes.append(str(d.get("code")))
+    return codes
+
+
+def _moved(where: str, result: Result | None, old: str, new: str, *, check: bool, say: bool = True) -> int:
+    """0, with the move named when `say`, when firn made it (or, with `check`, would); else the rc of the failure,
+    said. rc 0 alone is no move: firn's report has to say it."""
+    if result is None:
+        return 1
+    report = _report(result.out)
+    if result.rc == 0:
+        regions = report.get("regions") if isinstance(report, dict) else None
+        if not isinstance(report, dict) or not isinstance(regions, list) or report.get("moved") is not (not check):
+            log.error(f"{where}: firn said 0 without a report of the move, so it cannot be told whether anything was "
+                      f"moved (simplon's verdict, rc 1):\n{result.out}")
+            return 1
+        if say:
+            held = f" ({', '.join(str(r) for r in regions)})" if regions else ""
+            print(f"{where}: {'would move' if check else 'moved'} {len(regions)} region(s) from {old} to {new}{held} "
+                  f"and {'delete' if check else 'deleted'} {old}")
+        return 0
+    codes = _say_diagnostics(report)
+    if not codes and result.out.strip():
+        print(result.out, file=sys.stderr, end="" if result.out.endswith("\n") else "\n")
+    meaning = None
+    if codes and all(_REGIONS_REFUSED.fullmatch(code) for code in codes):
+        meaning = f"REFUSED - nothing was moved from {old} to {new}; {', '.join(sorted(set(codes)))} above says why"
+    elif result.rc == 2 and "Unmatched argument" in (said := result.out + result.err) and "'regions'" in said:
+        meaning = _NO_REGIONS
+    name_rc(result.rc, who=where, meanings={result.rc: meaning} if meaning else None)
+    return result.rc
+
+
+def _nothing_kept(where: str, result: Result | None) -> int:
+    """The answer without pairs, read from `firn verify`'s report, which writes nothing: 0 when firn keeps no file for
+    its regions, and red naming each when it does. Other drift `verify` finds is `test:model-verify`'s to report."""
+    if result is None:
+        return 1
+    report = _report(result.out)
+    if result.rc not in (0, 4) or not isinstance(report, list) or (result.rc and not report):
+        if not _say_diagnostics(report) and result.out.strip():
+            print(result.out, file=sys.stderr, end="" if result.out.endswith("\n") else "\n")
+        if result.rc == 0:
+            log.error(f"{where}: firn said 0 without its report, so it cannot be told whether it keeps a file "
+                      "(simplon's verdict, rc 1)")
+        name_rc(result.rc, who=where, meanings={2: _NO_REGIONS})
+        return result.rc or 1
+    kept = [d for d in report if d.get("code") == "E187" and d.get("label") != _GEN_DELETES]
+    if not kept:
+        print(f"{where}: nothing to move - firn keeps no file for its protected regions")
+        return 0
+    _say_diagnostics(kept)
+    log.error(f"{where}: {len(kept)} file(s) above hold protected regions and no template produces them any more. firn "
+              "does not say which file replaces one, so name it: --pairs <old>=<new>, once for each file, after your "
+              f"`build:model` command wrote the new one (simplon's verdict, rc {KEPT_RC}). Nothing was moved")
+    return KEPT_RC
+
+
 #: si#575: the Gradle property a product's own build script reads to go on past firn's rc 7 (firn v0.6.0, ADR
 #: 0105). It is the script's, not firn's, so `firnBinary` itself still ends 0 or 1. si#1074: firn v0.22.0
 #: (firn#1454, adr/0160) renamed it from `firn.bootstrap`; passed unconditionally, because every reachable

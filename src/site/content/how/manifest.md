@@ -1022,7 +1022,8 @@ publishes what it wrote. Without `library` the check stages the installed kernel
 are one version by construction.
 
 The project that builds on the library gets it the same way (si#1341). `build:model`, `test:model`, `test:model-verify`,
-`test:model-format`, `support:firn-fmt` and `build:model-decorate` take `library` and hand the jar to firn as `-cp`.
+`test:model-format`, `support:firn-fmt`, `support:firn-regions-move` and `build:model-decorate` take `library` and hand
+the jar to firn as `-cp`.
 All of them need it, the two format commands too: firn resolves every name before it formats a file. It may be any firn
 library, not only simplon's. A jar that is not there, or is no firn library, is red and named before firn starts; firn
 itself skips such a jar in silence and then reports each name it cannot resolve. These tasks do not compare the jar with
