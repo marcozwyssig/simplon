@@ -31,7 +31,7 @@ import sys
 from simplon.kernel import log, steplog
 from simplon.kernel.plan import Plan, aggregate_of
 from simplon.kernel.run import step_environment
-from simplon.kernel.steps import Outcome, Pipeline, Step, TaskRefused, argv_step, dispatch, summary
+from simplon.kernel.steps import PLAN_DEPTH, Outcome, Pipeline, Step, TaskRefused, argv_step, dispatch, summary
 
 
 @dataclass(frozen=True)
@@ -139,11 +139,11 @@ ProductContext = StepFactoryContext
 #: (`cipipeline.leaf_env`): a derived job runs leaves one by one, so it is a plan of its own.
 PLANNED = "DELIVERY_PLANNED"
 
-#: si#1126: how many plans this process runs inside of, counted by `run_command` across processes. A plan's step
-#: that loses its `PLANNED` mark - a product step factory that starts it with a scrubbed environment - plans again,
-#: and its step plans again, without end; this bound turns that into a refusal that says so. Nesting is legitimate
-#: (a step's body may run another plan), and no reachable manifest nests more than two deep.
-PLAN_DEPTH = "DELIVERY_PLAN_DEPTH"
+#: si#1126: the bound on `PLAN_DEPTH`, how many plans this process runs inside of, which `run_command` counts
+#: across processes. A plan's step that loses its `PLANNED` mark - a product step factory that starts it with a
+#: scrubbed environment - plans again, and its step plans again, without end; this bound turns that into a refusal
+#: that says so. Nesting is legitimate (a step's body may run another plan), and no reachable manifest nests more
+#: than two deep.
 PLAN_DEPTH_MAX = 6
 
 

@@ -25,10 +25,18 @@ it is the one section held only to existing.
 
 ## 0.83.0
 
-**What a product has to do:** nothing.
+This release opens M2.3.2 (phases in the TUI).
+
+**What a product has to do:** nothing. A script that calls `deploy up` or `deploy carrier` from a terminal passes
+`--no-tui`, as it does for a plan: the UI stays open until somebody types `q`.
 
 **What changed in every release:**
 
+- **`deploy:up` and `deploy:carrier` show their phases in the TUI** (si#1335, on an observation by biz-cockpit). At a
+  terminal you see which phase runs, which are done and which failed, and a failed one is named with its log. With
+  `--no-tui`, in CI, in a pipe and inside a plan the output is what it was. The API token `deploy:carrier` shows once
+  appears after the UI has closed, and in no log. A product's own command, or its own deployment backend, declares
+  phases with `run_phases` ([which tasks draw them, and how](../../how/running/#a-single-command-with-phases-shows-them-too)).
 - **`release:github-draft` moves a reused draft to this run's commit** (si#1358, reported by firn). A release that
   failed after its draft was made kept the commit of that first run as the draft's target, and the published release
   named it. The tag, and with it what was built, was always right. The dry run names the commit in both cases.

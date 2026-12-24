@@ -42,6 +42,79 @@ With no desktop session, as over SSH, the text goes to the terminal as OSC 52. W
 cannot be seen from inside the app, so the notice says that. VTE terminals such as Tilix and GNOME
 Terminal drop it, and then `s` is the way out (si#516).
 
+## A single command with phases shows them too
+
+A command that is no plan writes to the terminal, and most should: they are short, or what they print is
+the answer. Two commands of the catalogue run for minutes through phases that depend on each other, and at
+a terminal they draw them the same way (si#1335):
+
+```text
+ deploy:carrier                                       02:41
+
+ ↻ deploy:carrier                    ┌ docker ───────────────┐
+   ✓ storage               0.4s      │ TASK [Docker is there] │
+   ✓ machine              1m 32s     │ ok: [hausportainer]    │
+   ✓ address               0.2s      │                        │
+   ↻ docker               1m 08s     │                        │
+```
+
+- **A red phase stops the command.** It is named with its last lines and the path of its whole log,
+  `build/logs/<task>-<phase>.log`, and the exit code is the command's own.
+- **`q` lets the running phase finish** and starts no other: it may be between a request and its answer. Its
+  further output goes to the terminal, and the exit code is 1 when a phase was not started.
+- **In a plan the command is one row** and draws nothing of its own.
+- **Without a terminal nothing changes**: the output is what the command always printed, with no tree and no
+  log per phase. The same holds when only stdin is redirected, because `q` could not be typed.
+- **`deploy:carrier` still shows a new API token once.** It appears on the terminal after the UI has closed,
+  and in no log.
+
+### Which tasks draw their phases
+
+| task | drawn | phases, or why not |
+|---|---|---|
+| `deploy:carrier` | yes | storage, machine, address, docker; a carrier that is only a machine ends after the second |
+| `deploy:up` on `portainer` | yes | directories (when the environment declares some), registry, stack |
+| `deploy:up` on `docker` | yes | image, container, health |
+| `deploy:up` on `devcontainer`, or of a `client` | no | one phase: the devcontainer CLI, or the download |
+| `deploy:up` on `dev-servers`, `deploy:dev-servers` | no | runs until Ctrl-C, and the servers' output is what you came for |
+| `deploy:up` on a product's own backend | the product decides | its `deploy` may call `run_phases` itself, below |
+| `deploy:compose` | no | one `docker compose up --wait`, with a diagnosis after it |
+| `test:walk` | its own way | a person answers in it |
+| `test:generated`, `test:accept` | no | they go on after a red entry, and phases stop at the first |
+| `test:choco`, `test:host-msi` | no | what they installed is removed after a red check too |
+| `support:install`, `vcs:auth-scopes` | no | they may ask at the terminal (sudo, Homebrew, `gh`) |
+| `runner:privileges`, `runner:disk-hygiene`, `runner:arm64` | no | run once per host, and what they changed is the answer |
+| `support:sources`, `support:nexus`, `support:toolchain` | no | a few lines each, and those are the answer |
+| `release:check` | no | many quick questions, and the list of answers is the result |
+| the other `build:`, `docs:`, `test:` and `release:` tasks | no | one tool or one upload, with short checks around it |
+
+### Phases in a product's own command
+
+A body names its phases and hands them over; the kernel draws them, or calls them one after another where
+nothing is drawn:
+
+```python
+from simplon.kernel.steps import Phase, run_phases
+
+def bring_up() -> int:
+    address = ""
+
+    def machine() -> int:
+        nonlocal address
+        address = create_machine()
+        return 0
+
+    def software() -> int:
+        return install_on(address)
+
+    return run_phases("lab:up", [Phase("machine", machine), Phase("software", software, "Docker and the agent")])
+```
+
+A phase returns an exit code, or nothing for 0. The first that returns another one ends the command with it;
+one that raises ends it with that exception. The first argument is the heading and names the logs. **Ask before
+the phases start**: while they are drawn the UI holds the keys, and a tool that asks gets an end of file. Start
+tools through `simplon.kernel.run`; a child started past it writes across the screen.
+
 ## The output outlives the screen
 
 The UI is gone the moment the run ends, so nothing you need is kept only there.
