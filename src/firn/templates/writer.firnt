@@ -1,13 +1,15 @@
 template Writer {
 
   // The way from a product's model to its manifest and back (si#1219), both generated from the classes of
-  // simplon.pipeline and simplon.manifest, so a property added to the M2 is written and read without a second edit:
+  // simplon.pipeline, simplon.vocabulary and simplon.manifest, so a property added to the M2 is written and read
+  // without a second edit:
   //   - templates/delivery/manifest.firnt, the firn template a product's model is generated with. It ships in the
   //     wheel, and `simplon.manifest.modelfiles` hands it to firn beside the M2;
   //   - manifest/modelschema.py, the same classes as a Python table: how the exporter
   //     (`simplon.manifest.deliverymodel`) knows which key of the YAML has a property of its own.
   // The conventions both read stand at `Keyed` in pipeline.firn. What follows none is named here: the areas, the
-  // groups, and the associations (a task, a kind, a plan, the artifacts of a port), each written as a manifest spells it.
+  // groups, an artifact's kind (its class), and the associations (a task, a kind, a plan, the artifacts of a port), each
+  // written as a manifest spells it.
   // How a property is written: the word both files dispatch on. A word of its own for each association.
   function shape(p) {
     if p.typeOf().name == "Attribute" {
@@ -47,11 +49,8 @@ template Writer {
       if p.range.name == "Command" {
         |plan
       }
-      if p.range.name == "Artifact" {
+      if p.range.name == "ArtifactEntry" {
         |artifacts
-      }
-      if p.range.name == "Registry" {
-        |registry
       }
     }
   }
@@ -127,12 +126,7 @@ template Writer {
     }
     if p.typeOf().name == "Association" and p.range.name == "ArtifactKind" {
       |for v : x.${p.name} {
-      |  |${p.name}: ${"${"}v.name().replace("_", "-")}
-      |}
-    }
-    if p.typeOf().name == "Association" and p.range.name == "Registry" {
-      |for v : x.${p.name} {
-      |  |${p.name}: ${"${"}@quoted(v.host)}
+      |  |${p.name}: ${"${"}v.word}
       |}
     }
     if p.typeOf().name == "Association" and p.range.name == "Task" {
@@ -148,7 +142,7 @@ template Writer {
       |  }
       |}
     }
-    if p.typeOf().name == "Association" and p.range.name == "Artifact" {
+    if p.typeOf().name == "Association" and p.range.name == "ArtifactEntry" {
       |if x.${p.name} {
       |  |${p.name}:
       |  for v : x.${p.name} {
@@ -159,8 +153,9 @@ template Writer {
   }
 
   file "templates/delivery/manifest.firnt" language kotlin {
-    |// GENERATED from the classes of simplon.pipeline and simplon.manifest by `./simplon.sh build model`
-    |// (src/firn/templates/writer.firnt, si#1219). Do not edit. It writes a product's manifest from its delivery model.
+    |// GENERATED from the classes of simplon.pipeline, simplon.vocabulary and simplon.manifest by
+    |// `./simplon.sh build model` (src/firn/templates/writer.firnt, si#1219). Do not edit.
+    |// It writes a product's manifest from its delivery model.
     |//
     |// ONE KEY PER SHAPE. A value that says two things is written as two keys of one name, which the loader refuses by
     |// name (simplon.manifest.yamlkeys); firn's own check of a Value (E025) comes first.
@@ -335,7 +330,34 @@ template Writer {
     |      |${"${"}@label("", x)}: {}
     |    }
     |  }
-    for c : `firn.core.Class`[.allSuperTypes().fullName() contains "simplon.pipeline.Keyed"][not (.modifier.name == "Abstract")][.fullName() != "simplon.manifest.Product"][.fullName() != "simplon.pipeline.Group"][.fullName() != "simplon.pipeline.Binding"][.fullName() != "simplon.pipeline.CatalogueTask"][.fullName() != "simplon.pipeline.Deploy"] {
+    |
+    |  // An artifact (si#647): the class is the kind, and each kind writes the keys it adds to the one it extends. A
+    |  // cast holds for the kinds above the artifact's own too, so a kind without keys of its own needs no line here.
+    |  function pairArtifactEntry(k, x) {
+    |    |${"${"}@label(k, x)}:
+    |    |  kind: ${"${"}x.typeOf():ArtifactKind.word}
+    for c : `simplon.pipeline.ArtifactKind` {
+      if c.property[.typeOf().name != "SelectorRelation"] {
+        |    if (<<for p : c.property[.typeOf().name != "SelectorRelation"] sep " union ">>x:${c.name}.${p.name}<<end>>).count() > 0 {
+        |      |  ${"${"}@keys${c.name}(x:${c.name})}
+        |    }
+      }
+    }
+    |    for v : x.entry {
+    |      |  ${"${"}@pairValue("", v)}
+    |    }
+    |  }
+    for c : `simplon.pipeline.ArtifactKind` {
+      if c.property[.typeOf().name != "SelectorRelation"] {
+        |
+        |  function keys${c.name}(x) {
+        for p : c.property[.typeOf().name != "SelectorRelation"] {
+          |    ${@write(p)}
+        }
+        |  }
+      }
+    }
+    for c : `firn.core.Class`[.allSuperTypes().fullName() contains "simplon.pipeline.Keyed"][not (.modifier.name == "Abstract")][.typeOf().fullName() != "simplon.pipeline.ArtifactKind"][.fullName() != "simplon.manifest.Product"][.fullName() != "simplon.pipeline.Group"][.fullName() != "simplon.pipeline.Binding"][.fullName() != "simplon.pipeline.CatalogueTask"][.fullName() != "simplon.pipeline.Deploy"] {
       |
       |  function record${c.name}(x) {
       for p : (c.allSuperTypes().reverse() union c).property[.fullName().startsWith("simplon.") == true][.fullName().startsWith("simplon.pipeline.Keyed.") == false][.fullName().startsWith("simplon.pipeline.Value.") == false][.fullName().startsWith("simplon.pipeline.ListEntry.") == false][.typeOf().name != "SelectorRelation"][.name != "entry"][.name != "next"][.name != "needs"][.fullName() != "simplon.pipeline.Command.ci"][not (.fullName() == "simplon.pipeline.AggregateCommand.ci" and c.name == "ReleaseCommand")] {
@@ -456,7 +478,8 @@ template Writer {
   }
 
   file "manifest/modelschema.py" language python {
-    |"""GENERATED from the classes of simplon.pipeline and simplon.manifest by `./simplon.sh build model` (si#1219).
+    |"""GENERATED from the classes of simplon.pipeline, simplon.vocabulary and simplon.manifest by
+    |`./simplon.sh build model` (si#1219).
     |
     |What each class of the M2 can say of a manifest, as `simplon.manifest.deliverymodel` reads it: which key has a
     |property of its own, and in which shape. Do not edit: firn rewrites the whole file."""
@@ -488,6 +511,13 @@ template Writer {
         |        Field("${@yamlKey(p)}", "${p.name}", "${@shape(p)}", "${p.range.fullName()}"),
       }
       |    )),
+    }
+    |}
+    |
+    |#: The class of each artifact kind, by the word a manifest writes under `kind:` (si#647).
+    |KINDS: dict[str, str] = {
+    for k : `simplon.pipeline.ArtifactKind` {
+      |    "${k.word}": "${k.fullName()}",
     }
     |}
     |

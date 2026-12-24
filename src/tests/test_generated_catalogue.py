@@ -50,9 +50,10 @@ def test_every_task_in_the_model_is_in_the_generated_section():
 
 
 def test_every_kind_in_the_model_is_in_the_generated_section():
-    # arrange: the kernel's spelling of a firn name (firn#962: a firn name has no `-`)
-    model = re.findall(r"^(\w+) typeOf simplon\.pipeline\.ArtifactKind", KINDS_MODEL.read_text(), re.M)
-    expected = {name.replace("_", "-") for name in model}
+    # arrange: a kind's `word` is the kernel's spelling (si#647)
+    model = re.findall(r'^\w+ typeOf simplon\.pipeline\.ArtifactKind extends \S+ \{\n  word = "([^"]+)"',
+                       KINDS_MODEL.read_text(), re.M)
+    expected = set(model)
 
     # act
     kinds = yaml.safe_load(CATALOGUE.read_text(encoding="utf-8")).get("kinds") or {}

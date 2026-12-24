@@ -265,9 +265,9 @@ test_gate typeOf simplon.pipeline.CatalogueTask {
     help = "the `binary` artifact the suite runs against, exported as SIMPLON_BINARY (normally bound with `consumes:`)"
   }
   input binary typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.binary
+    accepts = simplon.vocabulary.Binary
     param = "binary"
-    needs = simplon.vocabulary.artifact.f_path, simplon.vocabulary.file.f_platform
+    needs = simplon.vocabulary.Artifact.path, simplon.vocabulary.File.platform
   }
 }
 
@@ -540,9 +540,9 @@ test_manifest_model typeOf simplon.pipeline.CatalogueTask {
     help = "the simplon-m2 library to validate against instead of the installed kernel's metamodel, red with both versions named when it is not that kernel's (normally bound with `consumes:`)"
   }
   input library typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.file
+    accepts = simplon.vocabulary.File
     param = "library"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -600,6 +600,16 @@ test_model typeOf simplon.pipeline.CatalogueTask {
     key = "timeout"
     help = "seconds firn may run (default 900); a run past it is red and its container removed"
   }
+  // si#1341: a jar on firn's classpath, which firn.toml cannot name (E106).
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
+  }
+  input library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.File
+    param = "library"
+    needs = simplon.vocabulary.Artifact.path
+  }
 }
 
 test_model_format typeOf simplon.pipeline.CatalogueTask {
@@ -623,6 +633,16 @@ test_model_format typeOf simplon.pipeline.CatalogueTask {
   params p_timeout typeOf simplon.pipeline.TaskParam {
     key = "timeout"
     help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
+  // si#1341: a jar on firn's classpath, which firn.toml cannot name (E106).
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
+  }
+  input library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.File
+    param = "library"
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -656,6 +676,16 @@ test_model_verify typeOf simplon.pipeline.CatalogueTask {
   params p_timeout typeOf simplon.pipeline.TaskParam {
     key = "timeout"
     help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
+  // si#1341: a jar on firn's classpath, which firn.toml cannot name (E106).
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
+  }
+  input library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.File
+    param = "library"
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -799,6 +829,16 @@ support_firn_fmt typeOf simplon.pipeline.CatalogueTask {
     key = "timeout"
     help = "seconds firn may run (default 900); a run past it is red and its container removed"
   }
+  // si#1341: a jar on firn's classpath, which firn.toml cannot name (E106).
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
+  }
+  input library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.File
+    param = "library"
+    needs = simplon.vocabulary.Artifact.path
+  }
 }
 
 support_environments typeOf simplon.pipeline.CatalogueTask {
@@ -927,7 +967,7 @@ docs_site typeOf simplon.pipeline.CatalogueTask {
   details = "HTML only."
   unattended = true
   output site typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.site
+    accepts = simplon.vocabulary.Site
   }
 }
 
@@ -1087,9 +1127,9 @@ test_image typeOf simplon.pipeline.CatalogueTask {
     help = "caches outlasting the tree, as `toolchain:run` takes them: a list of `{ dir: <name>, path: <path in the container> }` (a directory made as the caller) or `{ volume: <name>, path: ... }`"
   }
   input image typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.image
+    accepts = simplon.vocabulary.Image
     param = "name"
-    needs = simplon.vocabulary.artifact.f_registry, simplon.vocabulary.image.f_repository, simplon.vocabulary.image.f_dockerfile, simplon.vocabulary.image.f_context
+    needs = simplon.vocabulary.Artifact.registry, simplon.vocabulary.Image.repository, simplon.vocabulary.Image.dockerfile, simplon.vocabulary.Image.context
   }
   // si#1094: the directory the run reads through `mount:`, when a command of the product writes it - firn's
   // `test builder` mounts the product `build builder-product` writes. Bound, it is an edge like any other: the
@@ -1097,13 +1137,13 @@ test_image typeOf simplon.pipeline.CatalogueTask {
   // No parameter: `mount:` still says where it goes in the container, as `toolchain:run`'s `source` leaves the
   // mount to the command.
   input source typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.directory
-    needs = simplon.vocabulary.artifact.f_path
+    accepts = simplon.vocabulary.Directory
+    needs = simplon.vocabulary.Artifact.path
   }
   output test_result typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     param = "results"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -1137,22 +1177,22 @@ build_image typeOf simplon.pipeline.CatalogueTask {
     help = "the directory artifact an un-narrowed build writes the image's OCI archive and its digests into (normally bound with `produces:`)"
   }
   output image typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.image
+    accepts = simplon.vocabulary.Image
     param = "name"
-    needs = simplon.vocabulary.artifact.f_registry, simplon.vocabulary.image.f_repository, simplon.vocabulary.image.f_dockerfile, simplon.vocabulary.image.f_context
+    needs = simplon.vocabulary.Artifact.registry, simplon.vocabulary.Image.repository, simplon.vocabulary.Image.dockerfile, simplon.vocabulary.Image.context
   }
   // si#789: the multi-platform index as an OCI archive, baked in the same invocation as the loaded platform
   // images, with the index and platform digests bake reported beside it. A release's `image` job pushes it as
   // it is, so the published index is the one `test image` ran against. A `platform:` build writes none.
   output archive typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.directory
+    accepts = simplon.vocabulary.Directory
     param = "archive"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
   // si#343 (decided 2026-10-15): the `file` entries the image's own `contexts:` names, and never `consumes:` -
   // so no `param`: the body reads them off the image entry, and the loader derives the binding from there.
   input file typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.file
+    accepts = simplon.vocabulary.File
   }
 }
 
@@ -1199,14 +1239,14 @@ build_image_file typeOf simplon.pipeline.CatalogueTask {
     help = "`local` reads this checkout's build (under `tag` when given), `registry` the image published under `tag`; default: the registry with a tag, the build without one"
   }
   input image typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.image
+    accepts = simplon.vocabulary.Image
     param = "name"
-    needs = simplon.vocabulary.artifact.f_registry, simplon.vocabulary.image.f_repository, simplon.vocabulary.image.f_dockerfile, simplon.vocabulary.image.f_context
+    needs = simplon.vocabulary.Artifact.registry, simplon.vocabulary.Image.repository, simplon.vocabulary.Image.dockerfile, simplon.vocabulary.Image.context
   }
   output file typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.file
+    accepts = simplon.vocabulary.File
     param = "file"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -1254,14 +1294,14 @@ test_file typeOf simplon.pipeline.CatalogueTask {
     help = "the test result to write the verdict record to (normally bound with `produces:`)"
   }
   input file typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.file
+    accepts = simplon.vocabulary.File
     param = "file"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
   output test_result typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     param = "results"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -1327,14 +1367,14 @@ test_host_file typeOf simplon.pipeline.CatalogueTask {
     help = "what else the run leaves, a list of paths under the product, each removed before the run and after a green one; a red one keeps them"
   }
   input file typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.file
+    accepts = simplon.vocabulary.File
     param = "file"
-    needs = simplon.vocabulary.artifact.f_path, simplon.vocabulary.file.f_platform
+    needs = simplon.vocabulary.Artifact.path, simplon.vocabulary.File.platform
   }
   output test_result typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     param = "results"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -1392,9 +1432,9 @@ test_host_gradle typeOf simplon.pipeline.CatalogueTask {
     help = "the test result to write every case's verdict to (normally bound with `produces:`)"
   }
   output test_result typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     param = "results"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -1431,14 +1471,14 @@ test_host_msi typeOf simplon.pipeline.CatalogueTask {
     help = "the test result to write the verdict record to (normally bound with `produces:`)"
   }
   input file typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.msi
+    accepts = simplon.vocabulary.Msi
     param = "file"
-    needs = simplon.vocabulary.artifact.f_path, simplon.vocabulary.file.f_platform
+    needs = simplon.vocabulary.Artifact.path, simplon.vocabulary.File.platform
   }
   output test_result typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     param = "results"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -1476,14 +1516,14 @@ test_choco typeOf simplon.pipeline.CatalogueTask {
     help = "the test result to write the verdict record to (normally bound with `produces:`)"
   }
   input nuget typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.nuget
+    accepts = simplon.vocabulary.Nuget
     param = "file"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
   output test_result typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     param = "results"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -1506,9 +1546,9 @@ build_vsix_pack typeOf simplon.pipeline.CatalogueTask {
     help = "the release tag vX.Y.Z to stamp; without it, the committed package.json's version"
   }
   output vsix typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.vsix
+    accepts = simplon.vocabulary.Vsix
     param = "name"
-    needs = simplon.vocabulary.artifact.f_path, simplon.vocabulary.vsix.f_image, simplon.vocabulary.vsix.f_extension
+    needs = simplon.vocabulary.Artifact.path, simplon.vocabulary.Vsix.image, simplon.vocabulary.Vsix.extension
   }
 }
 
@@ -1532,14 +1572,14 @@ test_directory typeOf simplon.pipeline.CatalogueTask {
     help = "the test result to write the verdict record to (normally bound with `produces:`)"
   }
   input directory typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.directory
+    accepts = simplon.vocabulary.Directory
     param = "directory"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
   output test_result typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     param = "results"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -1566,14 +1606,14 @@ test_vsix typeOf simplon.pipeline.CatalogueTask {
     help = "the test result to write the verdict record to (normally bound with `produces:`)"
   }
   input vsix typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.vsix
+    accepts = simplon.vocabulary.Vsix
     param = "file"
-    needs = simplon.vocabulary.artifact.f_path, simplon.vocabulary.vsix.f_extension
+    needs = simplon.vocabulary.Artifact.path, simplon.vocabulary.Vsix.extension
   }
   output test_result typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     param = "results"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -1607,12 +1647,12 @@ release_open_vsx typeOf simplon.pipeline.CatalogueTask {
     help = "check everything a publish needs, ask the registry what it holds, and publish nothing"
   }
   input vsix typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.vsix
+    accepts = simplon.vocabulary.Vsix
     param = "name"
-    needs = simplon.vocabulary.artifact.f_path, simplon.vocabulary.vsix.f_image, simplon.vocabulary.vsix.f_extension
+    needs = simplon.vocabulary.Artifact.path, simplon.vocabulary.Vsix.image, simplon.vocabulary.Vsix.extension
   }
   input evidence typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     compares_evidence = true
   }
 }
@@ -1669,9 +1709,9 @@ build_nuget_config typeOf simplon.pipeline.CatalogueTask {
     help = "the artifact whose registry the config names (normally pinned with `with:`)"
   }
   input nuget typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.nuget
+    accepts = simplon.vocabulary.Nuget
     param = "name"
-    needs = simplon.vocabulary.artifact.f_registry
+    needs = simplon.vocabulary.Artifact.registry
   }
 }
 
@@ -1696,9 +1736,9 @@ build_nuget_restore typeOf simplon.pipeline.CatalogueTask {
     help = "the artifact whose project and feed to restore (normally pinned with `with:`)"
   }
   input nuget typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.nuget
+    accepts = simplon.vocabulary.Nuget
     param = "name"
-    needs = simplon.vocabulary.artifact.f_registry, simplon.vocabulary.nuget.f_image, simplon.vocabulary.nuget.f_project
+    needs = simplon.vocabulary.Artifact.registry, simplon.vocabulary.Nuget.image, simplon.vocabulary.Nuget.project
   }
 }
 
@@ -1726,9 +1766,9 @@ build_conan_cache typeOf simplon.pipeline.CatalogueTask {
     help = "the exact tag to fetch - there is no resolution, so it is named in full"
   }
   input conan typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.conan
+    accepts = simplon.vocabulary.Conan
     param = "name"
-    needs = simplon.vocabulary.artifact.f_registry, simplon.vocabulary.conan.f_repository, simplon.vocabulary.conan.f_media_type, simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.registry, simplon.vocabulary.Conan.repository, simplon.vocabulary.Conan.media_type, simplon.vocabulary.Artifact.path
   }
 }
 
@@ -1749,9 +1789,9 @@ build_fetch typeOf simplon.pipeline.CatalogueTask {
     help = "the file to fetch, a `kind: file` entry (normally pinned per command with `with:`)"
   }
   output file typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.file
+    accepts = simplon.vocabulary.File
     param = "name"
-    needs = simplon.vocabulary.artifact.f_path, simplon.vocabulary.file.f_url, simplon.vocabulary.file.f_sha256
+    needs = simplon.vocabulary.Artifact.path, simplon.vocabulary.File.url, simplon.vocabulary.File.sha256
   }
 }
 
@@ -1815,9 +1855,9 @@ build_compile typeOf simplon.pipeline.CatalogueTask {
     help = "the tag `{tag}` stands for in `args:`, when it is not the version the checkout derives"
   }
   output binary typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.binary
+    accepts = simplon.vocabulary.Binary
     param = "name"
-    needs = simplon.vocabulary.artifact.f_path, simplon.vocabulary.file.f_platform
+    needs = simplon.vocabulary.Artifact.path, simplon.vocabulary.File.platform
   }
 }
 
@@ -1862,14 +1902,14 @@ build_msi typeOf simplon.pipeline.CatalogueTask {
     help = "seconds each of candle and light may take (default 600); a run past it is stopped and red"
   }
   input binary typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.binary
+    accepts = simplon.vocabulary.Binary
     param = "binary"
-    needs = simplon.vocabulary.artifact.f_path, simplon.vocabulary.file.f_platform
+    needs = simplon.vocabulary.Artifact.path, simplon.vocabulary.File.platform
   }
   output msi typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.msi
+    accepts = simplon.vocabulary.Msi
     param = "name"
-    needs = simplon.vocabulary.artifact.f_path, simplon.vocabulary.file.f_platform
+    needs = simplon.vocabulary.Artifact.path, simplon.vocabulary.File.platform
   }
 }
 
@@ -1905,14 +1945,14 @@ build_choco_pack typeOf simplon.pipeline.CatalogueTask {
     help = "seconds `choco pack` may take (default 600); a run past it is stopped and red"
   }
   input msi typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.msi
+    accepts = simplon.vocabulary.Msi
     param = "installer"
-    needs = simplon.vocabulary.artifact.f_path, simplon.vocabulary.file.f_platform
+    needs = simplon.vocabulary.Artifact.path, simplon.vocabulary.File.platform
   }
   output nuget typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.nuget
+    accepts = simplon.vocabulary.Nuget
     param = "name"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -1945,6 +1985,16 @@ build_model typeOf simplon.pipeline.CatalogueTask {
   params p_timeout typeOf simplon.pipeline.TaskParam {
     key = "timeout"
     help = "seconds firn may run (default 900); a run past it is red and its container removed"
+  }
+  // si#1341: a jar on firn's classpath, which firn.toml cannot name (E106).
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
+  }
+  input library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.File
+    param = "library"
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -1979,6 +2029,16 @@ build_model_binary typeOf simplon.pipeline.CatalogueTask {
   params p_timeout typeOf simplon.pipeline.TaskParam {
     key = "timeout"
     help = "seconds each run, the gradle build and the binary's `--version`, may take (default 900); a run past it is red and its container removed"
+  }
+  // si#1341: a jar on firn's classpath, which firn.toml cannot name (E106).
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    help = "the library jar the project builds on, a file artifact whose absolute path the build script reads as the Gradle property library; red when it is not there or is no firn library (normally bound with `consumes:`)"
+  }
+  input library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.File
+    param = "library"
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -2020,9 +2080,9 @@ build_m2_library typeOf simplon.pipeline.CatalogueTask {
     help = "seconds firn may run (default 900); a run past it is red and its container removed"
   }
   output library typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.file
+    accepts = simplon.vocabulary.File
     param = "library"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -2082,6 +2142,16 @@ build_model_decorate typeOf simplon.pipeline.CatalogueTask {
     key = "timeout"
     help = "seconds firn may run (default 900); a run past it is red and its container removed"
   }
+  // si#1341: a jar on firn's classpath, which firn.toml cannot name (E106).
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
+  }
+  input library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.File
+    param = "library"
+    needs = simplon.vocabulary.Artifact.path
+  }
 }
 
 // --- release: what a product hands over --------------------------------------------------------------
@@ -2131,7 +2201,7 @@ deploy_up typeOf simplon.pipeline.CatalogueTask {
     help = "the version to deploy: a published tag, `latest` (the registry's `latest` tag, else the highest release version), or `local`"
   }
   input source typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.artifact
+    accepts = simplon.vocabulary.Artifact
   }
 }
 
@@ -2284,12 +2354,12 @@ release_artifact typeOf simplon.pipeline.CatalogueTask {
     help = "further tags set on the digest just pushed (e.g. latest beside the version): the same bytes, not a second push"
   }
   input directory typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.directory
+    accepts = simplon.vocabulary.Directory
     param = "name"
-    needs = simplon.vocabulary.artifact.f_registry, simplon.vocabulary.directory.f_repository, simplon.vocabulary.directory.f_media_type, simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.registry, simplon.vocabulary.Directory.repository, simplon.vocabulary.Directory.media_type, simplon.vocabulary.Artifact.path
   }
   input evidence typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
   }
 }
 
@@ -2357,9 +2427,9 @@ build_nuget_pack typeOf simplon.pipeline.CatalogueTask {
     help = "the package version, for one only known after a build"
   }
   output nuget typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.nuget
+    accepts = simplon.vocabulary.Nuget
     param = "name"
-    needs = simplon.vocabulary.nuget.f_image, simplon.vocabulary.nuget.f_project, simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Nuget.image, simplon.vocabulary.Nuget.project, simplon.vocabulary.Artifact.path
   }
 }
 
@@ -2399,14 +2469,14 @@ test_nuget typeOf simplon.pipeline.CatalogueTask {
     help = "the test result to write the verdict record to (normally bound with `produces:`)"
   }
   input nuget typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.nuget
+    accepts = simplon.vocabulary.Nuget
     param = "name"
-    needs = simplon.vocabulary.nuget.f_image, simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Nuget.image, simplon.vocabulary.Artifact.path
   }
   output test_result typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     param = "results"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -2437,12 +2507,12 @@ release_nuget typeOf simplon.pipeline.CatalogueTask {
     short = "-n"
   }
   input nuget typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.nuget
+    accepts = simplon.vocabulary.Nuget
     param = "name"
-    needs = simplon.vocabulary.artifact.f_registry, simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.registry, simplon.vocabulary.Artifact.path
   }
   input evidence typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     // si#1315: the `test:nuget` or `test:choco` record. The body holds the sha256 of every package in the folder
     // against what the record ran (`results.untested`) before the feed is asked.
     compares_evidence = true
@@ -2480,12 +2550,12 @@ release_conan typeOf simplon.pipeline.CatalogueTask {
     help = "the tag to publish under, for a version only known after a build"
   }
   input conan typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.conan
+    accepts = simplon.vocabulary.Conan
     param = "name"
-    needs = simplon.vocabulary.artifact.f_registry, simplon.vocabulary.conan.f_repository, simplon.vocabulary.conan.f_media_type, simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.registry, simplon.vocabulary.Conan.repository, simplon.vocabulary.Conan.media_type, simplon.vocabulary.Artifact.path
   }
   input evidence typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
   }
 }
 
@@ -2534,9 +2604,9 @@ build_maven_pack typeOf simplon.pipeline.CatalogueTask {
     help = "the release tag vX.Y.Z whose version X.Y.Z to stage; without it, the entry's `tag:` as written"
   }
   output maven typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.maven
+    accepts = simplon.vocabulary.Maven
     param = "name"
-    needs = simplon.vocabulary.maven.f_image, simplon.vocabulary.maven.f_group, simplon.vocabulary.maven.f_modules, simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Maven.image, simplon.vocabulary.Maven.group, simplon.vocabulary.Maven.modules, simplon.vocabulary.Artifact.path
   }
 }
 
@@ -2575,14 +2645,14 @@ test_maven typeOf simplon.pipeline.CatalogueTask {
     help = "globs no entry of a staged jar may match; default `**/*.java`, `[]` for none"
   }
   input maven typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.maven
+    accepts = simplon.vocabulary.Maven
     param = "name"
-    needs = simplon.vocabulary.maven.f_group, simplon.vocabulary.maven.f_modules, simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Maven.group, simplon.vocabulary.Maven.modules, simplon.vocabulary.Artifact.path
   }
   output test_result typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     param = "results"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -2613,12 +2683,12 @@ release_maven typeOf simplon.pipeline.CatalogueTask {
     short = "-n"
   }
   input maven typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.maven
+    accepts = simplon.vocabulary.Maven
     param = "name"
-    needs = simplon.vocabulary.artifact.f_registry, simplon.vocabulary.maven.f_group, simplon.vocabulary.maven.f_modules, simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.registry, simplon.vocabulary.Maven.group, simplon.vocabulary.Maven.modules, simplon.vocabulary.Artifact.path
   }
   input evidence typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     // si#1239: the `test:maven` record about the staged modules. The body holds every staged file but the checksums
     // against what the record ran (`results.untested`) before anything is uploaded, so a file added, removed or
     // changed after the test is refused.
@@ -2674,20 +2744,20 @@ build_homebrew_formula typeOf simplon.pipeline.CatalogueTask {
     help = "the formula's test: {args: [...], expect: <text the output contains>}"
   }
   input wheel typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.directory
+    accepts = simplon.vocabulary.Directory
     param = "wheel"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
   output formula typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.homebrew_formula
+    accepts = simplon.vocabulary.HomebrewFormula
     param = "formula"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
   // si#916 (Marco, 2026-12-08): the record `release:pypi` writes. Order only, no parameter: the formula's
   // `source: pypi` must find the wheel on PyPI, so in release.yml it runs after the upload, in the job of
   // the promotion that consumes it.
   input published typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.published
+    accepts = simplon.vocabulary.Published
   }
 }
 
@@ -2721,19 +2791,19 @@ test_homebrew_formula typeOf simplon.pipeline.CatalogueTask {
     help = "true on a real run, after the PyPI upload (audit --online --new, sha256 against PyPI); false on a dry run"
   }
   input formula typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.homebrew_formula
+    accepts = simplon.vocabulary.HomebrewFormula
     param = "formula"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
   input wheel typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.directory
+    accepts = simplon.vocabulary.Directory
     param = "wheel"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
   output test_result typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     param = "results"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -2771,19 +2841,19 @@ build_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
     short = "-n"
   }
   input binary typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.binary
+    accepts = simplon.vocabulary.Binary
     param = "binary"
-    needs = simplon.vocabulary.artifact.f_path, simplon.vocabulary.file.f_platform, simplon.vocabulary.file.f_asset_name
+    needs = simplon.vocabulary.Artifact.path, simplon.vocabulary.File.platform, simplon.vocabulary.File.asset_name
   }
   input assets typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.release_assets
+    accepts = simplon.vocabulary.ReleaseAssets
     param = "assets"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
   output formula typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.homebrew_formula
+    accepts = simplon.vocabulary.HomebrewFormula
     param = "formula"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -2832,19 +2902,19 @@ test_homebrew_binary_formula typeOf simplon.pipeline.CatalogueTask {
     short = "-n"
   }
   input binary typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.binary
+    accepts = simplon.vocabulary.Binary
     param = "binary"
-    needs = simplon.vocabulary.artifact.f_path, simplon.vocabulary.file.f_platform, simplon.vocabulary.file.f_asset_name
+    needs = simplon.vocabulary.Artifact.path, simplon.vocabulary.File.platform, simplon.vocabulary.File.asset_name
   }
   input formula typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.homebrew_formula
+    accepts = simplon.vocabulary.HomebrewFormula
     param = "formula"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
   output test_result typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     param = "results"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -2876,12 +2946,12 @@ release_homebrew_tap typeOf simplon.pipeline.CatalogueTask {
     help = "the tap's branch to commit to (default main)"
   }
   input formula typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.homebrew_formula
+    accepts = simplon.vocabulary.HomebrewFormula
     param = "formula"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
   input evidence typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     compares_evidence = true
   }
 }
@@ -2925,9 +2995,9 @@ release_image typeOf simplon.pipeline.CatalogueTask {
     help = "the pushed artifact to write the published reference and its digest to (normally bound with `produces:`)"
   }
   input image typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.image
+    accepts = simplon.vocabulary.Image
     param = "name"
-    needs = simplon.vocabulary.artifact.f_registry, simplon.vocabulary.image.f_repository, simplon.vocabulary.image.f_dockerfile, simplon.vocabulary.image.f_context
+    needs = simplon.vocabulary.Artifact.registry, simplon.vocabulary.Image.repository, simplon.vocabulary.Image.dockerfile, simplon.vocabulary.Image.context
   }
   // si#789: the archive `build:image` wrote beside the image, pushed as it is with oras, so the published index
   // is the one the build recorded and `test:image` ran the children of - no daemon, no second bake.
@@ -2935,26 +3005,26 @@ release_image typeOf simplon.pipeline.CatalogueTask {
   // image `build:image` wrote beside the archive is a test of the archive (rule 6's widening; the ports that declare
   // it are `artifactschema.VERIFIED_AGAINST_EVIDENCE` and the kinds page).
   input archive typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.directory
+    accepts = simplon.vocabulary.Directory
     param = "archive"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
     verifies_against_evidence = true
   }
   input evidence typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     compares_evidence = true
   }
   // si#916 (Marco, 2026-12-08): what an earlier promotion published, so the image goes out after it (simplon:
   // after PyPI, so the image carries the version PyPI serves). Order only, no parameter.
   input published typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.published
+    accepts = simplon.vocabulary.Published
   }
   // si#916: the reference and the index digest the registry holds after the push, read back, written on a
   // rehearsal too (without a digest), so `release:pin-pr` can move a pin to exactly what was published.
   output record typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.pushed
+    accepts = simplon.vocabulary.Pushed
     param = "record"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -2998,19 +3068,19 @@ release_pypi typeOf simplon.pipeline.CatalogueTask {
     help = "check and record as a rehearsal; release.yml uploads nothing on a dry run"
   }
   input wheel typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.directory
+    accepts = simplon.vocabulary.Directory
     param = "wheel"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
   output published typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.published
+    accepts = simplon.vocabulary.Published
     param = "published"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
   // si#916 (Marco, 2026-12-08): the `test:wheel` record about the distributions. The body holds every file it
   // records against what the record ran (`results.untested`), so only tested bytes reach PyPI.
   input evidence typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     compares_evidence = true
   }
 }
@@ -3045,14 +3115,14 @@ test_wheel typeOf simplon.pipeline.CatalogueTask {
     help = "text the output must contain for the run to count as green"
   }
   input wheel typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.directory
+    accepts = simplon.vocabulary.Directory
     param = "wheel"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
   output test_result typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     param = "results"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -3114,9 +3184,9 @@ release_pin_pr typeOf simplon.pipeline.CatalogueTask {
     help = "read the record and say what would be pinned; change, push and open nothing"
   }
   input record typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.pushed
+    accepts = simplon.vocabulary.Pushed
     param = "record"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -3153,9 +3223,9 @@ release_notes typeOf simplon.pipeline.CatalogueTask {
     help = "`merges` (default): one line per merge since the previous tag; `page`: the tag's `## X.Y.Z` section of `releases: page:`, red when it is missing or empty (normally pinned per command with `with:`)"
   }
   output release_notes typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.release_notes
+    accepts = simplon.vocabulary.ReleaseNotes
     param = "name"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -3225,10 +3295,10 @@ release_tag typeOf simplon.pipeline.CatalogueTask {
     short = "-n"
   }
   input release_notes typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.release_notes
+    accepts = simplon.vocabulary.ReleaseNotes
   }
   output tag typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.tag
+    accepts = simplon.vocabulary.Tag
   }
 }
 
@@ -3285,9 +3355,9 @@ release_github_draft typeOf simplon.pipeline.CatalogueTask {
     short = "-n"
   }
   input release_notes typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.release_notes
+    accepts = simplon.vocabulary.ReleaseNotes
     param = "name"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -3319,24 +3389,24 @@ release_github_attach typeOf simplon.pipeline.CatalogueTask {
     help = "the release-assets artifact the attach is recorded in (normally bound with `produces:`)"
   }
   input files typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.file
-    needs = simplon.vocabulary.artifact.f_path
+    accepts = simplon.vocabulary.File
+    needs = simplon.vocabulary.Artifact.path
   }
   // si#1195 (Marco, 2026-12-14): a built `site`, or any `directory`, attached as a reproducible tar.gz
   // (`simplon.adapters.treearchive`), so the same tree gives the same sha256 in the test and here. Its evidence is
   // `test:directory`'s record, which names the archive's digest.
   input directories typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.directory
-    needs = simplon.vocabulary.artifact.f_path
+    accepts = simplon.vocabulary.Directory
+    needs = simplon.vocabulary.Artifact.path
   }
   input evidence typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.test_result
+    accepts = simplon.vocabulary.TestResult
     compares_evidence = true
   }
   output release_assets typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.release_assets
+    accepts = simplon.vocabulary.ReleaseAssets
     param = "assets"
-    needs = simplon.vocabulary.artifact.f_path
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -3364,7 +3434,7 @@ release_github_publish typeOf simplon.pipeline.CatalogueTask {
     short = "-n"
   }
   output github_release typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.github_release
+    accepts = simplon.vocabulary.GithubRelease
   }
 }
 
@@ -3511,9 +3581,9 @@ toolchain_run typeOf simplon.pipeline.CatalogueTask {
     help = "bind mounts `<path under the tree>:<absolute container path>[:ro]`; each path is created as the calling user before the run"
   }
   input source typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.artifact
+    accepts = simplon.vocabulary.Artifact
   }
   output out typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.artifact
+    accepts = simplon.vocabulary.Artifact
   }
 }

@@ -51,11 +51,11 @@ template Catalogue {
     |# (groups.firn, tasks.firn), where the comments that say why each entry is what it is live. Do not edit.
     |kinds:
     for k : `simplon.pipeline.ArtifactKind` {
-      if k.refines {
-        |  ${k.name.replace("_", "-")}: { refines: <<for r : k.refines sep ", ">>${r.name.replace("_", "-")}<<end>> }
+      if k.extends:ArtifactKind {
+        |  ${k.word}: { refines: <<for r : k.extends:ArtifactKind sep ", ">>${r.word}<<end>> }
       }
-      if not k.refines {
-        |  ${k.name.replace("_", "-")}: {}
+      if not k.extends:ArtifactKind {
+        |  ${k.word}: {}
       }
     }
     |

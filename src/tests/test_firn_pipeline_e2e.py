@@ -29,7 +29,7 @@ needs_docker = pytest.mark.skipif(not docker_is_usable(), reason="no docker daem
 def demo(tmp_path):
     """The demo project with the real simplon.pipeline beside it, as one firn project."""
     shutil.copytree(DEMO, tmp_path, dirs_exist_ok=True)
-    for package in ("pipeline", "manifest"):   # the demo is shaped like the export: a Product owns it all
+    for package in ("pipeline", "manifest", "vocabulary"):   # the demo is shaped like the export: a Product owns it all
         shutil.copytree(SRC_FIRN / "model" / "simplon" / package, tmp_path / "model" / "simplon" / package)
     return tmp_path
 
@@ -90,6 +90,8 @@ def test_a_catalogue_task_without_a_key_is_refused_by_firn(demo):
     ("TestResult.about", ["demo.demo.a_kernel"]),
     ("AggregateCommand.produced", ["demo.demo.a_kernel_archive"]),
     ("Release.published", ["demo.demo.a_kernel", "demo.demo.a_checked"]),
+    ("Binding.port", ["demo.demo.t_pack.image"]),
+    ("Binding.unfit", []),
 ])
 def test_every_selector_relation_answers_what_the_fixture_says(demo, selector, expected):
     # arrange / act
@@ -101,41 +103,30 @@ def test_every_selector_relation_answers_what_the_fixture_says(demo, selector, e
 
 
 @needs_docker
-def test_the_vocabulary_is_twenty_kinds_each_reaching_artifact_and_refining_only_within_itself():
-    # arrange / act: spec B.2 - one root, and every other kind reaches it. `ArtifactKind.refines` answers
-    # the targets as one flat set, which says nothing about WHICH kind reaches the root; so each kind is
-    # asked for its own parent and the chain is walked here (si#346's final review)
+def test_the_vocabulary_is_twenty_kinds_each_reaching_artifact_and_extending_only_within_itself():
+    # arrange / act: spec B.2 - one root, and every other kind reaches it. A kind refines the one it extends (si#647),
+    # and `typeOf` names the class it is, so each kind is asked for its own parent and the chain is walked here
     rc, kinds = firn_rc(SRC_FIRN.parents[1], "query", "ArtifactKind", cwd="src")
-    rc_refines, refines = firn_rc(SRC_FIRN.parents[1], "query", "ArtifactKind.refines", cwd="src")
 
-    # assert: both queries exited clean, so an empty answer cannot be a failed query passing as green
+    # assert: the query exited clean, so an empty answer cannot be a failed query passing as green
     assert rc == 0
-    assert rc_refines == 0
-    # the vocabulary is the simplon.vocabulary.* set; anything beside it is left out of the count by the
-    # prefix filter on purpose
-    root = "simplon.vocabulary.artifact"
-    names = {n for n in kinds.split() if n.startswith("simplon.vocabulary.")}
+    root = "simplon.vocabulary.Artifact"
+    names = set(kinds.split())
+    assert all(name.startswith("simplon.vocabulary.") for name in names)
     assert len(names) == 20   # github-release joined in si#486, homebrew-formula in si#536 (refining file), release-assets in si#553,
     # vsix in si#549, published and pushed in si#916, binary in si#447 (refining file), msi in si#547 (refining file)
     assert root in names
-    # every refines target, unfiltered, is inside the vocabulary: a target outside it is a failure here
-    targets = set(refines.split())
-    assert targets and targets <= names
 
     # the parent of each kind, one query per kind - rc 0 every time, so an empty answer is a real "none"
     parent: dict[str, set[str]] = {}
     for name in sorted(names):
         rc_one, answer = firn_rc(SRC_FIRN.parents[1], "query",
-                                 f'ArtifactKind[name=="{name.rsplit(".", 1)[1]}"].refines', cwd="src")
+                                 f'ArtifactKind[name=="{name.rsplit(".", 1)[1]}"].extends', cwd="src")
         assert rc_one == 0, answer
         parent[name] = set(answer.split())
-    assert parent[root] == set(), "the root refines nothing"
-    # positive: the per-kind answers are the flat answer, split - so none of them was lost on the way
-    assert set().union(*parent.values()) == targets
-    # every kind other than the root reaches it through refines (refines is 0..N, so: through ANY chain)
+    assert parent[root] == {"simplon.pipeline.ArtifactEntry"}, "the root is an entry of `artifacts:` and no kind"
     for name in sorted(names - {root}):
-        seen, frontier = {name}, {name}
-        while frontier and root not in seen:
-            frontier = set().union(*(parent[k] for k in frontier)) - seen
-            seen |= frontier
-        assert root in seen, f"{name} does not reach {root} through refines: it reaches {sorted(seen)}"
+        seen = name
+        while seen != root:
+            assert len(parent[seen]) == 1 and parent[seen] <= names, f"{seen} extends {parent[seen]}"
+            seen, = parent[seen]

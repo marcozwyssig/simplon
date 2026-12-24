@@ -1,5 +1,20 @@
 template ArtifactSchema {
 
+  // The SHAPE of a kind's key, read off its property (si#647; kinds.firn says which is which).
+  function shape(f) {
+    if f.typeOf().name == "Attribute" {
+      |text<<if f.subjectCardinality.name.endsWith("_N")>>s<<end>>
+    }
+    if f.typeOf().name == "Composition" {
+      |<<if f.subjectCardinality.name.endsWith("_N")>>table<<end>><<if not f.subjectCardinality.name.endsWith("_N")>>untyped<<end>>
+    }
+  }
+
+  // The Python class of a kind: `test-result` is `Test_resultEntry`.
+  function entry(k) {
+    |${k.word.replace("-", "_").toFirstUpper()}Entry
+  }
+
   // src/simplon/model/artifactschema.py (si#344 B2): one pydantic model per artifact kind of simplon.vocabulary,
   // the coordinates that read one entry by name, and the keys each of them needs. A WHOLE module with no
   // protected region: firn rewrites every line on every run. The `file` block stands outside every `for`,
@@ -38,7 +53,7 @@ template ArtifactSchema {
     |#: Each kind and the one kind it refines, "" for the root - the catalogue's `kinds:`, from the same model.
     |REFINES: dict[str, str] = {
     for k : `simplon.pipeline.ArtifactKind` {
-      |    "${k.name.replace("_", "-")}": "<<for r : k.refines>>${r.name.replace("_", "-")}<<end>>",
+      |    "${k.word}": "<<for r : k.extends:ArtifactKind>>${r.word}<<end>>",
     }
     |}
     |
@@ -64,18 +79,18 @@ template ArtifactSchema {
         |    "${t.key}": (
         for p : t.input {
           if p.param {
-            |        Port("${p.name.replace("_", "-")}", "input", "${p.accepts.name.replace("_", "-")}", "${p.param}", (<<for f : p.needs>>"${f.key}", <<end>>)),
+            |        Port("${p.name.replace("_", "-")}", "input", "${p.accepts.word}", "${p.param}", (<<for f : p.needs>>"${f.name}", <<end>>)),
           }
           if not p.param {
-            |        Port("${p.name.replace("_", "-")}", "input", "${p.accepts.name.replace("_", "-")}", "", (<<for f : p.needs>>"${f.key}", <<end>>)),
+            |        Port("${p.name.replace("_", "-")}", "input", "${p.accepts.word}", "", (<<for f : p.needs>>"${f.name}", <<end>>)),
           }
         }
         for p : t.output {
           if p.param {
-            |        Port("${p.name.replace("_", "-")}", "output", "${p.accepts.name.replace("_", "-")}", "${p.param}", (<<for f : p.needs>>"${f.key}", <<end>>)),
+            |        Port("${p.name.replace("_", "-")}", "output", "${p.accepts.word}", "${p.param}", (<<for f : p.needs>>"${f.name}", <<end>>)),
           }
           if not p.param {
-            |        Port("${p.name.replace("_", "-")}", "output", "${p.accepts.name.replace("_", "-")}", "", (<<for f : p.needs>>"${f.key}", <<end>>)),
+            |        Port("${p.name.replace("_", "-")}", "output", "${p.accepts.word}", "", (<<for f : p.needs>>"${f.name}", <<end>>)),
           }
         }
         |    ),
@@ -132,26 +147,26 @@ template ArtifactSchema {
     |#: The catalogue coordinate -> the keys that port needs, in the order a reader is told about them.
     |NEEDS: dict[str, tuple[str, ...]] = {c: p.needs for c, ports in PORTS.items() for p in ports if p.param == "name"}
     for k : `simplon.pipeline.ArtifactKind` {
-      if not k.refines {
+      if not k.extends:ArtifactKind {
         |
         |
-        |class ${k.name.toFirstUpper()}Entry(BaseModel):
-        |    """The `${k.name.replace("_", "-")}` kind, the root every kind refines."""
+        |class ${@entry(k)}(BaseModel):
+        |    """The `${k.word}` kind, the root every kind refines."""
         |
         |    # `forbid` is a backstop only: `_known` refuses an undeclared key first, in a sentence of its own.
         |    model_config = ConfigDict(extra="forbid", frozen=True)
         |
-        |    KIND: ClassVar[str] = "${k.name.replace("_", "-")}"
+        |    KIND: ClassVar[str] = "${k.word}"
         |    SHAPES: ClassVar[dict[str, str]] = {
         |        "kind": "text",
-        for f : k.field {
-          |        "${f.key}": "${f.shape}",
+        for f : k.property[.typeOf().name != "SelectorRelation"] {
+          |        "${f.name}": "${@shape(f)}",
         }
         |    }
         |
         |    kind: str
-        for f : k.field {
-          |    ${f.key}: _${f.shape} = None
+        for f : k.property[.typeOf().name != "SelectorRelation"] {
+          |    ${f.name}: _${@shape(f)} = None
         }
         |
         |    @model_validator(mode="before")
@@ -198,21 +213,21 @@ template ArtifactSchema {
         |            out[str(name)] = "true" if item is True else "false" if item is False else str(item)
         |        return out
       }
-      if k.refines {
+      if k.extends:ArtifactKind {
         |
         |
-        |class ${k.name.toFirstUpper()}Entry(<<for r : k.refines>>${r.name.toFirstUpper()}Entry<<end>>):
-        |    """The `${k.name.replace("_", "-")}` kind, which refines `<<for r : k.refines>>${r.name.replace("_", "-")}<<end>>`."""
+        |class ${@entry(k)}(<<for r : k.extends:ArtifactKind>>${@entry(r)}<<end>>):
+        |    """The `${k.word}` kind, which refines `<<for r : k.extends:ArtifactKind>>${r.word}<<end>>`."""
         |
-        |    KIND: ClassVar[str] = "${k.name.replace("_", "-")}"
+        |    KIND: ClassVar[str] = "${k.word}"
         |    SHAPES: ClassVar[dict[str, str]] = {
-        |        **<<for r : k.refines>>${r.name.toFirstUpper()}Entry<<end>>.SHAPES,
-        for f : k.field {
-          |        "${f.key}": "${f.shape}",
+        |        **<<for r : k.extends:ArtifactKind>>${@entry(r)}<<end>>.SHAPES,
+        for f : k.property[.typeOf().name != "SelectorRelation"] {
+          |        "${f.name}": "${@shape(f)}",
         }
         |    }
-        for f : k.field {
-          |    ${f.key}: _${f.shape} = None
+        for f : k.property[.typeOf().name != "SelectorRelation"] {
+          |    ${f.name}: _${@shape(f)} = None
         }
       }
     }
@@ -222,8 +237,8 @@ template ArtifactSchema {
     |    """`body` validated as an entry of `kind`. The caller has checked that `kind` is a kind of the
     |    catalogue; a KeyError here means this module and the catalogue came from different models."""
     for k : `simplon.pipeline.ArtifactKind` {
-      |    if kind == "${k.name.replace("_", "-")}":
-      |        return ${k.name.toFirstUpper()}Entry.model_validate(body)
+      |    if kind == "${k.word}":
+      |        return ${@entry(k)}.model_validate(body)
     }
     |    raise KeyError(kind)
   }

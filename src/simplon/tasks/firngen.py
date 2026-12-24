@@ -26,6 +26,8 @@ import posixpath
 import re
 import shlex
 import sys
+import tomllib
+import zipfile
 from pathlib import Path
 
 import typer
@@ -35,7 +37,7 @@ from simplon.kernel import log
 from simplon.kernel.run import Result
 from simplon.manifest import context
 from simplon.model.command import TaskCommand
-from simplon.tasks import toolchain
+from simplon.tasks import imagefile, toolchain
 
 #: firn's diagnostics that leave a file behind with rc 0 (docs/04 §2.5; still rc 0 in v0.5.0).
 #: W301 (and the `kept` list below) stays for a product that pins firn older than v0.3.0 (si#645, Marco
@@ -115,17 +117,57 @@ def past_limit(where: str, what: str, result: Result, timeout: int) -> bool:
     return True
 
 
+#: The parameter of every task here that names a library jar, and where a firn library's description is inside its jar
+#: (firn docs/05 section 4; `firn library` writes it).
+LIBRARY_PARAM = "library"
+MARKER = "META-INF/firn/firn.toml"
+
+
+def read_library(jar: Path, folder: str = "") -> tuple[dict[str, object], dict[str, bytes]] | str:
+    """What the firn library `jar` says of itself, and its files below `folder` (none asked for, none read); a str is
+    the reason it is no library. Asked before a run because firn does not say it: a classpath entry that is not there,
+    is no archive or carries no description is skipped in silence, and the run is red over each name the library would
+    have declared (measured on v0.27.1, si#1341)."""
+    try:
+        with zipfile.ZipFile(jar) as archive:
+            names = set(archive.namelist())
+            if MARKER not in names:
+                return f"{jar} is no firn library: it carries no {MARKER}"
+            described = tomllib.loads(archive.read(MARKER).decode("utf-8"))
+            return described, {name.removeprefix(folder): archive.read(name) for name in sorted(names)
+                               if folder and name.startswith(folder) and not name.endswith("/")}
+    except FileNotFoundError:
+        return (f"{jar} is not there: write it first, with the command that `produces:` it (simplon's own metamodel is "
+                f"`build:m2-library`'s)")
+    except (OSError, zipfile.BadZipFile, ValueError) as exc:
+        return f"{jar} cannot be read as a firn library: {exc}"
+
+
+def _library(where: str, library: str, task: str) -> str | None:
+    """The path under the root of the jar the `kind: file` entry `library` names, "" when none is named, or None,
+    said, when what is there is no firn library (si#1341). `task` is the coordinate whose port binds it."""
+    if not library:
+        return ""
+    entry, root = imagefile.file_entry(context.current().manifest_data(), library, task, LIBRARY_PARAM)
+    held = read_library(root / str(entry.path))
+    if isinstance(held, str):
+        log.error(f"{where}: `{LIBRARY_PARAM}: {library}`: {held}")
+        return None
+    return str(entry.path)
+
+
 _WORKDIR = "/workspace"
 #: Where `firnBinary` leaves the product's own firn, relative to the firn project (firn docs/05 section 6).
 BINARY = "build/firn/firn"
 
 
 def generate(ctx: typer.Context, image: str = "", cwd: str | None = None, network: str | None = None,
-             binary: str = "", timeout: int = FIRN_TIMEOUT) -> int:
+             binary: str = "", timeout: int = FIRN_TIMEOUT, library: str = "") -> int:
     """Run `firn gen --format=json` in the pinned `image`, started in `cwd`, and rule on what it reports.
-    With `binary`, the product's own firn (built by `build:model-binary`) runs instead of the image's."""
+    With `binary`, the product's own firn (built by `build:model-binary`) runs instead of the image's. `library` names
+    the `kind: file` entry of a firn library jar the project builds on, handed to firn as `-cp` (si#1341)."""
     where = ctx.command_path or "build:model"
-    result = _run(where, image, ["gen", "--format=json"], cwd, network, binary, timeout)
+    result = _run(where, image, ["gen", "--format=json"], cwd, network, binary, timeout, library, "build:model")
     if result is None:
         return 1
     name_rc(result.rc, who=where)          # firn's own code only; a verdict of the kernel's says so itself
@@ -133,10 +175,10 @@ def generate(ctx: typer.Context, image: str = "", cwd: str | None = None, networ
 
 
 def validate(ctx: typer.Context, image: str = "", cwd: str | None = None, network: str | None = None,
-             binary: str = "", timeout: int = FIRN_TIMEOUT) -> int:
+             binary: str = "", timeout: int = FIRN_TIMEOUT, library: str = "") -> int:
     """Run `firn validate --format=json` over the product's firn project, and pass firn's rc through, named."""
     return _passed_through(ctx.command_path or "test:model", image, ["validate", "--format=json"], cwd,
-                           network, binary, timeout)
+                           network, binary, timeout, library, "test:model")
 
 
 #: What `firn verify`'s ordinary reds mean, where `FIRN_CODES` speaks of `gen` (si#1242). Measured on v0.27.1:
@@ -151,14 +193,14 @@ VERIFY_CODES: dict[int, str] = {
 
 
 def verify(ctx: typer.Context, image: str = "", cwd: str | None = None, network: str | None = None,
-           binary: str = "", timeout: int = FIRN_TIMEOUT) -> int:
+           binary: str = "", timeout: int = FIRN_TIMEOUT, library: str = "") -> int:
     """Run `firn verify` over the product's firn project, and pass firn's rc through, named (si#1242).
 
     TEXT, NOT JSON: only the text report counts what was compared, and firn exits 0 for a project that generates
     nothing, so that count is what tells "0 output files" from a clean tree. The JSON report is `[]` for both
     (measured on v0.27.1)."""
     return _passed_through(ctx.command_path or "test:model-verify", image, ["verify"], cwd, network, binary,
-                           timeout, VERIFY_CODES)
+                           timeout, library, "test:model-verify", VERIFY_CODES)
 
 
 #: The task that writes what `test:model-format` asks for (si#1317).
@@ -170,10 +212,12 @@ _UNKNOWN_RED = "and what it printed is not an output this kernel knows, so why i
 
 
 def format_check(ctx: typer.Context, image: str = "", cwd: str | None = None, network: str | None = None,
-                 timeout: int = FIRN_TIMEOUT) -> int:
-    """Run `firn fmt --check` over the product's firn project, and pass firn's rc through, named."""
+                 timeout: int = FIRN_TIMEOUT, library: str = "") -> int:
+    """Run `firn fmt --check` over the product's firn project, and pass firn's rc through, named.
+    `library` as in `generate`: `fmt` resolves every name before it writes one, so without the jar it is red over
+    each name the library declares (measured on v0.27.1, si#1341)."""
     where = ctx.command_path or "test:model-format"
-    got = _fmt(where, image, ["--check"], cwd, network, timeout)
+    got = _fmt(where, image, ["--check"], cwd, network, timeout, library, "test:model-format")
     if got is None:
         return 1
     result, files, rest = got
@@ -186,7 +230,7 @@ def format_check(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
     red = None if diagnosed else _UNKNOWN_RED
     if files and result.rc == 1:
         red = (f"{len(files)} file(s) not formatted as `firn fmt` would write them - they are listed above; "
-               f"{_format_hint(image, cwd)} and commit the result")
+               f"{_format_hint(image, cwd, library)} and commit the result")
         if diagnosed:
             red += "; the model or a template is wrong too, see firn's diagnostics above"
         elif any(line.strip() for line in rest):
@@ -196,7 +240,7 @@ def format_check(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
 
 
 def format_write(ctx: typer.Context, image: str = "", cwd: str | None = None, network: str | None = None,
-                 timeout: int = FIRN_TIMEOUT) -> int:
+                 timeout: int = FIRN_TIMEOUT, library: str = "") -> int:
     """`support:firn-fmt`: run `firn fmt` over the product's firn project and name the files it changed (si#1317).
 
     WHAT firn DOES, measured on v0.27.1 and v0.28.1: it writes the files of the path dependencies too, and
@@ -207,7 +251,7 @@ def format_write(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
     stays, the owner becomes whoever runs the task.
     """
     where = ctx.command_path or FORMAT_TASK
-    got = _fmt(where, image, [], cwd, network, timeout)
+    got = _fmt(where, image, [], cwd, network, timeout, library, FORMAT_TASK)
     if got is None:
         return 1
     result, files, rest = got
@@ -238,12 +282,12 @@ def format_write(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
 
 
 def _fmt(where: str, image: str, flags: list[str], cwd: str | None, network: str | None,
-         timeout: int) -> tuple[Result, list[str], list[str]] | None:
+         timeout: int, library: str, task: str) -> tuple[Result, list[str], list[str]] | None:
     """The one `firn fmt` run behind the check and the fix (si#1317): its outcome, the files it named and the
     other lines it printed, or None when it could not start. A run past its limit comes back too, for the caller
     to name: what it had printed by then is all that says which files the fix may have written. firn prints its diagnostics and the bare paths, relative
     to where it started, on one stream, so a path is a line that names a file there."""
-    result = _started(where, image, ["fmt", *flags], cwd, network, "", timeout)
+    result = _started(where, image, ["fmt", *flags], cwd, network, "", timeout, library, task)
     if result is None:
         return None
     base = context.current().root / (cwd or "")
@@ -259,7 +303,7 @@ def _diagnosed(rest: list[str]) -> bool:
     return any(_DIAGNOSTIC.match(line) for line in rest)
 
 
-def _format_hint(image: str, cwd: str | None) -> str:
+def _format_hint(image: str, cwd: str | None, library: str) -> str:
     """How this product writes the format: its own command on `support:firn-fmt`, as a person types it, or,
     when it places none that can run on `cwd`, the task to place."""
     here = posixpath.normpath(cwd or ".")
@@ -274,12 +318,15 @@ def _format_hint(image: str, cwd: str | None) -> str:
             other = spec.with_.get("image")
             line = (context.typed(group, name)
                     + (f" --image {shlex.quote(image)}" if image and not other else "")
-                    + (f" --cwd {shlex.quote(here)}" if here != "." and pinned is None else ""))
+                    + (f" --cwd {shlex.quote(here)}" if here != "." and pinned is None else "")
+                    + (f" --library {shlex.quote(library)}"
+                       if library and not (spec.with_.get(LIBRARY_PARAM) or spec.consumes.get(LIBRARY_PARAM)) else ""))
             found.append(f"`{line}`" + (f" (it pins {other}, this check {image}: pin the same)"
                                         if other and other != image else ""))
     if found:
         return f"run {' or '.join(found)}"
-    return f"place `{FORMAT_TASK}` with this command's `with:` under a command of `support:`, run that"
+    return (f"place `{FORMAT_TASK}` with this command's `with:`" + (" and `consumes:`" if library else "")
+            + " under a command of `support:`, run that")
 
 
 #: si#575: the Gradle property a product's own build script reads to go on past firn's rc 7 (firn v0.6.0, ADR
@@ -291,7 +338,7 @@ BOOTSTRAP = {"": False, "false": False, "true": True}
 
 
 def model_binary(ctx: typer.Context, image: str = "", cwd: str | None = None, network: str | None = None,
-                 bootstrap: str = "", timeout: int = FIRN_TIMEOUT) -> int:
+                 bootstrap: str = "", timeout: int = FIRN_TIMEOUT, library: str = "") -> int:
     """Build the product's own firn - firn with the project's Java functions - in the `firn-builder` image
     (`gradle --offline firnBinary`, firn docs/05 section 6), then run it once (`--version`).
 
@@ -299,6 +346,12 @@ def model_binary(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
     must hold on the host too (firn docs/07 section 9). As the caller, no network by default, and
     `GRADLE_USER_HOME` at `<cwd>/.gradle`, the path firn's own reference command uses. Gradle's rc passes
     through; a build that is green and leaves no binary, or one that does not run, is red.
+
+    `library` (si#1341) names the `kind: file` entry of a firn library jar the project builds on. No repository is
+    asked for it, so `--offline` holds: its absolute path is the Gradle property `library`, and the project's build
+    script puts that file on the classpath, `implementation(files(providers.gradleProperty("library").get()))`. The jar
+    is read first, because Gradle and native-image skip a file that is not there and the build is green without it
+    (measured on firn-builder v0.28.1).
     """
     where = ctx.command_path or "build:model-binary"
     # case-blind, like `online`: workflowgen renders a step's `params: {bootstrap: true}` as `--bootstrap True`.
@@ -309,9 +362,13 @@ def model_binary(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
     first = BOOTSTRAP[bootstrap.strip().lower()]
     if no_limit(where, timeout):
         return 1
+    jar = _library(where, library, "build:model-binary")
+    if jar is None:
+        return 1
     same = hostpath.translate(context.current().root)
     built = posixpath.join(same, cwd or "", BINARY)
-    got = toolchain.invocation(where, image=image, argv=["gradle", "--offline", *([BOOTSTRAP_PROPERTY] if first else []), "firnBinary"],
+    got = toolchain.invocation(where, image=image, argv=["gradle", "--offline", *([BOOTSTRAP_PROPERTY] if first else []),
+                                     *([f"-P{LIBRARY_PARAM}={posixpath.join(same, jar)}"] if jar else []), "firnBinary"],
                                workdir=same,
                                env={"GRADLE_USER_HOME": posixpath.join(same, cwd or "", ".gradle")},
                                caches=None, network=network or "none", cwd=cwd, extra=[])
@@ -343,7 +400,7 @@ def model_binary(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
 
 
 def decorate(ctx: typer.Context, image: str = "", cwd: str | None = None, network: str | None = None,
-             check: bool = False, timeout: int = FIRN_TIMEOUT) -> int:
+             check: bool = False, timeout: int = FIRN_TIMEOUT, library: str = "") -> int:
     """Run `firn decorate --format=json` with the product's own firn, and say which of its three outcomes it
     was: nothing to decorate, changed (the files), refused (firn's diagnostics). si#940, for cleon-firn.
 
@@ -355,7 +412,7 @@ def decorate(ctx: typer.Context, image: str = "", cwd: str | None = None, networ
     """
     where = ctx.command_path or "build:model-decorate"
     result = _run(where, image, ["decorate", "--format=json", *(["--check"] if check else [])], cwd, network, BINARY,
-                  timeout)
+                  timeout, library, "build:model-decorate")
     if result is None:
         return 1
     try:
@@ -407,10 +464,11 @@ def decorate(ctx: typer.Context, image: str = "", cwd: str | None = None, networ
 
 
 def _passed_through(where: str, image: str, argv: list[str], cwd: str | None, network: str | None,
-                    binary: str, timeout: int, meanings: dict[int, str] | None = None) -> int:
+                    binary: str, timeout: int, library: str, task: str,
+                    meanings: dict[int, str] | None = None) -> int:
     """No verdict of the kernel's own (si#568 decision 2): firn's report is printed, its rc is the answer.
     `meanings` as in `name_rc`."""
-    result = _run(where, image, argv, cwd, network, binary, timeout)
+    result = _run(where, image, argv, cwd, network, binary, timeout, library, task)
     if result is None:
         return 1
     if result.out.strip():
@@ -420,18 +478,24 @@ def _passed_through(where: str, image: str, argv: list[str], cwd: str | None, ne
 
 
 def _run(where: str, image: str, argv: list[str], cwd: str | None, network: str | None,
-         binary: str, timeout: int) -> Result | None:
+         binary: str, timeout: int, library: str, task: str) -> Result | None:
     """One firn run in its container, or None when it cannot start or ran past `timeout` (the reason is
     printed)."""
-    result = _started(where, image, argv, cwd, network, binary, timeout)
+    result = _started(where, image, argv, cwd, network, binary, timeout, library, task)
     return None if result is None or past_limit(where, "firn", result, timeout) else result
 
 
 def _started(where: str, image: str, argv: list[str], cwd: str | None, network: str | None,
-             binary: str, timeout: int) -> Result | None:
+             binary: str, timeout: int, library: str, task: str) -> Result | None:
     """`_run` before its limit is ruled on: None only when firn cannot start (the reason is printed)."""
     if no_limit(where, timeout):
         return None
+    jar = _library(where, library, task)
+    if jar is None:
+        return None
+    if jar:
+        # `-cp` splits at ':' and firn skips the halves in silence; `--classpath-entry`, newer, takes the path whole
+        argv = [*argv, "--classpath-entry" if ":" in jar else "-cp", posixpath.join(_WORKDIR, jar)]
     entrypoint = ""
     if binary:
         on_host = context.current().root / (cwd or "") / binary

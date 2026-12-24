@@ -10,9 +10,10 @@ import yaml
 
 import ownmanifest
 import realmanifests
-from simplon.manifest import catalogue, deliverymodel, modelfiles, yamlkeys
+from simplon.manifest import catalogue, deliverymodel, modelfiles, modelschema, yamlkeys
 from simplon.manifest.deliverymodel import difference, model_comments, yaml_comments
 from simplon.manifest.manifestmodel import ModelExportError
+from simplon.model import artifactschema
 from simplon.tasks.migrate import migrate_text
 from test_manifestmodel_e2e import NAMES
 
@@ -73,6 +74,34 @@ def test_the_trigger_of_a_workflow_is_on_whether_it_is_quoted_or_not():
 
     # act / assert
     assert bare == quoted and "entry ci {\non = \"push\"" in bare
+
+
+def test_an_artifact_is_of_the_class_of_its_kind_and_its_keys_are_properties():
+    # arrange: the four shapes a kind's key has - text, texts, table, untyped (si#647)
+    body = _body("artifacts:\n  checked: { kind: test-result }\n  app: { kind: image, tag: v1, platforms: [a, b], "
+                 "build_args: { X: 1 }, name: n }\n")
+
+    # assert
+    assert "artifacts checked typeOf simplon.vocabulary.TestResult {\n}" in body
+    assert ('artifacts app typeOf simplon.vocabulary.Image {\ntag = "v1"\nplatforms = "a", "b"\n'
+            'build_args X {\nnumber = 1\n}\nname {\ntext = "n"\n}\n}') in body
+    assert "kind" not in body
+
+
+@pytest.mark.parametrize("entry", ["tag: 3", "platforms: []", "build_args: {}", "platfroms: [a]"])
+def test_what_no_property_of_the_kind_holds_as_written_is_an_entry(entry):
+    # arrange: the loader is who refuses a key, and the model has to give the same document back
+    assert f"entry {entry.partition(':')[0]} {{" in _body(f"artifacts: {{ app: {{ kind: image, {entry} }} }}\n")
+
+
+def test_the_kinds_of_the_model_are_the_kinds_of_the_catalogue():
+    # act / assert: both generated, from the same classes, by two templates
+    assert list(modelschema.KINDS) == list(catalogue.load().kinds)
+    for kind, cls in modelschema.KINDS.items():
+        shapes = {name: shape for name, shape in artifactschema.validate(kind, {"kind": kind}).SHAPES.items()
+                  if name != "kind"}
+        said = {"text": "text", "texts": "texts", "map": "table", "one": "untyped"}
+        assert {field.key: said[field.shape] for field in modelschema.RECORDS[cls].fields} == shapes
 
 
 def test_a_section_may_be_a_scalar():
@@ -189,6 +218,8 @@ def test_a_lost_comment_is_refused(monkeypatch):
     ("cd: { site: { a: 1 } }\n", r"cd\.site: the model has no place"),
     ("ci: { build: 3 }\n", r"ci\.build: is neither a group"),
     ("ci: { trigger: [push] }\n", r"ci\.trigger: is not of the shape"),
+    ("artifacts: { app: { kind: imag } }\n", r"artifacts\.app\.kind: 'imag' is no artifact kind"),
+    ("artifacts: { app: { path: x } }\n", r"artifacts\.app\.kind: None is no artifact kind"),
     ("ci: { prepare: [gone] }\n", r"ci\.prepare: names a command"),
 ])
 def test_what_the_model_cannot_say_is_refused_with_its_path(text, said):

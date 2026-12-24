@@ -8,10 +8,10 @@ template Tasks {
 
   function port(p, direction) {
     if p.param {
-      |    ${p.name}: ClassVar[Port] = Port("${p.name.replace("_", "-")}", "${direction}", "${p.accepts.name.replace("_", "-")}", "${p.param}", (<<for f : p.needs>>"${f.key}", <<end>>))
+      |    ${p.name}: ClassVar[Port] = Port("${p.name.replace("_", "-")}", "${direction}", "${p.accepts.word}", "${p.param}", (<<for f : p.needs>>"${f.name}", <<end>>))
     }
     if not p.param {
-      |    ${p.name}: ClassVar[Port] = Port("${p.name.replace("_", "-")}", "${direction}", "${p.accepts.name.replace("_", "-")}", "", (<<for f : p.needs>>"${f.key}", <<end>>))
+      |    ${p.name}: ClassVar[Port] = Port("${p.name.replace("_", "-")}", "${direction}", "${p.accepts.word}", "", (<<for f : p.needs>>"${f.name}", <<end>>))
     }
   }
 

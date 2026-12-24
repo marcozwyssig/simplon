@@ -109,43 +109,23 @@ ListEntry typeOf firn.core.Class extends simplon.pipeline.Keyed {
   }
 }
 
-ArtifactKind typeOf firn.core.Class extends firn.core.NamedResource {
+// What an artifact kind IS (si#647): a class of the class of this name, so `Image typeOf simplon.pipeline.ArtifactKind`
+// is a class of its own, with its keys as typed properties, and a model's artifact is `typeOf simplon.vocabulary.Image`.
+// A misspelt key or a value of another shape is then firn's to refuse, with the file and the line. The kinds are in
+// simplon.vocabulary, which says how a property's range is the SHAPE the generated schema gives the key. `word` is
+// what a manifest writes under `kind:`; a kind refines the kind it extends.
+ArtifactKind typeOf firn.core.Class extends firn.core.Class {
   allowRoot = true
-  property refines typeOf firn.core.Association {
-    range = simplon.pipeline.ArtifactKind
-    subjectCardinality = 0..N
-    objectCardinality = 0..N
-  }
-  // The keys an artifact of this kind may carry beyond the ones it inherits (si#344 B2). The generated
-  // schema (src/firn/templates/schema.firnt) gives each one a field of its shape and refuses any other key.
-  property field typeOf firn.core.Composition {
-    range = simplon.pipeline.ArtifactField
-    subjectCardinality = 0..N
-    objectCardinality = 0..1
-  }
-}
-
-// One key of an artifact kind and the SHAPE of its value (si#344 B2): text (a string or a number, read as
-// a string), texts (a list of non-empty strings), table (a mapping of scalars) or untyped (kept as written
-// - a key only a product reads). `key` is the manifest's spelling; the resource's own name carries an `f_`
-// prefix, so no key can collide with a word firn reserves.
-ArtifactField typeOf firn.core.Class extends firn.core.NamedResource {
-  property key typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
-    subjectCardinality = 1..1
-  }
-  property shape typeOf firn.core.Attribute {
+  property word typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 1..1
   }
 }
 
-Registry typeOf firn.core.Class extends firn.core.NamedResource {
-  allowRoot = true
-  property host typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
-    subjectCardinality = 1..1
-  }
+// One entry of `artifacts:`, whatever its kind. Abstract, so an artifact without a kind (`typeOf`) is firn's to refuse;
+// the root kind `simplon.vocabulary.Artifact` is what a manifest's `kind: artifact` says.
+ArtifactEntry typeOf firn.core.Class extends simplon.pipeline.Keyed {
+  modifier = firn.core.InheritanceModifier.Abstract
 }
 
 // A task's port (spec C.1): the kind it accepts (and every kind refining it), the body parameter that
@@ -163,7 +143,7 @@ Port typeOf firn.core.Class extends simplon.pipeline.Keyed {
     subjectCardinality = 0..1
   }
   property needs typeOf firn.core.Association {
-    range = simplon.pipeline.ArtifactField
+    range = firn.core.Property
     subjectCardinality = 0..N
     objectCardinality = 0..N
   }
@@ -290,7 +270,7 @@ TaskPermission typeOf firn.core.Class extends firn.core.NamedResource {
 
 // One entry of a `params:` block (si#561), on a catalogue task or on a command the catalogue places: how a body
 // parameter is presented on the command line. `key` is the parameter's name; the resource's own name carries a
-// `p_` prefix, as ArtifactField's carries `f_`, so a parameter and a port of one name (`test:file`'s `file`)
+// `p_` prefix, so a parameter and a port of one name (`test:file`'s `file`)
 // do not collide. A port's `param` is restated here where the catalogue presents it: the help is the task's own,
 // and a port the catalogue does not present (`release:github-attach`'s `assets`) has none.
 TaskParam typeOf firn.core.Class extends firn.core.NamedResource {
@@ -436,23 +416,6 @@ CatalogueCommand typeOf firn.core.Class extends firn.core.NamedResource {
     range = simplon.pipeline.TaskParam
     subjectCardinality = 0..N
     objectCardinality = 0..1
-  }
-}
-
-Artifact typeOf firn.core.Class extends simplon.pipeline.Keyed {
-  property path typeOf firn.core.Attribute {
-    range = firn.core.StringLiteral
-    subjectCardinality = 0..1
-  }
-  property kind typeOf firn.core.Association {
-    range = simplon.pipeline.ArtifactKind
-    subjectCardinality = 1..1
-    objectCardinality = 0..N
-  }
-  property registry typeOf firn.core.Association {
-    range = simplon.pipeline.Registry
-    subjectCardinality = 0..1
-    objectCardinality = 0..N
   }
 }
 
@@ -675,9 +638,47 @@ CommandEnv typeOf firn.core.Class extends simplon.pipeline.Keyed {
 // one-way export says; a manifest needs the port.
 Binding typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property artifact typeOf firn.core.Association {
-    range = simplon.pipeline.Artifact
+    range = simplon.pipeline.ArtifactEntry
     subjectCardinality = 1..N
     objectCardinality = 0..N
+  }
+  // The port of the command's task this names, and the artifacts here that are of no kind it accepts (si#647).
+  property port typeOf firn.core.SelectorRelation {
+    range = simplon.pipeline.Port
+    subjectCardinality = 0..N
+    objectCardinality = 0..N
+    selector = "(self.owner():TaskCommand[.input contains self].task.input union self.owner():TaskCommand[.output contains self].task.output)[(.key else .name()).replace(\"_\", \"-\") == (self.key else self.name()).replace(\"_\", \"-\")]"
+  }
+  property unfit typeOf firn.core.SelectorRelation {
+    range = simplon.pipeline.ArtifactEntry
+    subjectCardinality = 0..N
+    objectCardinality = 0..N
+    selector = "self.artifact[self.port.count() > 0][not ((.typeOf() union .typeOf().allSuperTypes()).fullName() contains self.port.accepts.fullName())]"
+  }
+  // What the loader refuses of the generated manifest, said at the line that is wrong. A port the task does not have,
+  // and a command whose task only the catalogue's placement knows, stay the loader's.
+  aspect typeOf firn.core.validation.ValidationAspectImplementation {
+    comment = "A port takes the kind it accepts."
+    implements = firn.core.ResourceValidationAspect
+    validationStrategy = firn.core.validation.strategy.impl.ConditionValidationStrategy
+    inconsistencyType = firn.core.validation.InconsistencyType.Error
+    message = "port '${self.key else self.name()}' of '${self.owner().fullName()}' takes the kind ${self.port.accepts.name}, and '${self.unfit.first().name()}' is of the kind ${self.unfit.first().typeOf().name}"
+    property typeOf firn.core.validation.StatementSpecification {
+      propertyDefinition = firn.core.validation.strategy.impl.ConditionValidationStrategy.PropertyToValidate
+      property = simplon.pipeline.Binding.artifact
+    }
+    property typeOf firn.core.validation.ConditionSpecification {
+      propertyDefinition = firn.core.validation.strategy.impl.ConditionValidationStrategy.Expression1
+      condition = "${self.unfit.count()}"
+    }
+    property typeOf firn.core.validation.OperatorSpecification {
+      propertyDefinition = firn.core.validation.strategy.impl.ConditionValidationStrategy.Operator
+      operator = firn.core.validation.ConditionalOperator.LessEqual
+    }
+    property typeOf firn.core.validation.ConditionSpecification {
+      propertyDefinition = firn.core.validation.strategy.impl.ConditionValidationStrategy.Expression2
+      condition = 0
+    }
   }
 }
 
@@ -690,12 +691,12 @@ TaskCommand typeOf firn.core.Class extends simplon.pipeline.Command {
     objectCardinality = 0..N
   }
   property consumes typeOf firn.core.Association {
-    range = simplon.pipeline.Artifact
+    range = simplon.pipeline.ArtifactEntry
     subjectCardinality = 0..N
     objectCardinality = 0..N
   }
   property produces typeOf firn.core.Association {
-    range = simplon.pipeline.Artifact
+    range = simplon.pipeline.ArtifactEntry
     subjectCardinality = 0..N
     objectCardinality = 0..N
   }
@@ -795,20 +796,6 @@ TaskCommand typeOf firn.core.Class extends simplon.pipeline.Command {
   }
 }
 
-// What a test result is ABOUT is derived from what its producer consumes, never declared (spec C.3).
-// Its producer is whoever REFERENCES it through `produces`: since C.2 the Product owns the artifact, so
-// `self.owner()` is the Product and the old `self.owner().consumes` answered empty. `.-produces` is firn's
-// reverse navigation (docs/04 §3.2); `TaskCommand[produces == self]` was measured too (2026-10-14) and
-// answers empty for a command that produces two artifacts - it compares the whole set, not membership.
-TestResult typeOf firn.core.Class extends simplon.pipeline.Artifact {
-  property about typeOf firn.core.SelectorRelation {
-    range = simplon.pipeline.Artifact
-    subjectCardinality = 0..N
-    objectCardinality = 0..N
-    selector = "self.-produces.consumes union self.-artifact.-output.input.artifact"
-  }
-}
-
 // `depends_on` (#895) names the commands an aggregate plans; until si#1021 the model called it `member`, and a
 // property is now the manifest's key. The four flags shape how the plan runs (`AggregateCommand` in
 // simplon/model/command.py says how).
@@ -842,26 +829,16 @@ AggregateCommand typeOf firn.core.Class extends simplon.pipeline.Command {
     objectCardinality = 0..1
   }
   property produced typeOf firn.core.SelectorRelation {
-    range = simplon.pipeline.Artifact
+    range = simplon.pipeline.ArtifactEntry
     subjectCardinality = 0..N
     objectCardinality = 0..N
     selector = "self.depends_on.produces union self.depends_on.output.artifact"
   }
 }
 
-// The bundle a release aggregate names (spec C.4). Its content is derived from the members.
-Release typeOf firn.core.Class extends simplon.pipeline.Artifact {
-  property published typeOf firn.core.SelectorRelation {
-    range = simplon.pipeline.Artifact
-    subjectCardinality = 0..N
-    objectCardinality = 0..N
-    selector = "self.owner().depends_on.consumes union self.-artifact.-output.depends_on.consumes union self.-artifact.-output.depends_on.input.artifact"
-  }
-}
-
 ReleaseCommand typeOf firn.core.Class extends simplon.pipeline.AggregateCommand {
   property release typeOf firn.core.Composition {
-    range = simplon.pipeline.Release
+    range = simplon.vocabulary.Release
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }

@@ -326,9 +326,6 @@ RETURNS_THE_DOCUMENT: dict[tuple[str, str], str] = {
 #: What this cannot see, said rather than discovered: a manifest value passed in as an ARGUMENT by a
 #: caller that read it, rather than fetched through a borrowed function.
 BORROWS_A_READER = {
-    "tasks.firngen": "`generate` asks `toolchain.invocation` for the docker line `toolchain:run` would build "
-                     "(si#400 4b), which reads the product's `layout` itself; this module rules on firn's JSON "
-                     "report and on files, never on the manifest",
     "tasks.plantuml": "`check` asks `outputs` where to stage the diagrams and `toolchain.invocation` for the docker line "
                       "(si#1328); this module rules on the .puml and .adoc files, on PlantUML's report and on the "
                       "images it wrote, never on the manifest",

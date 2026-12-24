@@ -61,6 +61,16 @@ artifacts:
   dist: { kind: directory, path: build/dist }
   notes: { kind: file, path: "build/notes.md" }
   "vendor/tool.bin": { kind: file, path: "build/tool" }
+  image:
+    # above the kind, which is no line of the model
+    kind: image
+    tag: 3                                   # a number where the kind has a text
+    platforms: [linux/amd64, linux/arm64]
+    contexts: []                             # a list with nothing in it
+    # above a table
+    build_args: { VERSION: "3", "a.b": 1 }   # behind a table
+    name: { any: [thing] }
+  library: { kind: maven, modules: [one, two], group: org.example }
 
 output: build            # a section that is a scalar
 suites:

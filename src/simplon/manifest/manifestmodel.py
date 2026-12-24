@@ -61,11 +61,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from simplon.manifest import artifactsection
 from simplon.model.artifactschema import BODIES
 from simplon.manifest.environments import matrix_section
 from simplon.model.command import AggregateCommand, ReleaseCommand, TaskCommand
 from simplon.manifest.load import Manifest
+from simplon.manifest.modelschema import KINDS
 from simplon.model.task import mangle
 
 #: The top-level sections the kernel reads - exactly `test_refusal_census.sections_read()`, typed once
@@ -217,7 +217,7 @@ class _Export:
                 # <this command>.a_<bundle>, not {self.root}.a_<bundle>. Nothing references a bundle in
                 # C.3; the first command that consumes one has to name that composed path.
                 kind = "ReleaseCommand"
-                body += _block(f"release a_{mangle(bundle)} typeOf simplon.pipeline.Release",
+                body += _block(f"release a_{mangle(bundle)} typeOf {self.kind(bundle)}",
                                self.artifact_fields(bundle))
         else:
             assert isinstance(spec, TaskCommand), spec  # the loader builds no third kind
@@ -249,7 +249,7 @@ class _Export:
         for task, (name, impl, ports) in self.tasks.items():
             body = [f"key = {_q(task)}", f"body = {_q(impl)}"]
             for port in ports:
-                fields = [f"accepts = simplon.vocabulary.{mangle(port.accepts)}"]
+                fields = [f"accepts = {KINDS[port.accepts]}"]
                 if port.param:
                     fields.append(f"param = {_q(port.param)}")
                 body += _block(f"{port.direction} {mangle(port.name)} typeOf simplon.pipeline.Port", fields)
@@ -296,42 +296,47 @@ class _Export:
 
     def artifacts(self, document: Mapping[str, object]) -> list[str]:
         # Each entry with the kind it DECLARES (si#344 B2) - `load` has held every kind to the catalogue
-        # before the bridge runs, so the kind is a resource of simplon.vocabulary - and its `path:` when it has
-        # one. `registry:` stays out: the model's Registry is a resource of its own, and no reader needs one yet.
+        # before the bridge runs, so the kind is a class of simplon.vocabulary - and its `path:` when it has
+        # one. `registry:` stays out: no reader of this export needs it yet.
         lines: list[str] = []
         entries = document.get("artifacts")
         if entries is None:
             return lines
         if not isinstance(entries, Mapping):
             raise ModelExportError(f"artifacts: is a {type(entries).__name__}, not a mapping")
-        # The class follows the kind (si#344 C.3), read through the kernel's refinement table: the model's
-        # vocabulary IS the kernel's (simplon.vocabulary is generated from it), so a kind that refines
-        # `test-result` is a TestResult there too. A `release` entry an aggregate NAMES is composed inside
+        # The class IS the kind (si#647). A `release` entry an aggregate NAMES is composed inside
         # that aggregate (`command`), so it is skipped here - firn would otherwise hold it twice. One no
         # aggregate names is the Product's like any other: si#486 measured the skip keyed on the KIND
         # dropping it from the model without a word - a `github-release` a leaf produces, and a plain
         # `release` declared ahead of the aggregate that will name it.
         composed = {spec.release for members in self.manifest.commands.values()
                     for spec in members.values() if isinstance(spec, ReleaseCommand)}
-        for entry, body in entries.items():
-            kind = body.get("kind") if isinstance(body, Mapping) else None
-            if not isinstance(kind, str):
-                raise ModelExportError(f"artifacts: {entry} declares no kind the model can name")
+        for entry in entries:
+            kind = self.kind(str(entry))
             if entry in composed:
                 continue
-            cls = "TestResult" if artifactsection.accepts(artifactsection.REFINES, "test-result", kind) else "Artifact"
-            lines += _block(f"artifacts {self.names(str(entry), 'a_')} typeOf simplon.pipeline.{cls}",
+            lines += _block(f"artifacts {self.names(str(entry), 'a_')} typeOf {kind}",
                             self.artifact_fields(str(entry)))
         return lines
 
-    def artifact_fields(self, entry: str) -> list[str]:
-        """The lines one `artifacts:` entry carries, wherever it is composed: its key, the kind it DECLARES
-        and its `path:` when it has one."""
+    def entry(self, name: str) -> Mapping[str, object]:
+        """One `artifacts:` entry as the document has it, empty when it holds none."""
         entries = self.document.get("artifacts")
-        body = entries.get(entry) if isinstance(entries, Mapping) else None
-        body = body if isinstance(body, Mapping) else {}
-        fields = [f"key = {_q(entry)}", f"kind = simplon.vocabulary.{mangle(str(body.get('kind')))}"]
-        path = body.get("path")
+        body = entries.get(name) if isinstance(entries, Mapping) else None
+        return body if isinstance(body, Mapping) else {}
+
+    def kind(self, name: str) -> str:
+        """The class of one `artifacts:` entry: the kind it DECLARES."""
+        kind = self.entry(name).get("kind")
+        if not isinstance(kind, str) or kind not in KINDS:
+            raise ModelExportError(f"artifacts: {name} declares no kind the model can name")
+        return KINDS[kind]
+
+    def artifact_fields(self, entry: str) -> list[str]:
+        """The lines one `artifacts:` entry carries, wherever it is composed: its key and its `path:` when it has
+        one."""
+        fields = [f"key = {_q(entry)}"]
+        path = self.entry(entry).get("path")
         if isinstance(path, (str, int, float)) and not isinstance(path, bool):
             fields.append(f"path = {_q(str(path))}")  # a number is the text of its digits, as the readers take it
         return fields

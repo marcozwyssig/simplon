@@ -1021,6 +1021,40 @@ ci:
 publishes what it wrote. Without `library` the check stages the installed kernel's metamodel as before, so there the two
 are one version by construction.
 
+The project that builds on the library gets it the same way (si#1341). `build:model`, `test:model`, `test:model-verify`,
+`test:model-format`, `support:firn-fmt` and `build:model-decorate` take `library` and hand the jar to firn as `-cp`.
+All of them need it, the two format commands too: firn resolves every name before it formats a file. It may be any firn
+library, not only simplon's. A jar that is not there, or is no firn library, is red and named before firn starts; firn
+itself skips such a jar in silence and then reports each name it cannot resolve. These tasks do not compare the jar with
+the installed kernel; `test:manifest-model` does.
+
+```yaml
+ci:
+  build:
+    commands:
+      model:
+        task: "build:model"
+        with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1", cwd: src/app, network: none }
+        consumes: { library: m2 }
+      binary:
+        task: "build:model-binary"
+        with: { image: "ghcr.io/marcozwyssig/firn-builder:v0.28.1", cwd: src/app, bootstrap: "false" }
+        consumes: { library: m2 }
+```
+
+`build:model-binary` runs Gradle, which decides on the classpath. The task passes the jar's absolute path as the Gradle
+property `library`, and the project's build script names that file as a dependency. A file needs no repository, so the
+build stays offline and without a network:
+
+```kotlin
+dependencies {
+    implementation(files(providers.gradleProperty("library").get()))
+}
+```
+
+A script that writes the path itself, `files("../../build/m2/simplon-m2.jar")`, works too. Bind `library` all the same:
+Gradle skips a file that is not there, and the build is green without the library.
+
 ### `tag_from:`: a tag the build computes
 
 A product whose version falls out of its own build has no constant `tag:`, and nobody to type `--tag`. Its
@@ -4540,10 +4574,9 @@ myctl typeOf simplon.manifest.Product {
   tasks pack {
     body = "myctl.build:pack"
     help = "Pack the files"
-    output directory { accepts = simplon.vocabulary.directory }
+    output directory { accepts = simplon.vocabulary.Directory }
   }
-  artifacts dist {
-    kind = simplon.vocabulary.directory
+  artifacts dist typeOf simplon.vocabulary.Directory {
     path = "build/dist"
   }
   data theme {
@@ -4558,6 +4591,9 @@ myctl typeOf simplon.manifest.Product {
 | a group under `ci:` or `cd:`, and `support:` | `ci build { ... }`, `cd deploy { ... }`, `support support { ... }`; a group below it is a `group` |
 | a command with a `task:` | `run`; one that only plans others is a `plan`, and one that also `produces:` is a `bundle` |
 | `produces:` and `consumes:` | `output` and `input`, named after the port |
+| an artifact's `kind:` | its class: `kind: test-result` is `artifacts checked typeOf simplon.vocabulary.TestResult { ... }` |
+| an artifact's other keys | `path = "build/dist"`; a list is `platforms = "linux/amd64", "linux/arm64"`, and a mapping one block per key, `build_args VERSION { text = "3" }` |
+| `accepts:` on a task's port | the kind's class, `accepts = simplon.vocabulary.Directory` |
 | `depends_on:` | references to the commands; the bare word is written while it names one command, else the path |
 | a section the kernel reads | the section's own name, `suites { ... }` |
 | a section only the product reads | `data <name> { ... }` |
@@ -4567,6 +4603,11 @@ myctl typeOf simplon.manifest.Product {
 An `entry` and a `data` section hold one value: `text`, `number`, `flag`, `texts` (a list of texts), `item` (a list of
 anything), `entry` (a mapping) or `empty` (`map`, `list` or `null`). Two of them in one place are an error that names the
 place.
+
+**What firn refuses itself** (si#647), with the file and the line: a key an artifact's kind does not have, a value of
+another shape than the key takes (a text where a list or a mapping stands; a number is taken as text), a kind that does
+not exist, an artifact without one, and a port of a catalogue or product task bound to an artifact of a kind it does not
+accept. An `entry` on an artifact is not held to the kind's keys: the kernel refuses it when it loads the manifest.
 
 **Comments are carried**, each above the entry it stood at; one behind a value moves above it. The migration lists the
 paragraphs that are still the text of `simplon init`, which describe the YAML: delete them by hand if they no longer

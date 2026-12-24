@@ -1,145 +1,157 @@
-// The kernel's artifact kinds (spec B.2), as M1 instances of simplon.pipeline.ArtifactKind. The catalogue
-// owns this vocabulary and a product cannot add to it. `test_result` and `release_notes` are spelled with
-// `_`, because a firn name has no `-`; the kernel's spelling (`test-result`) is what Task 5's mangling
-// maps to these.
+// The kernel's artifact kinds (spec B.2), each a class (si#647): `typeOf simplon.pipeline.ArtifactKind` makes it a kind,
+// `extends` names the kind it refines, `word` is the kernel's spelling (`test-result`), and an artifact of a model is
+// an instance of one. The catalogue owns this vocabulary and a product cannot add to it.
 //
-// Each kind lists the keys it adds to the ones it inherits (si#344 B2), with the shape of each value. Any
-// other key is refused by name. `untyped` is a key the kernel does not read (biz-cockpit's code reads
-// `name`) or reads with its own rule (maven's `modules`, which may be one string).
+// Each kind lists the keys it adds to the ones it inherits (si#344 B2), a property per key, whose name is the key.
+// THE RANGE IS THE SHAPE of the value, which the generated schema (src/firn/templates/schema.firnt) holds a manifest to:
+//   - `text`, a string or a number, read as a string: a StringLiteral, 0..1;
+//   - `texts`, a list of non-empty strings: a StringLiteral, 0..N;
+//   - `table`, a mapping of scalars: a Composition of Value, 0..N, an entry of the mapping each;
+//   - `untyped`, a key the kernel does not read (biz-cockpit's code reads `name`) or reads with its own rule (maven's
+//     `modules`, which may be one string): a Composition of Value, 0..1.
+// Firn refuses any key that is no property of the kind (E200). An `entry` still holds any key and any value, as on every
+// written thing (`Keyed`), so that a manifest is never refused on its way into a model; the loader refuses that one.
 package simplon.vocabulary
 
-artifact typeOf simplon.pipeline.ArtifactKind {
-  field f_path typeOf simplon.pipeline.ArtifactField {
-    key = "path"
-    shape = "text"
+Artifact typeOf simplon.pipeline.ArtifactKind extends simplon.pipeline.ArtifactEntry {
+  word = "artifact"
+  property path typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
-  field f_registry typeOf simplon.pipeline.ArtifactField {
-    key = "registry"
-    shape = "text"
+  property registry typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
 }
 
-image typeOf simplon.pipeline.ArtifactKind {
-  refines = simplon.vocabulary.artifact
-  field f_repository typeOf simplon.pipeline.ArtifactField {
-    key = "repository"
-    shape = "text"
+Image typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {
+  word = "image"
+  property repository typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
-  field f_dockerfile typeOf simplon.pipeline.ArtifactField {
-    key = "dockerfile"
-    shape = "text"
+  property dockerfile typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
-  field f_context typeOf simplon.pipeline.ArtifactField {
-    key = "context"
-    shape = "text"
+  property context typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
-  field f_tag typeOf simplon.pipeline.ArtifactField {
-    key = "tag"
-    shape = "text"
+  property tag typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
   // si#1286 (Marco, 2026-12-23): `{ file:, key: }`, where a build writes the tag it computed (`KEY=value` lines), read
   // when the task runs. Beside no `tag:`; an explicit `--tag` wins over either.
-  field f_tag_from typeOf simplon.pipeline.ArtifactField {
-    key = "tag_from"
-    shape = "table"
+  property tag_from typeOf firn.core.Composition {
+    range = simplon.pipeline.Value
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
   }
-  field f_platforms typeOf simplon.pipeline.ArtifactField {
-    key = "platforms"
-    shape = "texts"
+  property platforms typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
   }
-  field f_contexts typeOf simplon.pipeline.ArtifactField {
-    key = "contexts"
-    shape = "texts"
+  property contexts typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
   }
-  field f_build_args typeOf simplon.pipeline.ArtifactField {
-    key = "build_args"
-    shape = "table"
+  property build_args typeOf firn.core.Composition {
+    range = simplon.pipeline.Value
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
   }
-  field f_local typeOf simplon.pipeline.ArtifactField {
-    key = "local"
-    shape = "text"
+  property local typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
-  field f_name typeOf simplon.pipeline.ArtifactField {
-    key = "name"
-    shape = "untyped"
+  property name typeOf firn.core.Composition {
+    range = simplon.pipeline.Value
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
   }
-  field f_build_contexts typeOf simplon.pipeline.ArtifactField {
-    key = "build_contexts"
-    shape = "table"
+  property build_contexts typeOf firn.core.Composition {
+    range = simplon.pipeline.Value
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
   }
   // si#1127 (Marco, 2026-12-14): `private` or `public`, the visibility `release:image` holds the ghcr.io package
   // to after the push. Without it the visibility is reported, not judged.
-  field f_visibility typeOf simplon.pipeline.ArtifactField {
-    key = "visibility"
-    shape = "text"
+  property visibility typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
 }
 
-directory typeOf simplon.pipeline.ArtifactKind {
-  refines = simplon.vocabulary.artifact
-  field f_repository typeOf simplon.pipeline.ArtifactField {
-    key = "repository"
-    shape = "text"
+Directory typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {
+  word = "directory"
+  property repository typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
-  field f_media_type typeOf simplon.pipeline.ArtifactField {
-    key = "media_type"
-    shape = "text"
+  property media_type typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
-  field f_tag typeOf simplon.pipeline.ArtifactField {
-    key = "tag"
-    shape = "text"
+  property tag typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
   // si#1286 (Marco, 2026-12-23): `{ file:, key: }`, where a build writes the tag it computed (`KEY=value` lines), read
   // when the task runs. Beside no `tag:`; an explicit `--tag` wins over either.
-  field f_tag_from typeOf simplon.pipeline.ArtifactField {
-    key = "tag_from"
-    shape = "table"
+  property tag_from typeOf firn.core.Composition {
+    range = simplon.pipeline.Value
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
   }
-  field f_archive typeOf simplon.pipeline.ArtifactField {
-    key = "archive"
-    shape = "text"
+  property archive typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
   // si#1195 (Marco, 2026-12-14): the name `release:github-attach` attaches the directory under, as a reproducible
   // tar.gz, `{tag}` replaced with the tag. The `file` kind's key of the same name and meaning; not `archive:`, which
   // is the zip `release:artifact` pushes to a registry.
-  field f_asset_name typeOf simplon.pipeline.ArtifactField {
-    key = "asset_name"
-    shape = "text"
+  property asset_name typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
 }
 
-file typeOf simplon.pipeline.ArtifactKind {
-  refines = simplon.vocabulary.artifact
-  field f_url typeOf simplon.pipeline.ArtifactField {
-    key = "url"
-    shape = "text"
+File typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {
+  word = "file"
+  property url typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
   // si#1299 (Marco, 2026-12-23): where the same file is fetched when `url:` does not deliver, in the order written.
   // The one `sha256:` holds for every source. `url:` stays one string: as a list, every reader would know two forms.
-  field f_mirrors typeOf simplon.pipeline.ArtifactField {
-    key = "mirrors"
-    shape = "texts"
+  property mirrors typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
   }
-  field f_sha256 typeOf simplon.pipeline.ArtifactField {
-    key = "sha256"
-    shape = "text"
+  property sha256 typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
-  field f_version_from typeOf simplon.pipeline.ArtifactField {
-    key = "version_from"
-    shape = "table"
+  property version_from typeOf firn.core.Composition {
+    range = simplon.pipeline.Value
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
   }
-  field f_platform typeOf simplon.pipeline.ArtifactField {
-    key = "platform"
-    shape = "text"
+  property platform typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
-  field f_asset_name typeOf simplon.pipeline.ArtifactField {
-    key = "asset_name"
-    shape = "text"
+  property asset_name typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
 }
 
-homebrew_formula typeOf simplon.pipeline.ArtifactKind {
-  refines = simplon.vocabulary.file
+HomebrewFormula typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.File {
+  word = "homebrew-formula"
 }
 
 // si#447 (2026-12-15): what `build:compile` produces from the source, one entry per platform. It refines
@@ -147,8 +159,8 @@ homebrew_formula typeOf simplon.pipeline.ArtifactKind {
 // `platform: <os>/<arch>` and `asset_name:` (firn's two Linux binaries, cleon-firn's editor), so `test:file` and
 // `release:github-attach` read a binary unchanged. No key of its own: `platform:` is file's, and no reader
 // asks the language, which is the command's `tool:`.
-binary typeOf simplon.pipeline.ArtifactKind {
-  refines = simplon.vocabulary.file
+Binary typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.File {
+  word = "binary"
 }
 
 // si#547 (Marco, 2026-12-19, firn#1620): the Windows installer `build:msi` writes from a `binary` on the Windows host
@@ -156,141 +168,161 @@ binary typeOf simplon.pipeline.ArtifactKind {
 // name (UUIDv5), so the product writes nothing about it. It refines `file`, so `release:github-attach` takes it with
 // its `.sha256`, and a later `choco pack` (si#530) takes it as the file it is. No key of its own: `path:`,
 // `platform:` (`windows/<arch>`) and `asset_name:` are file's.
-msi typeOf simplon.pipeline.ArtifactKind {
-  refines = simplon.vocabulary.file
+Msi typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.File {
+  word = "msi"
 }
 
-vsix typeOf simplon.pipeline.ArtifactKind {
-  refines = simplon.vocabulary.file
-  field f_image typeOf simplon.pipeline.ArtifactField {
-    key = "image"
-    shape = "text"
+Vsix typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.File {
+  word = "vsix"
+  property image typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
-  field f_extension typeOf simplon.pipeline.ArtifactField {
-    key = "extension"
-    shape = "text"
+  property extension typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
-  field f_readme typeOf simplon.pipeline.ArtifactField {
-    key = "readme"
-    shape = "text"
+  property readme typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
-  field f_beside typeOf simplon.pipeline.ArtifactField {
-    key = "beside"
-    shape = "texts"
+  property beside typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
   }
   // si#1122 (Marco, 2026-12-12): the Open VSX server `release:open-vsx` publishes to, one per release. Without
   // it, open-vsx.org with OVSX_PAT. With it, `{ url_from: <variable or secret> }` or `{ url: <https URL> }`,
   // and `token_from:` the secret its token is read from. Read by `simplon.tasks.vsix.registry_of`, which
   // refuses any other key; not `registry:`, which says an artifact is fetched from there, not built.
-  field f_open_vsx typeOf simplon.pipeline.ArtifactField {
-    key = "open_vsx"
-    shape = "table"
+  property open_vsx typeOf firn.core.Composition {
+    range = simplon.pipeline.Value
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
   }
 }
 
-site typeOf simplon.pipeline.ArtifactKind {
-  refines = simplon.vocabulary.directory
+Site typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Directory {
+  word = "site"
 }
 
-nuget typeOf simplon.pipeline.ArtifactKind {
-  refines = simplon.vocabulary.artifact
-  field f_image typeOf simplon.pipeline.ArtifactField {
-    key = "image"
-    shape = "text"
+Nuget typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {
+  word = "nuget"
+  property image typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
-  field f_project typeOf simplon.pipeline.ArtifactField {
-    key = "project"
-    shape = "text"
+  property project typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
-  field f_source_name typeOf simplon.pipeline.ArtifactField {
-    key = "source_name"
-    shape = "text"
+  property source_name typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
-  field f_tag typeOf simplon.pipeline.ArtifactField {
-    key = "tag"
-    shape = "text"
+  property tag typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
 }
 
-maven typeOf simplon.pipeline.ArtifactKind {
-  refines = simplon.vocabulary.artifact
-  field f_image typeOf simplon.pipeline.ArtifactField {
-    key = "image"
-    shape = "text"
+Maven typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {
+  word = "maven"
+  property image typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
-  field f_group typeOf simplon.pipeline.ArtifactField {
-    key = "group"
-    shape = "text"
+  property group typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
-  field f_modules typeOf simplon.pipeline.ArtifactField {
-    key = "modules"
-    shape = "untyped"
+  property modules typeOf firn.core.Composition {
+    range = simplon.pipeline.Value
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
   }
   // si#1239 (Marco, 2026-12-18, option B'): the ids of the Gradle plugins the entry publishes. Each one's
   // marker `<id>:<id>.gradle.plugin:<version>` is a POM with no jar, staged, tested and uploaded beside the
   // modules; a module keeps its jar.
-  field f_gradle_plugins typeOf simplon.pipeline.ArtifactField {
-    key = "gradle_plugins"
-    shape = "texts"
+  property gradle_plugins typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
   }
-  field f_tag typeOf simplon.pipeline.ArtifactField {
-    key = "tag"
-    shape = "text"
-  }
-}
-
-conan typeOf simplon.pipeline.ArtifactKind {
-  refines = simplon.vocabulary.artifact
-  field f_repository typeOf simplon.pipeline.ArtifactField {
-    key = "repository"
-    shape = "text"
-  }
-  field f_media_type typeOf simplon.pipeline.ArtifactField {
-    key = "media_type"
-    shape = "text"
-  }
-  field f_tag typeOf simplon.pipeline.ArtifactField {
-    key = "tag"
-    shape = "text"
+  property tag typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
 }
 
-test_result typeOf simplon.pipeline.ArtifactKind {
-  refines = simplon.vocabulary.artifact
+Conan typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {
+  word = "conan"
+  property repository typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property media_type typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property tag typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
 }
 
-release_notes typeOf simplon.pipeline.ArtifactKind {
-  refines = simplon.vocabulary.artifact
+// What a test result is ABOUT is derived from what its producer consumes, never declared (spec C.3).
+// Its producer is whoever REFERENCES it through `produces`: since C.2 the Product owns the artifact, so
+// `self.owner()` is the Product and the old `self.owner().consumes` answered empty. `.-produces` is firn's
+// reverse navigation (docs/04 §3.2); `TaskCommand[produces == self]` was measured too (2026-10-14) and
+// answers empty for a command that produces two artifacts - it compares the whole set, not membership.
+TestResult typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {
+  word = "test-result"
+  property about typeOf firn.core.SelectorRelation {
+    range = simplon.pipeline.ArtifactEntry
+    subjectCardinality = 0..N
+    objectCardinality = 0..N
+    selector = "self.-produces.consumes union self.-artifact.-output.input.artifact"
+  }
 }
 
-tag typeOf simplon.pipeline.ArtifactKind {
-  refines = simplon.vocabulary.artifact
+ReleaseNotes typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {
+  word = "release-notes"
 }
 
-release typeOf simplon.pipeline.ArtifactKind {
-  refines = simplon.vocabulary.artifact
+Tag typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {
+  word = "tag"
 }
 
-github_release typeOf simplon.pipeline.ArtifactKind {
-  refines = simplon.vocabulary.release
+// The bundle a release aggregate names (spec C.4). Its content is derived from the members.
+Release typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {
+  word = "release"
+  property published typeOf firn.core.SelectorRelation {
+    range = simplon.pipeline.ArtifactEntry
+    subjectCardinality = 0..N
+    objectCardinality = 0..N
+    selector = "self.owner().depends_on.consumes union self.-artifact.-output.depends_on.consumes union self.-artifact.-output.depends_on.input.artifact"
+  }
 }
 
-release_assets typeOf simplon.pipeline.ArtifactKind {
-  refines = simplon.vocabulary.release
+GithubRelease typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Release {
+  word = "github-release"
+}
+
+ReleaseAssets typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Release {
+  word = "release-assets"
 }
 
 // si#916 (Marco, 2026-12-08, decision 5): the record a promotion writes of what it published - or, on a
 // rehearsal, of what it would have published. A promotion job that consumes one waits for the job that wrote
 // it, so the order between promotions is an artefact edge and never an `after:`. Written on a rehearsal too,
 // so the hand-off holds on a dry run.
-published typeOf simplon.pipeline.ArtifactKind {
-  refines = simplon.vocabulary.artifact
+Published typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {
+  word = "published"
 }
 
 // si#916 (Marco, 2026-12-08): the record `release:image` writes of the reference and index digest it pushed,
 // which `release:pin-pr` pins. Its own kind and not a `published`, because the website waits for every job that
 // writes a `published` artefact, and a red image push must not skip the site (si#638). Like `published`, it is
 // a release's own record, so rule 6 asks no test about it.
-pushed typeOf simplon.pipeline.ArtifactKind {
-  refines = simplon.vocabulary.artifact
+Pushed typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {
+  word = "pushed"
 }

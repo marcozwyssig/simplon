@@ -23,6 +23,39 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.82.0
+
+This release opens M2.3.1 (the artifact kinds as firn classes).
+
+**What a product has to do:**
+
+- **A product on a YAML manifest** has nothing to do.
+- **A product with a delivery model** (today only simplon) rewrites its artifacts when it raises the kernel (si#647).
+  Until then every command stops with firn's E200 at the old lines:
+  - `artifacts x typeOf simplon.pipeline.Artifact { kind = simplon.vocabulary.test_result ... }` becomes
+    `artifacts x typeOf simplon.vocabulary.TestResult { ... }`, without `kind`.
+  - `entry registry typeOf simplon.pipeline.Value { text = "ghcr.io/x" }` becomes `registry = "ghcr.io/x"`. A list is
+    `platforms = "a", "b"`, a mapping is one block per key: `build_args VERSION { text = "3" }`. `modules` of a maven
+    artifact and `name` of an image are a block: `modules { texts = "a" }`.
+  - `accepts = simplon.vocabulary.directory` on a port becomes `accepts = simplon.vocabulary.Directory`.
+- **A project that builds on the published metamodel** (`info.zwyssig.simplon:simplon-m2`) and names `ArtifactField`,
+  `Registry`, `Artifact`, `TestResult` or `Release` of `simplon.pipeline`, or a kind by its old name, moves to the new
+  names.
+
+**What changed in every release:**
+
+- **The artifact kinds are firn classes** (si#647). In a delivery model an artifact is of its kind, and its keys are
+  properties: `artifacts kernel typeOf simplon.vocabulary.Image { dockerfile = "Dockerfile" }`. firn itself now refuses
+  a misspelt key, a value of another shape, a kind that does not exist and a port bound to an artifact of another kind,
+  with the file and the line. Until now only the loader did, without either.
+- **The firn tasks take a library jar** (si#1341, asked for by cleon-firn): `build:model`, `test:model`,
+  `test:model-verify`, `test:model-format`, `support:firn-fmt` and `build:model-decorate` take a `kind: file` artifact
+  as `library` and hand it to firn as `-cp`. `build:model-binary` passes its path to the project's Gradle build as the
+  property `library`, with no network. A jar that is not there or is no firn library is red and named before firn
+  starts.
+
+**Also in this release:** the kernel pins its own 0.81.0 image (#1353).
+
 ## 0.81.0
 
 This release opens M2.3 (simplon starts from its model).

@@ -131,6 +131,8 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.manifestcheck": (),
     # si#1272: hands the document to `imagefile.file_entry` for the jar's `path:`; no key of its own
     "tasks.m2library": (),
+    # si#1341: hands the document to `imagefile.file_entry` for the library jar's `path:`; no key of its own
+    "tasks.firngen": (),
     "tasks.manifestmodel": (),
     # si#1219: hands the document to `layout.declared` and to the exporter, which carries every key; reads none
     "tasks.modelmigrate": (),

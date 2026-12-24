@@ -1,4 +1,5 @@
-"""GENERATED from the classes of simplon.pipeline and simplon.manifest by `./simplon.sh build model` (si#1219).
+"""GENERATED from the classes of simplon.pipeline, simplon.vocabulary and simplon.manifest by
+`./simplon.sh build model` (si#1219).
 
 What each class of the M2 can say of a manifest, as `simplon.manifest.deliverymodel` reads it: which key has a
 property of its own, and in which shape. Do not edit: firn rewrites the whole file."""
@@ -236,11 +237,6 @@ RECORDS: dict[str, Record] = {
         Field("metavar", "metavar", "text", "firn.core.StringLiteral"),
         Field("argument", "argument", "flag", "firn.core.BooleanLiteral"),
     )),
-    "simplon.pipeline.Artifact": Record(False, "simplon.pipeline.Value", (
-        Field("path", "path", "text", "firn.core.StringLiteral"),
-        Field("kind", "kind", "kind", "simplon.pipeline.ArtifactKind"),
-        Field("registry", "registry", "registry", "simplon.pipeline.Registry"),
-    )),
     "simplon.pipeline.CiParam": Record(True, "simplon.pipeline.Value", (
         Field("env", "env", "text", "firn.core.StringLiteral"),
     )),
@@ -292,8 +288,8 @@ RECORDS: dict[str, Record] = {
         Field("hidden", "hidden", "flag", "firn.core.BooleanLiteral"),
         Field("unattended", "unattended", "flag", "firn.core.BooleanLiteral"),
         Field("task", "task", "task", "simplon.pipeline.Task"),
-        Field("consumes", "consumes", "artifacts", "simplon.pipeline.Artifact"),
-        Field("produces", "produces", "artifacts", "simplon.pipeline.Artifact"),
+        Field("consumes", "consumes", "artifacts", "simplon.pipeline.ArtifactEntry"),
+        Field("produces", "produces", "artifacts", "simplon.pipeline.ArtifactEntry"),
         Field("consumes", "input", "ports", "simplon.pipeline.Binding"),
         Field("produces", "output", "ports", "simplon.pipeline.Binding"),
         Field("ci", "ci", "one", "simplon.pipeline.CiVariant"),
@@ -313,11 +309,6 @@ RECORDS: dict[str, Record] = {
         Field("parallel", "parallel", "flag", "firn.core.BooleanLiteral"),
         Field("keep_awake", "keep_awake", "flag", "firn.core.BooleanLiteral"),
     )),
-    "simplon.pipeline.TestResult": Record(False, "simplon.pipeline.Value", (
-        Field("path", "path", "text", "firn.core.StringLiteral"),
-        Field("kind", "kind", "kind", "simplon.pipeline.ArtifactKind"),
-        Field("registry", "registry", "registry", "simplon.pipeline.Registry"),
-    )),
     "simplon.pipeline.AggregateCommand": Record(False, "simplon.pipeline.Value", (
         Field("help", "help", "text", "firn.core.TextLiteral"),
         Field("hidden", "hidden", "flag", "firn.core.BooleanLiteral"),
@@ -329,11 +320,6 @@ RECORDS: dict[str, Record] = {
         Field("keep_awake", "keep_awake", "flag", "firn.core.BooleanLiteral"),
         Field("ci", "ci", "one", "simplon.pipeline.CiMatrix"),
     )),
-    "simplon.pipeline.Release": Record(False, "simplon.pipeline.Value", (
-        Field("path", "path", "text", "firn.core.StringLiteral"),
-        Field("kind", "kind", "kind", "simplon.pipeline.ArtifactKind"),
-        Field("registry", "registry", "registry", "simplon.pipeline.Registry"),
-    )),
     "simplon.pipeline.ReleaseCommand": Record(False, "simplon.pipeline.Value", (
         Field("help", "help", "text", "firn.core.TextLiteral"),
         Field("hidden", "hidden", "flag", "firn.core.BooleanLiteral"),
@@ -343,7 +329,7 @@ RECORDS: dict[str, Record] = {
         Field("stop_on_failure", "stop_on_failure", "flag", "firn.core.BooleanLiteral"),
         Field("parallel", "parallel", "flag", "firn.core.BooleanLiteral"),
         Field("keep_awake", "keep_awake", "flag", "firn.core.BooleanLiteral"),
-        Field("release", "release", "one", "simplon.pipeline.Release"),
+        Field("release", "release", "one", "simplon.vocabulary.Release"),
         Field("produces", "output", "ports", "simplon.pipeline.Binding"),
         Field("ci", "ci", "one", "simplon.pipeline.CiRelease"),
     )),
@@ -396,12 +382,187 @@ RECORDS: dict[str, Record] = {
     "simplon.pipeline.EnvironmentDirectory": Record(False, "simplon.pipeline.Value", (
         Field("path", "path", "text", "firn.core.StringLiteral"),
     )),
+    "simplon.vocabulary.Artifact": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+    )),
+    "simplon.vocabulary.Image": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+        Field("repository", "repository", "text", "firn.core.StringLiteral"),
+        Field("dockerfile", "dockerfile", "text", "firn.core.StringLiteral"),
+        Field("context", "context", "text", "firn.core.StringLiteral"),
+        Field("tag", "tag", "text", "firn.core.StringLiteral"),
+        Field("tag_from", "tag_from", "map", "simplon.pipeline.Value"),
+        Field("platforms", "platforms", "texts", "firn.core.StringLiteral"),
+        Field("contexts", "contexts", "texts", "firn.core.StringLiteral"),
+        Field("build_args", "build_args", "map", "simplon.pipeline.Value"),
+        Field("local", "local", "text", "firn.core.StringLiteral"),
+        Field("name", "name", "one", "simplon.pipeline.Value"),
+        Field("build_contexts", "build_contexts", "map", "simplon.pipeline.Value"),
+        Field("visibility", "visibility", "text", "firn.core.StringLiteral"),
+    )),
+    "simplon.vocabulary.Directory": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+        Field("repository", "repository", "text", "firn.core.StringLiteral"),
+        Field("media_type", "media_type", "text", "firn.core.StringLiteral"),
+        Field("tag", "tag", "text", "firn.core.StringLiteral"),
+        Field("tag_from", "tag_from", "map", "simplon.pipeline.Value"),
+        Field("archive", "archive", "text", "firn.core.StringLiteral"),
+        Field("asset_name", "asset_name", "text", "firn.core.StringLiteral"),
+    )),
+    "simplon.vocabulary.File": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+        Field("url", "url", "text", "firn.core.StringLiteral"),
+        Field("mirrors", "mirrors", "texts", "firn.core.StringLiteral"),
+        Field("sha256", "sha256", "text", "firn.core.StringLiteral"),
+        Field("version_from", "version_from", "map", "simplon.pipeline.Value"),
+        Field("platform", "platform", "text", "firn.core.StringLiteral"),
+        Field("asset_name", "asset_name", "text", "firn.core.StringLiteral"),
+    )),
+    "simplon.vocabulary.HomebrewFormula": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+        Field("url", "url", "text", "firn.core.StringLiteral"),
+        Field("mirrors", "mirrors", "texts", "firn.core.StringLiteral"),
+        Field("sha256", "sha256", "text", "firn.core.StringLiteral"),
+        Field("version_from", "version_from", "map", "simplon.pipeline.Value"),
+        Field("platform", "platform", "text", "firn.core.StringLiteral"),
+        Field("asset_name", "asset_name", "text", "firn.core.StringLiteral"),
+    )),
+    "simplon.vocabulary.Binary": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+        Field("url", "url", "text", "firn.core.StringLiteral"),
+        Field("mirrors", "mirrors", "texts", "firn.core.StringLiteral"),
+        Field("sha256", "sha256", "text", "firn.core.StringLiteral"),
+        Field("version_from", "version_from", "map", "simplon.pipeline.Value"),
+        Field("platform", "platform", "text", "firn.core.StringLiteral"),
+        Field("asset_name", "asset_name", "text", "firn.core.StringLiteral"),
+    )),
+    "simplon.vocabulary.Msi": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+        Field("url", "url", "text", "firn.core.StringLiteral"),
+        Field("mirrors", "mirrors", "texts", "firn.core.StringLiteral"),
+        Field("sha256", "sha256", "text", "firn.core.StringLiteral"),
+        Field("version_from", "version_from", "map", "simplon.pipeline.Value"),
+        Field("platform", "platform", "text", "firn.core.StringLiteral"),
+        Field("asset_name", "asset_name", "text", "firn.core.StringLiteral"),
+    )),
+    "simplon.vocabulary.Vsix": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+        Field("url", "url", "text", "firn.core.StringLiteral"),
+        Field("mirrors", "mirrors", "texts", "firn.core.StringLiteral"),
+        Field("sha256", "sha256", "text", "firn.core.StringLiteral"),
+        Field("version_from", "version_from", "map", "simplon.pipeline.Value"),
+        Field("platform", "platform", "text", "firn.core.StringLiteral"),
+        Field("asset_name", "asset_name", "text", "firn.core.StringLiteral"),
+        Field("image", "image", "text", "firn.core.StringLiteral"),
+        Field("extension", "extension", "text", "firn.core.StringLiteral"),
+        Field("readme", "readme", "text", "firn.core.StringLiteral"),
+        Field("beside", "beside", "texts", "firn.core.StringLiteral"),
+        Field("open_vsx", "open_vsx", "map", "simplon.pipeline.Value"),
+    )),
+    "simplon.vocabulary.Site": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+        Field("repository", "repository", "text", "firn.core.StringLiteral"),
+        Field("media_type", "media_type", "text", "firn.core.StringLiteral"),
+        Field("tag", "tag", "text", "firn.core.StringLiteral"),
+        Field("tag_from", "tag_from", "map", "simplon.pipeline.Value"),
+        Field("archive", "archive", "text", "firn.core.StringLiteral"),
+        Field("asset_name", "asset_name", "text", "firn.core.StringLiteral"),
+    )),
+    "simplon.vocabulary.Nuget": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+        Field("image", "image", "text", "firn.core.StringLiteral"),
+        Field("project", "project", "text", "firn.core.StringLiteral"),
+        Field("source_name", "source_name", "text", "firn.core.StringLiteral"),
+        Field("tag", "tag", "text", "firn.core.StringLiteral"),
+    )),
+    "simplon.vocabulary.Maven": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+        Field("image", "image", "text", "firn.core.StringLiteral"),
+        Field("group", "group", "text", "firn.core.StringLiteral"),
+        Field("modules", "modules", "one", "simplon.pipeline.Value"),
+        Field("gradle_plugins", "gradle_plugins", "texts", "firn.core.StringLiteral"),
+        Field("tag", "tag", "text", "firn.core.StringLiteral"),
+    )),
+    "simplon.vocabulary.Conan": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+        Field("repository", "repository", "text", "firn.core.StringLiteral"),
+        Field("media_type", "media_type", "text", "firn.core.StringLiteral"),
+        Field("tag", "tag", "text", "firn.core.StringLiteral"),
+    )),
+    "simplon.vocabulary.TestResult": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+    )),
+    "simplon.vocabulary.ReleaseNotes": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+    )),
+    "simplon.vocabulary.Tag": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+    )),
+    "simplon.vocabulary.Release": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+    )),
+    "simplon.vocabulary.GithubRelease": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+    )),
+    "simplon.vocabulary.ReleaseAssets": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+    )),
+    "simplon.vocabulary.Published": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+    )),
+    "simplon.vocabulary.Pushed": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("registry", "registry", "text", "firn.core.StringLiteral"),
+    )),
+}
+
+#: The class of each artifact kind, by the word a manifest writes under `kind:` (si#647).
+KINDS: dict[str, str] = {
+    "artifact": "simplon.vocabulary.Artifact",
+    "image": "simplon.vocabulary.Image",
+    "directory": "simplon.vocabulary.Directory",
+    "file": "simplon.vocabulary.File",
+    "homebrew-formula": "simplon.vocabulary.HomebrewFormula",
+    "binary": "simplon.vocabulary.Binary",
+    "msi": "simplon.vocabulary.Msi",
+    "vsix": "simplon.vocabulary.Vsix",
+    "site": "simplon.vocabulary.Site",
+    "nuget": "simplon.vocabulary.Nuget",
+    "maven": "simplon.vocabulary.Maven",
+    "conan": "simplon.vocabulary.Conan",
+    "test-result": "simplon.vocabulary.TestResult",
+    "release-notes": "simplon.vocabulary.ReleaseNotes",
+    "tag": "simplon.vocabulary.Tag",
+    "release": "simplon.vocabulary.Release",
+    "github-release": "simplon.vocabulary.GithubRelease",
+    "release-assets": "simplon.vocabulary.ReleaseAssets",
+    "published": "simplon.vocabulary.Published",
+    "pushed": "simplon.vocabulary.Pushed",
 }
 
 #: The top-level sections, each a property of Product. The areas and what stands under them are not fields: a
 #: manifest nests them (`ci: build:`), the model does not.
 SECTIONS: tuple[Field, ...] = (
-    Field("artifacts", "artifacts", "map", "simplon.pipeline.Artifact"),
+    Field("artifacts", "artifacts", "map", "simplon.pipeline.ArtifactEntry"),
     Field("assets", "assets", "one", "simplon.manifest.Assets"),
     Field("build", "build", "one", "simplon.manifest.Build"),
     Field("carriers", "carriers", "one", "simplon.manifest.Carriers"),
@@ -431,4 +592,4 @@ SECTIONS: tuple[Field, ...] = (
     Field("website", "website", "one", "simplon.manifest.Website"),
     Field("workflows", "workflows", "one", "simplon.manifest.Workflows"),
 )
-# Generated by firn, do not edit outside protected regions. id=[Writer:,a5553c7145776e23]
+# Generated by firn, do not edit outside protected regions. id=[Writer:,c9b8e4b0f70bd06c]

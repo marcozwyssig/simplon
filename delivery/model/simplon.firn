@@ -775,107 +775,74 @@ The release check refuses a commit without a green ci.yml run. Typed in a checko
       }
     }
   }
-  artifacts kernel typeOf simplon.pipeline.Artifact {
-    kind = simplon.vocabulary.image
-    entry registry typeOf simplon.pipeline.Value {
-      text = "ghcr.io/marcozwyssig"
-    }
-    entry repository typeOf simplon.pipeline.Value {
-      text = "simplon"
-    }
-    entry dockerfile typeOf simplon.pipeline.Value {
-      text = "deploy/image/Dockerfile"
-    }
-    entry context typeOf simplon.pipeline.Value {
-      text = "."
-    }
+  artifacts kernel typeOf simplon.vocabulary.Image {
+    registry = "ghcr.io/marcozwyssig"
+    repository = "simplon"
+    dockerfile = "deploy/image/Dockerfile"
+    context = "."
     // Both, so a Mac with Apple silicon runs the container route natively (si#368): with amd64 alone
     // the route did not start there at all ("no matching manifest for linux/arm64"). A release builds
     // both; CI builds and runs amd64 only (`ci: { params: { platform: linux/amd64 } }` on `build image` and
     // `test image`, si#863), so the runner needs no emulator per push.
-    entry platforms typeOf simplon.pipeline.Value {
-      texts = "linux/amd64", "linux/arm64"
-    }
+    platforms = "linux/amd64", "linux/arm64"
   }
   // si#789: the directory `build image` writes kernel.oci.tar and kernel.digests.json into, when it builds
   // every platform - the crossing from the release's `artifacts` job to its `push-image` job, which pushes it.
-  artifacts kernel-oci typeOf simplon.pipeline.Artifact {
+  artifacts kernel-oci typeOf simplon.vocabulary.Directory {
     path = "build/image"
-    kind = simplon.vocabulary.directory
   }
   // The verdict record `test image` writes about `kernel` (si#344 C.3): one producer, and what it is about
   // is derived from what that producer consumes.
-  artifacts kernel-checked typeOf simplon.pipeline.Artifact {
+  artifacts kernel-checked typeOf simplon.vocabulary.TestResult {
     path = "build/test/kernel-image.json"
-    kind = simplon.vocabulary.test_result
   }
   // The release's own artifacts (si#344 C.3): the notes `release notes` writes, the tag `release tag` cuts
   // (no path - its value is the tag name) and the bundle `release all` names, whose content is derived.
-  artifacts kernel-notes typeOf simplon.pipeline.Artifact {
+  artifacts kernel-notes typeOf simplon.vocabulary.ReleaseNotes {
     path = "build/release/notes.md"
-    kind = simplon.vocabulary.release_notes
   }
-  artifacts kernel-tag typeOf simplon.pipeline.Artifact {
-    kind = simplon.vocabulary.tag
-  }
-  artifacts kernel-release typeOf simplon.pipeline.Artifact {
-    kind = simplon.vocabulary.release
-  }
+  artifacts kernel-tag typeOf simplon.vocabulary.Tag {}
+  artifacts kernel-release typeOf simplon.vocabulary.Release {}
   // si#1272: the metamodel's jar, the Maven repository it is staged in, and what the test found there. The group is
   // firn's pattern (`info.zwyssig.<product>`). The image runs no build of its own: it stages one finished jar.
-  artifacts m2-library typeOf simplon.pipeline.Artifact {
+  artifacts m2-library typeOf simplon.vocabulary.File {
     path = "build/m2/simplon-m2.jar"
-    kind = simplon.vocabulary.file
   }
-  artifacts m2-maven typeOf simplon.pipeline.Artifact {
+  artifacts m2-maven typeOf simplon.vocabulary.Maven {
     path = "build/maven"
-    kind = simplon.vocabulary.maven
-    entry image typeOf simplon.pipeline.Value {
-      text = "gradle:9.7.1-jdk21"
-    }
-    entry registry typeOf simplon.pipeline.Value {
-      text = "maven.pkg.github.com/marcozwyssig/simplon"
-    }
-    entry group typeOf simplon.pipeline.Value {
-      text = "info.zwyssig.simplon"
-    }
-    entry modules typeOf simplon.pipeline.Value {
+    image = "gradle:9.7.1-jdk21"
+    registry = "maven.pkg.github.com/marcozwyssig/simplon"
+    group = "info.zwyssig.simplon"
+    modules typeOf simplon.pipeline.Value {
       texts = "simplon-m2"
     }
   }
-  artifacts m2-maven-checked typeOf simplon.pipeline.Artifact {
+  artifacts m2-maven-checked typeOf simplon.vocabulary.TestResult {
     path = "build/test/m2-maven.json"
-    kind = simplon.vocabulary.test_result
   }
   // The Homebrew formula's chain (si#537): the directory the wheel is built into, the formula rendered from
   // it, and the verdict record about the formula that the tap commit consumes.
-  artifacts dist typeOf simplon.pipeline.Artifact {
+  artifacts dist typeOf simplon.vocabulary.Directory {
     path = "dist"
-    kind = simplon.vocabulary.directory
   }
-  artifacts simplon-formula typeOf simplon.pipeline.Artifact {
+  artifacts simplon-formula typeOf simplon.vocabulary.HomebrewFormula {
     path = "build/homebrew/simplon.rb"
-    kind = simplon.vocabulary.homebrew_formula
   }
-  artifacts simplon-formula-checked typeOf simplon.pipeline.Artifact {
+  artifacts simplon-formula-checked typeOf simplon.vocabulary.TestResult {
     path = "build/test/homebrew-formula.json"
-    kind = simplon.vocabulary.test_result
   }
   // si#916: the record `release pypi` writes of the wheel it checked for PyPI (on a rehearsal too), which orders
   // the image push, the formula and the site after the upload; and the record `release push-image` writes of the
   // reference and digest it published, which `release pin-pr` pins.
   // si#916: the verdict `test wheel` writes about the wheel in `dist`, the evidence `release pypi` consumes.
-  artifacts wheel-checked typeOf simplon.pipeline.Artifact {
+  artifacts wheel-checked typeOf simplon.vocabulary.TestResult {
     path = "build/test/wheel.json"
-    kind = simplon.vocabulary.test_result
   }
-  artifacts pypi-published typeOf simplon.pipeline.Artifact {
+  artifacts pypi-published typeOf simplon.vocabulary.Published {
     path = "build/release/pypi.json"
-    kind = simplon.vocabulary.published
   }
-  artifacts kernel-pushed typeOf simplon.pipeline.Artifact {
+  artifacts kernel-pushed typeOf simplon.vocabulary.Pushed {
     path = "build/release/kernel-image.json"
-    kind = simplon.vocabulary.pushed
   }
   // WHICH GENERATED FILES THIS REPOSITORY COMMITS (si#240). Each carries "GENERATED ... do not
   // edit" at the top - which is a promise to a reader and, until this section existed, a promise nothing
@@ -1134,7 +1101,7 @@ The release check refuses a commit without a green ci.yml run. Typed in a checko
     body = "orchestrator.cli:build_wheel"
     // si#537: python -m build writes the wheel into dist/, and `build homebrew-formula` reads it from there.
     output directory typeOf simplon.pipeline.Port {
-      accepts = simplon.vocabulary.directory
+      accepts = simplon.vocabulary.Directory
     }
     help = "Build the wheel"
     unattended = true

@@ -252,6 +252,7 @@ tasks:
       network: { help: "the docker network firn runs on ('none' for no networking)" }
       binary: { help: "the product's own firn, relative to cwd (build/firn/firn after build:model-binary)" }
       timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
+      library: { help: "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)" }
   test:model-format:
     help: "Check that the firn model is formatted as firn fmt would"
     unattended: true
@@ -260,6 +261,7 @@ tasks:
       cwd: { help: "the directory under the root where firn.toml is (a plain relative path)" }
       network: { help: "the docker network firn runs on ('none' for no networking)" }
       timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
+      library: { help: "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)" }
   test:model-verify:
     help: "Check that the committed files are what firn gen writes\n\nWrites nothing. Finds what test:generated does not: a generated file no generated: entry names, one no template produces any more, and a model or template file firn fmt would change. test:generated runs each entry's command and also finds drift in what firn does not write, and files git does not track."
     unattended: true
@@ -269,6 +271,7 @@ tasks:
       network: { help: "the docker network firn runs on ('none' for no networking)" }
       binary: { help: "the product's own firn, relative to cwd (build/firn/firn after build:model-binary)" }
       timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
+      library: { help: "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)" }
   test:plantuml:
     help: "Check that every PlantUML diagram renders\n\nRenders each .puml file and each [plantuml] block of the .adoc files, and names the ones PlantUML refuses with file and line. No diagram found is red. An edge to an alias nobody defined is no error to PlantUML and is not found."
     unattended: true
@@ -315,6 +318,7 @@ tasks:
       cwd: { help: "the directory under the root where firn.toml is (a plain relative path)" }
       network: { help: "the docker network firn runs on ('none' for no networking)" }
       timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
+      library: { help: "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)" }
   support:environments:
     help: "List the environments and the backend each targets\n\nMarks the active one."
     unattended: true
@@ -552,6 +556,7 @@ tasks:
       network: { help: "the docker network firn runs on ('none' for no networking)" }
       binary: { help: "the product's own firn, relative to cwd (build/firn/firn after build:model-binary)" }
       timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
+      library: { help: "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)" }
   build:model-binary:
     help: "Build this product's own firn and run it once\n\nIts Java functions included, built in firn-builder."
     unattended: true
@@ -561,6 +566,7 @@ tasks:
       network: { help: "the docker network the build runs on (default 'none': gradle runs --offline)" }
       bootstrap: { help: "true for a product's FIRST binary (firn v0.22.0 on): passes -Pbootstrap=true, so the build goes on past firn's rc 7; false for every other build" }
       timeout: { help: "seconds each run, the gradle build and the binary's `--version`, may take (default 900); a run past it is red and its container removed" }
+      library: { help: "the library jar the project builds on, a file artifact whose absolute path the build script reads as the Gradle property library; red when it is not there or is no firn library (normally bound with `consumes:`)" }
   build:m2-library:
     help: "Write simplon's metamodel as a firn library jar\n\nThe installed kernel's own metamodel under its version, for a firn project that builds on it. The same kernel and firn give the same bytes."
     unattended: true
@@ -587,6 +593,7 @@ tasks:
       network: { help: "the docker network firn runs on ('none' for no networking)" }
       check: { help: "write nothing; rc 1 and the files that would change" }
       timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
+      library: { help: "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)" }
   deploy:carrier:
     help: "Set up the machine and Portainer for this environment\n\nMakes the machine first, then the Portainer on it."
     unattended: true
@@ -892,4 +899,4 @@ tasks:
       network: { help: "the docker network the container joins ('none' for no networking); pin it with `with:` on a command whose verdict depends on what it can or cannot reach" }
       cwd: { help: "the directory under the mount the command starts in (a plain relative path); absent means the mount itself" }
       mounts: { help: "bind mounts `<path under the tree>:<absolute container path>[:ro]`; each path is created as the calling user before the run" }
-# Generated by firn, do not edit outside protected regions. id=[Catalogue:,789c8cf823f3862a]
+# Generated by firn, do not edit outside protected regions. id=[Catalogue:,abb3f9757e18f606]
