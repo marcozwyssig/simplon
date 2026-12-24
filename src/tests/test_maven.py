@@ -376,13 +376,35 @@ def test_unstaged_names_a_module_the_pack_did_not_stage(tmp_path):
 class _Recorder(http.server.BaseHTTPRequestHandler):
     puts: list = []
     status = 201
+    #: How many PUTs from now on get no answer (the connection is closed), and whether such a PUT is stored first.
+    silent = 0
+    stores_silent = False
+    #: What a garbled answer looks like to a client: a status line that is none (`http.client.BadStatusLine`).
+    garbled = False
+    stored: dict = {}
 
     def do_PUT(self):  # noqa: N802 - the stdlib's spelling
-        length = int(self.headers.get("Content-Length", "0"))
-        self.rfile.read(length)
-        type(self).puts.append((self.path, self.headers.get("Authorization")))
-        self.send_response(type(self).status)
+        me = type(self)
+        data = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        me.puts.append((self.path, self.headers.get("Authorization")))
+        if me.silent:
+            me.silent -= 1
+            if me.stores_silent:
+                me.stored.setdefault(self.path, data)
+            if me.garbled:
+                self.wfile.write(b"nonsense\r\n\r\n")
+            self.close_connection = True
+            return
+        if me.status == 201:
+            me.stored[self.path] = data
+        self.send_response(me.status)
         self.end_headers()
+
+    def do_GET(self):  # noqa: N802 - the stdlib's spelling
+        there = type(self).stored.get(self.path)
+        self.send_response(404 if there is None else 200)
+        self.end_headers()
+        self.wfile.write(there or b"")
 
     def log_message(self, *args):
         pass
@@ -391,7 +413,9 @@ class _Recorder(http.server.BaseHTTPRequestHandler):
 @pytest.fixture
 def _registry(monkeypatch):
     """A local HTTP server standing in for the registry; `repository_url` is pointed at it."""
-    _Recorder.puts, _Recorder.status = [], 201
+    _Recorder.puts, _Recorder.status, _Recorder.stored = [], 201, {}
+    _Recorder.silent, _Recorder.stores_silent, _Recorder.garbled = 0, False, False
+    monkeypatch.setattr(maven, "PAUSES", (0.0, 0.0, 0.0))
     server = http.server.HTTPServer(("127.0.0.1", 0), _Recorder)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -426,6 +450,95 @@ def test_upload_stops_at_the_first_refused_file_and_names_it(tmp_path, _registry
     assert status == 403
     assert refused == "g/h/core/1.0/core-1.0.jar"
     assert len(_registry.puts) == 1
+
+
+@pytest.mark.parametrize("garbled", [False, True])
+def test_a_put_without_an_answer_is_sent_again_and_said(_registry, capsys, garbled):
+    # arrange (si#1355): the registry stored nothing, so the read-back says 404
+    bodies = [("g/h/core/1.0/core-1.0.jar", b"jar"), ("g/h/core/1.0/core-1.0.pom", b"pom")]
+    _registry.silent, _registry.garbled = 2, garbled
+
+    # act
+    answer = maven.upload("maven.pkg.github.com/o/r", bodies, "t")
+
+    # assert
+    assert answer == (0, "")
+    assert [p.rsplit("/", 1)[1] for p, _ in _registry.puts] == ["core-1.0.jar"] * 3 + ["core-1.0.pom"]
+    said = capsys.readouterr()
+    assert (said.out + said.err).count("no answer to the upload of g/h/core/1.0/core-1.0.jar") == 2
+
+
+def test_a_put_without_an_answer_that_was_stored_is_not_sent_again(_registry):
+    # arrange (si#1355)
+    _registry.silent, _registry.stores_silent = 1, True
+
+    # act
+    answer = maven.upload("maven.pkg.github.com/o/r", [("g/h/core/1.0/core-1.0.jar", b"jar")], "t")
+
+    # assert
+    assert answer == (0, "")
+    assert len(_registry.puts) == 1
+
+
+def test_a_put_without_an_answer_stops_at_other_bytes(_registry):
+    # arrange (si#1355): somebody else's file is there when it is read back
+    _registry.silent = 1
+    _registry.stored["/o/r/g/h/core/1.0/core-1.0.jar"] = b"other"
+
+    # act
+    status, refused = maven.upload("maven.pkg.github.com/o/r", [("g/h/core/1.0/core-1.0.jar", b"jar")], "t")
+
+    # assert
+    assert status == maven.OTHER_BYTES and refused == "g/h/core/1.0/core-1.0.jar"
+    assert len(_registry.puts) == 1
+
+
+def test_the_registrys_own_metadata_is_sent_again_and_never_compared(_registry):
+    # arrange (si#1355): GitHub writes `maven-metadata.xml` itself, so other bytes there are no second origin (si#436)
+    _registry.silent = 1
+    _registry.stored["/o/r/g/h/core/1.0/maven-metadata.xml"] = b"the registry's"
+
+    # act
+    answer = maven.upload("maven.pkg.github.com/o/r", [("g/h/core/1.0/maven-metadata.xml", b"ours")], "t")
+
+    # assert
+    assert answer == (0, "")
+    assert len(_registry.puts) == 2
+
+
+def test_a_registry_that_never_answers_ends_after_the_last_attempt(_registry):
+    # arrange (si#1355)
+    _registry.silent = 99
+    bodies = [("g/h/core/1.0/core-1.0.jar", b"jar"), ("g/h/core/1.0/core-1.0.pom", b"pom")]
+
+    # act
+    status, refused = maven.upload("maven.pkg.github.com/o/r", bodies, "t")
+
+    # assert
+    assert status == maven.NO_ANSWER and refused == "g/h/core/1.0/core-1.0.jar"
+    assert len(_registry.puts) == 1 + len(maven.PAUSES)
+
+
+@pytest.mark.parametrize("status, says, never", [
+    (maven.NO_ANSWER, "no answer", ("refused", "HTTP", "scope")),
+    (maven.OTHER_BYTES, "other bytes", ("HTTP", "scope")),
+    (403, "HTTP 403", ("no answer",)),
+])
+def test_the_push_says_which_way_the_upload_ended(_publishable, monkeypatch, tmp_path, capsys, status, says, never):
+    # arrange (si#1355): firn's release read "HTTP 1" and a hint about token scopes for a lost connection
+    _stage(tmp_path / "build" / "maven")
+    monkeypatch.setattr(maven, "upload", lambda *a, **k: (status, "g/h/core/1.0/core-1.0.jar"))
+    monkeypatch.setattr(maven, "verify", lambda *a: pytest.fail("read back after a failed upload"))
+
+    # act
+    rc = _as_tested(tmp_path, lambda: maven.push("firn"))
+
+    # assert
+    said = "".join(capsys.readouterr())
+    error = said[said.index("ERR"):]
+    assert rc == 1
+    assert says in error and "g/h/core/1.0/core-1.0.jar" in error
+    assert not [word for word in never if word in error], error
 
 
 def test_a_push_with_nothing_staged_for_its_version_names_the_pack_command(_publishable, monkeypatch):

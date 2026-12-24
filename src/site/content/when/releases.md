@@ -58,6 +58,9 @@ This release opens M2.3.1 (the artifact kinds as firn classes).
   move as `--pairs <old>=<new>`; `--check` lists them and writes nothing. Without pairs it says "nothing to move" or
   names the files firn keeps. It is offered, not placed, and needs firn v0.29.0; an older firn is told so
   ([what it answers](../../with-what/phases/#support)).
+- **`release:maven` survives a lost connection** (si#1355, seen in firn's release). A file whose upload got no answer is
+  read back and, when it is not there, sent again, up to four attempts, each one printed. If it still gets no answer,
+  the message says so; until now it said "HTTP 1" and pointed at token scopes. A refusal by the registry is not repeated.
 
 **Also in this release:** the kernel pins its own 0.81.0 image (#1353).
 
