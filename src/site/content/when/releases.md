@@ -52,6 +52,8 @@ This release opens M2.3 (simplon starts from its model).
   builder image resolves the one it holds. Every builder the kernel accepts (v0.27.1 or later) holds it, so the oldest
   accepted version stays the same.
 
+**Also in this release:** the kernel pins its own 0.80.0 image (#1344).
+
 ## 0.80.0
 
 This release closes M2.2 (the model as an interface). A product can write its manifest as a firn model instead of YAML.
