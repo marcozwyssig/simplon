@@ -16,6 +16,7 @@ import yaml
 from simplon.manifest import artifactsection, catalogue as catalogue_mod, load as manifest_mod
 from simplon.tasks import cipipeline, workflowgen, workflows
 
+import ownmanifest
 from conftest import ROOT
 
 TEXT = """
@@ -249,13 +250,13 @@ def test_simplons_own_ci_renders_byte_identical_and_hands_over_only_the_wheel():
     Python cell of `test wheel` (si#1119, which retired the canary that existed for it, si#639). Another
     hand-off appearing here would be a job split nobody decided."""
     # arrange
-    text = (ROOT / "simplon.yaml").read_text(encoding="utf-8")
-    loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="simplon.yaml")
-    data = yaml.safe_load(text)
-    assembled = {w.key: w for w in workflows.assemble(loaded, data, product="simplon", root=ROOT)}
+    loaded = ownmanifest.loaded()
+    data = ownmanifest.document()
+    assembled = {w.key: w for w in workflows.assemble(loaded, data, product="simplon", root=ROOT,
+                                                      start_image=ownmanifest.START_IMAGE)}
 
     # act
-    rendered = workflowgen.render(assembled["ci"], manifest=loaded, product="simplon", source="simplon.yaml",
+    rendered = workflowgen.render(assembled["ci"], manifest=loaded, product="simplon", source=ownmanifest.PATH.name,
                                   artifacts=artifactsection.declared(data), reports=workflowgen.report_dir(data))
 
     # assert

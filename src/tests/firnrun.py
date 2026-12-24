@@ -1,15 +1,13 @@
 """Run the pinned firn image over a firn project, the way `toolchain:run` would (si#371)."""
 from pathlib import Path
 
-import yaml
-
+from simplon.adapters import modelstart
 from simplon.kernel.run import Result, run
 from simplon.tasks import toolchain
 
-#: The firn simplon's own gates run, read from the one place it is pinned: `test model` in simplon.yaml
-#: (si#645). Not restated here, so the suite cannot test a firn the gates no longer run.
-FIRN_IMAGE: str = yaml.safe_load((Path(__file__).resolve().parents[2] / "simplon.yaml").read_text(
-    encoding="utf-8"))["ci"]["test"]["commands"]["model"]["with"]["image"]
+#: The firn simplon's own gates run (si#645). Not restated here, so the suite cannot test a firn the gates no longer
+#: run: `test_modelstart` holds the kernel's constant and every firn pin of simplon's manifest together.
+FIRN_IMAGE: str = modelstart.FIRN_IMAGE
 
 
 def firn_rc(project: Path, *argv: str, cwd: str = "", image: str = FIRN_IMAGE) -> tuple[int, str]:

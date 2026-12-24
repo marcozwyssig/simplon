@@ -23,6 +23,8 @@ from simplon.manifest import catalogue as catalogue_mod
 from simplon.tasks import taskgen
 from simplon.manifest import load as manifest
 
+import ownmanifest
+
 _MANIFEST = """
 tasks:
   seed: { impl: "simplon.test_impls:seed", help: "Seed the lab." }
@@ -2213,8 +2215,7 @@ def test_a_generated_cli_runs_a_catalogue_coordinates_class_not_just_builds_it()
 
 def test_this_kernels_own_release_all_is_rehearsed_with_no_leaf_refused():
     # arrange: si#1124 refused it by name at `release.tag`, which took no `dry_run`
-    from conftest import ROOT
-    mf = manifest.load((ROOT / "simplon.yaml").read_text(encoding="utf-8"), catalogue=catalogue_mod.load())
+    mf = ownmanifest.loaded()
 
     # act
     planned = taskgen.rehearsal(mf, "release", "all")

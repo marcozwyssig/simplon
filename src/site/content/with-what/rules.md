@@ -600,7 +600,7 @@ si#936 added four to `layout:` (428 to 432). A `projects:`, `project_tests:` or 
 diagnosis, it declares nothing. **Expression rules:** a map key that is not `<technology>/<project>` and a
 `template:` that is not the int 1, plus a project name that is empty, blank, `.`, `..` or a path (diagnosis, the
 shared helper). The two expression rules would load, and the value would simply never be read as meant. Nothing
-there refuses a tree, only a value that cannot be read (no product manifest declared the keys when they were added, measured 2026-12-02; simplon.yaml declares them now).
+there refuses a tree, only a value that cannot be read (no product manifest declared the keys when they were added, measured 2026-12-02; simplon declares them now).
 
 si#467 added seven diagnoses and no expression rule. They come with `launcher: env: pass:`, the names
 forwarded by name into the kernel's container. A section, `env:` or `pass:` of the wrong shape, and an
@@ -897,7 +897,7 @@ that had been missing: the only test in the repository that builds the wheel, in
 package the way a consumer does.
 
 **The rule underneath it:** *a tool never used in its own house rots unseen.* It is why the kernel is a
-product of itself - its own `simplon.yaml` declares its own build, test and support commands, assembled
+product of itself - its own manifest declares its own build, test and support commands, assembled
 by the very kernel that repository builds. When a commit breaks the assembly, it fails in the same round
 rather than after a release.
 

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import ownmanifest
 from conftest import ROOT, docker_is_usable
 from firnrun import FIRN_IMAGE
 from simplon.adapters import docker
@@ -33,7 +34,7 @@ demo typeOf DeliveryProduct {
 
 @pytest.fixture
 def product(tmp_path, monkeypatch):
-    text = (ROOT / "simplon.yaml").read_text(encoding="utf-8").replace(
+    text = ownmanifest.TEXT.replace(
         "\nartifacts:\n", f"\nartifacts:\n  m2: {{ kind: file, path: {JAR} }}\n", 1)
     (tmp_path / "simplon.yaml").write_text(text, encoding="utf-8")
     monkeypatch.setattr(context, "_current", context.ProductContext(
@@ -77,7 +78,8 @@ def test_simplons_own_release_stages_and_checks_that_jar_under_its_coordinate(tm
     """The root's build.gradle in the pinned Gradle, driven by the tasks the release runs. The published jar is the one
     `build:m2-library` wrote, and a jar of another version is not staged."""
     # arrange: a checkout of the kernel as far as these tasks read it
-    for name in ("simplon.yaml", "build.gradle", "settings.gradle"):
+    (tmp_path / "simplon.yaml").write_text(ownmanifest.TEXT, encoding="utf-8")
+    for name in ("build.gradle", "settings.gradle"):
         shutil.copyfile(ROOT / name, tmp_path / name)
     monkeypatch.setattr(m2library, "version_of", lambda tag, root: tag.removeprefix("v"))
     monkeypatch.setattr(context, "_current", context.ProductContext(

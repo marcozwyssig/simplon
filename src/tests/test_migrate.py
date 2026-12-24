@@ -705,7 +705,7 @@ def test_a_bare_image_reference_becomes_a_local_image_and_keeps_its_comment():
 
 def test_a_ci_cd_form_manifest_folds_its_image_and_its_deploy_source():
     # arrange: a manifest that already ran cut 1 and reruns the command for cut 2 - of the live manifests
-    # only simplon.yaml is in this form today; the seven product manifests are still byte-identical to their
+    # only simplon's manifest was in this form then; the seven product manifests are still byte-identical to their
     # frozen `groups:` fixtures. Comments inside an entry stay put
     text = ("product: demo\n"
             "images:\n"

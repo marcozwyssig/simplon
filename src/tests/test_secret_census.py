@@ -29,12 +29,12 @@ from __future__ import annotations
 
 import io
 import sys
-from pathlib import Path
 
 import pytest
 import typer
 import yaml
 
+import ownmanifest
 import realmanifests
 from simplon import cli
 from simplon.adapters import portainer
@@ -130,8 +130,7 @@ def _population() -> list[tuple[str, dict]]:
     """Every document the census rules on: the frozen eight, this kernel's own manifest, and the live
     shapes. `yaml.safe_load` rather than the kernel's loader, because a frozen manifest is read as it was."""
     documents = [(name, yaml.safe_load(realmanifests.text(name))) for name in _FROZEN]
-    own = Path(__file__).resolve().parents[2] / "simplon.yaml"
-    documents.append(("simplon.yaml (this kernel)", yaml.safe_load(own.read_text(encoding="utf-8"))))
+    documents.append(("simplon.firn (this kernel)", ownmanifest.document()))
     return [*documents, ("biz-cockpit (live shape)", _BIZ), ("carrier the kernel makes", _CARRIER),
             ("firn's vsix on a server of its own (si#1122)", _VSIX),
             ("an image and an artifact that move a pointer (si#1193, si#1163)", _ALSO)]

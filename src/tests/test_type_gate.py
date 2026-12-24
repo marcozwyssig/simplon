@@ -1,4 +1,4 @@
-"""Tests over simplon's OWN type gate (#8) - the join between mypy.ini, simplon.yaml and ci.yml.
+"""Tests over simplon's OWN type gate (#8) - the join between mypy.ini, simplon.firn and ci.yml.
 
 WHY A TEST OVER A CI FILE AND A MANIFEST, and it is the whole point of #8.
 
@@ -79,9 +79,10 @@ from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
 from simplon.tasks import workflowgen, workflows
 
+import ownmanifest
 from conftest import ROOT
 
-MANIFEST = ROOT / "simplon.yaml"
+MANIFEST = ownmanifest.PATH
 WORKFLOWS = ROOT / ".github" / "workflows"
 REQUIREMENTS = ROOT / "deploy" / "orchestrator" / "requirements.txt"
 CONFIG = ROOT / "mypy.ini"
@@ -115,7 +116,7 @@ VERIFIES = ("./simplon.sh test all", "./simplon.sh test suite")
 def _loaded() -> "manifest_mod.Manifest":
     """This repository's own manifest, loaded the way the CLI loads it - with the catalogue, so a command
     that merely names a coordinate is a command with a body."""
-    return manifest_mod.load(MANIFEST.read_text(encoding="utf-8"), catalogue=catalogue_mod.load())
+    return ownmanifest.loaded()
 
 
 def _plan(step: str) -> tuple[str, ...]:
@@ -151,7 +152,7 @@ def _plan(step: str) -> tuple[str, ...]:
         return _loaded().plan_for(command, group=group)
     except ValueError as exc:
         raise AssertionError(
-            f"a workflow step runs `{step}`, and simplon.yaml carries no such command: {exc}. Either the "
+            f"a workflow step runs `{step}`, and simplon.firn carries no such command: {exc}. Either the "
             f"command was renamed and the workflow was not, or the workflow has a typo - a step that "
             f"names nothing runs nothing, and no gate in this file can see it") from exc
 
@@ -190,7 +191,7 @@ def _config() -> configparser.ConfigParser:
 
 
 def _manifest() -> dict:
-    return yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))
+    return ownmanifest.document()
 
 
 #: The interpreter of a job that provisions none: whatever the runner carries (the self-hosted ghr-8 in
@@ -309,11 +310,12 @@ def test_a_suite_cell_without_its_type_gate_cell_is_red() -> None:
     # Delete that declaration (the whole `ci:` key, since an empty one is refused) in a COPY of the manifest's data, assemble and render ci.yml from the copy
     # (nothing on disk is touched), and the suite's hosted cell must be named: the gate then has no cell on
     # its interpreter, and the main job's own gate does not stand in for a hosted 3.14.
-    data = yaml.safe_load(MANIFEST.read_text(encoding="utf-8"))
+    data = ownmanifest.document()
     edited = copy.deepcopy(data)
     del edited["ci"]["test"]["commands"]["typecheck-python"]["ci"]
     loaded = manifest_mod.load(yaml.safe_dump(edited), catalogue=catalogue_mod.load())
-    ci = next(w for w in workflows.assemble(loaded, edited, product="simplon", root=ROOT)
+    ci = next(w for w in workflows.assemble(loaded, edited, product="simplon", root=ROOT,
+                                                start_image=ownmanifest.START_IMAGE)
               if w.path == ".github/workflows/ci.yml")
     text = workflowgen.render(ci, manifest=loaded, product="simplon", source=MANIFEST.name,
                               artifacts=artifactsection.declared(edited))

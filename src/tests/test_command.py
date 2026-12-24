@@ -9,6 +9,8 @@ import pytest
 
 from simplon.model import command
 
+import ownmanifest
+
 
 @pytest.mark.parametrize("made, field", [
     # si#1126: a leaf may plan, so `depends_on` is a leaf's field too; a release bundle is still an aggregate's alone
@@ -63,9 +65,8 @@ def test_task_class_is_resolved_only_when_asked():
 
 def test_a_release_aggregate_is_a_release_command_naming_its_bundle():
     # arrange: simplon's own manifest releases through `release all` with `produces: { release: kernel-release }`
-    from conftest import ROOT
     from simplon.manifest import catalogue, load as manifest
-    mf = manifest.load((ROOT / "simplon.yaml").read_text(encoding="utf-8"), catalogue=catalogue.load())
+    mf = ownmanifest.loaded()
 
     # act
     releases = {f"{g} {n}": c for g, cs in mf.commands.items() for n, c in cs.items()

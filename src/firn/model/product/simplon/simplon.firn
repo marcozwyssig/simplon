@@ -415,32 +415,32 @@ simplon typeOf simplon.manifest.Product {
     kind = simplon.vocabulary.pushed
     path = "build/release/kernel-image.json"
   }
-  toolchains s_toolchains typeOf simplon.manifest.Toolchains {
-    key = "toolchains"
-  }
-  layout s_layout typeOf simplon.manifest.Layout {
-    key = "layout"
+  generated s_generated typeOf simplon.manifest.Generated {
+    key = "generated"
   }
   gh s_gh typeOf simplon.manifest.Gh {
     key = "gh"
   }
-  runner s_runner typeOf simplon.manifest.Runner {
-    key = "runner"
-  }
-  website s_website typeOf simplon.manifest.Website {
-    key = "website"
-  }
-  suites s_suites typeOf simplon.manifest.Suites {
-    key = "suites"
-  }
-  generated s_generated typeOf simplon.manifest.Generated {
-    key = "generated"
+  layout s_layout typeOf simplon.manifest.Layout {
+    key = "layout"
   }
   releases s_releases typeOf simplon.manifest.Releases {
     key = "releases"
   }
+  runner s_runner typeOf simplon.manifest.Runner {
+    key = "runner"
+  }
+  suites s_suites typeOf simplon.manifest.Suites {
+    key = "suites"
+  }
+  toolchains s_toolchains typeOf simplon.manifest.Toolchains {
+    key = "toolchains"
+  }
   tracker s_tracker typeOf simplon.manifest.Tracker {
     key = "tracker"
+  }
+  website s_website typeOf simplon.manifest.Website {
+    key = "website"
   }
   workflows s_workflows typeOf simplon.manifest.Workflows {
     key = "workflows"

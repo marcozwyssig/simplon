@@ -1,6 +1,6 @@
-# GENERATED from simplon.yaml by `simplon support github workflows`. Do not edit.
+# GENERATED from simplon.firn by `simplon support github workflows`. Do not edit.
 #
-# The steps below are the product's own commands, resolved against simplon.yaml's command tree, so
+# The steps below are the product's own commands, resolved against simplon.firn's command tree, so
 # a command that is renamed or removed breaks generation instead of leaving a workflow calling
 # something that is gone. `--check` reports drift and returns 1.
 
@@ -275,6 +275,66 @@ jobs:
           # si#622: the job's token is not left in .git/config for every step, build and tests
           # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
           persist-credentials: false
+      # si#1334: this product's pipeline is a firn model, so every start of the launcher runs the firn image, and a
+      # private image pulls only with a login. So this stands before the job's first start: it logs in with the run's own
+      # token, pulls that image and any the job's leaves run from ghcr.io, and deletes the login before it ends (si#1135):
+      # a docker config of its own under RUNNER_TEMP, removed on every way out of the step, and nothing exported to a later
+      # step. The later steps find the images on the daemon. A pull that fails is red here, named, with the way out.
+      - name: Pull the images this job runs from ghcr.io with the run's token, and keep no login
+        id: prepare_registry
+        timeout-minutes: 30
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.27.1
+        run: |
+          set -euo pipefail
+          if [ -z "${IMAGES//[[:space:]]/}" ]; then
+            echo "::error::the step \"Pull the images this job runs from ghcr.io with the run's token, and keep no login\" was handed no image to pull: the kernel renders it only for a job whose leaves name an image the manifest pins on ghcr.io, so this is a defect of the generated workflow - regenerate it, and report it if it stays"
+            exit 1
+          fi
+          own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
+          config="$(mktemp -d "$RUNNER_TEMP/docker-pull-ghcr.XXXXXX")"
+          trap 'rm -rf "$config"' EXIT
+          chmod 700 "$config"
+          if [ -d "$own/contexts" ]; then
+            ln -s "$own/contexts" "$config/contexts"
+          fi
+          auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '
+          ')"
+          if command -v python3 >/dev/null 2>&1; then
+            (umask 077 && OWN="$own" AUTH="$auth" python3 - > "$config/config.json" <<'PY'
+          import json, os, sys
+          try:
+              with open(os.path.join(os.environ["OWN"], "config.json"), encoding="utf-8") as kept:
+                  runner = json.load(kept)
+          except (OSError, ValueError):
+              runner = {}
+          config = {key: runner[key] for key in ("currentContext", "proxies") if isinstance(runner, dict) and key in runner}
+          config["auths"] = {"ghcr.io": {"auth": os.environ["AUTH"]}}
+          json.dump(config, sys.stdout)
+          PY
+            )
+          else
+            (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}}
+          ' "$auth" > "$config/config.json")
+          fi
+          unset auth
+          if ! command -v docker >/dev/null 2>&1; then
+            echo "::error::no docker client on PATH, so this job cannot pull $IMAGES, which its steps run. Every start of the launcher runs a container to read this product's model, so the launcher cannot provide docker here: install docker on this runner, or run the job where it is installed"
+            exit 1
+          fi
+          refused=0
+          for image in $IMAGES; do
+            if DOCKER_CONFIG="$config" docker pull --quiet "$image"; then
+              echo "$image: pulled with this run's token"
+              continue
+            fi
+            echo "::error::this run could not pull $image with its token (docker's words are above). Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+            refused=1
+          done
+          echo "the login is gone with $config: no later step of this job holds the run's token"
+          exit "$refused"
       # si#574: 'release homebrew-tap' mints a GitHub App token from these secrets. A dry run skips that step, so
       # without this check it is green with a secret missing, and the real run stops at the token step - after the
       # steps before it have published what cannot be taken back (v0.37.0: tag and PyPI, then no formula). The
@@ -551,67 +611,6 @@ jobs:
       # installs and runs nothing of the checkout.
       - name: Provision the launcher before any step holds a token
         run: ./simplon.sh help
-      # si#1135 (Marco, option D): this job's leaves run images the manifest pins on ghcr.io, and a private
-      # one pulls only with a login. This job's token has write scopes, and no step here holds it otherwise (si#622:
-      # no generated checkout persists it), so the step logs in, pulls exactly those images and deletes the login
-      # before it ends: a docker config of its own under RUNNER_TEMP, removed on every way out of the step, and
-      # nothing exported to a later step. The later steps find the images on the daemon. A pull that fails is red
-      # here, named, with the way out. The token is this job's, with the scopes its permissions grant.
-      - name: Pull the images this job runs from ghcr.io with the run's token, and keep no login
-        id: prepare_registry
-        timeout-minutes: 30
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.27.1
-        run: |
-          set -euo pipefail
-          if [ -z "${IMAGES//[[:space:]]/}" ]; then
-            echo "::error::the step \"Pull the images this job runs from ghcr.io with the run's token, and keep no login\" was handed no image to pull: the kernel renders it only for a job whose leaves name an image the manifest pins on ghcr.io, so this is a defect of the generated workflow - regenerate it, and report it if it stays"
-            exit 1
-          fi
-          own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
-          config="$(mktemp -d "$RUNNER_TEMP/docker-pull-ghcr.XXXXXX")"
-          trap 'rm -rf "$config"' EXIT
-          chmod 700 "$config"
-          if [ -d "$own/contexts" ]; then
-            ln -s "$own/contexts" "$config/contexts"
-          fi
-          auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '
-          ')"
-          if command -v python3 >/dev/null 2>&1; then
-            (umask 077 && OWN="$own" AUTH="$auth" python3 - > "$config/config.json" <<'PY'
-          import json, os, sys
-          try:
-              with open(os.path.join(os.environ["OWN"], "config.json"), encoding="utf-8") as kept:
-                  runner = json.load(kept)
-          except (OSError, ValueError):
-              runner = {}
-          config = {key: runner[key] for key in ("currentContext", "proxies") if isinstance(runner, dict) and key in runner}
-          config["auths"] = {"ghcr.io": {"auth": os.environ["AUTH"]}}
-          json.dump(config, sys.stdout)
-          PY
-            )
-          else
-            (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}}
-          ' "$auth" > "$config/config.json")
-          fi
-          unset auth
-          if ! command -v docker >/dev/null 2>&1; then
-            echo "::error::no docker client on PATH, so this job cannot pull $IMAGES, which its steps run. Place the docker preflight for this machine (runner:docker-preflight) or run the job where docker is installed"
-            exit 1
-          fi
-          refused=0
-          for image in $IMAGES; do
-            if DOCKER_CONFIG="$config" docker pull --quiet "$image"; then
-              echo "$image: pulled with this run's token"
-              continue
-            fi
-            echo "::error::this run could not pull $image with its token (docker's words are above). Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
-            refused=1
-          done
-          echo "the login is gone with $config: no later step of this job holds the run's token"
-          exit "$refused"
       - env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: exec ./simplon.sh release check -- "$RELEASE_VERSION"
@@ -848,6 +847,66 @@ jobs:
           # si#622: the job's token is not left in .git/config for every step, build and tests
           # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
           persist-credentials: false
+      # si#1334: this product's pipeline is a firn model, so every start of the launcher runs the firn image, and a
+      # private image pulls only with a login. So this stands before the job's first start: it logs in with the run's own
+      # token, pulls that image and any the job's leaves run from ghcr.io, and deletes the login before it ends (si#1135):
+      # a docker config of its own under RUNNER_TEMP, removed on every way out of the step, and nothing exported to a later
+      # step. The later steps find the images on the daemon. A pull that fails is red here, named, with the way out.
+      - name: Pull the images this job runs from ghcr.io with the run's token, and keep no login
+        id: prepare_registry
+        timeout-minutes: 30
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.27.1
+        run: |
+          set -euo pipefail
+          if [ -z "${IMAGES//[[:space:]]/}" ]; then
+            echo "::error::the step \"Pull the images this job runs from ghcr.io with the run's token, and keep no login\" was handed no image to pull: the kernel renders it only for a job whose leaves name an image the manifest pins on ghcr.io, so this is a defect of the generated workflow - regenerate it, and report it if it stays"
+            exit 1
+          fi
+          own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
+          config="$(mktemp -d "$RUNNER_TEMP/docker-pull-ghcr.XXXXXX")"
+          trap 'rm -rf "$config"' EXIT
+          chmod 700 "$config"
+          if [ -d "$own/contexts" ]; then
+            ln -s "$own/contexts" "$config/contexts"
+          fi
+          auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '
+          ')"
+          if command -v python3 >/dev/null 2>&1; then
+            (umask 077 && OWN="$own" AUTH="$auth" python3 - > "$config/config.json" <<'PY'
+          import json, os, sys
+          try:
+              with open(os.path.join(os.environ["OWN"], "config.json"), encoding="utf-8") as kept:
+                  runner = json.load(kept)
+          except (OSError, ValueError):
+              runner = {}
+          config = {key: runner[key] for key in ("currentContext", "proxies") if isinstance(runner, dict) and key in runner}
+          config["auths"] = {"ghcr.io": {"auth": os.environ["AUTH"]}}
+          json.dump(config, sys.stdout)
+          PY
+            )
+          else
+            (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}}
+          ' "$auth" > "$config/config.json")
+          fi
+          unset auth
+          if ! command -v docker >/dev/null 2>&1; then
+            echo "::error::no docker client on PATH, so this job cannot pull $IMAGES, which its steps run. Every start of the launcher runs a container to read this product's model, so the launcher cannot provide docker here: install docker on this runner, or run the job where it is installed"
+            exit 1
+          fi
+          refused=0
+          for image in $IMAGES; do
+            if DOCKER_CONFIG="$config" docker pull --quiet "$image"; then
+              echo "$image: pulled with this run's token"
+              continue
+            fi
+            echo "::error::this run could not pull $image with its token (docker's words are above). Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+            refused=1
+          done
+          echo "the login is gone with $config: no later step of this job holds the run's token"
+          exit "$refused"
       # si#718: the launcher's first run in a fresh checkout builds its venv - a pip install of the
       # kernel and its dependencies from PyPI. Here it happens in a step with no token in its environment, so
       # nothing that install runs sits beside the GITHUB_TOKEN a `token: github` step gets. `help` loads the
@@ -985,6 +1044,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      packages: read
     timeout-minutes: 120
     # si#1311: this job can publish, so the kernel's container builds run in a throwaway copy of the
     # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
@@ -1203,6 +1263,66 @@ jobs:
           # si#622: the job's token is not left in .git/config for every step, build and tests
           # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
           persist-credentials: false
+      # si#1334: this product's pipeline is a firn model, so every start of the launcher runs the firn image, and a
+      # private image pulls only with a login. So this stands before the job's first start: it logs in with the run's own
+      # token, pulls that image and any the job's leaves run from ghcr.io, and deletes the login before it ends (si#1135):
+      # a docker config of its own under RUNNER_TEMP, removed on every way out of the step, and nothing exported to a later
+      # step. The later steps find the images on the daemon. A pull that fails is red here, named, with the way out.
+      - name: Pull the images this job runs from ghcr.io with the run's token, and keep no login
+        id: prepare_registry
+        timeout-minutes: 30
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.27.1
+        run: |
+          set -euo pipefail
+          if [ -z "${IMAGES//[[:space:]]/}" ]; then
+            echo "::error::the step \"Pull the images this job runs from ghcr.io with the run's token, and keep no login\" was handed no image to pull: the kernel renders it only for a job whose leaves name an image the manifest pins on ghcr.io, so this is a defect of the generated workflow - regenerate it, and report it if it stays"
+            exit 1
+          fi
+          own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
+          config="$(mktemp -d "$RUNNER_TEMP/docker-pull-ghcr.XXXXXX")"
+          trap 'rm -rf "$config"' EXIT
+          chmod 700 "$config"
+          if [ -d "$own/contexts" ]; then
+            ln -s "$own/contexts" "$config/contexts"
+          fi
+          auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '
+          ')"
+          if command -v python3 >/dev/null 2>&1; then
+            (umask 077 && OWN="$own" AUTH="$auth" python3 - > "$config/config.json" <<'PY'
+          import json, os, sys
+          try:
+              with open(os.path.join(os.environ["OWN"], "config.json"), encoding="utf-8") as kept:
+                  runner = json.load(kept)
+          except (OSError, ValueError):
+              runner = {}
+          config = {key: runner[key] for key in ("currentContext", "proxies") if isinstance(runner, dict) and key in runner}
+          config["auths"] = {"ghcr.io": {"auth": os.environ["AUTH"]}}
+          json.dump(config, sys.stdout)
+          PY
+            )
+          else
+            (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}}
+          ' "$auth" > "$config/config.json")
+          fi
+          unset auth
+          if ! command -v docker >/dev/null 2>&1; then
+            echo "::error::no docker client on PATH, so this job cannot pull $IMAGES, which its steps run. Every start of the launcher runs a container to read this product's model, so the launcher cannot provide docker here: install docker on this runner, or run the job where it is installed"
+            exit 1
+          fi
+          refused=0
+          for image in $IMAGES; do
+            if DOCKER_CONFIG="$config" docker pull --quiet "$image"; then
+              echo "$image: pulled with this run's token"
+              continue
+            fi
+            echo "::error::this run could not pull $image with its token (docker's words are above). Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+            refused=1
+          done
+          echo "the login is gone with $config: no later step of this job holds the run's token"
+          exit "$refused"
       # si#344 C.4: 'dist' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
       # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
@@ -1640,6 +1760,66 @@ jobs:
           # si#622: the job's token is not left in .git/config for every step, build and tests
           # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
           persist-credentials: false
+      # si#1334: this product's pipeline is a firn model, so every start of the launcher runs the firn image, and a
+      # private image pulls only with a login. So this stands before the job's first start: it logs in with the run's own
+      # token, pulls that image and any the job's leaves run from ghcr.io, and deletes the login before it ends (si#1135):
+      # a docker config of its own under RUNNER_TEMP, removed on every way out of the step, and nothing exported to a later
+      # step. The later steps find the images on the daemon. A pull that fails is red here, named, with the way out.
+      - name: Pull the images this job runs from ghcr.io with the run's token, and keep no login
+        id: prepare_registry
+        timeout-minutes: 30
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.27.1
+        run: |
+          set -euo pipefail
+          if [ -z "${IMAGES//[[:space:]]/}" ]; then
+            echo "::error::the step \"Pull the images this job runs from ghcr.io with the run's token, and keep no login\" was handed no image to pull: the kernel renders it only for a job whose leaves name an image the manifest pins on ghcr.io, so this is a defect of the generated workflow - regenerate it, and report it if it stays"
+            exit 1
+          fi
+          own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
+          config="$(mktemp -d "$RUNNER_TEMP/docker-pull-ghcr.XXXXXX")"
+          trap 'rm -rf "$config"' EXIT
+          chmod 700 "$config"
+          if [ -d "$own/contexts" ]; then
+            ln -s "$own/contexts" "$config/contexts"
+          fi
+          auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '
+          ')"
+          if command -v python3 >/dev/null 2>&1; then
+            (umask 077 && OWN="$own" AUTH="$auth" python3 - > "$config/config.json" <<'PY'
+          import json, os, sys
+          try:
+              with open(os.path.join(os.environ["OWN"], "config.json"), encoding="utf-8") as kept:
+                  runner = json.load(kept)
+          except (OSError, ValueError):
+              runner = {}
+          config = {key: runner[key] for key in ("currentContext", "proxies") if isinstance(runner, dict) and key in runner}
+          config["auths"] = {"ghcr.io": {"auth": os.environ["AUTH"]}}
+          json.dump(config, sys.stdout)
+          PY
+            )
+          else
+            (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}}
+          ' "$auth" > "$config/config.json")
+          fi
+          unset auth
+          if ! command -v docker >/dev/null 2>&1; then
+            echo "::error::no docker client on PATH, so this job cannot pull $IMAGES, which its steps run. Every start of the launcher runs a container to read this product's model, so the launcher cannot provide docker here: install docker on this runner, or run the job where it is installed"
+            exit 1
+          fi
+          refused=0
+          for image in $IMAGES; do
+            if DOCKER_CONFIG="$config" docker pull --quiet "$image"; then
+              echo "$image: pulled with this run's token"
+              continue
+            fi
+            echo "::error::this run could not pull $image with its token (docker's words are above). Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+            refused=1
+          done
+          echo "the login is gone with $config: no later step of this job holds the run's token"
+          exit "$refused"
       # si#344 C.4: 'kernel-oci' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
       # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
@@ -1915,6 +2095,7 @@ jobs:
       contents: write
       pull-requests: write
       actions: write
+      packages: read
     timeout-minutes: 120
     # si#1311: this job can publish, so the kernel's container builds run in a throwaway copy of the
     # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
@@ -2133,6 +2314,66 @@ jobs:
           # si#622: the job's token is not left in .git/config for every step, build and tests
           # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
           persist-credentials: false
+      # si#1334: this product's pipeline is a firn model, so every start of the launcher runs the firn image, and a
+      # private image pulls only with a login. So this stands before the job's first start: it logs in with the run's own
+      # token, pulls that image and any the job's leaves run from ghcr.io, and deletes the login before it ends (si#1135):
+      # a docker config of its own under RUNNER_TEMP, removed on every way out of the step, and nothing exported to a later
+      # step. The later steps find the images on the daemon. A pull that fails is red here, named, with the way out.
+      - name: Pull the images this job runs from ghcr.io with the run's token, and keep no login
+        id: prepare_registry
+        timeout-minutes: 30
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.27.1
+        run: |
+          set -euo pipefail
+          if [ -z "${IMAGES//[[:space:]]/}" ]; then
+            echo "::error::the step \"Pull the images this job runs from ghcr.io with the run's token, and keep no login\" was handed no image to pull: the kernel renders it only for a job whose leaves name an image the manifest pins on ghcr.io, so this is a defect of the generated workflow - regenerate it, and report it if it stays"
+            exit 1
+          fi
+          own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
+          config="$(mktemp -d "$RUNNER_TEMP/docker-pull-ghcr.XXXXXX")"
+          trap 'rm -rf "$config"' EXIT
+          chmod 700 "$config"
+          if [ -d "$own/contexts" ]; then
+            ln -s "$own/contexts" "$config/contexts"
+          fi
+          auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '
+          ')"
+          if command -v python3 >/dev/null 2>&1; then
+            (umask 077 && OWN="$own" AUTH="$auth" python3 - > "$config/config.json" <<'PY'
+          import json, os, sys
+          try:
+              with open(os.path.join(os.environ["OWN"], "config.json"), encoding="utf-8") as kept:
+                  runner = json.load(kept)
+          except (OSError, ValueError):
+              runner = {}
+          config = {key: runner[key] for key in ("currentContext", "proxies") if isinstance(runner, dict) and key in runner}
+          config["auths"] = {"ghcr.io": {"auth": os.environ["AUTH"]}}
+          json.dump(config, sys.stdout)
+          PY
+            )
+          else
+            (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}}
+          ' "$auth" > "$config/config.json")
+          fi
+          unset auth
+          if ! command -v docker >/dev/null 2>&1; then
+            echo "::error::no docker client on PATH, so this job cannot pull $IMAGES, which its steps run. Every start of the launcher runs a container to read this product's model, so the launcher cannot provide docker here: install docker on this runner, or run the job where it is installed"
+            exit 1
+          fi
+          refused=0
+          for image in $IMAGES; do
+            if DOCKER_CONFIG="$config" docker pull --quiet "$image"; then
+              echo "$image: pulled with this run's token"
+              continue
+            fi
+            echo "::error::this run could not pull $image with its token (docker's words are above). Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+            refused=1
+          done
+          echo "the login is gone with $config: no later step of this job holds the run's token"
+          exit "$refused"
       # si#344 C.4: 'kernel-pushed' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
       # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
@@ -2305,6 +2546,7 @@ jobs:
     if: needs.release.outputs.newest == 'true'
     permissions:
       contents: read
+      packages: read
     timeout-minutes: 120
     # si#1311: this job can publish, so the kernel's container builds run in a throwaway copy of the
     # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
@@ -2523,6 +2765,66 @@ jobs:
           # si#622: the job's token is not left in .git/config for every step, build and tests
           # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
           persist-credentials: false
+      # si#1334: this product's pipeline is a firn model, so every start of the launcher runs the firn image, and a
+      # private image pulls only with a login. So this stands before the job's first start: it logs in with the run's own
+      # token, pulls that image and any the job's leaves run from ghcr.io, and deletes the login before it ends (si#1135):
+      # a docker config of its own under RUNNER_TEMP, removed on every way out of the step, and nothing exported to a later
+      # step. The later steps find the images on the daemon. A pull that fails is red here, named, with the way out.
+      - name: Pull the images this job runs from ghcr.io with the run's token, and keep no login
+        id: prepare_registry
+        timeout-minutes: 30
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.27.1
+        run: |
+          set -euo pipefail
+          if [ -z "${IMAGES//[[:space:]]/}" ]; then
+            echo "::error::the step \"Pull the images this job runs from ghcr.io with the run's token, and keep no login\" was handed no image to pull: the kernel renders it only for a job whose leaves name an image the manifest pins on ghcr.io, so this is a defect of the generated workflow - regenerate it, and report it if it stays"
+            exit 1
+          fi
+          own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
+          config="$(mktemp -d "$RUNNER_TEMP/docker-pull-ghcr.XXXXXX")"
+          trap 'rm -rf "$config"' EXIT
+          chmod 700 "$config"
+          if [ -d "$own/contexts" ]; then
+            ln -s "$own/contexts" "$config/contexts"
+          fi
+          auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '
+          ')"
+          if command -v python3 >/dev/null 2>&1; then
+            (umask 077 && OWN="$own" AUTH="$auth" python3 - > "$config/config.json" <<'PY'
+          import json, os, sys
+          try:
+              with open(os.path.join(os.environ["OWN"], "config.json"), encoding="utf-8") as kept:
+                  runner = json.load(kept)
+          except (OSError, ValueError):
+              runner = {}
+          config = {key: runner[key] for key in ("currentContext", "proxies") if isinstance(runner, dict) and key in runner}
+          config["auths"] = {"ghcr.io": {"auth": os.environ["AUTH"]}}
+          json.dump(config, sys.stdout)
+          PY
+            )
+          else
+            (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}}
+          ' "$auth" > "$config/config.json")
+          fi
+          unset auth
+          if ! command -v docker >/dev/null 2>&1; then
+            echo "::error::no docker client on PATH, so this job cannot pull $IMAGES, which its steps run. Every start of the launcher runs a container to read this product's model, so the launcher cannot provide docker here: install docker on this runner, or run the job where it is installed"
+            exit 1
+          fi
+          refused=0
+          for image in $IMAGES; do
+            if DOCKER_CONFIG="$config" docker pull --quiet "$image"; then
+              echo "$image: pulled with this run's token"
+              continue
+            fi
+            echo "::error::this run could not pull $image with its token (docker's words are above). Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+            refused=1
+          done
+          echo "the login is gone with $config: no later step of this job holds the run's token"
+          exit "$refused"
       # si#344 C.4: 'dist' is produced in one job of this workflow and consumed in another, and every
       # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
       # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
@@ -2780,6 +3082,7 @@ jobs:
       newest: ${{ steps.newest.outputs.newest }}
     permissions:
       contents: read
+      packages: read
     timeout-minutes: 120
     env:
       RELEASE_VERSION: ${{ inputs.version }}
@@ -2949,6 +3252,66 @@ jobs:
           # si#622: the job's token is not left in .git/config for every step, build and tests
           # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
           persist-credentials: false
+      # si#1334: this product's pipeline is a firn model, so every start of the launcher runs the firn image, and a
+      # private image pulls only with a login. So this stands before the job's first start: it logs in with the run's own
+      # token, pulls that image and any the job's leaves run from ghcr.io, and deletes the login before it ends (si#1135):
+      # a docker config of its own under RUNNER_TEMP, removed on every way out of the step, and nothing exported to a later
+      # step. The later steps find the images on the daemon. A pull that fails is red here, named, with the way out.
+      - name: Pull the images this job runs from ghcr.io with the run's token, and keep no login
+        id: prepare_registry
+        timeout-minutes: 30
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.27.1
+        run: |
+          set -euo pipefail
+          if [ -z "${IMAGES//[[:space:]]/}" ]; then
+            echo "::error::the step \"Pull the images this job runs from ghcr.io with the run's token, and keep no login\" was handed no image to pull: the kernel renders it only for a job whose leaves name an image the manifest pins on ghcr.io, so this is a defect of the generated workflow - regenerate it, and report it if it stays"
+            exit 1
+          fi
+          own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
+          config="$(mktemp -d "$RUNNER_TEMP/docker-pull-ghcr.XXXXXX")"
+          trap 'rm -rf "$config"' EXIT
+          chmod 700 "$config"
+          if [ -d "$own/contexts" ]; then
+            ln -s "$own/contexts" "$config/contexts"
+          fi
+          auth="$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '
+          ')"
+          if command -v python3 >/dev/null 2>&1; then
+            (umask 077 && OWN="$own" AUTH="$auth" python3 - > "$config/config.json" <<'PY'
+          import json, os, sys
+          try:
+              with open(os.path.join(os.environ["OWN"], "config.json"), encoding="utf-8") as kept:
+                  runner = json.load(kept)
+          except (OSError, ValueError):
+              runner = {}
+          config = {key: runner[key] for key in ("currentContext", "proxies") if isinstance(runner, dict) and key in runner}
+          config["auths"] = {"ghcr.io": {"auth": os.environ["AUTH"]}}
+          json.dump(config, sys.stdout)
+          PY
+            )
+          else
+            (umask 077 && printf '{"auths":{"ghcr.io":{"auth":"%s"}}}
+          ' "$auth" > "$config/config.json")
+          fi
+          unset auth
+          if ! command -v docker >/dev/null 2>&1; then
+            echo "::error::no docker client on PATH, so this job cannot pull $IMAGES, which its steps run. Every start of the launcher runs a container to read this product's model, so the launcher cannot provide docker here: install docker on this runner, or run the job where it is installed"
+            exit 1
+          fi
+          refused=0
+          for image in $IMAGES; do
+            if DOCKER_CONFIG="$config" docker pull --quiet "$image"; then
+              echo "$image: pulled with this run's token"
+              continue
+            fi
+            echo "::error::this run could not pull $image with its token (docker's words are above). Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+            refused=1
+          done
+          echo "the login is gone with $config: no later step of this job holds the run's token"
+          exit "$refused"
       # si#491 decision 5, on a REHEARSAL only: the release job's own cut. A dry run pushes no
       # tag, and without it the site would be built for a version the checkout does not carry.
       - name: Cut the tag in this checkout

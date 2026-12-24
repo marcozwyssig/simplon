@@ -17,11 +17,23 @@ that release, and `./simplon.sh test release-notes` measures it against the
 merges in the release's own range, so a change cannot go out undescribed. That
 command is the catalogue's `test:release-notes`, so the rule is the kernel's
 and every product that keeps release notes can run it; what is simplon's own is
-the `releases:` section in `simplon.yaml` naming this page and those two
+the `releases` section in its manifest naming this page and those two
 numbers. The numbers below are issues and pull requests in [this
 repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
+
+## 0.81.0
+
+This release opens M2.3 (simplon starts from its model).
+
+**What a product has to do:** nothing.
+
+**What changed in every release:**
+
+- **simplon's own manifest is a firn model** (si#1345, part of si#456): `delivery/model/simplon.firn` replaced
+  `simplon.yaml`, written by `support model migrate`. The manifest is the same document and `help` is the same. In a
+  checkout of simplon every command now needs docker, `help` included.
 
 ## 0.80.0
 

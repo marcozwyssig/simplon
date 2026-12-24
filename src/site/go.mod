@@ -2,7 +2,7 @@
 //
 // It is COMMITTED rather than generated on the fly, for two reasons. `hugo mod get` needs a module file
 // to write into - without one it stops before it starts - and the version it writes has to come from
-// somewhere a human chose. The theme pin in ../../simplon.yaml is that choice; `docs:site` runs
+// somewhere a human chose. The theme pin in ../../delivery/model/simplon.firn is that choice; `docs:site` runs
 // `hugo mod get <module>@<version>` with it before every build, so this file is rewritten to agree with
 // the manifest on every run.
 //

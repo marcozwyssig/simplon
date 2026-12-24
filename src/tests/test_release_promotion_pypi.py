@@ -15,7 +15,7 @@ AAA throughout.
 import pytest
 import yaml
 
-from conftest import ROOT
+import ownmanifest
 from simplon.manifest import artifactsection
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
@@ -192,13 +192,13 @@ def test_a_producer_after_a_promotion_that_needs_a_person_is_refused():
 
 
 def _simplons_release() -> dict:
-    """simplon's release.yml rendered from simplon.yaml now, not read from the committed file, so a change to the
+    """simplon's release.yml rendered from the model now, not read from the committed file, so a change to the
     derivation shows here (the committed file is held equal by `support github workflows --check`)."""
-    text = (ROOT / "simplon.yaml").read_text(encoding="utf-8")
-    loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path=str(ROOT / "simplon.yaml"))
-    data = yaml.safe_load(text)
-    entry = {w.key: w for w in cipipeline.workflows(loaded, data, product="simplon")}["release"]
-    return yaml.safe_load(workflowgen.render(entry, manifest=loaded, product="simplon", source="simplon.yaml",
+    loaded = ownmanifest.loaded()
+    data = ownmanifest.document()
+    entry = {w.key: w for w in cipipeline.workflows(loaded, data, product="simplon",
+                                                    start_image=ownmanifest.START_IMAGE)}["release"]
+    return yaml.safe_load(workflowgen.render(entry, manifest=loaded, product="simplon", source=ownmanifest.PATH.name,
                                              artifacts=artifactsection.declared(data)))["jobs"]
 
 
@@ -215,7 +215,7 @@ def test_simplons_docs_job_waits_for_pypi_and_for_no_other_promotion():
 
 def test_simplon_declares_no_release_job_and_every_promotion_is_derived():
     # arrange
-    data = yaml.safe_load((ROOT / "simplon.yaml").read_text(encoding="utf-8"))
+    data = ownmanifest.document()
 
     # act
     jobs = _simplons_release()
@@ -225,7 +225,8 @@ def test_simplon_declares_no_release_job_and_every_promotion_is_derived():
     assert list(jobs) == ["release", "artifacts", "pypi", "push-image", "pin-pr", "homebrew-tap", "docs", "pages"]
     assert jobs["push-image"]["needs"] == ["release", "artifacts", "pypi"]
     assert jobs["pin-pr"]["needs"] == ["release", "push-image"]
-    assert jobs["pin-pr"]["permissions"] == {"contents": "write", "pull-requests": "write", "actions": "write"}
+    assert jobs["pin-pr"]["permissions"] == {"contents": "write", "pull-requests": "write", "actions": "write",
+                                             "packages": "read"}   # si#1345: the firn image
 
 
 # --- rule 6: no evidence from after the publish -----------------------------------------------------------------

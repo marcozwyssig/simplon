@@ -2,7 +2,7 @@
 
 WHY THIS FILE EXISTS SEPARATELY from test_completiongen.py. That module proves the generator works and
 that what it renders is what Typer really assembles. This one proves the generator is USED - that
-`completions/simplon.bash` is the file `simplon.yaml` describes, today, in this commit. It is the drift
+`completions/simplon.bash` is the file `simplon.firn` describes, today, in this commit. It is the drift
 gate itself, run by the product's own unit suite, exactly as `support completion --check` is meant to be.
 
 THE RULE IT KEEPS is this repository's oldest: a tool never used in its own house rots unseen. simplon
@@ -29,9 +29,10 @@ from simplon.manifest import catalogue as catalogue_mod, clitaxonomy, context
 from simplon.tasks import completiongen
 from simplon.manifest import load as manifest_mod
 
+import ownmanifest
 from conftest import ROOT
 
-MANIFEST = ROOT / "simplon.yaml"
+MANIFEST = ownmanifest.PATH
 
 #: The product token the launcher carries, and therefore the one the generated file must be named and
 #: registered for.
@@ -39,7 +40,7 @@ PRODUCT = "simplon"
 
 
 def _source():
-    return MANIFEST.read_text(encoding="utf-8")
+    return ownmanifest.TEXT
 
 
 def _tree():
@@ -58,7 +59,7 @@ def _committed():
 def test_the_committed_completion_agrees_with_the_manifest():
     """THE drift gate, and the reason `--check` exists at all.
 
-    This is the assertion si#58's acceptance asks for: it falls when a command joins `simplon.yaml` and
+    This is the assertion si#58's acceptance asks for: it falls when a command joins `simplon.firn` and
     `completions/simplon.bash` does not know it. Seen red before it was believed - a command added to the
     manifest and the file left alone makes it fail with the new name in the diff.
     """
@@ -67,7 +68,7 @@ def test_the_committed_completion_agrees_with_the_manifest():
 
     # assert
     assert drift is None, (
-        "the committed shell completion no longer says what simplon.yaml says; regenerate with "
+        "the committed shell completion no longer says what simplon.firn says; regenerate with "
         "`./simplon.sh support completion`\n" + (drift.diff if drift else ""))
 
 

@@ -36,6 +36,7 @@ from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
 from simplon.tasks import workflowgen, workflows
 
+import ownmanifest
 from conftest import ROOT
 
 
@@ -254,7 +255,7 @@ def test_a_group_default_namesake_runs_by_its_groups_bare_token(tmp_path):
 
 def test_every_derived_run_line_of_simplons_own_manifest_is_a_command_its_cli_takes():
     # arrange
-    text = (ROOT / "simplon.yaml").read_text(encoding="utf-8")
+    text = ownmanifest.TEXT
 
     # act
     lines = _launcher_lines(text, "simplon", ROOT)
@@ -320,7 +321,7 @@ def test_every_note_of_a_derived_file_names_a_command_the_cli_takes(text, tmp_pa
 
 def test_every_note_of_simplons_own_derived_files_names_a_command_its_cli_takes():
     # arrange
-    text = (ROOT / "simplon.yaml").read_text(encoding="utf-8")
+    text = ownmanifest.TEXT
     root = _assembled(text, "simplon")
 
     # act

@@ -44,7 +44,8 @@ from simplon.kernel.run import Result, run
 from simplon.manifest import context, modelfiles, outputs
 
 #: The firn every product starts with: the version this kernel's own model is built and checked with
-#: (`simplon.yaml`; `test_modelstart` holds the two together). A product names another in `context.IMAGE_PIN`.
+#: (`delivery/model/simplon.firn`; `test_modelstart` holds the two together). A product names another in
+#: `context.IMAGE_PIN`.
 FIRN_IMAGE = docker.pinned_image(f"{FIRN_IMAGE_REPOSITORY}:v0.27.1", "simplon.adapters.modelstart")
 
 #: What a parent hands its children: JSON with `product`, `root` (the host's side), `path` below it, `sha256`.

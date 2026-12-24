@@ -10,7 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from conftest import ROOT, docker_is_usable
+import ownmanifest
+from conftest import docker_is_usable
 from firnrun import FIRN_IMAGE
 import realmanifests
 from simplon.manifest import context
@@ -38,7 +39,7 @@ def _check() -> int:
 
 def test_simplons_own_manifest_is_green(tmp_path, monkeypatch):
     # arrange
-    _as_product(monkeypatch, tmp_path, "simplon", (ROOT / "simplon.yaml").read_text(encoding="utf-8"))
+    _as_product(monkeypatch, tmp_path, "simplon", ownmanifest.TEXT)
 
     # act / assert
     assert _check() == 0
@@ -57,7 +58,7 @@ def test_every_reachable_fixture_manifest_is_green(tmp_path, monkeypatch, name):
 
 def test_a_broken_export_is_red_with_firns_message(tmp_path, monkeypatch, capfd):
     # arrange: a literal the M2 does not define
-    _as_product(monkeypatch, tmp_path, "simplon", (ROOT / "simplon.yaml").read_text(encoding="utf-8"))
+    _as_product(monkeypatch, tmp_path, "simplon", ownmanifest.TEXT)
     name, text = manifestcheck.manifestmodel.current()
     broken = text.replace("simplon.pipeline.Area.ci", "simplon.pipeline.Area.nosuch", 1)
     assert broken != text

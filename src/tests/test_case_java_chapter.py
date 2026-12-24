@@ -8,7 +8,7 @@ word for word, and a table of its own rows. Every one of those is a fact stated 
 repository has now measured five times what an unwatched copy does.
 
 WHAT IS DIFFERENT HERE FROM `test_case_python_chapter.py`, and why the suites are two rather than one.
-The Python chapter follows THIS product, so its commands resolve against `simplon.yaml` sitting in the
+The Python chapter follows THIS product, so its commands resolve against `simplon.firn` sitting in the
 checkout. The Java one follows a product that is not in this repository and never will be - so its
 manifest travels with the chapter as `tests/fixtures/case_java_manifest.yaml`, and every
 `./javademo.sh ...` the page types is resolved against the tree ASSEMBLED from that file by the same

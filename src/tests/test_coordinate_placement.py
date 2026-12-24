@@ -33,8 +33,8 @@ from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
 from simplon.manifest import treeform
 
+import ownmanifest
 import sitepages
-from conftest import ROOT
 
 #: The platform's own top-level groups, spelled out rather than read back out of the catalogue: a test
 #: that derived the set from the same file it then asserts the set of would hold nothing.
@@ -369,7 +369,7 @@ def _placements(text: str) -> dict:
 
 def test_the_rule_holds_over_this_repositorys_own_manifest():
     # arrange
-    text = (ROOT / "simplon.yaml").read_text(encoding="utf-8")
+    text = ownmanifest.TEXT
 
     # act
     ruled = treeform.check_coordinate_placement(_placements(text), PLATFORM_GROUPS)
@@ -386,7 +386,7 @@ def test_this_repositorys_own_manifest_still_loads_with_the_rule_on_the_load_pat
     """The rule costs simplon no rename, which is only true if the real loader still reads the real
     file."""
     # arrange
-    text = (ROOT / "simplon.yaml").read_text(encoding="utf-8")
+    text = ownmanifest.TEXT
 
     # act
     mf = manifest_mod.load(text, catalogue=catalogue_mod.load())
@@ -539,7 +539,7 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
     # act
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(treeform, "check_coordinate_placement", spy)
-        manifest_mod.load((ROOT / "simplon.yaml").read_text(), catalogue=catalogue_mod.load())
+        ownmanifest.loaded()
 
     # assert
     assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 28]

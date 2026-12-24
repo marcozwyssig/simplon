@@ -22,13 +22,14 @@ from simplon.manifest import load as manifest_mod
 from simplon.model import workflowschema
 from simplon.tasks import cipipeline, releasepipeline, workflowgen
 
+import ownmanifest
 from conftest import ROOT
 
-MANIFEST = ROOT / "simplon.yaml"
+MANIFEST = ownmanifest.PATH
 
 
 def _simplon():
-    text = MANIFEST.read_text(encoding="utf-8")
+    text = ownmanifest.TEXT
     data = yaml.safe_load(text)
     entry = next(w for w in workflowgen.parse(data) if w.key == workflowgen.RELEASE_KEY)
     return manifest_mod.load(text, catalogue=catalogue_mod.load()), data, entry
@@ -889,7 +890,7 @@ def _simplon_jobs() -> dict:
     manifest, data, entry = _simplon()
     release = releasepipeline.to_workflow(releasepipeline.derive(manifest, data, entry), manifest, data, entry,
                                           product="simplon")
-    text = workflowgen.render(release, manifest=manifest, product="simplon", source="simplon.yaml",
+    text = workflowgen.render(release, manifest=manifest, product="simplon", source=MANIFEST.name,
                               artifacts=artifactsection.declared(data), reports=workflowgen.report_dir(data))
     return yaml.safe_load(text)["jobs"]
 
@@ -995,14 +996,14 @@ def test_an_artifact_the_release_workflow_produces_is_not_rebuilt():
     formula and tests it after the upload, so the formula's leaves stay out even where ci.yml WOULD run them: the
     `ci: skip:` that keeps them out of ci.yml is taken away here, so only the rule can hold them out."""
     # arrange
-    text = MANIFEST.read_text(encoding="utf-8")
-    skip = re.compile(r'\n        ci: \{ skip: "needs a tagged commit: the formula[^\n]*')
-    assert len(skip.findall(text)) == 2
-    candidate = skip.sub("", text)
-    manifest = manifest_mod.load(candidate, catalogue=catalogue_mod.load())
+    data = ownmanifest.document()
+    for phase in ("build", "test"):
+        leaf = data["ci"][phase]["commands"]["homebrew-formula"]
+        assert leaf.pop("ci")["skip"].startswith("needs a tagged commit: the formula")
+    manifest = manifest_mod.load(yaml.safe_dump(data, sort_keys=False), catalogue=catalogue_mod.load())
 
     # act
-    words = [leaf.words for leaf in releasepipeline.producers_on_tag(manifest, yaml.safe_load(candidate))]
+    words = [leaf.words for leaf in releasepipeline.producers_on_tag(manifest, data)]
 
     # assert
     assert "build homebrew-formula" not in words and "test homebrew-formula" not in words

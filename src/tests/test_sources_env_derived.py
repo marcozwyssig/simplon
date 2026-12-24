@@ -18,6 +18,8 @@ from simplon.manifest import sources as declared_sources
 from simplon.manifest.context import ProductContext
 from simplon.tasks import deploy
 
+import ownmanifest
+
 ROOT = Path(__file__).resolve().parents[2]
 SECRET_SOURCE = {"sources": [{"submodule": "lib/platform", "secret": "PLATFORM_REPO_TOKEN"}]}
 
@@ -28,7 +30,7 @@ def _declared(document):
 
 
 def _simplon():
-    return yaml.safe_load((ROOT / "simplon.yaml").read_text(encoding="utf-8"))
+    return ownmanifest.document()
 
 
 def test_a_secret_source_puts_its_secret_on_the_pass_list_and_github_actions_crosses_as_a_fixed_name():
@@ -57,7 +59,7 @@ def test_without_sources_the_rendered_launchers_are_byte_identical(tmp_path):
     pass list gains exactly the derived names."""
     plain = tmp_path / "plain"
     plain.mkdir()
-    (plain / "simplon.yaml").write_text((ROOT / "simplon.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    (plain / "simplon.yaml").write_text(ownmanifest.TEXT, encoding="utf-8")
     assert bootstrap.launcher_env_pass("simplon", plain) == _declared(_simplon())
     assert bootstrap.launcher_left_out("simplon", plain) == ()
 

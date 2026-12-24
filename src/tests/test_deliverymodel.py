@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+import ownmanifest
 import realmanifests
-from conftest import ROOT
 from simplon.manifest import catalogue, deliverymodel, modelfiles, yamlkeys
 from simplon.manifest.deliverymodel import difference, model_comments, yaml_comments
 from simplon.manifest.manifestmodel import ModelExportError
@@ -32,13 +32,13 @@ def _body(text: str) -> str:
 
 # --- what is written ------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("name", ["simplon.yaml", "shapes", *NAMES])
+@pytest.mark.parametrize("name", ["simplon-v0.80.0", "shapes", *NAMES])
 def test_every_manifest_in_the_repository_is_exported_with_every_comment(name):
     # arrange
     if name in NAMES:
         text = realmanifests.answer_release_rule(name, migrate_text(realmanifests.text(name)).text)
     else:
-        text = SHAPES if name == "shapes" else (ROOT / "simplon.yaml").read_text(encoding="utf-8")
+        text = SHAPES if name == "shapes" else ownmanifest.FROZEN.read_text(encoding="utf-8")
 
     # act
     exported = _export(text)

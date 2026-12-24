@@ -19,6 +19,8 @@ from simplon.adapters import docker, modelstart
 from simplon.kernel import limits
 from simplon.manifest import context, modelfiles
 
+import ownmanifest
+
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
 
@@ -396,8 +398,8 @@ def test_the_model_file_named_in_messages_is_one_that_exists(product):
 
 
 def test_the_kernels_firn_is_the_one_its_own_model_is_checked_with(client, product):
-    text = (ROOT / "simplon.yaml").read_text(encoding="utf-8")
-    pinned = {word.strip('",') for word in text.split() if word.strip('",').startswith("ghcr.io/marcozwyssig/firn:")}
+    pinned = {word.strip('",') for word in ownmanifest.TEXT.split()
+              if word.strip('",').startswith("ghcr.io/marcozwyssig/firn:")}
     assert pinned == {modelstart.FIRN_IMAGE} == {product.start_image()}
 
 

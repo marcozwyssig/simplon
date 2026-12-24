@@ -293,7 +293,7 @@ earlier build no longer reads as green:
 - **never tested:** "... was never tested: the evidence ran ..." - the record is about another tag
 - **rebuilt since:** "... was rebuilt after it was tested: the test ran ..., and it is ... now"
 
-This is simplon's own `simplon.yaml`:
+This is simplon's own chain, in the YAML form:
 
 ```yaml
 ci:

@@ -16,9 +16,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
-import yaml
 
-from conftest import ROOT, docker_is_usable
+import ownmanifest
+from conftest import docker_is_usable
 from firnrun import FIRN_IMAGE
 from simplon.tasks import firngen
 
@@ -314,9 +314,9 @@ def test_a_file_holding_only_the_id_line_is_valid_output(text, tmp_path):
 
 def test_build_model_is_build_model_on_simplons_own_project():
     """si#561 generates the catalogue whole, so the region guard that ran before gen went with its region:
-    a hand edit is firn's W303, which `build:model` turns into rc 4 (measured on v0.11.0, see simplon.yaml)."""
+    a hand edit is firn's W303, which `build:model` turns into rc 4 (measured on v0.11.0, see simplon.firn)."""
     # arrange
-    build = yaml.safe_load((ROOT / "simplon.yaml").read_text())["ci"]["build"]["commands"]
+    build = ownmanifest.document()["ci"]["build"]["commands"]
 
     # act
     gen = build["model"]

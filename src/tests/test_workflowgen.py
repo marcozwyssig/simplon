@@ -33,6 +33,7 @@ from simplon.model import workflowschema
 from simplon.tasks import workflowgen
 from simplon.manifest import load as manifest_mod
 
+import ownmanifest
 from conftest import ROOT
 
 #: A throwaway product whose command tree is real enough to resolve against. `stamp` under `support.git`
@@ -2380,8 +2381,7 @@ def test_a_product_without_the_probe_keeps_its_disk_steps_and_is_told(disk_manif
 @pytest.fixture(scope="module")
 def kernel_manifest():
     """simplon's own manifest: its `build image` declares a `platform` parameter to pass."""
-    from conftest import ROOT
-    return manifest_mod.load((ROOT / "simplon.yaml").read_text(encoding="utf-8"), catalogue=catalogue_mod.load())
+    return ownmanifest.loaded()
 
 
 _PARAMS = """

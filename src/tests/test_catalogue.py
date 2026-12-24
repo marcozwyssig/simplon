@@ -20,6 +20,7 @@ from simplon.manifest import signatures
 from simplon.manifest import treeform
 from simplon.manifest import yamlkeys
 from simplon.model import task
+import ownmanifest
 from conftest import ROOT
 
 _CATALOGUE = """
@@ -253,7 +254,7 @@ def test_an_unplaced_coordinate_reaches_the_generated_reference_and_a_placed_one
 
     root = ROOT
     cat = catalogue.load()
-    mf = manifest.load((root / "simplon.yaml").read_text(encoding="utf-8"), catalogue=cat)
+    mf = manifest.load(ownmanifest.TEXT, catalogue=cat)
 
     # act
     offered = dict(cliref.unplaced(mf, cat))

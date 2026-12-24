@@ -1,4 +1,4 @@
-"""simplon's named, isolated deployment environments. The matrix itself lives in simplon.yaml
+"""simplon's named, isolated deployment environments. The matrix itself lives in delivery/model/simplon.firn
 (the `environments:`/`default:` sections); this adapter supplies the three things that are simplon's
 own and lets simplon.manifest.environments.Provider do the rest.
 
