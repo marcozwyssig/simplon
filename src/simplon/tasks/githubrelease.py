@@ -101,14 +101,16 @@ def draft(name: str = "", tag: str = "", dry_run: bool = False) -> int:
             notes = _notes_entry(context.current().manifest_data(), name).path
             lines = len(body.splitlines())
             would = (f"reuse the draft release {version} an earlier run left ({found.html_url})" if found is not None
-                     else f"create the draft release {version} at {gitops.head_commit()}")
-            log.ok(f"dry run: would {would}, with {notes} ({lines} line{'' if lines == 1 else 's'}) as its body; "
+                     else f"create the draft release {version}")
+            log.ok(f"dry run: would {would} at {gitops.head_commit()}, with {notes} ({lines} line{'' if lines == 1 else 's'}) as its body; "
                    f"nothing was created or changed")
             return 0
         if found is not None:
             # `prerelease` is passed back as it is: PyGithub sends False for it otherwise, and a draft somebody
             # marked as a pre-release by hand would become a full release (si#486's final review)
-            made = found.update_release(name=version, message=body, draft=True, prerelease=found.prerelease)
+            # The target is this run's commit, as on a created draft: GitHub keeps the old one unless told (si#1358).
+            made = found.update_release(name=version, message=body, draft=True, prerelease=found.prerelease,
+                                        target_commitish=gitops.head_commit())
             said = f"reused the draft release {version} an earlier run left, with this run's notes"
         else:
             made = repo.create_git_release(version, name=version, message=body, draft=True,

@@ -106,6 +106,15 @@ def test_draft_reuse_replaces_the_body_and_stays_a_draft(api, capsys):
     assert "reused the draft release v1.0.0" in _said(capsys)
 
 
+def test_draft_reuse_moves_the_target_to_this_run_commit(api):
+    """si#1358: a reused draft named the commit of the run that created it, and the published release kept it."""
+    api["releases"].append({**githubstandin.release(7, "v1.0.0", draft=True, body="old"), "target_commitish": "a" * 40})
+    assert githubrelease.draft("notes", "v1.0.0") == 0
+    [(_, _, body)] = _writes(api)
+    assert body.get("target_commitish") == gitops.head_commit()
+    assert api["releases"][0]["target_commitish"] == gitops.head_commit()
+
+
 def test_draft_reuse_with_the_tag_already_on_origin(api, monkeypatch):
     _origin_has(monkeypatch, gitops.head_commit())
     api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True, body="old"))
@@ -868,7 +877,8 @@ def test_draft_dry_run_names_the_draft_it_would_reuse(api, capsys):
     api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True, body="old"))
     assert githubrelease.draft("notes", "v1.0.0", dry_run=True) == 0
     assert _changed(api) == [] and api["releases"][0]["body"] == "old"
-    assert "dry run: would reuse the draft release v1.0.0" in _said(capsys)
+    said = _said(capsys)
+    assert "dry run: would reuse the draft release v1.0.0" in said and f"at {gitops.head_commit()}" in said, said
 
 
 def test_draft_dry_run_is_red_where_the_real_run_is(api, product, capsys):

@@ -23,6 +23,18 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.83.0
+
+**What a product has to do:** nothing.
+
+**What changed in every release:**
+
+- **`release:github-draft` moves a reused draft to this run's commit** (si#1358, reported by firn). A release that
+  failed after its draft was made kept the commit of that first run as the draft's target, and the published release
+  named it. The tag, and with it what was built, was always right. The dry run names the commit in both cases.
+
+**Also in this release:** the kernel pins its own 0.82.0 image (#1357).
+
 ## 0.82.0
 
 This release opens M2.3.1 (the artifact kinds as firn classes).
