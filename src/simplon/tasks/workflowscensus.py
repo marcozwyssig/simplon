@@ -6,10 +6,12 @@ Typed into a page, it is wrong on the first day nobody checks it; computed here,
 last run measured and says when that was.
 
 THE POPULATION IS COMPUTED, NOT LISTED. A product is a repository of the owner of THIS product's repository that
-carries a root `<stem>.sh` beside a root `<stem>.yaml` - the launcher and the manifest `init` writes. The stem is
-not the repository's name (secure-windows-images carries `swi.sh` and `swi.yaml`). `surface.CONSUMERS` is not the
-population: it names who imports the kernel's Python surface, a different question, and it was found short of two
-products for this one (si#1022).
+carries a root `<stem>.sh` beside its manifest: a root `<stem>.yaml`, or a firn model below `delivery/model/`
+(si#1346). The stem is not the repository's name (secure-windows-images carries `swi.sh` and `swi.yaml`). Beside a
+model the launcher is told from any other script by its `LAUNCH_PRODUCT=<stem>` line. A launcher with NEITHER form,
+or a model without a launcher, is no product that can be measured: it is named, in the log and in the data file.
+`surface.CONSUMERS` is not the population: it names who imports the kernel's Python surface, a different question,
+and it was found short of two products for this one (si#1022).
 
 WHAT EACH FILE IS. Every `*.yml`/`*.yaml` under `.github/workflows/` of a product, and every entry of its manifest's
 `workflows:` section, gets one class:
@@ -22,7 +24,10 @@ WHAT EACH FILE IS. Every `*.yml`/`*.yaml` under `.github/workflows/` of a produc
   * `missing` - an entry whose file is not there, the mirror image of a foreign file.
 
 READ-ONLY, AND NO PRODUCT CODE RUNS. Only GET requests leave this module, and a fetched manifest is parsed with
-`yaml.safe_load` as data; nothing of another product is imported or executed.
+`yaml.safe_load` as data; nothing of another product is imported or executed. A fetched MODEL becomes that manifest
+in firn's container as at a start (`adapters.modelstart`): no network, no mount, the model on stdin. It is always THIS
+kernel's firn and metamodel; an image a product names in `delivery/firn.pin` is that product's choice for its own
+runs and is not started here. A model they cannot read is red, like a YAML nobody can parse.
 
 A FAILED FETCH IS RED, NEVER AN EMPTY TABLE (the recurring defect). Every request either answers 200 or raises
 `github.Unanswered` with the status and GitHub's own message, and the task then writes NOTHING: the previous data
@@ -52,16 +57,18 @@ import base64
 import datetime
 import json
 import re
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Literal
 
 import requests
 import yaml
 
-from simplon.adapters import github, githubpackages
+from simplon.adapters import github, githubpackages, modelstart
 from simplon.kernel import log, secrets
-from simplon.manifest import context
+from simplon.manifest import context, modelfiles
 from simplon.manifest.layout import validate_relative_dir
 from simplon.tasks import gitops, workflowgen
 
@@ -73,6 +80,9 @@ Class = Literal["derived", "declared", "exception", "foreign", "missing"]
 
 #: The order the page and the counts list the classes in: what the kernel owns first, what it does not last.
 CLASSES: tuple[Class, ...] = ("derived", "declared", "exception", "foreign", "missing")
+
+#: The line both launchers' template carries, and an older one with `export` and quotes: a product's `<stem>.sh`.
+_LAUNCHER = re.compile(r"""^(?:export )?LAUNCH_PRODUCT=["']?(?P<product>[\w-]+)["']?\s*$""", re.MULTILINE)
 
 #: `si#864`, `#916`, `netctl#1280`: a ticket a reason names.
 _TICKET = re.compile(r"(?<![\w#/.-])(?:[\w.-]+/)?(?:[\w.-]+)?#\d+\b")
@@ -97,6 +107,13 @@ class Product:
     repository: str
     manifest: str
     rows: tuple[Row, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class Census:
+    """What `measure` found: the products, and in words each half of one that is not in the table."""
+    products: tuple[Product, ...]
+    left_out: tuple[str, ...] = ()
 
 
 def stems(names: Sequence[str]) -> list[str]:
@@ -273,34 +290,88 @@ def _public(get: Get, owner: str) -> list[str]:
         page += 1
 
 
-def measure(get: Get, owner: str) -> list[Product]:
+def _below(get: Get, repository: str, path: str) -> dict[str, str]:
+    """Every `.firn` file below the directory `path`, by its path in the repository."""
+    entries = _listing(get, repository, path)
+    found = {f"{path}/{name}": _text(get, repository, f"{path}/{name}") for name in _names(entries, "file")
+             if name.endswith(".firn")}
+    for name in _names(entries, "dir"):
+        found |= _below(get, repository, f"{path}/{name}")
+    return found
+
+
+def _model(get: Get, repository: str, root: Sequence[Mapping[str, object]]) -> dict[str, str]:
+    """The firn model of `repository`, {} when it has none. A directory is followed only where its parent listed it."""
+    if modelfiles.PROJECT_DIR not in _names(root, "dir"):
+        return {}
+    if modelfiles.MODEL_DIR not in _names(_listing(get, repository, modelfiles.PROJECT_DIR), "dir"):
+        return {}
+    return _below(get, repository, f"{modelfiles.PROJECT_DIR}/{modelfiles.MODEL_DIR}")
+
+
+def _from_model(repository: str, stem: str, model: Mapping[str, str]) -> tuple[str, str]:
+    """The model file that stands for the manifest of `stem`, and the manifest firn makes of the model."""
+    with tempfile.TemporaryDirectory(prefix="simplon-census-") as folder:
+        root = Path(folder)
+        for path, text in model.items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text(text, encoding="utf-8")
+        named = context.model_path(stem, root)
+        assert named is not None      # `model` holds at least one file, or nobody asks
+        try:
+            return named.relative_to(root).as_posix(), modelstart.generated(stem, root)
+        except context.ManifestUnreadable as refused:
+            raise github.Unanswered(f"{repository}: its firn model gives no manifest, so its workflows cannot be "
+                                    f"classified: {refused}") from None
+
+
+def measure(get: Get, owner: str) -> Census:
     """The products of `owner` and each one's workflows, classified."""
     products: list[Product] = []
+    left_out: list[str] = []
     for repository in repositories(get, owner):
         root = _listing(get, repository, "")
-        for stem in stems(_names(root, "file")):
-            manifest = f"{stem}.yaml"
-            files = _workflow_files(get, repository, root)
-            rows = classify(_text(get, repository, manifest), files, f"{repository}/{manifest}")
+        names = _names(root, "file")
+        written = stems(names)
+        launchers = [name[:-3] for name in sorted(names) if name.endswith(".sh") and name[:-3] not in written
+                     and name[:-3] in _LAUNCHER.findall(_text(get, repository, name))]
+        model = _model(get, repository, root)
+        if model and written:
+            raise github.Unanswered(f"{repository} carries {written[0]}.yaml and a firn model below "
+                                    f"{modelfiles.PROJECT_DIR}/{modelfiles.MODEL_DIR}/, and a product has one of the "
+                                    f"two, so its workflows cannot be classified")
+        found = [(f"{stem}.yaml", _text(get, repository, f"{stem}.yaml")) for stem in written]
+        if model:
+            found += [_from_model(repository, stem, model) for stem in launchers]
+            if not launchers:
+                left_out.append(f"{repository} has a firn model below {modelfiles.PROJECT_DIR}/{modelfiles.MODEL_DIR}/ "
+                                f"and no launcher")
+        else:
+            left_out += [f"{repository} has the launcher {stem}.sh and neither {stem}.yaml nor a firn model"
+                         for stem in launchers]
+        for manifest, text in found:
+            rows = classify(text, _workflow_files(get, repository, root), f"{repository}/{manifest}")
             products.append(Product(repository=repository, manifest=manifest, rows=rows))
-    return products
+    return Census(tuple(products), tuple(left_out))
 
 
-def document(products: Sequence[Product], owner: str, measured: datetime.date) -> dict[str, object]:
+def document(found: Census, owner: str, measured: datetime.date) -> dict[str, object]:
     """The data file's content. The counts are computed here, so the page types none."""
     def counts(rows: Sequence[Row]) -> dict[str, int]:
         return {cls: sum(1 for row in rows if row.cls == cls) for cls in CLASSES}
-    every = [row for product in products for row in product.rows]
+    every = [row for product in found.products for row in product.rows]
     return {
         "measured": measured.isoformat(),
         "owner": owner,
-        "population": (f"every repository {owner} owns with a root `<stem>.sh` beside a root `<stem>.yaml`"),
+        "population": (f"every repository {owner} owns with a root `<stem>.sh` beside a root `<stem>.yaml` or a "
+                       f"firn model below `delivery/model/`"),
         "classes": list(CLASSES),
         "counts": counts(every),
         "products": [{"repository": product.repository, "manifest": product.manifest,
                       "counts": counts(product.rows),
                       "workflows": [{**asdict(row), "tickets": list(row.tickets)} for row in product.rows]}
-                     for product in products],
+                     for product in found.products],
+        "left_out": list(found.left_out),
     }
 
 
@@ -353,19 +424,21 @@ def census(output: str, owner: str = "") -> int:
         name, api = github.where(gitops.origin_url())
         token = _token()
         owner = owner or name.split("/", 1)[0]
-        products = measure(_http(api, token), owner)
+        found = measure(_http(api, token), owner)
     except (github.Unanswered, githubpackages.PackageError) as failed:
         log.error(f"workflow census: {failed} - nothing written, {relative} keeps its last measurement")
         return 1
-    if not products:
-        log.error(f"workflow census: no repository of {owner} carries a root `<stem>.sh` beside `<stem>.yaml`, "
+    for half in found.left_out:
+        log.warn(f"workflow census: {half}, so it is not in the table")
+    if not found.products:
+        log.error(f"workflow census: no repository of {owner} carries a root `<stem>.sh` beside its manifest, "
                   f"not even this one - nothing written, {relative} keeps its last measurement")
         return 1
-    data = document(products, owner, datetime.datetime.now(datetime.timezone.utc).date())
+    data = document(found, owner, datetime.datetime.now(datetime.timezone.utc).date())
     path = ctx.root / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    every = [row for product in products for row in product.rows]
+    every = [row for product in found.products for row in product.rows]
     said = ", ".join(f"{sum(1 for row in every if row.cls == cls)} {cls}" for cls in CLASSES)
-    log.ok(f"workflow census: {len(products)} product(s), {said} -> {relative}")
+    log.ok(f"workflow census: {len(found.products)} product(s), {said} -> {relative}")
     return 0

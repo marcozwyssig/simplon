@@ -84,6 +84,7 @@ def client(tmp_path, monkeypatch):
 def fresh(monkeypatch):
     """No result from outside, none left behind, and no signal handler or exit hook in the test process."""
     monkeypatch.setenv(modelstart.RESULT_ENV, "")
+    monkeypatch.setenv(modelstart.SAID_ENV, "")
     for name in ("DELIVERY_HOST_ROOT", "DELIVERY_MOUNT_ROOT", context.ROOT_ENV, context.MANIFEST_ENV):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(modelstart, "_remove_at_the_end", lambda: None)
@@ -420,6 +421,60 @@ def test_a_pin_file_without_a_version_is_refused_and_named(client, product, pin,
     assert expected in _refusal(product) and client.lines("run") == []
 
 
+# ---- what firn says about a model it accepts ----------------------------------------------------------------
+
+#: firn v0.27.1's own words, measured: the warning on stdout, which the script sends to stderr, then the tally.
+_WARNED = """warning[W200]: 'demo.old' is an old name of 'demo.new'
+  --> model/demo.firn:13:7
+   |
+13 |       depends_on = demo.old
+   |       ^^^^^^^^^^^^^^^^^^^^^
+   |
+"""
+_TALLY = ("1 output file: 1 written, 0 unchanged, 0 up to date; 0 deleted, 0 kept; 0 not overwritten, 0 not written, "
+          "0 not deleted; 1 template run\n")
+
+
+def _says(client, words: str) -> None:
+    (client.home / "words").write_text(words, encoding="utf-8")
+    client.says("run", 'cat "$FAKE/words" >&2; cat "$FAKE/answer"; exit 0')
+
+
+def test_a_warning_is_shown_on_stderr_whole_with_the_path_in_the_checkout(client, product, capsys):
+    _says(client, _WARNED + _TALLY)
+    assert product.manifest_data() == yaml.safe_load(MANIFEST)
+    said = capsys.readouterr()
+    assert said.out == ""
+    assert "firn accepts the model of demo and says" in said.err and "output file" not in said.err
+    assert "warning[W200]" in said.err and "--> delivery/model/demo.firn:13:7" in said.err
+    assert "13 |       depends_on = demo.old" in said.err
+
+
+def test_a_model_with_nothing_wrong_says_nothing(client, product, capsys):
+    _says(client, _TALLY)
+    product.manifest_data()
+    assert capsys.readouterr().err == ""
+
+
+def test_words_the_kernel_does_not_know_are_shown_rather_than_dropped(client, product, capsys):
+    _says(client, "caution: another firn, another word\n" + _TALLY)
+    product.manifest_data()
+    assert "caution: another firn, another word" in capsys.readouterr().err
+
+
+def test_a_child_repeats_no_warning_even_where_it_runs_firn_again(client, product, capsys):
+    import shutil
+    _says(client, _WARNED + _TALLY)
+    product.manifest_data()
+    assert capsys.readouterr().err.count("W200") == 1
+    _another_process()
+    product.manifest_data()
+    shutil.rmtree(product.root / "build")          # a `clean` step
+    _another_process()
+    product.manifest_data()
+    assert len(client.lines("run")) == 2 and "W200" not in capsys.readouterr().err
+
+
 # ---- the commands that touch the manifest as a file ------------------------------------------------
 
 
@@ -444,8 +499,92 @@ def test_commands_that_rewrite_yaml_leave_a_model_alone(client, product, monkeyp
     with pytest.raises(SystemExit) as stopped:
         toolchain.scaffold("java", "25")
     assert stopped.value.code == 1 and product.manifest_path.read_bytes() == before
-    said = capsys.readouterr().err
-    assert "it is a firn model" in said and "is the firn model" in said
+    said = " ".join(capsys.readouterr().err.split())
+    assert "it is a firn model" in said and "does not edit a firn model" in said
+    assert list(product.root.glob("*.yaml")) == []
+
+
+def _scaffolded(capsys, language: str, version: str = "") -> tuple[int, str, str]:
+    from simplon.tasks import toolchain
+    try:
+        rc = toolchain.scaffold(language, version)
+    except SystemExit as stopped:
+        rc = stopped.code
+    got = capsys.readouterr()
+    return rc, got.out, " ".join(got.err.split())
+
+
+def test_toolchain_prints_the_lines_a_model_lacks_and_names_the_model(client, product, monkeypatch, capsys):
+    monkeypatch.setattr(context, "_current", product)
+    client.answers(MANIFEST + """  build:
+    commands:
+      unit: { task: "toolchain:run", with: { image: "own:1", argv: [make] } }
+toolchains: [python]
+""")
+    rc, out, err = _scaffolded(capsys, "java", "25")
+    assert rc == 1 and str(product.manifest_path) in err and "nothing was written" in err
+    assert "run compile {" in out and 'text = "gradle:9.7.1-jdk25"' in out
+    assert 'texts = "python", "java"' in out and "takes the place of the one that is there" in err
+    assert "run unit {" not in out and "own 'unit'" in out           # an edited command is the product's
+
+
+def test_toolchain_is_green_where_the_model_has_it_all(client, product, monkeypatch, capsys):
+    monkeypatch.setattr(context, "_current", product)
+    client.answers(MANIFEST + "toolchains: [uv]\n")
+    rc, out, err = _scaffolded(capsys, "uv")
+    assert rc == 0 and "typeOf" not in out and "already in toolchains" in out + err
+
+
+def test_toolchain_node_with_a_version_names_the_line_of_a_model(client, product, monkeypatch, capsys):
+    monkeypatch.setattr(context, "_current", product)
+    rc, _, err = _scaffolded(capsys, "node", "22")
+    assert rc == 1 and 'node { version = "22" }' in err
+
+
+def test_toolchain_refuses_an_unknown_language_by_name_for_a_model_too(client, product, monkeypatch, capsys):
+    monkeypatch.setattr(context, "_current", product)
+    rc, out, err = _scaffolded(capsys, "cobol", "1")
+    assert rc == 1 and "no toolchain 'cobol'" in out + err
+
+
+# ---- `simplon init` beside a model (si#1346) -------------------------------------------------------
+
+
+@pytest.mark.parametrize("force", [[], ["--force"]])
+def test_init_writes_what_is_missing_beside_a_model_and_no_yaml(client, product, capsys, force):
+    from simplon.cli import bootstrap
+    from simplon.tasks import launchers
+    client.answers(MANIFEST.replace("with:", "env: { pass: [OF_THE_MODEL] }, with:"))
+    (product.root / "demo.sh").unlink()
+    model = product.manifest_path.read_bytes()
+    rc = bootstrap.main(["init", "demo", "--dir", str(product.root), *force])
+    said = capsys.readouterr()
+    assert rc == 0, said.err
+    assert not (product.root / "demo.yaml").exists() and product.manifest_path.read_bytes() == model
+    assert "OF_THE_MODEL" in (product.root / "demo.sh").read_text(encoding="utf-8")
+    block = launchers.launcher_orch_dir("demo", product.root, None)
+    assert (product.root / block / "requirements.txt").is_file()
+    readme = (product.root / "tests" / "README.md").read_text(encoding="utf-8")
+    assert "demo.yaml" not in readme and "delivery/model/" in readme and "@@" not in readme
+    assert "delivery/model/demo.firn" in said.out and "fill in" not in said.out
+    # a second run with --force finds nothing that differs, and still writes no YAML
+    assert bootstrap.main(["init", "demo", "--dir", str(product.root), "--force"]) == 0
+    assert not (product.root / "demo.yaml").exists()
+
+
+def test_init_refuses_a_product_that_has_both_and_writes_nothing(client, product, capsys):
+    from simplon.cli import bootstrap
+    (product.root / "demo.yaml").write_text(MANIFEST, encoding="utf-8")
+    before = sorted(product.root.rglob("*"))
+    assert bootstrap.main(["init", "demo", "--dir", str(product.root), "--force"]) == 2
+    assert "one of the two" in capsys.readouterr().err and sorted(product.root.rglob("*")) == before
+
+
+def test_manifest_migrate_beside_a_model_says_what_the_manifest_is(product, monkeypatch, capsys):
+    from simplon.cli import bootstrap
+    monkeypatch.chdir(product.root)
+    assert bootstrap.main(["manifest", "migrate"]) == 2
+    assert "the firn model below delivery/model/" in capsys.readouterr().err
 
 
 # ---- the file goes when the run ends ---------------------------------------------------------------
