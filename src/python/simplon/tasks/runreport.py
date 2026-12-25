@@ -57,7 +57,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from xml.etree import ElementTree
 
 from simplon.adapters import hostinstall
-from simplon.kernel import log
+from simplon.kernel import log, secrets
 from simplon.manifest import context, outputs
 from simplon.model.command import TaskCommand
 from simplon.tasks import allure
@@ -78,9 +78,11 @@ RENDERED = "report.json"
 #: The id of the run this process belongs to, `<epoch second>-<random>`; the outermost start of the launcher sets it.
 RUN_ENV = "DELIVERY_RUN"
 #: In a derived workflow with several test jobs: this job's name (a matrix cell's included) and its attempt.
-JOB_ENV, ATTEMPT_ENV = "DELIVERY_TEST_JOB", "DELIVERY_TEST_ATTEMPT"
+JOB_ENV = "DELIVERY_TEST_JOB"
+ATTEMPT_ENV = "DELIVERY_TEST_ATTEMPT"
 #: Its last job: what each job was to run (`Unit` as JSON), and GitHub's `needs` context.
-PLAN_ENV, NEEDS_ENV = "DELIVERY_TEST_PLAN", "DELIVERY_TEST_NEEDS"
+PLAN_ENV = "DELIVERY_TEST_PLAN"
+NEEDS_ENV = "DELIVERY_TEST_NEEDS"
 
 STARTED, PASSED, FAILED, NOT_RUN = "started", "passed", "failed", "not-run"
 
@@ -232,7 +234,8 @@ class HandIn:
         self._write()
 
     def _write(self) -> None:
-        (self.directory / RECORD).write_text(json.dumps(self.record, indent=1) + "\n", encoding="utf-8")
+        (self.directory / RECORD).write_text(secrets.redact(json.dumps(self.record, indent=1)) + "\n",
+                                             encoding="utf-8")
 
     def _take(self, files: Sequence[Path]) -> None:
         for path in files:
@@ -423,10 +426,10 @@ def _statement(dst: Path, heading: str, status: str, said: str, hint: str = "") 
     """simplon's own entry in the report, for what no test result can say."""
     now = int(time.time() * 1000)
     ident = uuid.uuid4().hex
-    (dst / f"{ident}-result.json").write_text(json.dumps({
+    (dst / f"{ident}-result.json").write_text(secrets.redact(json.dumps({
         "uuid": ident, "historyId": ident, "name": f"simplon: {said}", "status": status, "stage": "finished",
         "start": now, "stop": now, "statusDetails": {"message": f"{said}. {hint}(an entry of simplon's, not a test)"},
-        "labels": [{"name": "parentSuite", "value": heading}]}), encoding="utf-8")
+        "labels": [{"name": "parentSuite", "value": heading}]})), encoding="utf-8")
 
 
 def _place(directory: Path, record: Mapping[str, object], dst: Path, heading: str,
@@ -546,8 +549,8 @@ def _say(lines: Sequence[Line], dst: Path, expected: Sequence[Entry]) -> None:
     page = os.environ.get("GITHUB_STEP_SUMMARY")
     if page:
         with _guarded("the run's summary page has no list of the test levels"), open(page, "a", encoding="utf-8") as stream:
-            stream.write("## Test levels\n\n| level | result |\n|---|---|\n" + "".join(
-                f"| {name} | {text.replace('|', '/')} |\n" for name, text in said.items()) + "\n")
+            stream.write(secrets.redact("## Test levels\n\n| level | result |\n|---|---|\n" + "".join(
+                f"| {name} | {text.replace('|', '/')} |\n" for name, text in said.items()) + "\n"))
 
 
 def _expected(cfg: "Suites | None" = None) -> tuple[Entry, ...]:

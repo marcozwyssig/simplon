@@ -1154,7 +1154,11 @@ def assess_gate(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
     results = Path(results_dir(cfg, filtered=filtered))
     level = runreport.Entry(gate.name, level_of(gate.name), gate.name, ())
     handin = None if filtered else runreport.begin(level, cfg=cfg, results=results, search=not gate.suite)
-    gv = _stoppable(gate, cfg, extra, filtered=filtered, earlier=earlier)
+    try:
+        gv = _stoppable(gate, cfg, extra, filtered=filtered, earlier=earlier)
+    except BaseException as raised:  # left open, the next level of this process would write into this one's hand-in
+        runreport.end(handin, runreport.FAILED, f"ended by {type(raised).__name__}", results)
+        raise
     runreport.end(handin, runreport.NOT_RUN if gv.verdict is Verdict.NOT_RUN else
                   runreport.PASSED if gv.ok else runreport.FAILED, gv.line, results)
     verdict.write_gate_record(reports, gv, filtered=filtered)

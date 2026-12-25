@@ -46,7 +46,7 @@ import typer
 from simplon.manifest import context
 from simplon import test_impls
 from simplon.manifest.context import ProductContext
-from simplon.tasks import testrun
+from simplon.tasks import runreport, testrun
 from simplon.kernel.verdict import Verdict
 
 RESULTS = testrun.RESULTS
@@ -515,3 +515,5 @@ def test_a_with_value_whose_type_the_body_does_not_take_is_refused_before_it_run
     assert "'build mistyped'" in said and "tag: True" in said, said
     assert "a bool" in said and "takes a str" in said and "quote it" in said, said
     assert not test_impls.CALLS, "the body ran with a value of the wrong type"
+    # si#1368: and its hand-in is closed, so the next level of this process does not write into it
+    assert runreport.junit_file() is None

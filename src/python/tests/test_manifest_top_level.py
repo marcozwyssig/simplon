@@ -216,6 +216,8 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.maven": ("artifacts",),   # likewise, a fourth time (si#329)
     "tasks.releasenotes": ("releases",),
     "tasks.site": ("website",),
+    # si#1368: `suites:` through `testrun.declared`, the reports' place through `outputs.declared`
+    "tasks.runreport": ("suites",),
     "tasks.testrun": ("suites", "layout"),   # `layout:` decides where its merged report lands
     # hands the document to `cipipeline.workflows`, which parses `workflows:` and, where no entry is keyed
     # `ci`, derives ci.yml on the machine `runner:` names (si#858); `runners.resolve` owns its validation

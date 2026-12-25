@@ -261,9 +261,10 @@ def test_simplons_own_ci_renders_byte_identical_and_hands_over_only_the_wheel():
 
     # assert
     assert rendered == (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    # the allure report's and the wheel's: nothing is kept for a release to promote (si#789)
-    assert rendered.count("actions/upload-artifact@") == 2
-    assert rendered.count("actions/download-artifact@") == 1
+    # the wheel's, the allure report's, and the test results of the jobs `ci` and `test-suite-python` for that report
+    # (si#1368): nothing is kept for a release to promote (si#789)
+    assert rendered.count("actions/upload-artifact@") == 4
+    assert rendered.count("actions/download-artifact@") == 2
 
 
 def _lines(doc):

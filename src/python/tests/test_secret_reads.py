@@ -359,6 +359,13 @@ PLAIN: dict[str, str] = {
     "DELIVERY_ESTATES_MOUNT": _PATH,
     "DELIVERY_PLANNED": "si#1126: the command words a plan marks a planning leaf's step with; never a secret",
     "DELIVERY_PLAN_DEPTH": "si#1126: how many plans deep a process runs, a count; never a secret",
+    "DELIVERY_RUN": "si#1368: the id of a run, `<epoch second>-<random>`, which its steps inherit",
+    "DELIVERY_TEST_JOB": "si#1368: the name of a derived workflow's test job, a matrix cell's included",
+    "DELIVERY_TEST_ATTEMPT": "si#1368: the run id and attempt GitHub gives a job",
+    "DELIVERY_TEST_PLAN": "si#1368: which test levels each job of a derived workflow runs, as JSON",
+    "DELIVERY_TEST_NEEDS": "si#1368: GitHub's `needs` context, the jobs' results and their attempts, as JSON; GitHub "
+                           "drops an output that holds a secret",
+    "PYTEST_ADDOPTS": "pytest's own options; the kernel only asks whether `--junit` is among them",
     "DELIVERY_HOST_ROOT": _PATH,
     "DELIVERY_MANIFEST": _PATH,
     "DELIVERY_MOUNT_ROOT": _PATH,
@@ -618,6 +625,9 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.acceptance", "document"): _GENERATED,
     ("simplon.tasks.allure", "merge_results"): "the test tools' own result files, merged into one directory",
     ("simplon.tasks.allure", "write_environment"): _RECORD,
+    # si#1368: the report's input; the kernel's own words in it are redacted where they are written (`HandIn._write`, `_say`)
+    ("simplon.tasks.runreport", "_grouped"): "the test tools' own result files, copied under their level's name",
+    ("simplon.tasks.runreport", "_rendered"): _RECORD,
     ("simplon.tasks.buildfiles", "_written"): _GENERATED,
     ("simplon.tasks.carrier", "_ansible"):
         "the plays, the inventory and the `!unsafe` vars file: names and manifest values (`manifest_values`); "
