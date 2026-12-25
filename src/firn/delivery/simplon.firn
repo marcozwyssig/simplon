@@ -936,26 +936,8 @@ The release check refuses a commit without a green ci.yml run. Typed in a checko
   gh typeOf simplon.manifest.Gh {
     extensions = "github/gh-stack@v0.3.0"
   }
-  // si#936: simplon's own tree, declared rather than moved. No `template: 1`: its reports and venvs stay where
-  // its CI uploads them.
-  layout typeOf simplon.manifest.Layout {
-    entry projects typeOf simplon.pipeline.Value {
-      entry firn_simplon typeOf simplon.pipeline.Value {
-        key = "firn/simplon"
-        text = "src/firn"
-      }
-      entry site_simplon typeOf simplon.pipeline.Value {
-        key = "site/simplon"
-        text = "src/site"
-      }
-    }
-    entry project_tests typeOf simplon.pipeline.Value {
-      entry python_simplon typeOf simplon.pipeline.Value {
-        key = "python/simplon"
-        text = "src/python/tests"
-      }
-    }
-  }
+  // NO `layout` SECTION since si#1366: every path stands where the directory template has it, so there is nothing to
+  // declare. No `template = 1` either: its reports and venvs stay where its CI uploads them.
   // The release notes' three values (si#89), and there is nothing else the kernel may know about them.
   //
   // `page` is where they live; `from` is the first release that must have a section at all; `complete_from`

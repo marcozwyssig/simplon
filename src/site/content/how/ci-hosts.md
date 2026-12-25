@@ -320,7 +320,7 @@ install -m 0755 src/shell/ci-hosts/runner-docker-check.sh /usr/local/sbin/
 unit=$(systemctl list-units --type=service --no-legend --plain 'actions.runner.*' | awk '{ print $1 }')
 mkdir -p "/etc/systemd/system/$unit.d"
 install -m 0644 src/shell/ci-hosts/runner-docker-check.conf "/etc/systemd/system/$unit.d/"
-install -m 0644 src/shell/ci-hosts/runner-docker-check.service deploy/ci-hosts/runner-docker-check.timer \
+install -m 0644 src/shell/ci-hosts/runner-docker-check.service src/shell/ci-hosts/runner-docker-check.timer \
     /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now runner-docker-check.timer
