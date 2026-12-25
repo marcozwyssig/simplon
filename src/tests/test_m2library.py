@@ -67,7 +67,7 @@ def firn(monkeypatch, product):
     return seen
 
 
-def test_the_library_is_the_four_packages_under_the_kernels_version(product, firn):
+def test_the_library_is_the_m2_packages_under_the_kernels_version(product, firn):
     # act
     rc = m2library.build(CTX, image=IMAGE, library="m2")
 

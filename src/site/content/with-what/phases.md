@@ -718,8 +718,8 @@ firn names take no `-` yet (firn#962 will allow it), so names are mangled - the 
 that commits the export lists it under `generated:`, so `test generated` fails when the file is not what the command
 writes. simplon did so until its manifest became a model itself (si#1345); a product on a model needs no second one.
 A product's exported model names four of simplon's M2 packages, `simplon.manifest`, `simplon.pipeline`,
-`simplon.catalogue` and `simplon.vocabulary`, and since si#522 the wheel ships exactly those four as
-package data, `simplon/m2/simplon/`. Their source stays in this repository's `src/firn/`: firn refuses a
+`simplon.catalogue` and `simplon.vocabulary`, and since si#522 the wheel ships those as
+package data with `simplon.layout`, the directory template (si#1366), `simplon/m2/simplon/`. Their source stays in this repository's `src/firn/`: firn refuses a
 model folder inside its own `simplon` target (E105), so the build copies them, and `test_wheel` holds the
 copy to the source byte for byte. `architecture` and `components` describe simplon's own code and do not
 ship. `test:manifest-model` (`test manifest-model`, which `support toolchain firn` scaffolds) uses them:

@@ -52,6 +52,8 @@ import re
 import types
 from typing import Mapping, NamedTuple
 
+from simplon.model import layouttemplate
+
 #: The manifest section this module owns.
 SECTION = "layout"
 
@@ -61,12 +63,10 @@ SECTION = "layout"
 #: the silent wrongness si#250 was filed about. The refusal is what makes a typo loud.
 LAYOUT_KEYS = ("build_root", "tests", "template", "projects", "project_tests", "outputs")
 
-#: The languages a project can be written in, and the technologies a map key may name: a hugo site is a
-#: project owned by hugo, and `site` is already an `outputs` kind. A technology is the build tool that owns
-#: the project, and `firn` (a kernel toolchain name) owns a model. It is NOT an `outputs` kind: nothing reads
-#: a firn build output yet, so `outputs.for_kind("firn", ...)` stays refused.
-LANGUAGES = ("cpp", "dotnet", "java", "python")
-TECHNOLOGIES = LANGUAGES + ("site", "firn")
+#: The technologies a map key may name: the tool that owns a project (si#1366), from the firn package `simplon.layout`.
+#: A closed list, because with free names every folder below `src/` would follow the template. A technology is not
+#: necessarily an `outputs` kind: nothing reads a firn build output, so `outputs.for_kind("firn", ...)` stays refused.
+TECHNOLOGIES = tuple(layouttemplate.BUILD_FILES)
 
 #: The one template version the kernel knows.
 TEMPLATE_VERSION = 1

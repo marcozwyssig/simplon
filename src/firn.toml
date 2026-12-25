@@ -12,7 +12,7 @@ templates = ["firn/templates"]
 # (si#1021).
 [target.simplon]
 path = "simplon"
-templates = ["Catalogue", "ArtifactSchema", "Tasks", "TaskKeys", "WorkflowSchema", "AutoMerge", "Command", "Writer"]
+templates = ["Catalogue", "ArtifactSchema", "Tasks", "TaskKeys", "WorkflowSchema", "AutoMerge", "Command", "Writer", "LayoutTemplate"]
 
 # The architecture's data (si#390 part 1): test code, read by src/tests/test_architecture.py, never shipped.
 # Its own directory, which firn owns whole: firn v0.1.0 deletes, with rc 0, any file in a target that holds a
@@ -25,4 +25,4 @@ templates = ["ArchitectureData"]
 # The kinds reference page and the architecture page (si#390) of the website.
 [target.site]
 path = "site/content/with-what"
-templates = ["Docs", "ArchitecturePage"]
+templates = ["Docs", "ArchitecturePage", "LayoutPage"]

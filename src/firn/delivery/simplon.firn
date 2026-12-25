@@ -911,6 +911,16 @@ The release check refuses a commit without a green ci.yml run. Typed in a checko
       path = "src/simplon/model/automerge.py"
       by = "build model"
     }
+    // The directory template (si#1366): the technology names, the root list and the kernel's places as data, and the
+    // manual's page of them, both generated WHOLE by firn from src/firn/model/simplon/layout/layout.firn.
+    entry layout-template typeOf simplon.manifest.GeneratedEntry {
+      path = "src/simplon/model/layouttemplate.py"
+      by = "build model"
+    }
+    entry layout-page typeOf simplon.manifest.GeneratedEntry {
+      path = "src/site/content/with-what/layout.md"
+      by = "build model"
+    }
     // The vocabulary of a derived GitHub workflow (si#857) and the runner kinds, generated WHOLE by firn from
     // src/firn/model/simplon/workflow/: it has no protected region, so a hand edit is red here first (si#874).
     entry workflow-schema typeOf simplon.manifest.GeneratedEntry {

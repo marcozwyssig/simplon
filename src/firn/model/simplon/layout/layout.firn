@@ -1,0 +1,391 @@
+// simplon.layout (si#1366): the directory template of a product's repository. What a product authors stands in
+// `src/<technology>/<component>`, its suites in `tests/`, and at the root only what a tool looks for there.
+//
+// firn writes src/simplon/model/layouttemplate.py from it, which `simplon.manifest.layout` and `support layout` read,
+// and the manual's page with-what/layout.md. It ships in the metamodel, so a blueprint reads the same data.
+//
+// A NEW TECHNOLOGY is a new instance here and needs a kernel release. Until then its folder is reported and nothing
+// stops. The list is closed on purpose: with free names every folder below src/ would follow the template.
+package simplon.layout
+
+// The tool that owns a project, by the name of its folder below src/. `build_file` are the file names that mark the
+// folder of one component, `*` standing for any characters; without one the first folder below the technology is it.
+Technology typeOf firn.core.Class extends firn.core.NamedResource {
+  allowRoot = true
+  property word typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property owns typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property build_file typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+}
+
+// A path that may stand outside src/ and tests/, because `tool` looks for it there. A path ending in `/` is a whole
+// folder, `{product}` is the product's name, `*` any characters of one name. With `build` it stands in
+// `layout: build_root:`, which is the root unless the product says otherwise.
+RootEntry typeOf firn.core.Class extends firn.core.NamedResource {
+  allowRoot = true
+  property path typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property tool typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property reason typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property build typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// A folder the kernel itself reads or writes, by a name code can ask for.
+Place typeOf firn.core.Class extends firn.core.NamedResource {
+  allowRoot = true
+  property key typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property path typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property holds typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+}
+
+cpp typeOf simplon.layout.Technology {
+  word = "cpp"
+  owns = "a C++ build"
+  build_file = "CMakeLists.txt"
+}
+
+dotnet typeOf simplon.layout.Technology {
+  word = "dotnet"
+  owns = "a .NET solution or project"
+  build_file = "*.sln", "*.slnx", "*.csproj", "*.fsproj", "*.vbproj"
+}
+
+java typeOf simplon.layout.Technology {
+  word = "java"
+  owns = "a Java build, Gradle or Maven"
+  build_file = "pom.xml", "settings.gradle*", "build.gradle*"
+}
+
+python typeOf simplon.layout.Technology {
+  word = "python"
+  owns = "a Python project, the orchestrator block among them"
+  build_file = "pyproject.toml", "setup.py", "requirements.txt"
+}
+
+typescript typeOf simplon.layout.Technology {
+  word = "typescript"
+  owns = "a TypeScript or JavaScript package"
+  build_file = "package.json"
+}
+
+gradle typeOf simplon.layout.Technology {
+  word = "gradle"
+  owns = "Gradle build logic: plugins and conventions"
+  build_file = "settings.gradle*", "build.gradle*"
+}
+
+firn typeOf simplon.layout.Technology {
+  word = "firn"
+  owns = "a firn model"
+  build_file = "firn.toml"
+}
+
+site typeOf simplon.layout.Technology {
+  word = "site"
+  owns = "a website, built with Hugo"
+  build_file = "hugo.yaml", "hugo.yml", "hugo.toml", "hugo.json"
+}
+
+adoc typeOf simplon.layout.Technology {
+  word = "adoc"
+  owns = "an AsciiDoc document"
+}
+
+markdown typeOf simplon.layout.Technology {
+  word = "markdown"
+  owns = "a Markdown document, plans and specs among them"
+}
+
+compose typeOf simplon.layout.Technology {
+  word = "compose"
+  owns = "a compose stack"
+  build_file = "compose*.yaml", "compose*.yml", "docker-compose*.yaml", "docker-compose*.yml"
+}
+
+docker typeOf simplon.layout.Technology {
+  word = "docker"
+  owns = "an image, the entrypoint scripts beside its Dockerfile included"
+  build_file = "Dockerfile*"
+}
+
+shell typeOf simplon.layout.Technology {
+  word = "shell"
+  owns = "shell scripts that belong to no other tool"
+}
+
+packer typeOf simplon.layout.Technology {
+  word = "packer"
+  owns = "a Packer template and the files it copies in"
+  build_file = "*.pkr.hcl", "*.pkr.json"
+}
+
+root_launcher_sh typeOf simplon.layout.RootEntry {
+  path = "{product}.sh"
+  tool = "simplon"
+  reason = "the way in"
+}
+
+root_launcher_cmd typeOf simplon.layout.RootEntry {
+  path = "{product}.cmd"
+  tool = "simplon"
+  reason = "the way in, on Windows"
+}
+
+root_manifest typeOf simplon.layout.RootEntry {
+  path = "{product}.yaml"
+  tool = "simplon"
+  reason = "the launcher's kernel finds the manifest beside it"
+}
+
+root_completions typeOf simplon.layout.RootEntry {
+  path = "deploy/completions/"
+  tool = "simplon"
+  reason = "`support completion` writes the shell completion here"
+}
+
+root_image_pin typeOf simplon.layout.RootEntry {
+  path = "deploy/image/image.pin"
+  tool = "simplon"
+  reason = "the launchers read the kernel image here"
+}
+
+root_carriers typeOf simplon.layout.RootEntry {
+  path = "deploy/carriers/"
+  tool = "simplon"
+  reason = "the state of a deployment carrier"
+}
+
+root_firn_project typeOf simplon.layout.RootEntry {
+  path = "firn.toml"
+  tool = "firn"
+  reason = "one firn project for the whole repository"
+}
+
+root_firn_workspace typeOf simplon.layout.RootEntry {
+  path = "firn-workspace.toml"
+  tool = "firn"
+  reason = "the list of the repository's firn projects"
+}
+
+root_gitignore typeOf simplon.layout.RootEntry {
+  path = ".gitignore"
+  tool = "git"
+  reason = "rules that reach the whole tree"
+}
+
+root_gitattributes typeOf simplon.layout.RootEntry {
+  path = ".gitattributes"
+  tool = "git"
+  reason = "rules that reach the whole tree"
+}
+
+root_gitmodules typeOf simplon.layout.RootEntry {
+  path = ".gitmodules"
+  tool = "git"
+  reason = "git reads it only here"
+}
+
+root_dockerignore typeOf simplon.layout.RootEntry {
+  path = ".dockerignore"
+  tool = "Docker"
+  reason = "for a build whose context is the root"
+}
+
+root_github typeOf simplon.layout.RootEntry {
+  path = ".github/"
+  tool = "GitHub"
+  reason = "workflows are read only here"
+}
+
+root_readme typeOf simplon.layout.RootEntry {
+  path = "README.md"
+  tool = "GitHub"
+  reason = "the front page"
+}
+
+root_license typeOf simplon.layout.RootEntry {
+  path = "LICENSE"
+  tool = "GitHub"
+  reason = "the licence GitHub shows"
+}
+
+root_claude typeOf simplon.layout.RootEntry {
+  path = ".claude/"
+  tool = "Claude Code"
+  reason = "the settings, read where Claude Code starts"
+}
+
+root_claude_md typeOf simplon.layout.RootEntry {
+  path = "CLAUDE.md"
+  tool = "Claude Code"
+  reason = "the working agreements; `support claude md` writes them here"
+}
+
+root_agents_md typeOf simplon.layout.RootEntry {
+  path = "AGENTS.md"
+  tool = "Claude Code"
+  reason = "the working agreements for other agents"
+}
+
+root_devcontainer typeOf simplon.layout.RootEntry {
+  path = ".devcontainer/"
+  tool = "editors"
+  reason = "the dev container specification"
+}
+
+root_vscode typeOf simplon.layout.RootEntry {
+  path = ".vscode/"
+  tool = "editors"
+  reason = "the settings of the opened folder"
+}
+
+root_editorconfig typeOf simplon.layout.RootEntry {
+  path = ".editorconfig"
+  tool = "editors"
+  reason = "searched from a file upwards"
+}
+
+root_gitguardian typeOf simplon.layout.RootEntry {
+  path = ".gitguardian.yaml"
+  tool = "ggshield"
+  reason = "read in the working directory"
+}
+
+root_doctoolchain typeOf simplon.layout.RootEntry {
+  path = "docToolchainConfig.groovy"
+  tool = "docToolchain"
+  reason = "the kernel hands docToolchain this path"
+}
+
+root_nuget typeOf simplon.layout.RootEntry {
+  path = "nuget.config"
+  tool = "NuGet"
+  reason = "the kernel writes it here"
+}
+
+build_gradle_settings typeOf simplon.layout.RootEntry {
+  path = "settings.gradle*"
+  tool = "Gradle"
+  reason = "the settings of the build"
+  build = true
+}
+
+build_gradle_build typeOf simplon.layout.RootEntry {
+  path = "build.gradle*"
+  tool = "Gradle"
+  reason = "the root project"
+  build = true
+}
+
+build_gradle_properties typeOf simplon.layout.RootEntry {
+  path = "gradle.properties"
+  tool = "Gradle"
+  reason = "read beside the settings"
+  build = true
+}
+
+build_gradle_dir typeOf simplon.layout.RootEntry {
+  path = "gradle/"
+  tool = "Gradle"
+  reason = "the wrapper and the version catalogue"
+  build = true
+}
+
+build_gradle_wrapper typeOf simplon.layout.RootEntry {
+  path = "gradlew*"
+  tool = "Gradle"
+  reason = "the wrapper's scripts"
+  build = true
+}
+
+build_cmake typeOf simplon.layout.RootEntry {
+  path = "CMakeLists.txt"
+  tool = "CMake"
+  reason = "the top of the build"
+  build = true
+}
+
+build_pyproject typeOf simplon.layout.RootEntry {
+  path = "pyproject.toml"
+  tool = "Python"
+  reason = "the project folder of an install"
+  build = true
+}
+
+build_setup_py typeOf simplon.layout.RootEntry {
+  path = "setup.py"
+  tool = "Python"
+  reason = "the project folder of an install"
+  build = true
+}
+
+build_mypy typeOf simplon.layout.RootEntry {
+  path = "mypy.ini"
+  tool = "mypy"
+  reason = "read in the working directory"
+  build = true
+}
+
+place_orchestrator typeOf simplon.layout.Place {
+  key = "orchestrator"
+  path = "src/python/orchestrator"
+  holds = "the orchestrator block of a fresh `simplon init`"
+}
+
+place_delivery typeOf simplon.layout.Place {
+  key = "delivery"
+  path = "src/firn/delivery"
+  holds = "the delivery model, where the manifest is one"
+}
+
+place_site typeOf simplon.layout.Place {
+  key = "site"
+  path = "src/site"
+  holds = "the website, when `website: source:` names no other place"
+}
+
+place_superpowers typeOf simplon.layout.Place {
+  key = "superpowers"
+  path = "src/markdown/superpowers"
+  holds = "plans and specs the agent skills write"
+}
+
+place_acceptance typeOf simplon.layout.Place {
+  key = "acceptance"
+  path = "tests/acceptance"
+  holds = "the acceptance tests"
+}
+
+place_system typeOf simplon.layout.Place {
+  key = "system"
+  path = "tests/system"
+  holds = "the system tests"
+}

@@ -24,9 +24,11 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import NamedTuple
 
+from simplon.model import layouttemplate
+
 #: The folder of a product's delivery model, below its root: `src/<technology>/<project>`, and a firn project of its
 #: own. No reachable product has a folder of that name (measured 2026-12-25).
-PROJECT_DIR = "src/firn/delivery"
+PROJECT_DIR = layouttemplate.PLACES["delivery"]
 #: Where it was until 0.85.0. Read by nothing but the refusals that name the new place.
 OLD_PROJECT_DIR = "delivery"
 OLD_MODEL_DIR = f"{OLD_PROJECT_DIR}/model"
@@ -35,8 +37,9 @@ OLD_MODEL_DIR = f"{OLD_PROJECT_DIR}/model"
 STAGED = "build/firn/delivery"
 #: The manifest firn writes, below the project.
 OUTPUT = "out/manifest.yaml"
-#: The packages of the M2 a product's model names (measured over the export of simplon's manifest, si#522).
-M2_PACKAGES = ("catalogue", "manifest", "pipeline", "vocabulary")
+#: The packages of the M2 a product's model names (measured over the export of simplon's manifest, si#522), and
+#: `layout`, the directory template a blueprint reads (si#1366).
+M2_PACKAGES = ("catalogue", "layout", "manifest", "pipeline", "vocabulary")
 #: The staged M2 project's `name`, and so the dependency's key: firn refuses a key that is not the dependency's own
 #: name (E183, si#565).
 M2_PROJECT = "simplon-m2"

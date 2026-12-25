@@ -133,12 +133,13 @@ def test_the_wheel_installs_nothing_beside_simplon(wheel):
     assert {t for t in tops if not t.endswith(".dist-info")} == {"simplon"}, sorted(tops)
 
 
-#: The M2 a product's exported manifest model needs (si#522, measured over the export of simplon.yaml).
-M2 = ("catalogue", "manifest", "pipeline", "vocabulary")
+#: The M2 a product's exported manifest model needs (si#522, measured over the export of simplon.yaml), and
+#: `layout`, the directory template (si#1366).
+M2 = ("catalogue", "layout", "manifest", "pipeline", "vocabulary")
 M2_SOURCE = ROOT / "src" / "firn" / "model" / "simplon"
 
 
-def test_the_wheel_carries_the_four_m2_packages_byte_for_byte(wheel):
+def test_the_wheel_carries_the_m2_packages_byte_for_byte(wheel):
     """si#522: the M2 ships as package data, copied at build time from its one source (firn refuses a
     model folder inside its `simplon` target, E105, so the source cannot move into the package)."""
     # arrange

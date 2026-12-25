@@ -1,0 +1,102 @@
+template LayoutTemplate {
+
+  // src/simplon/model/layouttemplate.py (si#1366): the directory template of simplon.layout as Python data. A WHOLE
+  // module with no protected region; `simplon.manifest.layout` and `support layout` read it.
+  file "model/layouttemplate.py" language python {
+    |# GENERATED from src/firn/model/simplon/layout/layout.firn by `./simplon.sh build model`. Do not edit:
+    |# firn rewrites the whole file on every run, and this file has no protected region.
+    |"""The directory template (si#1366): the technology names, what may stand at the root, and the kernel's places."""
+    |from __future__ import annotations
+    |
+    |#: technology -> the file names that mark one component of it. None: the first folder below it is the component.
+    |BUILD_FILES: dict[str, tuple[str, ...]] = {
+    for t : `simplon.layout.Technology` {
+      |    "${t.word}": (<<for b : t.build_file>>"${b}", <<end>>),
+    }
+    |}
+    |
+    |#: (path, tool) per path that may stand outside src/ and tests/. `{product}` is the product's name, a path ending
+    |#: in `/` a whole folder, `*` any characters of one name.
+    |ROOT_ENTRIES: tuple[tuple[str, str], ...] = (
+    for r : `simplon.layout.RootEntry` {
+      if not r.build {
+        |    ("${r.path}", "${r.tool}"),
+      }
+    }
+    |)
+    |
+    |#: The same, for what stands in `layout: build_root:`, the root by default.
+    |BUILD_ROOT_ENTRIES: tuple[tuple[str, str], ...] = (
+    for r : `simplon.layout.RootEntry` {
+      if r.build {
+        |    ("${r.path}", "${r.tool}"),
+      }
+    }
+    |)
+    |
+    |#: name -> the folder the kernel reads or writes.
+    |PLACES: dict[str, str] = {
+    for p : `simplon.layout.Place` {
+      |    "${p.key}": "${p.path}",
+    }
+    |}
+  }
+}
+
+template LayoutPage {
+
+  // src/site/content/with-what/layout.md (si#1366): the template's tables, for the manual.
+  file "layout.md" language markdown {
+    |---
+    |title: "Directory template"
+    |weight: 11
+    |---
+    |
+    |GENERATED from `src/firn/model/simplon/layout/layout.firn` by `./simplon.sh build model`.
+    |
+    |What a product authors stands in `src/<technology>/<component>`, its suites in `tests/`, and at the root only what
+    |a tool looks for there. `support layout` reports what stands elsewhere and refuses nothing. How to declare a
+    |deviation, and how to move an existing product, is on [the manifest page](../../how/manifest/#layout---where-your-tree-sits).
+    |
+    |## Technology names
+    |
+    |A technology is the tool that owns the project. A component is the topmost folder with one of its build files, at
+    |any depth; without one it is the first folder below the technology.
+    |
+    || Name | Owns | Build files |
+    ||---|---|---|
+    for t : `simplon.layout.Technology` {
+      || `${t.word}` | ${t.owns} | <<for b : t.build_file sep ", ">>`${b}`<<end>> |
+    }
+    |
+    |## The root list
+    |
+    |`{product}` is the product's name, a path ending in `/` a whole folder, `*` any characters of one name.
+    |
+    || Path | Tool | Why |
+    ||---|---|---|
+    for r : `simplon.layout.RootEntry` {
+      if not r.build {
+        || `${r.path}` | ${r.tool} | ${r.reason} |
+      }
+    }
+    |
+    |These stand in `layout: build_root:`, which is the root unless the product says otherwise:
+    |
+    || Path | Tool | Why |
+    ||---|---|---|
+    for r : `simplon.layout.RootEntry` {
+      if r.build {
+        || `${r.path}` | ${r.tool} | ${r.reason} |
+      }
+    }
+    |
+    |## The kernel's places
+    |
+    || Path | Holds |
+    ||---|---|
+    for p : `simplon.layout.Place` {
+      || `${p.path}` | ${p.holds} |
+    }
+  }
+}

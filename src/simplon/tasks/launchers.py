@@ -28,6 +28,7 @@ import yaml
 from simplon.kernel import log
 from simplon.manifest import context, launcherenv, layout, yamlkeys
 from simplon.manifest.layout import validate_relative_dir
+from simplon.model import layouttemplate
 
 #: Who a refusal below speaks for when the caller does not say: the route that existed first (si#407).
 INIT_ROUTE = "simplon init --launchers-only"
@@ -62,7 +63,7 @@ DEFAULT_ORCH_DIR = "deploy/provision/orchestrator"   # the PRE-template default 
 # <project>`: the orchestrator is a python project). This is the default for a fresh init. `DEFAULT_ORCH_DIR`
 # stays what it was, the shape existing products keep, and `--launchers-only` reads the block off the
 # launcher (and the shape off the manifest's `layout.template`) rather than defaulting at all.
-TEMPLATE_ORCH_DIR = "src/python/orchestrator"
+TEMPLATE_ORCH_DIR = layouttemplate.PLACES["orchestrator"]
 
 def python_root(templated: bool) -> str:
     """Where, below the block dir, the python import root sits: the block dir itself under the template
