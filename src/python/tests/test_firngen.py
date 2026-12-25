@@ -413,7 +413,7 @@ def ran(tmp_path, monkeypatch):
 
     def run_container(line, name, capture=True, timeout=None):
         calls[-1]["timeout"] = timeout
-        return Result(rc=answer["rc"], out=answer["out"], err="", timed_out=answer.get("timed_out", False))
+        return Result(rc=answer["rc"], out=answer["out"], err=answer.get("err", ""), timed_out=answer.get("timed_out", False))
 
     monkeypatch.setattr(firngen.toolchain, "invocation", invocation)
     monkeypatch.setattr(firngen.docker, "run_container", run_container)
@@ -442,6 +442,99 @@ def test_verify_passes_every_red_through_and_names_it(ran, capsys, rc, named):
     assert calls[0]["argv"] == ["verify"]
     err = capsys.readouterr().err
     assert named in err and "OUTPUT_NOT_CURRENT" not in err
+
+
+# --- si#1375: `expect_output`, the product's word that this project generates ----------------------------------
+
+#: firn's count line as v0.27.1, v0.28.1 and v0.29.0 write it, all three alike and on STDERR (measured 2026-12-25);
+#: test_firn_verify_e2e holds it against the pinned image.
+_COUNTS = ("{} output {}: 0 differ, 0 missing, 0 superfluous, 0 with a broken region marker; 0 files not in "
+           "canonical form\n")
+
+
+@pytest.mark.parametrize("count", [_COUNTS.format(1, "file"), _COUNTS.format(336, "files"),
+                                   _COUNTS.format(1102, "files")], ids=["one", "many", "over-a-thousand"])
+def test_a_project_declared_to_generate_is_green_when_files_were_compared(ran, capsys, count):
+    _, answer = ran
+    answer.update(out="", err=count)
+
+    assert firngen.verify(_Ctx(), image="firn:v0.27.1", expect_output=True) == 0
+    assert capsys.readouterr().err == count
+
+
+def test_a_project_declared_to_generate_is_red_when_nothing_was_compared(ran, capsys):
+    _, answer = ran
+    answer.update(out="", err=_COUNTS.format(0, "files"))
+
+    rc = firngen.verify(_Ctx(), image="firn:v0.27.1", expect_output=True)
+
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "`expect_output: true`" in err and "compared 0 output files" in err      # why
+    assert "firn.toml" in err and "leave `expect_output` out" in err                 # the way out
+    assert "simplon's verdict" in err and "firn exited" not in err
+
+
+@pytest.mark.parametrize("out,err", [
+    ("", ""),
+    ("", "compared: 336 files\n"),
+    ("", "many output files: 0 differ\n"),
+    ("", _COUNTS.format(2, "files") + _COUNTS.format(0, "files")),
+    (_COUNTS.format(2, "files"), ""),
+], ids=["none", "other-words", "no-number", "two-counts", "on-stdout"])
+def test_a_count_that_cannot_be_read_is_red_where_output_is_expected(ran, capsys, out, err):
+    """An unread count is neither "something" nor "nothing", so it must not be green, nor said to be 0."""
+    _, answer = ran
+    answer.update(out=out, err=err)
+
+    rc = firngen.verify(_Ctx(), image="firn:v0.27.1", expect_output=True)
+
+    said = capsys.readouterr().err
+    assert rc == 1
+    assert "cannot be read" in said and "simplon's verdict" in said
+    assert "compared 0 output files" not in said
+
+
+@pytest.mark.parametrize("err", ["", "compared: 336 files\n", _COUNTS.format(0, "files")])
+@pytest.mark.parametrize("given", [{}, {"expect_output": False}], ids=["left-out", "false"])
+def test_without_expect_output_the_count_rules_on_nothing(ran, capsys, given, err):
+    _, answer = ran
+    answer.update(out="firn's report\n", err=err)
+
+    assert firngen.verify(_Ctx(), image="firn:v0.27.1", **given) == 0
+    said = capsys.readouterr()
+    assert (said.out, said.err) == ("firn's report\n", err)
+
+
+@pytest.mark.parametrize("rc,named", [(1, "MODEL_ERROR"), (4, "DRIFT")])
+@pytest.mark.parametrize("err", ["", _COUNTS.format(0, "files")], ids=["no-count", "zero"])
+def test_firns_own_red_wins_over_expect_output(ran, capsys, rc, named, err):
+    _, answer = ran
+    answer.update(rc=rc, out="", err=err)
+
+    assert firngen.verify(_Ctx(), image="firn:v0.27.1", expect_output=True) == rc
+    said = capsys.readouterr().err
+    assert named in said and "simplon's verdict" not in said
+
+
+def test_expect_output_is_an_unquoted_true_in_the_manifest():
+    # the real catalogue's task and the real loader, as for `bootstrap` below
+    from simplon.manifest import catalogue
+    from simplon.manifest import load as manifest
+    text = """
+ci:
+  test:
+    commands:
+      model-verify: { task: "test:model-verify", with: { image: "firn:v0.27.1", expect_output: %s } }
+"""
+
+    manifest.load(text % "true", catalogue=catalogue.load(), validate_with=True)
+    with pytest.raises(ValueError, match="write true or false unquoted"):
+        manifest.load(text % '"true"', catalogue=catalogue.load(), validate_with=True)
+
+
+def test_simplons_own_model_verify_expects_output():
+    assert ownmanifest.document()["ci"]["test"]["commands"]["model-verify"]["with"]["expect_output"] is True
 
 
 def test_format_check_runs_fmt_check(ran):

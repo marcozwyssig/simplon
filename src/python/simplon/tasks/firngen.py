@@ -192,15 +192,45 @@ VERIFY_CODES: dict[int, str] = {
 }
 
 
+#: The count `firn verify` ends its text report with, on stderr: "1 output file: 0 differ, ...", "336 output files: ..."
+#: (measured on v0.27.1, v0.28.1 and v0.29.0, which write it alike; a count over a thousand is not grouped).
+_COMPARED = re.compile(r"^(\d+) output files?: ", re.M)
+
+
 def verify(ctx: typer.Context, image: str = "", cwd: str | None = None, network: str | None = None,
-           binary: str = "", timeout: int = FIRN_TIMEOUT, library: str = "") -> int:
+           binary: str = "", timeout: int = FIRN_TIMEOUT, library: str = "", expect_output: bool = False) -> int:
     """Run `firn verify` over the product's firn project, and pass firn's rc through, named (si#1242).
 
     TEXT, NOT JSON: only the text report counts what was compared, and firn exits 0 for a project that generates
     nothing, so that count is what tells "0 output files" from a clean tree. The JSON report is `[]` for both
-    (measured on v0.27.1)."""
-    return _passed_through(ctx.command_path or "test:model-verify", image, ["verify"], cwd, network, binary,
-                           timeout, library, "test:model-verify", VERIFY_CODES)
+    (measured on v0.27.1).
+
+    WITH `expect_output` THE KERNEL READS THAT COUNT (si#1375): the product says that this project generates, so a run
+    that compared 0 output files is red, and so is one whose count cannot be read. Without it a project that lost its
+    targets stays green, because one that generates nothing is legitimate and firn cannot tell the two apart. A red of
+    firn's own comes back unchanged either way."""
+    where = ctx.command_path or "test:model-verify"
+    result = _relayed(where, image, ["verify"], cwd, network, binary, timeout, library, "test:model-verify",
+                      VERIFY_CODES)
+    if result is None:
+        return 1
+    if result.rc != 0 or not expect_output:
+        return result.rc
+    counts = _COMPARED.findall(result.err)
+    if len(counts) != 1:
+        log.error(f"{where}: `expect_output: true` declares that this project generates, and firn's count of the "
+                  "output files it compared cannot be read from its report above, so it cannot be told whether "
+                  "anything was compared. Pin a firn whose `verify` ends with the line `<n> output files: ...` on "
+                  "stderr (v0.27.1 to v0.29.0 do), or raise the kernel if firn changed that line "
+                  "(simplon's verdict, rc 1: firn said 0)")
+        return 1
+    if int(counts[0]) == 0:
+        log.error(f"{where}: `expect_output: true` declares that this project generates, and firn compared 0 output "
+                  "files, so nothing was checked. Look in firn.toml for a [target.*] that is gone or whose templates "
+                  "produce no file (firn warns W302 for the latter) and restore it; if the project is meant to "
+                  "generate nothing, leave `expect_output` out (simplon's verdict, rc 1: firn said 0)")
+        return 1
+    return 0
 
 
 #: The task that writes what `test:model-format` asks for (si#1317).
@@ -633,17 +663,23 @@ def decorate(ctx: typer.Context, image: str = "", cwd: str | None = None, networ
 
 
 def _passed_through(where: str, image: str, argv: list[str], cwd: str | None, network: str | None,
-                    binary: str, timeout: int, library: str, task: str,
-                    meanings: dict[int, str] | None = None) -> int:
-    """No verdict of the kernel's own (si#568 decision 2): firn's report is printed, its rc is the answer.
-    `meanings` as in `name_rc`."""
+                    binary: str, timeout: int, library: str, task: str) -> int:
+    """No verdict of the kernel's own (si#568 decision 2): firn's report is printed, its rc is the answer."""
+    result = _relayed(where, image, argv, cwd, network, binary, timeout, library, task)
+    return 1 if result is None else result.rc
+
+
+def _relayed(where: str, image: str, argv: list[str], cwd: str | None, network: str | None,
+             binary: str, timeout: int, library: str, task: str,
+             meanings: dict[int, str] | None = None) -> Result | None:
+    """`_run` with firn's report printed and its rc named; `meanings` as in `name_rc`."""
     result = _run(where, image, argv, cwd, network, binary, timeout, library, task)
     if result is None:
-        return 1
+        return None
     if result.out.strip():
         print(result.out, end="" if result.out.endswith("\n") else "\n")
     name_rc(result.rc, who=where, meanings=meanings)
-    return result.rc
+    return result
 
 
 def _run(where: str, image: str, argv: list[str], cwd: str | None, network: str | None,

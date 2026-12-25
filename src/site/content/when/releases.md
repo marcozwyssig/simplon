@@ -39,6 +39,10 @@ release now checks it before the cut.
   of the command, or of every leaf of an aggregate, in every derived workflow. The run's own `GITHUB_TOKEN` still
   reaches no preparation. A name no workflow can fill, or one name with two values in a prepared aggregate, is refused
   with `ci: prepare:` and the command named ([the rules](../../how/manifest/#a-product-with-no-workflows-ci)).
+- **`test:model-verify` can be told that a project generates** (si#1375). firn exits 0 when it compared 0 output files,
+  so a project that lost its targets stayed green. With `expect_output: true` under the command's `with:` that run is
+  red, and so is one whose count the kernel cannot read. Without it nothing changes
+  ([the task](../../with-what/phases/#test)).
 
 **Also in this release:** the kernel pins its own 0.85.0 image (#1376).
 

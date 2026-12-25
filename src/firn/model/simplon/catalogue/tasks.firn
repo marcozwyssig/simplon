@@ -682,6 +682,11 @@ test_model_verify typeOf simplon.pipeline.CatalogueTask {
     key = "library"
     help = "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)"
   }
+  // si#1375: firn exits 0 for a project that lost its targets, and nobody reads the count of a green step.
+  params p_expect_output typeOf simplon.pipeline.TaskParam {
+    key = "expect_output"
+    help = "this project generates files: red when firn compared 0 output files or its count cannot be read (default false)"
+  }
   input library typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.File
     param = "library"
