@@ -40,6 +40,8 @@ the kernel runs the command again and commits what changed.
   `src/cpp/` or `src/dotnet/` is a target now. Without the marker nothing changes
   ([the rules](../../how/manifest/#layout---where-your-tree-sits)).
 
+**Also in this release:** the kernel pins its own 0.86.0 image (#1380).
+
 ## 0.86.0
 
 This is M2.3.5 (green means it was checked): three places that said nothing when something was missing.
