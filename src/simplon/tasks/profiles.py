@@ -547,8 +547,11 @@ def profile(language: str, *, orchestrator: str = layouttemplate.PLACES["orchest
         log.die(f"firn publishes no firn-builder image before v{'.'.join(map(str, BUILDER_SINCE))} "
                 f"(asked for v{params.get('version')}); name that release or a later one")
         raise SystemExit(1)
-    commands = {name: {**body, "argv": [word.replace(ORCHESTRATOR, re.escape(orchestrator)) for word in body["argv"]]}
-                if "argv" in body else body for name, body in prof.commands.items()}
+    commands: dict[str, dict[str, object]] = {}
+    for name, body in prof.commands.items():
+        argv = body.get("argv")
+        commands[name] = {**body, "argv": [str(word).replace(ORCHESTRATOR, re.escape(orchestrator)) for word in argv]
+                          } if isinstance(argv, list) else body
     return Profile(image=prof.image.format(**params), commands=commands,
                    placements=prof.placements)
 
