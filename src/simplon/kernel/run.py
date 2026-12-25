@@ -433,6 +433,69 @@ def without_python_paths() -> dict[str, str]:
             "PYTHONNOUSERSITE": "1"}
 
 
+#: Where a `capture=False` child of THIS THREAD writes instead of the terminal (si#1335), set by `output_into`.
+_OUTPUT = threading.local()
+
+
+def output_sink() -> Callable[[str], object] | None:
+    """What a `capture=False` child on this thread writes into, or None when it has the terminal itself."""
+    sink: Callable[[str], object] | None = getattr(_OUTPUT, "write", None)
+    return sink
+
+
+@contextlib.contextmanager
+def output_into(write: Callable[[str], object]) -> Iterator[None]:
+    """`write` gets the output of every `capture=False` child `run` starts on this thread, inside (si#1335).
+
+    For a phase the TUI draws: such a child inherits the real descriptors and would write across the screen. It
+    gets a pipe for both streams, and no stdin, because the UI is reading the keys: a child that asks gets an end
+    of file at once and says so, instead of waiting for an answer nobody can give.
+    """
+    before = output_sink()
+    _OUTPUT.write = write
+    try:
+        yield
+    finally:
+        _OUTPUT.write = before
+
+
+class _Relay:
+    """The pipe a child writes into under `output_into`, and the thread that hands what arrives to the sink.
+
+    A pipe of its own and not `subprocess.PIPE`, so that `run`'s waiting, its limit and its kill stay as they are:
+    `communicate` collects nothing and only waits for the child.
+    """
+
+    def __init__(self, write: Callable[[str], object]) -> None:
+        self._write = write
+        self._read_fd, self.fd = os.pipe()
+        self._given_up = False
+        self._thread = threading.Thread(target=self._pump, name="run relay", daemon=True)
+        self._thread.start()
+
+    def _pump(self) -> None:
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        with contextlib.closing(os.fdopen(self._read_fd, "rb", buffering=0)) as pipe:
+            while chunk := pipe.read(65536):
+                self._hand_over(decoder.decode(chunk))
+            self._hand_over(decoder.decode(b"", True))
+
+    def _hand_over(self, text: str) -> None:
+        # The pipe is read to its end whatever the sink does: a child whose pipe is full would wait for ever.
+        if text and not self._given_up:
+            with contextlib.suppress(Exception):
+                self._write(text)
+
+    def started(self) -> None:
+        """The child holds its own copy now, so the end of its output is the end of the pipe."""
+        os.close(self.fd)
+
+    def finish(self) -> None:
+        """Wait until everything the child said is handed over, bounded: something it left running may hold the pipe."""
+        self._thread.join(_UNWIND_GRACE)
+        self._given_up = True
+
+
 def run(argv: list[str], *, check: bool = False, capture: bool = True,
         timeout: float | None = None, input_text: str | None = None,
         cwd: str | None = None, env: Mapping[str, str] | None = None, terminal: bool = True,
@@ -482,22 +545,30 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
     small shim that starts the real program, and killing the shim alone left the program running and this call
     waiting for it. The child runs in a job object (`_Job`, which also says what a job does not reach). It holds
     while a large `input_text` is still being written as well (si#1305, `_communicate`).
+
+    INSIDE A PHASE THE TUI DRAWS, `capture=False` writes into the phase and not across the screen (`output_into`).
     """
     secrets.check_argv(argv)      # si#833: a secret crosses by name, never on a command line
     full_env = dict(env or {}) if not inherit else {**os.environ, **env} if env else None
-    pipe = subprocess.PIPE if capture else None
+    sink = output_sink()                # si#1335: a phase the TUI draws, see `output_into`
     group = _own_group(terminal)
     job = _job()
+    relay = _Relay(sink) if sink is not None and not capture else None
+    pipe = subprocess.PIPE if capture else relay.fd if relay is not None else None
     stops = _Stops(group, waiting=True)
     try:
         stops.install()
-        proc = subprocess.Popen(argv, stdin=subprocess.PIPE if input_text is not None else None,
+        proc = subprocess.Popen(argv, stdin=subprocess.PIPE if input_text is not None
+                                else subprocess.DEVNULL if sink is not None else None,
                                 stdout=pipe, stderr=pipe, text=True, encoding="utf-8", errors="replace",
                                 cwd=cwd, env=full_env, process_group=0 if group else None)
     except BaseException as error:
         stops.restore()
         if job is not None:
             job.close()
+        if relay is not None:
+            relay.started()
+            relay.finish()
         stops.deliver()
         if not isinstance(error, OSError):
             raise
@@ -508,6 +579,8 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
         if check:
             raise subprocess.CalledProcessError(refused.rc, argv, "", why) from error
         return refused
+    if relay is not None:
+        relay.started()
     if job is not None:
         job.hold(proc)
     timed_out = held = False
@@ -545,6 +618,8 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
         stops.restore()
         if job is not None:
             job.close()
+        if relay is not None:
+            relay.finish()
     stops.deliver()
     err = (err or "") if capture else ""
     if timed_out:

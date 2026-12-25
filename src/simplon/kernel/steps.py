@@ -20,11 +20,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Iterator, Mapping, Sequence, TextIO
+from typing import TYPE_CHECKING, Callable, ContextManager, Iterator, Mapping, Protocol, Sequence, TextIO
 
 from simplon.kernel import log
 from simplon.kernel import runhost, secrets, steplog
-from simplon.kernel.run import LINE_BREAK, run_stream
+from simplon.kernel.run import LINE_BREAK, output_into, run_stream
 
 # What may run at the same time is read off the plan tree alone, so it lives with the tree: the load rule
 # that refuses a fan racing a consumer past its producer asks the same function the runner does (si#419).
@@ -1424,9 +1424,14 @@ class _Routing:
     when the last capture ends, and cannot be performed by a thread holding a stale idea of what stdout
     was. It only restores if `sys.stdout` is still the router - something else may legitimately have
     wrapped it since (a test's own `redirect_stdout`), and putting our saved value back over theirs would
-    be the same defect one layer up."""
+    be the same defect one layer up.
 
-    def __init__(self) -> None:
+    `stream` is the attribute of `sys` it routes. `replaced_is_news` False is for a phase (si#1335): Textual puts
+    the terminal's own stream back when the operator closes the UI, which is that replacement and no finding."""
+
+    def __init__(self, stream: str = "stdout", replaced_is_news: bool = True) -> None:
+        self._stream = stream
+        self._replaced_is_news = replaced_is_news
         self._lock = threading.Lock()
         self._router: _StdoutRouter | None = None
         self._active = 0
@@ -1474,8 +1479,8 @@ class _Routing:
     def _install(self) -> _StdoutRouter:
         with self._lock:
             if self._router is None:
-                self._router = _StdoutRouter(sys.stdout)
-                sys.stdout = self._router
+                self._router = _StdoutRouter(getattr(sys, self._stream))
+                setattr(sys, self._stream, self._router)
             self._active += 1
             return self._router
 
@@ -1485,9 +1490,9 @@ class _Routing:
             if self._active > 0:
                 return
             self._router = None
-            if sys.stdout is router:
-                sys.stdout = router.under
-            else:
+            if getattr(sys, self._stream) is router:
+                setattr(sys, self._stream, router.under)
+            elif self._replaced_is_news:
                 log.warn("stdout was replaced while a step was capturing it, so simplon left it alone "
                          "rather than putting its own back over somebody else's")
 
@@ -1500,6 +1505,14 @@ _ROUTING = _Routing()
 #: The escape sequences a captured body can emit: CSI (colour, cursor moves) and OSC (window title and
 #: friends). Removed from every captured line - see `_LineWriter._deliver` for the measurement.
 _ESCAPES = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
+
+
+class _Capture(Protocol):
+    """What sends one thread's output into a `_LineWriter`: `_Routing` for stdout, `_PhaseCapture` for all of it."""
+
+    def to(self, writer: _LineWriter) -> ContextManager[None]: ...
+
+    def suspended(self) -> ContextManager[None]: ...
 
 
 class _LineWriter:
@@ -1524,7 +1537,7 @@ class _LineWriter:
       run.
     """
 
-    def __init__(self, emit: Emit, routing: _Routing) -> None:
+    def __init__(self, emit: Emit, routing: _Capture) -> None:
         self._emit = emit
         self._routing = routing
         self._partial = ""
@@ -1620,6 +1633,11 @@ def capturing(label: str, work: Callable[[], None], command: str = "", help: str
     entirely and went to the screen. That is a product-side spelling to avoid, and it is named here
     because the failure is silent - the step's pane is simply empty.
     """
+    return _captured(label, work, command, help, _ROUTING)
+
+
+def _captured(label: str, work: Callable[[], None], command: str, help: str, capture: _Capture) -> Step:
+    """`capturing`, with what is captured as an argument: a phase takes more than stdout (`_PhaseCapture`)."""
     identity = command or label
     # The collector, built HERE rather than inside `stream`, so the Step below can be handed the SAME
     # list: the pane reads what the step has produced while it is still producing it (si#144), and
@@ -1633,10 +1651,10 @@ def capturing(label: str, work: Callable[[], None], command: str = "", help: str
             lines.append(line)
             emit(line)
 
-        writer = _LineWriter(hand_over, _ROUTING)
+        writer = _LineWriter(hand_over, capture)
         rc = 0
         try:
-            with _ROUTING.to(writer):
+            with capture.to(writer):
                 # THE HALF LINE IS HANDED OVER ON BOTH PATHS, and they are written out separately
                 # rather than as one `finally`, because only one of them is unwinding (code review).
                 # On the raising path this flush is what puts the line the body fell over on into
@@ -2221,14 +2239,15 @@ def run_headless(pipeline: Pipeline, verbose: bool | None = None) -> int:
     return 0
 
 
-def dispatch(pipeline: Pipeline) -> int:
+def dispatch(pipeline: Pipeline, headless: Callable[[Pipeline], int] | None = None) -> int:
     """Run a pipeline in the Textual TUI when it is importable, else headless - the one tui-or-headless
     dispatcher shared by every command that renders a Pipeline (build, up, doctor, bringup). Named
     `dispatch` (not `run`) to avoid colliding with the subprocess helpers this module imports. Kept in
     the lowest layer so callers depend downward on it, not on each other.
 
-    THIS IS THE DECLARATION (si#223). A command that reaches this function renders; one that never reaches
-    it is a status command and cannot render a pipeline it never built. The ticket proposed a `kind:` in
+    THIS IS THE DECLARATION (si#223). A command that reaches this function renders, a single command with phases
+    through `run_phases` (si#1335); one that never reaches it is a status command and cannot render a pipeline it
+    never built. The ticket proposed a `kind:` in
     the manifest instead, and it was declined for a reason worth keeping next to the door: the kind is
     decided by a branch INSIDE a body - a consumer's `publish(..., check=False)` reports or acts on that
     pin - so a declaration beside it could never be a second source that is CHECKABLE, only one that can
@@ -2236,9 +2255,13 @@ def dispatch(pipeline: Pipeline) -> int:
 
     An ASKED-FOR headless run (`tui_disabled`) is answered BEFORE the TUI is reached, and not as an
     optimisation: the machine whose Textual is broken is exactly the one where the lever has to work, and
-    an import that came first would be the one thing it could not rescue."""
+    an import that came first would be the one thing it could not rescue.
+
+    `headless` is what runs where nothing is drawn, `run_headless` unless given. `run_phases` hands its own
+    (si#1335), because a single command without the UI prints what it always printed and not a plan's log."""
+    headless = run_headless if headless is None else headless
     if tui_disabled():
-        return run_headless(pipeline)
+        return headless(pipeline)
     host = runhost.current()
     if host is None or host.render is None:
         # The UI is above the kernel and registers itself (si#391); `cli.main` always does. A run that
@@ -2246,11 +2269,169 @@ def dispatch(pipeline: Pipeline) -> int:
         # would be the silent degradation this repository hunts.
         log.warn(f"nothing registered a UI for this run, so it runs headless; a run started through the "
                  f"product's CLI registers one, and {NO_TUI_ENV}=1 asks for headless explicitly")
-        return run_headless(pipeline)
+        return headless(pipeline)
     try:
         return host.render(pipeline)
     except ImportError:
-        return run_headless(pipeline)
+        return headless(pipeline)
+
+
+# --- a single command with phases of its own (si#1335) ------------------------------------------------
+#
+# si#223 decided that a command which never reaches `dispatch` does not render. That still holds: a body with
+# phases reaches it through `run_phases`, and a body that calls neither is a short command or a query, which
+# writes to the terminal. What changes is that a LEAF can reach it at all without building Steps by hand and
+# without changing what it prints everywhere else.
+
+#: How many plans this process runs inside of, counted by `simplon.kernel.product.run_command` across processes;
+#: it says there what the bound on it is for (si#1126). Here because a phase asks whether there is one at all.
+PLAN_DEPTH = "DELIVERY_PLAN_DEPTH"
+
+
+@dataclass(frozen=True)
+class Phase:
+    """One phase of a single command: its name, and the work, which answers an rc or None for 0.
+
+    What a phase finds out for a later one goes into a variable of the body both close over (`nonlocal`), so the
+    phases are ordinary functions and nothing is passed along. `help` is shown where the phase is entered."""
+    name: str
+    work: Callable[[], int | None]
+    help: str = ""
+
+
+class _PhaseCapture:
+    """Everything a phase says, into one writer: its stdout, its stderr and its `capture=False` children.
+
+    `capturing` takes stdout alone, which is not enough for a body written for the terminal: `log.error` and
+    `log.die` write to stderr, which Textual swallows, so a red phase would lose the sentence that says why; and a
+    child with the real descriptors writes across the screen. `capturing` stays as it is, because a product's
+    pipeline prints that output headless today and must go on printing it the same way."""
+
+    def __init__(self) -> None:
+        self._out, self._err = (_Routing(name, replaced_is_news=False) for name in ("stdout", "stderr"))
+
+    @contextlib.contextmanager
+    def to(self, writer: _LineWriter) -> Iterator[None]:
+        with self._out.to(writer), self._err.to(writer), output_into(writer.write):
+            yield
+
+    @contextlib.contextmanager
+    def suspended(self) -> Iterator[None]:
+        with self._out.suspended(), self._err.suspended():
+            yield
+
+
+def _outliving_the_ui(name: str, emit: Emit) -> Emit:
+    """`emit`, until the UI is gone: then the lines go to the terminal, and the phase does not notice.
+
+    Closing the UI (`q`) makes every later `emit` raise. In a plan that is what stops the step, whose child is
+    killed. A phase is a body of this process and may be between a request and its answer, so it runs to its end;
+    the walk starts nothing after it."""
+    closed = False
+
+    def deliver(line: str) -> None:
+        nonlocal closed
+        if not closed:
+            try:
+                emit(line)
+                return
+            except Exception:  # noqa: BLE001 - whatever ended the UI may not end the work
+                closed = True
+                log.warn(f"the UI was closed while {name} was running: it runs to its end, and nothing starts after it")
+        print(line, flush=True)
+
+    return deliver
+
+
+def _in_order(phases: Sequence[Phase]) -> int:
+    for phase in phases:
+        if rc := phase.work():
+            return rc
+    return 0
+
+
+def run_phases(command: str, phases: Sequence[Phase]) -> int:
+    """Run `phases` one after another, stopping at the first that fails, and draw them in the TUI at a terminal.
+
+    THE BODY CANNOT TELL THE TWO APART, which is the contract. A phase that returns a non-zero rc makes that rc the
+    result, and one that raises has its own exception raised from here, a `TaskRefused` as much as a `SystemExit`
+    from `log.die`. Nothing after the failed phase runs, neither the later phases nor the body's code behind an
+    exception; behind an rc the body has to look at it, as after any call that returns one.
+
+    DRAWN ONLY FOR A PERSON AT A TERMINAL. Without the UI (`--no-tui`, `SIMPLON_NO_TUI=1`, a pipe, CI, no Textual)
+    the phases are plain calls, so the output is byte for byte what the body prints. Inside a plan too: the plan
+    has its own UI and this command is one row in it (`PLAN_DEPTH`; the step's stdout is a pipe as well). And stdin
+    has to be the terminal, because a UI nobody can type `q` into never closes.
+
+    `command` is the task's coordinate (`deploy:carrier`); it heads the UI and, with the phase, names the log.
+
+    WHAT A PHASE MAY NOT DO IS ASK: the UI holds the keys. Ask before the phases start. Two more limits hold while
+    the UI draws, because the phases then run off the main thread: Python lets no signal handler be installed there,
+    so a SIGTERM to this process ends it without stopping a phase's child first (the limit `run_stream` states for a
+    plan), and a handler a body installs itself raises.
+    """
+    host = runhost.current()
+    if (len(phases) < 2 or os.environ.get(PLAN_DEPTH) or host is None or host.render is None
+            or not all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout))):
+        return _in_order(phases)
+
+    capture = _PhaseCapture()
+    finished: list[str] = []
+    failed: list[int] = []
+    raised: list[BaseException] = []
+    idle = threading.Event()
+    idle.set()
+
+    def step_of(phase: Phase) -> Step:
+        def work() -> None:
+            try:
+                rc = phase.work()
+            except BaseException as exc:
+                raised.append(exc)
+                raise
+            if rc:
+                failed.append(rc)
+                raise SystemExit(rc)
+            finished.append(phase.name)
+
+        step = _captured(phase.name, work, f"{command} {phase.name}", phase.help, capture)
+        drawn = step.stream
+        assert drawn is not None
+
+        def stream(emit: Emit) -> Outcome:
+            idle.clear()
+            try:
+                return drawn(_outliving_the_ui(phase.name, emit))
+            finally:
+                idle.set()
+
+        step.stream = stream
+        return step
+
+    drawn_by_the_ui = True
+
+    def plain(_pipeline: Pipeline) -> int:
+        nonlocal drawn_by_the_ui
+        drawn_by_the_ui = False
+        return _in_order(phases)
+
+    rc = dispatch(Pipeline(command, [step_of(phase) for phase in phases], stop_on_failure=True), headless=plain)
+    if not drawn_by_the_ui:
+        return rc
+    # A phase that was running when the UI was closed: Textual waits for it, but only for so long.
+    idle.wait()
+    directory = steplog.log_directory()
+    if directory is not None and directory.is_dir():
+        log.info(f"step logs: {directory}")
+    if raised:
+        raise raised[0]
+    if failed:
+        return failed[0]
+    if len(finished) < len(phases):
+        log.warn(f"{command}: stopped after {len(finished)} of {len(phases)} phases, because the UI was closed; "
+                 f"not started: {', '.join(phase.name for phase in phases[len(finished):])}")
+        return 1
+    return 0
 
 
 def overall_rc(pipeline: Pipeline) -> int:

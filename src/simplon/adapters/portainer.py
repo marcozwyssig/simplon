@@ -1232,6 +1232,7 @@ class PortainerBackend:
 
     def deploy(self, env: "Environment", version: "Version") -> int:
         from simplon.kernel import log
+        from simplon.kernel.steps import Phase, run_phases
 
         target, repository = _target_for(env)
         if version.builds:
@@ -1241,15 +1242,24 @@ class PortainerBackend:
                 f"deploy that")
         values = {**stack_values(env), VERSION_VAR: version.tag}
         credential = _clone_credential(repository, env)
+
+        def directories() -> None:
+            check_directories(target, env, create=not _built_by_kernel(env), values=values)
+
+        def stack() -> None:
+            log.info(f"{env.stack} <- {_shown(repository.url)} ({repository.ref}), {repository.compose}")
+            message = deploy_from_repository(target, repository, credential, env_vars=values)
+            log.ok(f"{message}, {len(values)} value(s) incl. {VERSION_VAR}={version.tag}")
+            check_stack_access(target, env)
+
         # si#782, si#808 - the carrier is only asked about when there is something to check
-        check_directories(target, env, create=bool(env.directories) and not _built_by_kernel(env),
-                          values=values)
-        check_registry_access(target, repository, values)
-        log.info(f"{env.stack} <- {_shown(repository.url)} ({repository.ref}), {repository.compose}")
-        message = deploy_from_repository(target, repository, credential, env_vars=values)
-        log.ok(f"{message}, {len(values)} value(s) incl. {VERSION_VAR}={version.tag}")
-        check_stack_access(target, env)
-        return 0
+        phases = [Phase("directories", directories, "The directories the stack mounts are on the carrier")
+                  ] if env.directories else []
+        return run_phases("deploy:up", [
+            *phases,
+            Phase("registry", lambda: check_registry_access(target, repository, values),
+                  "Portainer may pull the stack's images"),
+            Phase("stack", stack, f"Portainer brings {env.stack} up from its repository")])
 
     def destroy(self, env: "Environment") -> int:
         from simplon.kernel import log

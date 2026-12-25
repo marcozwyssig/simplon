@@ -36,18 +36,19 @@ in clear text. `check_no_password` holds the condition the decision rests on.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import shutil
 import sys
 from pathlib import Path
-from typing import Mapping
+from typing import Callable, Iterator, Mapping
 
 from simplon.model import carrierspec
 from simplon.manifest import context, environments
 from simplon.adapters import docker, hostpath, portainer
-from simplon.kernel import log, run, secrets
+from simplon.kernel import log, run, secrets, steps
 from simplon.tasks import proxmoxapi
 
 #: The two toolchains, pinned. Bump them deliberately, the way `DOCKER_CLI_VERSION` is bumped.
@@ -1141,8 +1142,70 @@ def unsafe_vars(directories: "list[dict[str, str]]", values: "Mapping[str, str] 
     return "\n".join(lines) + "\n"
 
 
+class _TokenKeptBack:
+    """The play's output on its way into a phase, without the one block that shows the API token (si#1335).
+
+    A PHASE'S OUTPUT IS A LOG, and the token may not reach one (`interactive`). So the block of `SHOW_TASK`, from
+    its heading to the next one, goes into `shown`, which `up` prints on the terminal once the UI is gone - where a
+    run without the UI shows it, and nowhere else. By the heading and not by the token's look, because ansible
+    writes a task's heading before anything the task says; and by whole lines, because a heading that arrives in two
+    pieces must not be missed. A block that only says the task was skipped holds no token and goes on as it came.
+    """
+
+    def __init__(self, write: "Callable[[str], object]", shown: "list[str]") -> None:
+        self._write, self._shown = write, shown
+        self._partial = ""
+        self._block: list[str] = []         # the held lines, the heading first; empty outside the block
+
+    def write(self, text: str) -> None:
+        *lines, self._partial = (self._partial + text).split("\n")
+        for line in lines:
+            self._line(line)
+
+    def close(self) -> None:
+        if self._partial:
+            self._line(self._partial)
+            self._partial = ""
+        self._release()
+
+    def _line(self, line: str) -> None:
+        heading = line.lstrip().startswith(("TASK [", "PLAY ", "RUNNING HANDLER ["))
+        if heading:
+            self._release()
+        if self._block or f"[{SHOW_TASK}]" in line:
+            self._block.append(line)
+        else:
+            self._write(f"{line}\n")
+
+    def _release(self) -> None:
+        block, self._block = self._block, []
+        if not block:
+            return
+        if all(not line.strip() or line.startswith("skipping:") for line in block[1:]):
+            self._write("\n".join(block) + "\n")
+            return
+        self._shown.extend(block)
+        self._write(f"{block[0]}\nkept out of this log: it is shown on the terminal once this view is closed\n")
+
+
+@contextlib.contextmanager
+def _token_kept_back(shown: "list[str]") -> "Iterator[None]":
+    """The children inside write through `_TokenKeptBack` where a phase takes their output, and unchanged elsewhere."""
+    sink = run.output_sink()
+    if sink is None:
+        yield
+        return
+    kept = _TokenKeptBack(sink, shown)
+    try:
+        with run.output_into(kept.write):
+            yield
+    finally:
+        kept.close()
+
+
 def _ansible(carrier: carrierspec.Carrier, address: str, work: Path, port: int,
-             directories: "list[dict[str, str]] | None" = None) -> int:
+             directories: "list[dict[str, str]] | None" = None, *, mint: bool | None = None,
+             shown: "list[str] | None" = None) -> int:
     """Run the play in the pinned image, against the carrier's address, with the operator's own key.
 
     THE KEY CROSSES BY NAME AND IS WRITTEN ONLY INSIDE THE CONTAINER (si#819). `private_key` has left its
@@ -1154,6 +1217,9 @@ def _ansible(carrier: carrierspec.Carrier, address: str, work: Path, port: int,
     Named, labelled, and removed if this run is interrupted (si#412). Unlike `_pulumi` there is no state
     to corrupt: a play stopped half-way leaves a host part-configured, and the next run converges it,
     which is what a play is for.
+
+    `mint` is `interactive()` where the caller has not asked it already: inside a phase the answer would be no,
+    although a person is at the terminal (si#1335). `shown` receives what that person is to be shown afterwards.
     """
     # ONE PLAY PER DECLARED HALF (si#781), in one file: each play is self-contained, so a carrier with
     # both halves runs both and one with either runs that one.
@@ -1187,9 +1253,9 @@ def _ansible(carrier: carrierspec.Carrier, address: str, work: Path, port: int,
                     f'&& unset {SSH_PRIVATE_KEY_ENV} && exec "$@"', "sh",
         "ansible-playbook", "-i", "inventory.ini", "carrier.yml", "--private-key", f"{KEY_DIR}/key",
         # A decision and not a secret, so a command-line extra variable is the right carrier for it.
-        "-e", f"{MINT_VAR}={'true' if interactive() else 'false'}",
+        "-e", f"{MINT_VAR}={'true' if (interactive() if mint is None else mint) else 'false'}",
     ]
-    with docker.stopped_on_interrupt(container):
+    with docker.stopped_on_interrupt(container), _token_kept_back([] if shown is None else shown):
         return run.stream(argv)
 
 
@@ -1238,23 +1304,56 @@ def up(environment: str = "") -> int:
                 f"configuration and belongs in the manifest")
         return 1
 
-    # THE REFUSAL THAT USED TO ARRIVE THREE MINUTES LATE. Asked here, before a container starts.
-    try:
-        proxmoxapi.check_storage(machine.endpoint, token, machine.node,
-                                 machine.storage, insecure=machine.insecure)
-    except proxmoxapi.ProxmoxError as error:
-        log.die(f"carrier '{carrier.name}': {error}")
-        return 1
+    # Asked HERE, where the terminal is: a phase's stdout is a log, and says no (si#1335).
+    mint = interactive()
+    shown: list[str] = []
+    program, address = root, ""
 
-    log.info(f"carrier '{carrier.name}' for environment '{environment_.name}' on "
-             f"{machine.node} ({machine.kind})")
-    program = render(carrier, root)
-    rc = _pulumi(carrier, machine, token, program, root / STATE_DIR, carrier.name)
-    if rc != 0:
-        log.error(f"the carrier was not created (pulumi exited {rc}), so nothing was configured on it")
+    def storage() -> int:
+        # THE REFUSAL THAT USED TO ARRIVE THREE MINUTES LATE. Asked here, before a container starts.
+        try:
+            proxmoxapi.check_storage(machine.endpoint, token, machine.node,
+                                     machine.storage, insecure=machine.insecure)
+        except proxmoxapi.ProxmoxError as error:
+            log.die(f"carrier '{carrier.name}': {error}")
+            return 1
+        return 0
+
+    def created() -> int:
+        nonlocal program
+        log.info(f"carrier '{carrier.name}' for environment '{environment_.name}' on "
+                 f"{machine.node} ({machine.kind})")
+        program = render(carrier, root)
+        rc = _pulumi(carrier, machine, token, program, root / STATE_DIR, carrier.name)
+        if rc != 0:
+            log.error(f"the carrier was not created (pulumi exited {rc}), so nothing was configured on it")
         return rc
 
-    if carrier.portainer is None and carrier.runner is None:
+    def reached() -> int:
+        nonlocal address
+        address = _address(carrier, machine, token)
+        if not address:
+            log.error(f"carrier '{carrier.name}' has no address yet - it is created but its interface has "
+                      f"not answered. Run this again in a moment; nothing was lost")
+            return 1
+        return 0
+
+    def installed() -> int:
+        return _ansible(carrier, address, program, PORTAINER_PORT, directories_on(carrier.name), mint=mint,
+                        shown=shown)
+
+    halves = [name for name, half in (("portainer", carrier.portainer), ("runner", carrier.runner)) if half is not None]
+    phases = [steps.Phase("storage", storage, f"The storage {machine.storage} takes a container"),
+              steps.Phase("machine", created, f"Pulumi creates {carrier.name} on {machine.node}")]
+    if halves:
+        phases += [steps.Phase("address", reached, "The address Proxmox reports for it"),
+                   steps.Phase("docker", installed, f"Ansible installs docker, {', '.join(halves)}")]
+    try:
+        rc = steps.run_phases("deploy:carrier", phases)
+    finally:
+        for line in shown:
+            print(line, flush=True)
+    if rc == 0 and not halves:
         # THE MACHINE IS THE WHOLE OUTCOME, and saying so is the point of si#258. Before it, an
         # apt -> Docker -> Portainer playbook ran here with no branch in it, so a carrier that wanted a
         # machine got a workload it never asked for - and on a machine with no apt, a red run. "Created
@@ -1263,14 +1362,7 @@ def up(environment: str = "") -> int:
         log.ok(f"carrier '{carrier.name}' exists on {machine.node} and nothing was installed on "
                f"it - it declares no `portainer:` and no `runner:`, so what runs on it is this product's own to "
                f"deploy")
-        return 0
-
-    address = _address(carrier, machine, token)
-    if not address:
-        log.error(f"carrier '{carrier.name}' has no address yet - it is created but its interface has "
-                  f"not answered. Run this again in a moment; nothing was lost")
-        return 1
-    return _ansible(carrier, address, program, PORTAINER_PORT, directories_on(carrier.name))
+    return rc
 
 
 def _address(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token: str) -> str:

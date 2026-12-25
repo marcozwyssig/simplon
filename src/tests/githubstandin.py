@@ -236,7 +236,7 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
                     self._send(404, {"message": "Not Found"})
                     return
                 assert isinstance(body, dict)
-                for key in ("body", "name", "tag_name", "prerelease"):
+                for key in ("body", "name", "tag_name", "prerelease", "target_commitish"):
                     if key in body:
                         target[key] = body[key]
                 if "draft" in body and not shared["keep_draft"]:

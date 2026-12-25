@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING
 from simplon.adapters import docker, healthgate, hostpath, portainer
 from simplon.kernel import limits, log
 from simplon.kernel.run import run
+from simplon.kernel.steps import Phase, run_phases
 from simplon.manifest import context, deployment, environments
 from simplon.tasks import image
 
@@ -76,45 +77,60 @@ class DockerContainerBackend:
         spec = _container(env)
         ref = _reference(version)
         docker.ensure_docker()
-        if version.builds:
-            if not image.present_locally(ref):
-                raise context.TaskRefused(
-                    f"environment '{env.name}': `{deployment.LOCAL}` deploys what `build:image` tagged, "
-                    f"{ref}, and this machine's docker does not hold it, so nothing was started. Build it "
-                    f"first; pulling it instead would deploy something the build did not make")
-        else:
+        budget = 0
+
+        def held() -> int:
+            if version.builds:
+                if not image.present_locally(ref):
+                    raise context.TaskRefused(
+                        f"environment '{env.name}': `{deployment.LOCAL}` deploys what `build:image` tagged, "
+                        f"{ref}, and this machine's docker does not hold it, so nothing was started. Build it "
+                        f"first; pulling it instead would deploy something the build did not make")
+                return 0
             pulled = run(["docker", "pull", ref], capture=False, timeout=limits.DOCKER_PULL, terminal=False)
             if not pulled.ok:
                 log.warn(f"docker pull {ref} failed (rc {pulled.rc}"
                          f"{', timed out' if pulled.timed_out else ''}), so nothing was started")
                 return pulled.rc or 1
-        floor = healthcheck_floor(ref)
-        # decided 2026-12-09: no `health_budget_s:` means the floor; an explicit one under it is refused
-        budget = floor if spec.health_budget_s is None else spec.health_budget_s
-        if budget < floor:
-            raise context.TaskRefused(
-                f"environment '{env.name}': `container: health_budget_s: {budget}` is under "
-                f"{ref}'s HEALTHCHECK floor of {floor}s (start-period + retries x interval), so the gate "
-                f"could only give up while the container is still starting, and nothing was started. "
-                f"Declare at least {floor}, or leave it out and the floor is the budget")
-        values = portainer.stack_values(env)
-        argv = ["docker", "run", "-d", "--pull", "never", "--name", spec.name]
-        for port in spec.ports:
-            argv += ["-p", port]
-        for volume in spec.volumes:
-            argv += ["-v", volume_argv(volume, Path(context.current().root))]
-        for name in values:
-            argv += ["-e", name]
-        argv.append(ref)
-        log.info(f"starting container {spec.name} from {ref}")
-        started = run(argv, env=values, timeout=DOCKER_TIMEOUT_S)
-        if not started.ok:
-            log.warn(f"docker run failed (rc {started.rc}): {(started.err or '').strip()}")
-            return started.rc or 1
-        return healthgate.settle(healthgate.HealthGateSpec(
-            subjects=(spec.name,), budget_s=budget, label="container",
-            proves="the image's own HEALTHCHECK passes",
-            remediation=f"`docker logs {spec.name}` says why; `deploy {env.name} down` removes it"))
+            return 0
+
+        def started() -> int:
+            nonlocal budget
+            floor = healthcheck_floor(ref)
+            # decided 2026-12-09: no `health_budget_s:` means the floor; an explicit one under it is refused
+            budget = floor if spec.health_budget_s is None else spec.health_budget_s
+            if budget < floor:
+                raise context.TaskRefused(
+                    f"environment '{env.name}': `container: health_budget_s: {budget}` is under "
+                    f"{ref}'s HEALTHCHECK floor of {floor}s (start-period + retries x interval), so the gate "
+                    f"could only give up while the container is still starting, and nothing was started. "
+                    f"Declare at least {floor}, or leave it out and the floor is the budget")
+            values = portainer.stack_values(env)
+            argv = ["docker", "run", "-d", "--pull", "never", "--name", spec.name]
+            for port in spec.ports:
+                argv += ["-p", port]
+            for volume in spec.volumes:
+                argv += ["-v", volume_argv(volume, Path(context.current().root))]
+            for name in values:
+                argv += ["-e", name]
+            argv.append(ref)
+            log.info(f"starting container {spec.name} from {ref}")
+            up = run(argv, env=values, timeout=DOCKER_TIMEOUT_S)
+            if not up.ok:
+                log.warn(f"docker run failed (rc {up.rc}): {(up.err or '').strip()}")
+                return up.rc or 1
+            return 0
+
+        def healthy() -> int:
+            return healthgate.settle(healthgate.HealthGateSpec(
+                subjects=(spec.name,), budget_s=budget, label="container",
+                proves="the image's own HEALTHCHECK passes",
+                remediation=f"`docker logs {spec.name}` says why; `deploy {env.name} down` removes it"))
+
+        return run_phases("deploy:up", [
+            Phase("image", held, f"This machine's docker holds {ref}"),
+            Phase("container", started, f"docker starts {spec.name}"),
+            Phase("health", healthy, "The image's own HEALTHCHECK passes")])
 
     def destroy(self, env: "Environment") -> int:
         """`docker rm -f`. A container that is not there is the goal state; any other failure is the rc.
