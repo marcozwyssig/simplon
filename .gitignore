@@ -49,6 +49,6 @@ tests/reports/
 # one target and none with two (measured 2026-10-12 by si#344 B1's final review; Task 5's "still written"
 # was a leftover). The line stays for a one-target run and a test's copy; what `firn gen` writes is committed
 # (`generated:` in src/firn/delivery/simplon.firn).
-src/.firn-cache/
+/.firn-cache/
 # The firn editor's workspace, written per host by `support install` (si#900): it names this host's runtime.
 /simplon.code-workspace

@@ -6,7 +6,7 @@ own body, `cwd:` included - starts firn where its `firn.toml` is and hands every
 a "no project" that came back as 1 would read as "the model is wrong", and one that came back as 0 would
 be the recurring defect this repository hunts, a run that cannot tell "nothing to check" from "clean".
 
-The project is simplon's own (`src/firn.toml`, `src/firn/`), copied, so a model that stops checking takes this file with it.
+The project is simplon's own (`firn.toml`, `src/firn/`), copied, so a model that stops checking takes this file with it.
 
 AAA throughout.
 """
@@ -34,7 +34,7 @@ needs_docker = pytest.mark.skipif(not docker_is_usable(), reason="no docker daem
 
 
 def _rc(root: Path, command: str, extra: list[str] | None = None) -> int:
-    cfg = toolchain.declared({"image": FIRN_IMAGE, **BODIES[command], "cwd": "src"},
+    cfg = toolchain.declared({"image": FIRN_IMAGE, **BODIES[command], "cwd": "project"},
                              where=f"firn.{command}")
     line = toolchain.docker_argv(cfg, root=root, product="firn-e2e", instance="", extra=extra or [],
                                  network=str(BODIES[command]["network"]))
@@ -43,9 +43,9 @@ def _rc(root: Path, command: str, extra: list[str] | None = None) -> int:
 
 @pytest.fixture
 def tree(tmp_path):
-    """A product tree with simplon's own firn project: src/firn.toml and the model under src/firn/."""
-    shutil.copytree(OWN_MODEL, tmp_path / "src" / "firn", ignore=shutil.ignore_patterns(".firn-cache", "gen"))
-    shutil.copy(OWN_MODEL.parent / "firn.toml", tmp_path / "src" / "firn.toml")
+    """A product tree with simplon's own firn project in a folder below its root, so that `cwd:` has to be right."""
+    shutil.copytree(OWN_MODEL, tmp_path / "project" / "src" / "firn", ignore=shutil.ignore_patterns(".firn-cache", "gen"))
+    shutil.copy(OWN_MODEL.parents[1] / "firn.toml", tmp_path / "project" / "firn.toml")
     return tmp_path
 
 
@@ -61,7 +61,7 @@ def test_a_clean_model_checks_clean(tree):
 @needs_docker
 def test_a_broken_model_comes_back_as_1(tree):
     # arrange
-    model = tree / "src" / "firn" / "model" / "simplon" / "catalogue" / "groups.firn"
+    model = tree / "project" / "src" / "firn" / "model" / "simplon" / "catalogue" / "groups.firn"
     model.write_text(model.read_text() + "\nbroken {{{\n")
 
     # act
@@ -74,7 +74,7 @@ def test_a_broken_model_comes_back_as_1(tree):
 @needs_docker
 def test_no_project_comes_back_as_3_and_not_as_a_wrong_model(tree):
     # arrange: the directory is there, the firn.toml is not
-    (tree / "src" / "firn.toml").unlink()
+    (tree / "project" / "firn.toml").unlink()
 
     # act
     rc = _rc(tree, "validate")
@@ -95,12 +95,12 @@ def test_a_usage_error_comes_back_as_2(tree):
 @needs_docker
 def test_gen_writes_both_targets_and_the_fresh_catalogue_is_the_committed_one(tree):
     # arrange: the kinds the model declares, each by its `word`, the kernel's spelling (si#647)
-    kinds_model = tree / "src" / "firn" / "model" / "simplon" / "vocabulary" / "kinds.firn"
+    kinds_model = tree / "project" / "src" / "firn" / "model" / "simplon" / "vocabulary" / "kinds.firn"
     model = re.findall(r'^\w+ typeOf simplon\.pipeline\.ArtifactKind extends \S+ \{\n  word = "([^"]+)"',
                        kinds_model.read_text(), re.M)
     expected = set(model)
-    catalogue_file = tree / "src" / "simplon" / "catalogue.yaml"
-    page = tree / "src" / "site" / "content" / "with-what" / "kinds.md"
+    catalogue_file = tree / "project" / "src" / "simplon" / "catalogue.yaml"
+    page = tree / "project" / "src" / "site" / "content" / "with-what" / "kinds.md"
 
     # act: the copy carries no catalogue, so gen writes one from nothing - since si#561 the whole of it
     rc = _rc(tree, "gen")

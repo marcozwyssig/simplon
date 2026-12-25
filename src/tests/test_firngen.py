@@ -23,7 +23,8 @@ from conftest import docker_is_usable
 from firnrun import FIRN_IMAGE
 from simplon.tasks import firngen
 
-SRC = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
+SRC = ROOT / "src"
 needs_docker = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run firn in")
 
 #: `simplon.kernel.log.error`'s prefix, uncoloured as it is on a pipe (si#670 item 14).
@@ -324,7 +325,7 @@ def test_build_model_is_build_model_on_simplons_own_project():
 
     # assert: one leaf; wholeness and modes are build:model's own, from firn's report
     assert "depends_on" not in gen and "model-guard" not in build and "model-gen" not in build
-    assert gen["task"] == "build:model" and gen["with"]["cwd"] == "src"
+    assert gen["task"] == "build:model" and "cwd" not in gen["with"]
 
 
 #: si#645: firn v0.2.0 kept the renamed task's old class file with rc 0 (W301) and only build:model refused it;
@@ -339,7 +340,7 @@ def test_a_renamed_task_is_refused_against_the_real_firn(tmp_path):
     from firnrun import firn_rc
     project = tmp_path / "src"
     shutil.copytree(SRC / "firn", project / "firn")
-    shutil.copy(SRC / "firn.toml", project / "firn.toml")
+    shutil.copy(ROOT / "firn.toml", tmp_path / "firn.toml")
     shutil.copytree(SRC / "simplon", project / "simplon", ignore=shutil.ignore_patterns("__pycache__"))
     (project / "site" / "content" / "with-what").mkdir(parents=True)
     (project / "tests" / "generated").mkdir(parents=True)
@@ -352,12 +353,12 @@ def test_a_renamed_task_is_refused_against_the_real_firn(tmp_path):
     groups.write_text(groups.read_text().replace(placed, "task = simplon.catalogue.vcs_pushed\n"))
 
     # act
-    rc, out = firn_rc(tmp_path, "gen", "--format=json", cwd="src", image=FIRN_IMAGE)
+    rc, out = firn_rc(tmp_path, "gen", "--format=json", image=FIRN_IMAGE)
 
     # assert
     assert rc == 4
     assert [d["code"] for d in json.loads(out)["diagnostics"]] == ["W305"]
-    assert firngen.verdict(rc, out, project) == 4          # build:model: output not current (si#568)
+    assert firngen.verdict(rc, out, tmp_path) == 4          # build:model: output not current (si#568)
 
 
 @needs_docker
@@ -486,11 +487,11 @@ def test_validate_and_fmt_check_answer_on_simplons_own_project_with_the_real_fir
     from firnrun import firn_rc
     project = tmp_path / "src"
     shutil.copytree(SRC / "firn", project / "firn")
-    shutil.copy(SRC / "firn.toml", project / "firn.toml")
+    shutil.copy(ROOT / "firn.toml", tmp_path / "firn.toml")
 
     # act
-    validated, _ = firn_rc(tmp_path, "validate", "--format=json", cwd="src")
-    formatted, said = firn_rc(tmp_path, "fmt", "--check", cwd="src")
+    validated, _ = firn_rc(tmp_path, "validate", "--format=json")
+    formatted, said = firn_rc(tmp_path, "fmt", "--check")
 
     # assert
     assert validated == 0
@@ -1010,9 +1011,9 @@ def test_a_checkout_of_another_firn_output_is_no_hand_edit_and_a_hand_edit_still
     monkeypatch.setattr(context_mod, "_current", ProductContext(product, tmp_path, tmp_path / "sample.yaml"))
     project = tmp_path / "src"
     shutil.copytree(SRC / "firn", project / "firn")
-    shutil.copy(SRC / "firn.toml", project / "firn.toml")
-    (tmp_path / ".gitignore").write_text("src/.firn-cache/\n")
-    assert firn_rc(tmp_path, "gen", "--format=json", cwd="src")[0] == 0
+    shutil.copy(ROOT / "firn.toml", tmp_path / "firn.toml")
+    (tmp_path / ".gitignore").write_text(".firn-cache/\n")
+    assert firn_rc(tmp_path, "gen", "--format=json")[0] == 0
     _git(tmp_path, "init", "-q", "-b", "main")
     _git(tmp_path, "add", "-A")
     _git(tmp_path, "commit", "-q", "-m", "A")
@@ -1020,20 +1021,20 @@ def test_a_checkout_of_another_firn_output_is_no_hand_edit_and_a_hand_edit_still
     at_a = kinds.read_text(encoding="utf-8")
     assert at_a.count("property visibility typeOf") == 1
     kinds.write_text(at_a.replace("property visibility typeOf", "property visibility_b typeOf"), encoding="utf-8")
-    assert firn_rc(tmp_path, "gen", "--format=json", cwd="src")[0] == 0
+    assert firn_rc(tmp_path, "gen", "--format=json")[0] == 0
     _git(tmp_path, "commit", "-q", "-am", "B")
     changed = _git(tmp_path, "diff", "--name-only", "HEAD~1", "HEAD", "--", "src/simplon").split()
     assert changed, "B changed no generated file, so this test reproduces nothing"
     _git(tmp_path, "checkout", "-q", "HEAD~1")
-    assert (project / ".firn-cache").is_dir(), "firn left no cache, so this test reproduces nothing"
+    assert (tmp_path / ".firn-cache").is_dir(), "firn left no cache, so this test reproduces nothing"
 
     # act
-    checked_out = firngen.generate(_Ctx(), image=FIRN_IMAGE, cwd="src", network="none")
+    checked_out = firngen.generate(_Ctx(), image=FIRN_IMAGE, network="none")
     first = capsys.readouterr().err
     after_checkout = _git(tmp_path, "status", "--porcelain", "--", "src/simplon")
     schema = project / "simplon" / "model" / "artifactschema.py"
     schema.write_text(schema.read_text(encoding="utf-8") + "# a hand edit\n", encoding="utf-8")
-    hand_edited = firngen.generate(_Ctx(), image=FIRN_IMAGE, cwd="src", network="none")
+    hand_edited = firngen.generate(_Ctx(), image=FIRN_IMAGE, network="none")
     second = capsys.readouterr().err
 
     # assert: A's files are firn's, byte for byte after the run; the hand edit is kept and named

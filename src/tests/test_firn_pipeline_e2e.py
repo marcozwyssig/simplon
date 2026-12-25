@@ -37,7 +37,7 @@ def demo(tmp_path):
 @needs_docker
 def test_simplons_own_firn_project_checks_clean():
     # arrange / act
-    result = firn_result(SRC_FIRN.parents[1], "validate", cwd="src")
+    result = firn_result(SRC_FIRN.parents[1], "validate")
 
     # assert
     assert result.rc == 0, said(result)
@@ -106,7 +106,7 @@ def test_every_selector_relation_answers_what_the_fixture_says(demo, selector, e
 def test_the_vocabulary_is_twenty_kinds_each_reaching_artifact_and_extending_only_within_itself():
     # arrange / act: spec B.2 - one root, and every other kind reaches it. A kind refines the one it extends (si#647),
     # and `typeOf` names the class it is, so each kind is asked for its own parent and the chain is walked here
-    rc, kinds = firn_rc(SRC_FIRN.parents[1], "query", "ArtifactKind", cwd="src")
+    rc, kinds = firn_rc(SRC_FIRN.parents[1], "query", "ArtifactKind")
 
     # assert: the query exited clean, so an empty answer cannot be a failed query passing as green
     assert rc == 0
@@ -121,7 +121,7 @@ def test_the_vocabulary_is_twenty_kinds_each_reaching_artifact_and_extending_onl
     parent: dict[str, set[str]] = {}
     for name in sorted(names):
         rc_one, answer = firn_rc(SRC_FIRN.parents[1], "query",
-                                 f'ArtifactKind[name=="{name.rsplit(".", 1)[1]}"].extends', cwd="src")
+                                 f'ArtifactKind[name=="{name.rsplit(".", 1)[1]}"].extends')
         assert rc_one == 0, answer
         parent[name] = set(answer.split())
     assert parent[root] == {"simplon.pipeline.ArtifactEntry"}, "the root is an entry of `artifacts:` and no kind"

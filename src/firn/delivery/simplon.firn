@@ -177,7 +177,7 @@ simplon typeOf simplon.manifest.Product {
     // src/firn/model/simplon/vocabulary/kinds.firn, its `groups:` and `tasks:` from
     // src/firn/model/simplon/catalogue/ - and the website's kinds and
     // coordinates pages (kinds.md and coordinates.md in src/site/content/with-what/).
-    // `firn gen`, started in src/, where firn.toml is, through the kernel's `build:model` (si#400 4b).
+    // `firn gen`, started in the root, where firn.toml is, through the kernel's `build:model` (si#400 4b).
     //
     // WHAT IT DOES BESIDES `gen` IS TWO MEASURED DEFECTS' REPAIRS, not tidiness, and since si#400 4b
     // it does them from firn's own report (`gen --format=json`) instead of from two hand-typed file lists.
@@ -200,7 +200,7 @@ simplon typeOf simplon.manifest.Product {
     // region, the guard and its task with it.
     //
     // firn v0.22.0 on (firn#1478, si#918): a checkout, rebase or merge that brings another firn output back is
-    // regenerated, not a hand edit, so `build:model` keeps firn's cache (src/.firn-cache/) between runs again.
+    // regenerated, not a hand edit, so `build:model` keeps firn's cache (.firn-cache/) between runs again.
     //
     // Renaming or removing a catalogue task this file places takes three steps (si#1345), because this file is read with
     // the metamodel of the checkout and loaded against the committed catalogue: add the new task beside the old one and
@@ -212,9 +212,6 @@ Writes the catalogue (kinds, groups, tasks), the artifact schema, one class per 
       task = simplon.catalogue.build_model
       with image typeOf simplon.pipeline.Value {
         text = "ghcr.io/marcozwyssig/firn:v0.27.1"
-      }
-      with cwd typeOf simplon.pipeline.Value {
-        text = "src"
       }
       with network typeOf simplon.pipeline.Value {
         text = "none"
@@ -339,9 +336,6 @@ Writes the catalogue (kinds, groups, tasks), the artifact schema, one class per 
       }
       with network typeOf simplon.pipeline.Value {
         text = "none"
-      }
-      with cwd typeOf simplon.pipeline.Value {
-        text = "src"
       }
     }
     // THE KERNEL RULES ON ITSELF (si#240). This gate was built because a committed generated file had
@@ -506,7 +500,7 @@ The pytest suite, the type gate, the firn outputs against their model, the stale
       depends_on = product.simplon.simplon.test.suite, product.simplon.simplon.test.typecheck-python, product.simplon.simplon.test.model-verify, product.simplon.simplon.test.generated, product.simplon.simplon.test.manifest-model, product.simplon.simplon.test.release-notes
     }
     // `firn validate` over simplon's own pipeline model (si#371, si#410), through the kernel's own `test:model`
-    // since si#568: firn's rc passes through unchanged and is named. Started in src/, where firn.toml is.
+    // since si#568: firn's rc passes through unchanged and is named. Started in the root, where firn.toml is.
     run model typeOf simplon.pipeline.TaskCommand {
       task = simplon.catalogue.test_model
       with image typeOf simplon.pipeline.Value {
@@ -514,9 +508,6 @@ The pytest suite, the type gate, the firn outputs against their model, the stale
       }
       with network typeOf simplon.pipeline.Value {
         text = "none"
-      }
-      with cwd typeOf simplon.pipeline.Value {
-        text = "src"
       }
     }
     // si#522: the manifest exported fresh and validated against the M2 the kernel ships, in a firn project

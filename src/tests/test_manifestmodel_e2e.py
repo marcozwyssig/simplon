@@ -20,7 +20,7 @@ from simplon.tasks.migrate import migrate_text
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "manifests"
 SRC_FIRN = Path(__file__).resolve().parents[1] / "firn"
-SRC_FIRN_TOML = SRC_FIRN.parent / "firn.toml"
+SRC_FIRN_TOML = SRC_FIRN.parents[1] / "firn.toml"
 NAMES = sorted(p.stem for p in FIXTURES.glob("*.yaml"))
 
 needs_docker = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run firn in")
@@ -41,8 +41,8 @@ def test_a_reachable_manifest_exports_to_a_model_firn_accepts(tmp_path, name):
     mf = manifest_mod.load(text, catalogue=catalogue.load(), manifest_path=f"{name}.yaml")
     out = manifestmodel.export(mf, yaml.safe_load(text), name, manifestmodel.KERNEL_SECTIONS)
     shutil.copy(SRC_FIRN_TOML, tmp_path / "firn.toml")
-    shutil.copytree(SRC_FIRN, tmp_path / "firn")
-    target = tmp_path / "firn" / "model" / "product" / mangle(name)
+    shutil.copytree(SRC_FIRN, tmp_path / "src" / "firn")
+    target = tmp_path / "src" / "firn" / "model" / "product" / mangle(name)
     target.mkdir(parents=True, exist_ok=True)
     (target / f"{name}.firn").write_text(out, encoding="utf-8")
 
@@ -71,8 +71,8 @@ def test_a_manifest_with_system_packages_exports_to_a_model_firn_accepts(tmp_pat
     out = manifestmodel.export(mf, yaml.safe_load(text), name, manifestmodel.KERNEL_SECTIONS)
     assert "system_packages" in out
     shutil.copy(SRC_FIRN_TOML, tmp_path / "firn.toml")
-    shutil.copytree(SRC_FIRN, tmp_path / "firn")
-    target = tmp_path / "firn" / "model" / "product" / mangle(name)
+    shutil.copytree(SRC_FIRN, tmp_path / "src" / "firn")
+    target = tmp_path / "src" / "firn" / "model" / "product" / mangle(name)
     target.mkdir(parents=True, exist_ok=True)
     (target / f"{name}.firn").write_text(out, encoding="utf-8")
 
@@ -98,8 +98,8 @@ def test_a_manifest_with_ci_prepare_exports_to_a_model_firn_accepts(tmp_path):
     out = manifestmodel.export(mf, yaml.safe_load(text), name, manifestmodel.KERNEL_SECTIONS)
     assert "prepare = product.netctl.netctl.support.install" in out
     shutil.copy(SRC_FIRN_TOML, tmp_path / "firn.toml")
-    shutil.copytree(SRC_FIRN, tmp_path / "firn")
-    target = tmp_path / "firn" / "model" / "product" / mangle(name)
+    shutil.copytree(SRC_FIRN, tmp_path / "src" / "firn")
+    target = tmp_path / "src" / "firn" / "model" / "product" / mangle(name)
     target.mkdir(parents=True, exist_ok=True)
     (target / f"{name}.firn").write_text(out, encoding="utf-8")
 
