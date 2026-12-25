@@ -1135,7 +1135,10 @@ def main(*, app: typer.Typer, context: ProductContext,
     # launcher's own PYTHONPATH already exported. The product IS driven through its launcher, so that is
     # the name; it comes off `simplon.manifest.context.launcher`, the same spelling the generated workflows call
     # and the generated completion registers on.
-    run_app(app, prog_name=launcher(context.name))
+    from simplon.tasks import runreport  # si#1368: a run that executed tests ends with one report over them
+
+    with runreport.of_run(sys.argv[1:]):
+        run_app(app, prog_name=launcher(context.name))
 
 
 def run_app(app: typer.Typer, *, prog_name: str) -> None:

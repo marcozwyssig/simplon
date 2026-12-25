@@ -1,0 +1,726 @@
+"""One Allure report per run, over every test level the run executed (si#1368).
+
+HOW THE RESULTS GET THERE. Every command that runs a test level leaves a HAND-IN, a directory of its own below
+`<reports>/levels/`: its result files and `level.json`, the record that says which level, which run, how it ended.
+The record is written BEFORE the level starts ("started") and again when it ended, so a level that was killed is
+told from one nobody ran. One function (`assemble`) makes a report out of hand-ins, whoever collected them: the end
+of a run on a workstation, `test:report`, `test:accept`, or the last job of a derived workflow, which gets every
+other job's hand-ins as artifacts.
+
+WHAT IS A LEVEL'S COMMAND (`entries`): each gate of `suites:`, whichever command runs it; each `test:unit` command;
+and a command of the `test` group named after a level, or `build unit`, where the kernel's own scaffold puts it (not
+`build acceptance`: that writes a document). Nothing of it is declared twice.
+
+WHERE A RUNNER'S RESULTS ARE. `test:unit` hands pytest a JUnit path inside the hand-in, which needs no plugin. For any
+other runner the kernel knows result FORMATS (`allure.COUNTABLE`) and not places: after the command it takes every
+JUnit or TRX file below the product root written since the command started - Gradle's `build/test-results/*/TEST-*.xml`
+in any module, Maven's surefire reports, a `ctest --output-junit` or `jest-junit` file. A directory the product names
+itself (`suites: report: merge:`, a gate's `results_from:`) wins: when one holds fresh files, nothing is searched. A
+runner that writes no file leaves nothing to find, and the report says that instead of showing the level green.
+
+GROUPED BY LEVEL, measured on the pinned allure 2.44.0. An allure raw result takes `parentSuite`, so its own one moves
+one level down. A JUnit XML cannot (si#79: its plugin sets resultFormat, suite, host, testClass and package and nothing
+adds a sixth), but its `suite` IS the `<testsuite name>`: the copy in the report carries the level there and the class
+in front of the test's name. A TRX's `suite` is the class name of its `<TestMethod>`, treated the same. The file is still read by allure's own plugin, nothing is converted, and the runner's own
+file is not touched.
+
+WHAT DID NOT RUN is a top-level entry of the report beside the levels, `system: NOT RUN`, with one test marked skipped
+(broken where something was lost), so the overview is never all green with a level missing. The entry says it is
+simplon's and why.
+
+THE RUN is what one start of the launcher does, its plan's steps included: `RUN_ENV` carries its id to them. A report
+at the end of a run takes the hand-ins of that id and no other (si#70). `test:report` typed on its own has no run
+behind it and takes what is there, as it always did, with the time of each.
+
+IN CI every step is a start of its own, so nothing is rendered at the end of each: `test:report` does it, in the one
+job or in a last one (`cipipeline`).
+
+A REPORT NEVER CHANGES A VERDICT. A hand-in or an automatic report that cannot be written is said loudly and the
+command keeps its exit code; `test:report` and `test:accept` stay red on a failed render (si#6), since that is their
+own job.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import posixpath
+import re
+import shutil
+import time
+import uuid
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple
+from xml.etree import ElementTree
+
+from simplon.adapters import hostinstall
+from simplon.kernel import log
+from simplon.manifest import context, outputs
+from simplon.model.command import TaskCommand
+from simplon.tasks import allure
+
+if TYPE_CHECKING:
+    from simplon.manifest.load import Manifest
+    from simplon.tasks.testrun import Suites
+
+#: Below the reports directory: the hand-ins, the directory a report is assembled in, and where the last job of a
+#: workflow finds the other jobs' hand-ins.
+HANDINS, ASSEMBLED, JOBS = "levels", "allure-run", "jobs"
+RECORD = "level.json"
+#: What `test:unit` lets pytest write into its hand-in.
+JUNIT = "junit.xml"
+#: Beside the hand-ins: which run rendered a report, and from which of them.
+RENDERED = "report.json"
+
+#: The id of the run this process belongs to, `<epoch second>-<random>`; the outermost start of the launcher sets it.
+RUN_ENV = "DELIVERY_RUN"
+#: In a derived workflow with several test jobs: this job's name (a matrix cell's included) and its attempt.
+JOB_ENV, ATTEMPT_ENV = "DELIVERY_TEST_JOB", "DELIVERY_TEST_ATTEMPT"
+#: Its last job: what each job was to run (`Unit` as JSON), and GitHub's `needs` context.
+PLAN_ENV, NEEDS_ENV = "DELIVERY_TEST_PLAN", "DELIVERY_TEST_NEEDS"
+
+STARTED, PASSED, FAILED, NOT_RUN = "started", "passed", "failed", "not-run"
+
+#: The levels a reader looks for whatever the product declares (`integration` only where one does).
+EXPECTED = ("unit", "system", "acceptance")
+
+#: Directories no runner leaves its results in, and where a search would cost the most or find another tool's files.
+_NOT_SEARCHED = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", "site-packages", ".gradle"})
+
+NO_FILE_HINT = ("No JUnit or TRX file was written while it ran. Let the runner write one (pytest `--junit-xml=`, ctest "
+                "`--output-junit`, dotnet test `--logger trx`), or name its directory under `suites: report: merge:`. "
+                "A runner that found everything up to date (Gradle) writes none either")
+
+
+class Entry(NamedTuple):
+    """One test level command of the product: its hand-in's directory name, its level ("" off the norm), what the
+    report calls it, and the command words that run it."""
+
+    slug: str
+    level: str
+    heading: str
+    words: tuple[str, ...]
+
+
+def entries(mf: "Manifest", cfg: "Suites | None") -> tuple[Entry, ...]:
+    """Every test level command the manifest declares, the gates first and in their order."""
+    from simplon.tasks import testrun  # lazy: it builds on this module
+    leaves = [(group.split(".", 1)[0], name, f"{group.replace('.', ' ')} {name}", spec)
+              for group, members in mf.commands.items() for name, spec in members.items()
+              if isinstance(spec, TaskCommand)]
+    out: list[Entry] = []
+    taken: set[str] = set()
+    for gate in cfg.gates if cfg else ():
+        words = tuple(said for top, name, said, spec in leaves if said == gate.command
+                      or (spec.task == testrun.GATE_COORDINATE and (spec.with_ or {}).get("name", name) == gate.name)
+                      or (top == "test" and name == gate.name))
+        taken.update(words)
+        out.append(Entry(gate.name, testrun.level_of(gate.name), gate.name, words))
+    for top, name, said, spec in leaves:
+        level = testrun.level_of(name)
+        if spec.task == "test:unit":
+            level = "unit"
+        elif not (level and (top == "test" or (top == "build" and name == "unit"))):
+            continue
+        if said not in taken:
+            named = testrun.level_of(name) == level
+            slug = re.sub(r"[^A-Za-z0-9._-]", "-", said)
+            out.append(Entry(slug, level, name if named else f"{level} ({said})", (said,)))
+    # Two commands of one name are two entries and need two names in the report: a gate or the `test` group keeps it.
+    plain: dict[str, str] = {}
+    for entry in sorted(out, key=lambda entry: entry.slug.startswith("build-")):
+        plain.setdefault(entry.heading, entry.slug)
+    return tuple(entry if plain[entry.heading] == entry.slug
+                 else entry._replace(heading=f"{entry.heading} ({' '.join(entry.words)})") for entry in out)
+
+
+def suites_of(data: Mapping[str, object], source: str = "manifest") -> "Suites | None":
+    from simplon.tasks import testrun
+    return testrun.declared(data, source) if data.get("suites") else None
+
+
+def reports_of(data: Mapping[str, object], source: str = "manifest") -> str:
+    """The reports directory, relative to the product root: `suites: reports:` and its defaults, and for a product
+    without `suites:` the one below the build output, which every product ignores in git."""
+    cfg = suites_of(data, source)
+    return cfg.reports if cfg else posixpath.join(outputs.declared(data, source), "reports")
+
+
+def _reports(cfg: "Suites | None" = None) -> Path:
+    ctx = context.current()
+    return ctx.root / cfg.reports if cfg else ctx.root / reports_of(ctx.manifest_data(), str(ctx.manifest_path))
+
+
+# --- a hand-in ---------------------------------------------------------------------------------------------------
+
+
+def _tally(path: Path) -> tuple[int | None, int]:
+    """The test cases in a result file (None: a format the kernel cannot count) and how many of them are red."""
+    if path.name.endswith("-result.json"):
+        try:
+            status = json.loads(path.read_text(encoding="utf-8")).get("status")
+        except (OSError, ValueError, AttributeError):
+            return None, 0
+        return 1, int(status in ("failed", "broken"))
+    cases = allure._cases_in(str(path))
+    if cases is None:
+        return None, 0
+    red = 0
+    for element in ElementTree.parse(path).getroot().iter():
+        tag = allure._tag(element)
+        red += (tag in ("failure", "error") or (tag == "UnitTestResult" and element.get("outcome") == "Failed")
+                or (tag == "test" and element.get("result") == "Fail"))
+    return cases, red
+
+
+def _stamp(path: Path) -> list[object]:
+    return [str(path), path.stat().st_mtime_ns]
+
+
+def _named_dirs(cfg: "Suites | None", root: Path) -> list[Path]:
+    """The directories the product itself names as holding results."""
+    if cfg is None:
+        return []
+    named = [*cfg.merge, *(gate.results_from for gate in cfg.gates if gate.results_from)]
+    return [root / name for name in dict.fromkeys(named)]
+
+
+def _files(directory: Path) -> list[Path]:
+    return sorted(path for path in directory.glob("*") if path.is_file() and path.name != allure.ENVIRONMENT)
+
+
+def _written_since(root: Path, since: float, passed_over: Sequence[Path]) -> list[Path]:
+    """Every result file below `root` written since `since`: recognised by its content, not by its place."""
+    over = {str(path) for path in passed_over}
+    found: list[Path] = []
+    for here, dirs, names in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in _NOT_SEARCHED and os.path.join(here, d) not in over)
+        for name in sorted(names):
+            path = Path(here, name)
+            if name.lower().endswith((".xml", ".trx")):
+                with contextlib.suppress(OSError):  # gone, or a dangling link: not a result
+                    if path.stat().st_mtime >= since and allure._cases_in(str(path)) is not None:
+                        found.append(path)
+    return found
+
+
+@dataclass
+class HandIn:
+    """One level's hand-in while its command runs. Nothing here raises: `_guarded` says what went wrong."""
+
+    entry: Entry
+    directory: Path
+    root: Path
+    cfg: "Suites | None"
+    since: float
+    #: Whether to search the product for result files: not for a gate whose pytest the kernel starts itself.
+    search: bool = True
+    #: What lay in the shared results directory before a gate ran (name -> mtime), None for a plain command.
+    before: "dict[str, int] | None" = None
+    record: dict[str, object] = field(default_factory=dict)
+
+    def open(self) -> None:
+        shutil.rmtree(self.directory, ignore_errors=True)
+        self.directory.mkdir(parents=True)
+        self.record = {"slug": self.entry.slug, "level": self.entry.level, "heading": self.entry.heading,
+                       "run": os.environ.get(RUN_ENV, ""), "job": os.environ.get(JOB_ENV, ""),
+                       "attempt": os.environ.get(ATTEMPT_ENV, ""), "started": self.since, "state": STARTED,
+                       "line": "started, and did not end", "cases": 0, "red": 0, "uncounted": 0, "claims": []}
+        self._write()
+
+    def _write(self) -> None:
+        (self.directory / RECORD).write_text(json.dumps(self.record, indent=1) + "\n", encoding="utf-8")
+
+    def _take(self, files: Sequence[Path]) -> None:
+        for path in files:
+            name, n = path.name, 1
+            while (self.directory / name).exists():  # two modules with a test class of one name
+                n += 1
+                name = f"{n}-{path.name}"
+            shutil.copy2(path, self.directory / name)
+
+    def close(self, state: str, line: str, results: "Path | None" = None) -> None:
+        """Collect the level's result files and write how it ended. `results` is a gate's shared directory."""
+        claimed = _claims(self.directory.parent)
+        declared = [path for directory in _named_dirs(self.cfg, self.root) if directory.is_dir()
+                    for path in _files(directory)
+                    if path.stat().st_mtime >= self.since and _stamp(path) not in claimed]
+        mine: list[Path] = []
+        searched = False
+        if state != NOT_RUN:
+            if results is not None and results.is_dir() and self.before is not None:
+                mine = [path for path in _files(results) if self.before.get(path.name) != path.stat().st_mtime_ns]
+            own = self.directory / JUNIT
+            if not mine and declared:  # the product says where they are; the kernel's JUnit would show each twice
+                own.unlink(missing_ok=True)
+                mine = declared
+            elif not mine and not own.is_file():
+                searched = self.search and bool(self.entry.heading)
+                if searched:
+                    mine = [path for path in _written_since(self.root, self.since, [
+                        self.directory.parent.parent, outputs.root() / outputs.HOME, outputs.root() / "cache"])
+                        if _stamp(path) not in claimed]
+        self._take(mine)
+        names = {path.name for path in mine}
+        self.record["claims"] = [_stamp(path) for path in dict.fromkeys((*mine, *declared))
+                                 if path in mine or path.name in names]
+        for path in _files(self.directory):
+            if path.name.endswith("-result.json") or path.suffix.lower() in (".xml", ".trx"):
+                cases, red = _tally(path)
+                for key, more in (("cases", cases or 0), ("red", red), ("uncounted", int(cases is None))):
+                    self.record[key] = int(str(self.record[key])) + more
+        self.record.update(state=state, line=line, searched=searched, parent=self.cfg.parent_suite if self.cfg else "")
+        self._write()
+
+
+def _claims(handins: Path) -> list[object]:
+    """The files hand-ins already took, as (path, mtime): a file is one level's result and no other's."""
+    return [claim for _, record in _read(handins) for claim in _list(record.get("claims"))]
+
+
+def _list(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _read(directory: Path) -> list[tuple[Path, dict[str, object]]]:
+    """Every hand-in below `directory`, oldest first. An unreadable record is a level with no word on how it ended."""
+    out: list[tuple[Path, dict[str, object]]] = []
+    for path in directory.rglob(RECORD):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            record = None
+        if not isinstance(record, dict):
+            log.warn(f"{path} cannot be read, so its level is in the report as one that did not end")
+            record = {"slug": path.parent.name, "heading": path.parent.name, "state": STARTED,
+                      "line": "its record cannot be read"}
+        out.append((path.parent, record))
+    return sorted(out, key=lambda pair: (float(str(pair[1].get("started") or 0)), str(pair[0])))
+
+
+@contextlib.contextmanager
+def _guarded(what: str) -> Iterator[None]:
+    """The report is not the verdict: whatever goes wrong with it is said, and the command keeps its exit code."""
+    try:
+        yield
+    except Exception as exc:  # noqa: BLE001 - reported, and never the reason a test command changes its verdict
+        log.error(f"{what}: {type(exc).__name__}: {exc}. The verdict of the tests is not touched by this")
+
+
+_open: list[HandIn] = []
+
+
+def begin(entry: Entry, *, cfg: "Suites | None", results: "Path | None" = None,
+          search: bool = True) -> "HandIn | None":
+    """Open `entry`'s hand-in, or None after saying why not."""
+    with _guarded(f"the results of {entry.heading} will be missing in the test report"):
+        root = context.current().root
+        handin = HandIn(entry, _reports(cfg) / HANDINS / entry.slug, root, cfg, float(int(time.time())), search)
+        if results is not None:
+            handin.before = ({path.name: path.stat().st_mtime_ns for path in _files(results)}
+                             if results.is_dir() else {})
+        handin.open()
+        _open.append(handin)
+        return handin
+    return None
+
+
+def end(handin: "HandIn | None", state: str, line: str, results: "Path | None" = None) -> None:
+    if handin is None:
+        return
+    if handin in _open:
+        _open.remove(handin)
+    with _guarded(f"the results of {handin.entry.heading} are missing in the test report"):
+        handin.close(state, line, results)
+
+
+def junit_file() -> "str | None":
+    """Where the level now running may write a JUnit XML, or None when nothing collects it."""
+    return str(_open[-1].directory / JUNIT) if _open else None
+
+
+# --- the report --------------------------------------------------------------------------------------------------
+
+
+class Unit(NamedTuple):
+    """One job of a workflow (one cell of a matrix job) as its last job expects it: the name its records carry, the
+    job's key in `needs`, the output holding the attempt it ran in, and the hand-ins it was to leave."""
+
+    name: str
+    needs: str
+    output: str
+    levels: tuple[str, ...]
+
+
+class Line(NamedTuple):
+    """What the report says about one level: its name there, how it ended, and the sentence."""
+
+    heading: str
+    state: str
+    said: str
+
+
+def _grouped(path: Path, dst: Path, heading: str, parent: str, seen: set[tuple[str, str, str]]) -> None:
+    """Copy one result file into the report, under `heading` where its format can say so."""
+    target = dst / f"{uuid.uuid4().hex[:8]}-{path.name}"
+    if path.name.endswith("-result.json"):
+        try:
+            result = json.loads(path.read_text(encoding="utf-8"))
+            labels = [label for label in result.get("labels") or [] if isinstance(label, dict)]
+        except (ValueError, AttributeError):
+            shutil.copy2(path, target)
+            return
+        above = [str(label.get("value")) for name in ("parentSuite", "suite") for label in labels
+                 if label.get("name") == name]
+        if heading:
+            labels = [label for label in labels if label.get("name") not in ("parentSuite", "suite")]
+            labels += [{"name": "parentSuite", "value": heading}]
+            labels += [{"name": "suite", "value": " / ".join(above)}] if above else []
+            # One history id is one test to allure, which shows its last result and hides the others as retries: a
+            # test that is red in one matrix cell and green in the next would be green.
+            if result.get("historyId"):
+                result["historyId"] = hashlib.md5(f"{heading}:{result['historyId']}".encode()).hexdigest()
+        elif not any(label.get("name") == "parentSuite" for label in labels) and parent:
+            labels.append({"name": "parentSuite", "value": parent})
+        target.write_text(json.dumps({**result, "labels": labels}), encoding="utf-8")
+        return
+    if heading and path.suffix.lower() in (".xml", ".trx"):
+        with contextlib.suppress(ElementTree.ParseError):
+            tree = ElementTree.parse(path)
+            if tree.getroot().tag.startswith("{"):  # a TRX: allure reads no result from one written with a prefix
+                ElementTree.register_namespace("", tree.getroot().tag[1:].split("}")[0])
+            if allure._tag(tree.getroot()) == "TestRun":  # its result already names the class before the test
+                for element in tree.getroot().iter():
+                    if allure._tag(element) == "TestMethod":
+                        element.set("className", heading)
+                tree.write(target, encoding="utf-8", xml_declaration=True)
+                return
+            if allure.COUNTABLE.get(allure._tag(tree.getroot())) == "testcase":
+                here: set[tuple[str, str, str]] = set()
+                for element in tree.getroot().iter():
+                    if allure._tag(element) == "testsuite":
+                        element.set("name", heading)
+                    elif allure._tag(element) == "testcase":
+                        owner, name = element.get("classname", ""), element.get("name", "")
+                        said = name if not owner or name.startswith(owner) else f"{owner}.{name}"
+                        key, n = (heading, owner, said), 1
+                        while key in seen:  # the same class and test in two modules: allure would hide one of them
+                            n += 1
+                            key = (heading, owner, f"{said} [{n}]")
+                        here.add(key)
+                        element.set("name", key[2])
+                seen |= here
+                tree.write(target, encoding="utf-8", xml_declaration=True)
+                return
+    # Everything else as it is. An attachment keeps its name, by which its result refers to it.
+    shutil.copy2(path, dst / path.name if path.suffix.lower() not in (".xml", ".trx") else target)
+
+
+def _statement(dst: Path, heading: str, status: str, said: str, hint: str = "") -> None:
+    """simplon's own entry in the report, for what no test result can say."""
+    now = int(time.time() * 1000)
+    ident = uuid.uuid4().hex
+    (dst / f"{ident}-result.json").write_text(json.dumps({
+        "uuid": ident, "historyId": ident, "name": f"simplon: {said}", "status": status, "stage": "finished",
+        "start": now, "stop": now, "statusDetails": {"message": f"{said}. {hint}(an entry of simplon's, not a test)"},
+        "labels": [{"name": "parentSuite", "value": heading}]}), encoding="utf-8")
+
+
+def _place(directory: Path, record: Mapping[str, object], dst: Path, heading: str,
+           seen: set[tuple[str, str, str]], dated: bool) -> Line:
+    """One hand-in into the report: its files under `heading`, and simplon's entry where they do not carry the
+    verdict on their own."""
+    state, line = str(record.get("state")), str(record.get("line"))
+    if dated:
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(str(record.get("started") or 0))))
+        line = f"{line}, at {when}"
+    if state == NOT_RUN:
+        _statement(dst, f"{heading}: NOT RUN", "skipped", line)
+        return Line(heading, NOT_RUN, line)
+    for path in _files(directory):
+        if path.name != RECORD:
+            _grouped(path, dst, heading, str(record.get("parent") or ""), seen)
+    if not heading:  # `merge:` files of a command that is no level: they come under their own names
+        return Line("", state, line)
+    if not (record.get("cases") or record.get("uncounted")):
+        why = line if state == STARTED else f"{line}, and left no results"
+        hint = f"{NO_FILE_HINT}. " if state == PASSED and record.get("searched") else ""
+        _statement(dst, f"{heading}: NO RESULTS", "unknown" if state == PASSED else "broken", why, hint)
+        if hint:
+            log.info(f"{heading}: {hint.strip()}")
+        return Line(heading, FAILED if state == FAILED else STARTED, why)
+    if state != PASSED and not record.get("red"):
+        # Every test that reported is green and the level is not: killed half way, or red for another reason.
+        _statement(dst, heading, "broken", line)
+    return Line(heading, state, f"{line} ({record.get('cases')} tests, {record.get('red')} red)")
+
+
+def assemble(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, object]]], expected: Sequence[Entry],
+             run: str = "", since: "float | None" = None) -> list[Line]:
+    """The report's input from local hand-ins: those of `run`, without one those started since `since`, and without
+    either all of them, each with its time."""
+    shutil.rmtree(dst, ignore_errors=True)
+    dst.mkdir(parents=True)
+    seen: set[tuple[str, str, str]] = set()
+    taken = [(path, record) for path, record in handins if _belongs(record, run, since)]
+    placed = [_place(path, record, dst, str(record.get("heading") or ""), seen, dated=not run and since is None)
+              for path, record in taken]
+    lines = [line for line in placed if line.heading]
+    there = {record.get("slug") for _, record in taken}
+    for entry in expected:
+        if entry.slug not in there:
+            said = "not run in this run" if run or since is not None else "there are no results of it"
+            _statement(dst, f"{entry.heading}: NOT RUN", "skipped", said)
+            lines.append(Line(entry.heading, NOT_RUN, said))
+    return lines
+
+
+def _belongs(record: Mapping[str, object], run: str, since: "float | None") -> bool:
+    if run:
+        return record.get("run") == run
+    return since is None or float(str(record.get("started") or 0)) >= since
+
+
+def assemble_jobs(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, object]]], expected: Sequence[Entry],
+                  units: Sequence[Unit], needs: Mapping[str, object]) -> list[Line]:
+    """The report's input from the hand-ins of a workflow's jobs. Each job counts with the attempt it last ran in
+    (`needs`), so the results of an attempt a re-run replaced are not taken, and are named."""
+    shutil.rmtree(dst, ignore_errors=True)
+    dst.mkdir(parents=True)
+    seen: set[tuple[str, str, str]] = set()
+    headings = {entry.slug: entry.heading for entry in expected}
+    # In a run's first attempt there is only one to ask for, whatever a job managed to say about itself.
+    this = os.environ.get(ATTEMPT_ENV, "")
+    first = this if this.endswith(".1") else ""
+    often = [slug for unit in units for slug in unit.levels]
+    lines: list[Line] = []
+    for unit in units:
+        need = needs.get(unit.needs)
+        body = need if isinstance(need, Mapping) else {}
+        result = str(body.get("result") or "unknown")
+        given = body.get("outputs")
+        attempt = str((given if isinstance(given, Mapping) else {}).get(unit.output) or first)
+        of_job = [(path, record) for path, record in handins if record.get("job") == unit.name]
+        mine = {str(record.get("slug")): (path, record) for path, record in of_job
+                if attempt and record.get("attempt") == attempt}
+        for slug in (*unit.levels, *(slug for slug in mine if slug not in unit.levels)):
+            heading = headings.get(slug) or str(mine[slug][1].get("heading") or "" if slug in mine else slug)
+            if heading and often.count(slug) > 1:
+                heading = f"{heading} ({unit.name})"
+            if slug in mine:
+                path, record = mine[slug]
+                line = _place(path, record, dst, heading, seen, dated=False)
+                lines += [line] if heading else []
+            elif result == "skipped":
+                said = f"its job {unit.name} was skipped"
+                _statement(dst, f"{heading}: NOT RUN", "skipped", said)
+                lines.append(Line(heading, NOT_RUN, said))
+            else:
+                old = sorted({str(record.get("attempt")).rsplit(".", 1)[-1] for _, record in of_job if record.get("slug") == slug})
+                said = (f"no results arrived from job {unit.name}, which ended with '{result}'"
+                        + (f"; those of attempt {', '.join(old)} are not this one's and were left out" if old else "")
+                        if not mine else
+                        f"job {unit.name} ended with '{result}' without starting it")
+                _statement(dst, f"{heading}: NO RESULTS", "broken", said)
+                lines.append(Line(heading, STARTED, said))
+    for entry in expected:
+        if entry.slug not in often:
+            said = "no job of this workflow runs it"
+            _statement(dst, f"{entry.heading}: NOT RUN", "skipped", said)
+            lines.append(Line(entry.heading, NOT_RUN, said))
+    return lines
+
+
+def _say(lines: Sequence[Line], dst: Path, expected: Sequence[Entry]) -> None:
+    """The same sentences in the report's Environment, on the terminal and on the workflow run's page."""
+    held = {entry.level for entry in expected}
+    said = {line.heading: f"{'NOT RUN - ' if line.state == NOT_RUN else ''}{line.said}" for line in lines}
+    for line in lines:
+        (log.ok if line.state == PASSED else log.warn)(f"report: {line.heading}: {said[line.heading]}")
+    said.update({level: "this product declares none" for level in EXPECTED if level not in held})
+    # A properties file ends a key at the first blank, so `unit (ci)` and `unit (nightly)` would be one line.
+    allure.write_environment(str(dst), {"level." + re.sub(r"[\s=:]+", "-", name): text for name, text in said.items()})
+    page = os.environ.get("GITHUB_STEP_SUMMARY")
+    if page:
+        with _guarded("the run's summary page has no list of the test levels"), open(page, "a", encoding="utf-8") as stream:
+            stream.write("## Test levels\n\n| level | result |\n|---|---|\n" + "".join(
+                f"| {name} | {text.replace('|', '/')} |\n" for name, text in said.items()) + "\n")
+
+
+def _expected(cfg: "Suites | None" = None) -> tuple[Entry, ...]:
+    """The levels a report answers for. `build unit` beside a unit level of the `test` group or a gate is a second way
+    to the same tests, so it is not missed when the other one ran."""
+    ctx = context.current()
+    every = entries(ctx.manifest(), cfg or suites_of(ctx.manifest_data(), str(ctx.manifest_path)))
+    second = [entry for entry in every if entry.words and entry.slug.startswith("build-")
+              and any(other.level == entry.level and not other.slug.startswith("build-") for other in every)]
+    return tuple(entry for entry in every if entry not in second)
+
+
+def render(cfg: "Suites | None", *, run: str = "", since: "float | None" = None) -> allure.Render:
+    """The one report of a run: every hand-in of `run` (all of them without one), what lies in the shared results
+    directory that no hand-in holds (`merge:`, a product's own runner), and what did not run."""
+    root = context.current().root
+    reports = _reports(cfg)
+    dst = reports / ASSEMBLED
+    expected = _expected(cfg)
+    handins = _read(reports / HANDINS)
+    lines = assemble(dst, handins=handins, expected=expected, run=run, since=since)
+    shared = reports / "allure-results"
+    # After a merge a file lies in the shared directory AND in the hand-in that took it from the same source.
+    claimed = [claim for _, record in handins if _belongs(record, run, since) for claim in _list(record.get("claims"))]
+    names = {Path(str(claim[0])).name for claim in claimed if isinstance(claim, list)}
+    unclaimed = {path.name for directory in _named_dirs(cfg, root) if directory.is_dir() for path in _files(directory)
+                 if _stamp(path) not in claimed and (since is None or path.stat().st_mtime >= since)}
+    if shared.is_dir():
+        for path in _files(shared):
+            if (since is None or path.stat().st_mtime >= since) and (path.name not in names or path.name in unclaimed):
+                shutil.copy2(path, dst / path.name)
+        environment = shared / allure.ENVIRONMENT
+        if environment.is_file() and (since is None or environment.stat().st_mtime >= since):
+            allure.write_environment(str(dst), allure.read_environment(str(environment)))
+    return _rendered(reports, dst, lines, expected, run,
+                     [str(record.get("slug")) for _, record in handins if record.get("run") == run])
+
+
+def _rendered(reports: Path, dst: Path, lines: Sequence[Line], expected: Sequence[Entry], run: str,
+              slugs: Sequence[str]) -> allure.Render:
+    _say(lines, dst, expected)
+    got = allure.render_report(str(reports), str(dst))
+    if got.ok:
+        shutil.rmtree(dst, ignore_errors=True)
+        (reports / HANDINS).mkdir(parents=True, exist_ok=True)
+        (reports / HANDINS / RENDERED).write_text(json.dumps({"run": run, "levels": sorted(slugs)}), encoding="utf-8")
+    return got
+
+
+def of_jobs() -> bool:
+    """Whether this `test:report` is the last job of a derived workflow, over the other jobs' hand-ins."""
+    return bool(os.environ.get(PLAN_ENV))
+
+
+def render_jobs() -> allure.Render:
+    """The report of a workflow run, in its last job."""
+    reports = _reports()
+    units = [Unit(str(body["name"]), str(body["needs"]), str(body["output"]), tuple(body["levels"]))
+             for body in json.loads(os.environ[PLAN_ENV])]
+    needs = json.loads(os.environ.get(NEEDS_ENV) or "{}")
+    dst = reports / ASSEMBLED
+    expected = _expected()
+    lines = assemble_jobs(dst, handins=_read(reports / JOBS), expected=expected, units=units, needs=needs)
+    return _rendered(reports, dst, lines, expected, "", ())
+
+
+# --- a run -------------------------------------------------------------------------------------------------------
+
+
+def run_of() -> tuple[str, "float | None"]:
+    """The run whose results a `test:report` reports: the plan it is a step of, or ("", None) typed on its own."""
+    run = os.environ.get(RUN_ENV, "")
+    if not run or _outermost:
+        return "", None
+    return run, float(run.split("-", 1)[0])
+
+
+#: Whether this process is the start of the run rather than a step of it.
+_outermost = False
+
+
+def _command_of(argv: Sequence[str], mf: "Manifest") -> str:
+    """The command words `argv` starts with (`test unit`), also from a flat alias (`unit`); "" for none."""
+    said = {f"{group.replace('.', ' ')} {name}" for group, members in mf.commands.items() for name in members}
+    for n in range(len(argv), 1, -1):
+        if " ".join(argv[:n]) in said:
+            return " ".join(argv[:n])
+    return (mf.path_by_name(argv[0]) or "").replace(".", " ") if argv else ""
+
+
+def _spec(mf: "Manifest", words: str) -> object:
+    *group, name = words.split(" ")
+    return mf.commands.get(".".join(group), {}).get(name)
+
+
+@contextlib.contextmanager
+def of_run(argv: Sequence[str]) -> Iterator[None]:
+    """Around ONE start of the launcher: a level's command hands its results in, and the outermost start makes the
+    report of everything the run executed. Every command passes here; one that runs no test pays a manifest lookup."""
+    global _outermost
+    if {"--help", "-h"} & set(argv):
+        yield
+        return
+    was, inherited = _outermost, os.environ.get(RUN_ENV)
+    _outermost = not inherited
+    if _outermost:
+        os.environ[RUN_ENV] = f"{int(time.time())}-{uuid.uuid4().hex[:8]}"
+    run = os.environ[RUN_ENV]
+    handin: HandIn | None = None
+    state, line, interrupted = FAILED, "failed", False
+    try:
+        with _guarded("this run's test results are not collected"):
+            handin = _begun(argv)
+        try:
+            yield
+            state, line = PASSED, "passed"
+        except SystemExit as ended:
+            rc = ended.code if isinstance(ended.code, int) else int(ended.code is not None)
+            state, line = (PASSED, "passed") if rc == 0 else (FAILED, f"failed (rc {rc})")
+            raise
+        except BaseException as raised:
+            line, interrupted = f"ended by {type(raised).__name__}", isinstance(raised, KeyboardInterrupt)
+            raise
+        finally:
+            if handin is not None:
+                end(handin, state, line)
+                if not handin.entry.heading and not handin.record.get("claims"):
+                    shutil.rmtree(handin.directory, ignore_errors=True)  # it left nothing in a `merge:` directory
+            if _outermost and not interrupted:
+                with _guarded("this run has no test report"):
+                    _finish(run)
+    finally:
+        _outermost = was
+        if inherited is None:
+            os.environ.pop(RUN_ENV, None)
+
+
+def _begun(argv: Sequence[str]) -> "HandIn | None":
+    """The hand-in of the command `argv` types, or None when it is none this wrapper collects for."""
+    from simplon.tasks import testrun
+    ctx = context.current()
+    mf = ctx.manifest()
+    words = _command_of(argv, mf)
+    spec = _spec(mf, words) if words else None
+    if not isinstance(spec, TaskCommand) or spec.task in (testrun.GATE_COORDINATE, "test:accept", "test:report"):
+        return None  # a gate hands in by itself (`testrun.assess_gate`)
+    cfg = suites_of(ctx.manifest_data(), str(ctx.manifest_path))
+    entry = next((entry for entry in entries(mf, cfg) if words in entry.words), None)
+    if entry is None:
+        if cfg is None or not cfg.merge or words.split(" ", 1)[0] not in ("build", "test"):
+            return None
+        entry = Entry("merge-" + re.sub(r"[^A-Za-z0-9._-]", "-", words), "", "", (words,))
+    elif spec.passthrough_args and len(argv) > len(words.split(" ")) and argv[0] == words.split(" ")[0]:
+        log.info(f"`{words}` got arguments of its own, so it may run a part of its tests: it is not in the report")
+        return None
+    return begin(entry, cfg=cfg)
+
+
+def _finish(run: str) -> None:
+    """The report at the end of a run, unless a step of it made one over the same levels, or nothing ran."""
+    reports = _reports()
+    mine = {str(record.get("slug")) for _, record in _read(reports / HANDINS)
+            if record.get("run") == run and record.get("heading")}
+    if not mine:
+        return
+    done = reports / HANDINS / RENDERED
+    if done.is_file():
+        made = json.loads(done.read_text(encoding="utf-8"))
+        if made.get("run") == run and mine <= set(made.get("levels") or ()):
+            return
+    if hostinstall.ci_variable(os.environ):
+        log.info("in CI the test report is made by the `test:report` command, not at the end of every step")
+        return
+    ctx = context.current()
+    cfg = suites_of(ctx.manifest_data(), str(ctx.manifest_path))
+    render(cfg, run=run, since=float(run.split("-", 1)[0]))

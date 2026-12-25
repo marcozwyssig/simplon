@@ -333,7 +333,8 @@ Now put a type error in the product instead, so the build never reaches a test:
 above can tell them apart - because nothing in it is a *gate*. `build unit` is a command: it runs
 `dotnet test` in the pinned SDK image and hands back a number, and a number is all a caller gets. No
 verdict vocabulary (the five outcomes are [the Python chapter's table](../case-python/#test)), no
-`setup-failed` and no setup marker to reach it with, no Allure results, no merge, no archive.
+`setup-failed` and no setup marker to reach it with, no Allure results, no merge, no archive. (Since si#1368 its run
+does end with [a test report](../../with-what/test-levels/#one-report-per-run); the verdict is still the number.)
 
 The Java product paid one task body and got all three -
 [an `impl:` gate is opaque, and says so](../../with-what/test-levels/#an-impl-gate-is-opaque-and-says-so)

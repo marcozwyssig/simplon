@@ -60,6 +60,7 @@ def _section(*gates, **overrides):
 def _register(monkeypatch, tmp_path):
     """A product context rooted at `tmp_path`, so every path the module computes lands under the tmpdir
     and the measurements below run against a real filesystem rather than a stubbed one."""
+    (tmp_path / "javademo.yaml").write_text("product: javademo\n", encoding="utf-8")
     ctx = ProductContext("javademo", tmp_path, tmp_path / "javademo.yaml")
     monkeypatch.setattr(context, "_current", ctx)
     return ctx

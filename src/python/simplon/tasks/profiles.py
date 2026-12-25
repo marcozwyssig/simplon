@@ -145,7 +145,8 @@ PROFILES: dict[str, Profile] = {
             # broken, `67% tests passed, 1 tests failed out of 3`, rc 8. It reports its own error class
             # in the exit code and the kernel passes the number through untouched, so anything that
             # compares a toolchain command's rc to `1` rather than to `0` reads this run as a pass.
-            "unit": {"workdir": "/src", "argv": ["ctest", "--test-dir", "build", "--output-on-failure"]},
+            "unit": {"workdir": "/src", "argv": ["ctest", "--test-dir", "build", "--output-on-failure",
+                                                "--output-junit", "ctest.xml"]},
             # THE DRIVER, NOT THE CHECKER, and both of the extra words are measured rather than taste
             # (si#111). `clang-tidy` takes its sources as POSITIONAL arguments, so `clang-tidy -p build`
             # named none and refused every run it was ever given - `no input files specified`, rc 1, in
@@ -298,7 +299,7 @@ PROFILES: dict[str, Profile] = {
                 "argv": ["-d", "proto", "-l", "csharp", "-o", "build/proto/csharp"],
             },
             "compile": {"workdir": "/src", "argv": ["dotnet", "build"]},
-            "unit": {"workdir": "/src", "argv": ["dotnet", "test"]},
+            "unit": {"workdir": "/src", "argv": ["dotnet", "test", "--logger", "trx"]},
             # `dotnet format --verify-no-changes` EXITS 2, not 1, on a formatting fault - measured
             # again on 2026-09-09: two stray spaces, `error WHITESPACE: Fix whitespace formatting`,
             # rc 2. Same rule as ctest's 8 above: compare to 0, never to 1.
@@ -442,7 +443,7 @@ PROFILES: dict[str, Profile] = {
                               "pytest==9.1.1", "mypy==2.3.1"]},
             "unit": {"workdir": "/src", "network": "none",
                      "env": {"PYTHONUSERBASE": "/src/.simplon-toolchain"},
-                     "argv": ["python", "-m", "pytest", "-q"]},
+                     "argv": ["python", "-m", "pytest", "-q", "--junit-xml=build/python/unit.xml"]},
             "analyse": {"workdir": "/src", "network": "none",
                         "env": {"PYTHONUSERBASE": "/src/.simplon-toolchain"},
                         "argv": ["python", "-m", "mypy",

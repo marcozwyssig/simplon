@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import dataclasses
 import fnmatch
+import json
 import posixpath
 import re
 import shlex
@@ -33,7 +34,7 @@ from simplon.model import artifactschema, workflowschema
 from simplon.model.command import AggregateCommand, CiMatrix, CiVariant, Deploy, EnvValue, TaskCommand
 from simplon.model.task import body_of, class_ref, task_class
 from simplon.tasks import generated as generated_section
-from simplon.tasks import handoff, workflowgen
+from simplon.tasks import handoff, runreport, workflowgen
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -992,6 +993,8 @@ class Derivation(NamedTuple):
     gate: "GateRun | None" = None
     #: si#993: the aggregates whose matrix jobs the model holds, for the members and words their jobs name.
     chains: tuple[ChainRun, ...] = ()
+    #: si#1368: the jobs and cells whose results the last job's report expects; empty where there is no such job.
+    units: "tuple[runreport.Unit, ...]" = ()
 
 
 def _install(manifest: Manifest, runner: runners.Runner) -> "tuple[workflowgen.Step, ...]":
@@ -1172,7 +1175,7 @@ def _cell_key(leaf: Leaf) -> str:
 def _reports(data: Mapping[str, object]) -> str:
     """The directory the report upload archives, with testrun's refusal saying who asked for it."""
     try:
-        return workflowgen.report_dir(data)
+        return runreport.reports_of(data)  # si#1368: a product without `suites:` has a report too
     except ValueError as missing:
         raise ValueError(
             f"derived CI: the report upload after `{workflowgen.REPORT_TASK}` archives `suites: reports:`, "
@@ -1760,6 +1763,137 @@ def _permissions_note(permissions: Sequence[workflowschema.Permission]) -> str:
                       break_on_hyphens=False) for p in said)
 
 
+# --- one test report per workflow run (si#1368) ------------------------------------------------------------
+
+#: The last job of a workflow whose test levels run in more than one job or cell.
+REPORT_JOB = "test-report"
+#: Its kernel step that fetches every test job's hand-ins, and the last step of a test job, which hands them on.
+RESULTS_DOWNLOAD, RESULTS_UPLOAD = "results-download", "results-upload"
+RESULTS_ARTIFACT = "test-results"
+#: The run and the attempt a job's results are from. A re-run of one job leaves the other jobs' results of the attempt
+#: before, so the report asks each job which attempt it last ran in (its output) rather than taking the newest.
+_ATTEMPT = "format('{0}.{1}', github.run_id, github.run_attempt)"
+
+REPORT_JOB_NOTE = (
+    "si#1368: one report for this run. Its test levels run in several jobs, so each of them hands its results on as an "
+    "artifact, and this job, after all of them and also when one is red, renders one report grouped by level. A level "
+    "that did not run, and a job whose results did not arrive, stand in it by name.",
+    "A report that cannot be made shows this job red and leaves the run's verdict to the tests (`continue-on-error`). "
+    "Re-running one failed job runs this one again: it takes that job's new results and the other jobs' old ones, "
+    f"which are kept {workflowgen.HANDOFF_RETENTION_DAYS} days.")
+RESULTS_NOTE = ("si#1368: the results of the test levels of this job, for the one report the job `test-report` makes. "
+                "A failed upload is named there and never changes this job's verdict.")
+
+
+def _levels_of(manifest: Manifest, data: Mapping[str, object], words: Collection[str]) -> tuple[str, ...]:
+    """The hand-ins the commands `words` leave (`runreport.entries`), `test:accept` standing for every gate."""
+    cfg = runreport.suites_of(data)
+    everything = any(isinstance(spec, TaskCommand) and spec.task == ACCEPT_TASK and _words(group, name) in words
+                     for group, members in manifest.commands.items() for name, spec in members.items())
+    gates = {gate.name for gate in cfg.gates} if cfg and everything else set()
+    return tuple(entry.slug for entry in runreport.entries(manifest, cfg)
+                 if entry.slug in gates or set(entry.words) & set(words))
+
+
+def _output(cell: str) -> str:
+    """The job output that says a cell's attempt. GitHub takes letters, digits, `-` and `_` there, and `3.14` has a dot."""
+    return "attempt" + (f"-{re.sub(r'[^A-Za-z0-9_-]', '_', cell)}" if cell else "")
+
+
+def _cell_values(job: workflowschema.Job) -> tuple[str, tuple[str, ...]]:
+    """The `matrix.` key that tells `job`'s cells apart and its values; ("", ("",)) for a job of one cell."""
+    if job.matrix is None:
+        return "", ("",)
+    if job.matrix.python:
+        return "python", job.matrix.python
+    return ("route", job.matrix.route) if job.matrix.route else ("cell", job.matrix.platform)
+
+
+def _one_report(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[workflowschema.Job],
+                selections: Sequence[Selection], held: Sequence[ChainRun],
+                path: str) -> tuple[tuple[workflowschema.Job, ...], tuple[runreport.Unit, ...]]:
+    """`jobs` with one report over all of them, and what its job is told to expect. Unchanged where one job of one
+    cell runs every test level: its `test:report` step is the run's one report already, and a further job would cost
+    a repository with one machine another wait for it. Unchanged too where the product placed no `test:report`."""
+    leaf = next((leaf for selection in selections for leaf in _lasts(selection)
+                 if leaf.spec.task == workflowgen.REPORT_TASK), None)
+    if leaf is None:
+        return tuple(jobs), ()
+    named = {id(each.spec): each.words for each in (*(one for selection in selections for one in selection.leaves),
+                                                    *(member for run in held for member in run.members))}
+    levels = {job.key: _levels_of(manifest, data, [named[id(step.command)] for step in job.step
+                                                   if step.command is not None and id(step.command) in named])
+              for job in jobs}
+    testing = [job for job in jobs if levels[job.key]]
+    if sum(len(_cell_values(job)[1]) for job in testing) < 2 and all(job.matrix is None for job in testing):
+        return tuple(jobs), ()
+    units = tuple(runreport.Unit(f"{job.key} ({cell})" if cell else job.key, job.key,
+                                 _output(cell), levels[job.key])
+                  for job in testing for cell in _cell_values(job)[1])
+    out: list[workflowschema.Job] = []
+    for job in jobs:
+        steps = [step for step in job.step if step.kernel_step != REPORT_UPLOAD
+                 and not (step.command is not None and isinstance(step.command, TaskCommand)
+                          and step.command.task == workflowgen.REPORT_TASK)]
+        # The main job hands on what it has whatever its levels are: a `merge:` directory may be another command's.
+        if job in testing or job.matrix is None:
+            end = len(steps) - (bool(steps) and steps[-1].kernel_step == DISK_CLEANUP)
+            steps.insert(end, workflowschema.Step(kernel_step=RESULTS_UPLOAD))
+        out.append(dataclasses.replace(job, step=tuple(steps)))
+    # On a GitHub-hosted machine where a job of this workflow runs on one already, so that the product's own machine is
+    # not kept for it; otherwise where the product's jobs run.
+    runner, labels = own = runner_of(data)
+    if any(job.runner.kind.setup_python for job in jobs):
+        runner, labels = runner_of({})
+    out.append(workflowschema.Job(
+        key=REPORT_JOB, permission=read_scopes((leaf.spec,)),
+        needs_declared=tuple(job.key for job in jobs), condition="${{ !cancelled() }}",
+        step=(workflowschema.Step(kernel_step=RESULTS_DOWNLOAD),
+              _leaf_step(leaf, f"derived workflow '{path}'", timeout_minutes=leaf.spec.ci.timeout_minutes),
+              workflowschema.Step(kernel_step=REPORT_UPLOAD)),
+        runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels,
+                                     python=python_of(data) if runner is own[0] else "")))
+    _reports(data)  # refused here, at the decision, rather than when a step is written
+    return tuple(out), units
+
+
+def _hands_on(job: workflowschema.Job) -> bool:
+    return any(step.kernel_step == RESULTS_UPLOAD for step in job.step)
+
+
+def _results_step(job: workflowschema.Job, key: str, reports: str) -> workflowgen.Step:
+    """The upload of a test job's hand-ins. The attempt is in the name: an artifact of the attempt before stays, and
+    its name cannot be written twice."""
+    cell = _cell_values(job)[0]
+    name = "-".join((RESULTS_ARTIFACT, key, job.key, *((f"${{{{ matrix.{cell} }}}}",) if cell else ()),
+                     "${{ github.run_attempt }}"))
+    return workflowgen.Step(note=textwrap.fill(RESULTS_NOTE, width=95), verbatim={
+        "name": "Hand the test results to the report", "if": "always()", "continue-on-error": True,
+        "uses": workflowgen.UPLOAD_ACTION,
+        "with": {"name": name, "path": f"{reports}/{runreport.HANDINS}/", "if-no-files-found": "warn",
+                 "retention-days": workflowgen.HANDOFF_RETENTION_DAYS}})
+
+
+def _download_step(key: str, reports: str) -> workflowgen.Step:
+    return workflowgen.Step(verbatim={
+        "name": "Fetch the test results of every job", "continue-on-error": True,
+        "uses": workflowgen.DOWNLOAD_ACTION,
+        "with": {"pattern": f"{RESULTS_ARTIFACT}-{key}-*", "path": f"{reports}/{runreport.JOBS}"}})
+
+
+def _handing_on(job: workflowschema.Job) -> tuple[dict[str, object], dict[str, object]]:
+    """The `env:` and `outputs:` of a job that hands its results on: who it is and which attempt this is. A cell sets
+    the output of its own name alone, since a matrix job's cells share one set of outputs."""
+    key, values = _cell_values(job)
+    env: dict[str, object] = {
+        runreport.JOB_ENV: f"{job.key} (${{{{ matrix.{key} }}}})" if key else job.key,
+        runreport.ATTEMPT_ENV: f"${{{{ {_ATTEMPT} }}}}"}
+    outputs: dict[str, object] = (
+        {_output(value): f"${{{{ matrix.{key} == '{value}' && {_ATTEMPT} || '' }}}}" for value in values}
+        if key else {"attempt": f"${{{{ {_ATTEMPT} }}}}"})
+    return env, outputs
+
+
 def _derive(manifest: Manifest, data: Mapping[str, object], cadences: tuple[str, ...]) -> Derivation:
     """One derived workflow: a job per cadence value, all of them in the one file those values go to. Only a
     cron string shares a file with others, so only `ci-scheduled.yml` has more than one job (si#860).
@@ -1799,8 +1933,9 @@ def _derive(manifest: Manifest, data: Mapping[str, object], cadences: tuple[str,
         crons = [NIGHTLY_CRON] if cadences == ("nightly",) else [] if cadences == ("manual",) else list(cadences)
         events = [*(workflowschema.Trigger(event="schedule", cron=cron) for cron in crons),
                   workflowschema.Trigger(event="dispatch")]
-    model = workflowschema.Workflow(path=path, title=_key_of(path), job=tuple(jobs), trigger=tuple(events))
-    return Derivation(model, _merged(selections), chains=tuple(held))
+    reported, units = _one_report(manifest, data, jobs, selections, held, path)
+    model = workflowschema.Workflow(path=path, title=_key_of(path), job=reported, trigger=tuple(events))
+    return Derivation(model, _merged(selections), chains=tuple(held), units=units)
 
 
 def _merged(selections: Sequence[Selection]) -> Selection:
@@ -2359,7 +2494,7 @@ def _login_pins(manifest: Manifest, data: Mapping[str, object], job: workflowsch
     cell (si#1257) - a runner kind that is one, or a `ci: platforms:` cell (si#1247)."""
     kind = next(name for name, known in workflowschema.RUNNER_KINDS.items() if known is job.runner.kind)
     platform = bool(runners.TABLE[kind].platform or (job.matrix is not None and job.matrix.platform))
-    return job_pins(manifest, data, job, named=platform)
+    return job_pins(manifest, data, job, named=platform or job.key == REPORT_JOB)
 
 
 def _registry_step(manifest: Manifest, data: Mapping[str, object], job: workflowschema.Job,
@@ -2840,7 +2975,7 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
     # those instead.
     permissions = ({p.scope: p.access for p in derivation.model.permission} if derivation.model.permission
                    else dict(workflowgen._WORKFLOW_DEFAULT_PERMISSIONS))
-    mains = {job.condition for job in derivation.model.job if job.matrix is None}
+    mains = {job.condition for job in derivation.model.job if job.matrix is None and job.key != REPORT_JOB}
     orphans: set[str] = set()
     jobs = []
     for job in derivation.model.job:
@@ -2854,8 +2989,11 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
         if job.merge is not None:
             jobs.append(_merge_job(job))
             continue
+        if job.key == REPORT_JOB:
+            jobs.append(_report_job(job, derivation, manifest, data, key, product, permissions))
+            continue
         chain = next((run for run in derivation.chains if _chain_key(run) == job.key), None)
-        jobs.append(_to_job(job, derivation.selection, manifest, data, key, product, orphan=orphan,
+        jobs.append(_to_job(job, derivation.selection, manifest, data, key, product, orphan=orphan, reported=bool(derivation.units),
                             run=derivation.gate, chain=chain, workflow_permissions=permissions))
     # GitHub keeps one pending run per concurrency group and a newer pending run replaces it, so ci-scheduled.yml
     # keys its group on the schedule that fired: one cron's waiting run never displaces another's, and a dispatch
@@ -2899,6 +3037,19 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
                                 note=_permissions_note(derivation.model.permission))
 
 
+def _report_job(job: workflowschema.Job, derivation: Derivation, manifest: Manifest, data: Mapping[str, object],
+                key: str, product: str, permissions: Mapping[str, str]) -> workflowgen.Job:
+    """The last job (si#1368): written as every job is, then told what to wait for and what to expect."""
+    made = _to_job(job, derivation.selection, manifest, data, key, product, workflow_permissions=permissions)
+    env = made.extras.get("env")
+    extras = {"needs": list(job.needs_declared), **made.extras, "continue-on-error": True,
+              "env": {**(env if isinstance(env, Mapping) else {}), runreport.ATTEMPT_ENV: f"${{{{ {_ATTEMPT} }}}}",
+                      runreport.PLAN_ENV: json.dumps([unit._asdict() for unit in derivation.units]),
+                      runreport.NEEDS_ENV: "${{ toJSON(needs) }}"}}
+    note = "\n\n".join(textwrap.fill(part, width=95) for part in REPORT_JOB_NOTE)
+    return dataclasses.replace(made, extras=extras, note=note)
+
+
 def _on(triggers: Sequence[workflowschema.Trigger]) -> dict[str, object]:
     """`on:` from the model's triggers; the `schedule` triggers are one list under one key, as GitHub reads it. A
     dispatch's inputs (si#862, the release's) are written in GitHub's key order, a `boolean` input's default as
@@ -2930,7 +3081,7 @@ def _input(given: workflowschema.DispatchInput) -> dict[str, object]:
 
 
 def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, data: Mapping[str, object],
-            key: str, product: str, *, orphan: bool = False, run: GateRun | None = None,
+            key: str, product: str, *, orphan: bool = False, reported: bool = False, run: GateRun | None = None,
             chain: ChainRun | None = None, workflow_permissions: Mapping[str, str] | None = None) -> workflowgen.Job:
     """One model job as the renderer's job, its conditions written as `to_workflow` describes.
 
@@ -2967,7 +3118,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
                and not leaf.spec.before_all}
     # si#1279: a lab or cadence job with several test members publishes each one's results as it finishes; ci.yml's
     # job and a matrix cell do not.
-    archive = workflowgen.RELEASE_ARCHIVE if job.key == JOB else f"{workflowgen.RELEASE_ARCHIVE}-{job.key}"
+    archive = workflowgen.RELEASE_ARCHIVE if job.key in (JOB, REPORT_JOB) else f"{workflowgen.RELEASE_ARCHIVE}-{job.key}"
     phases = _phases(manifest, data, leaves) if key != KEY and job.matrix is None else {}
     # si#1324: and its logs, where the command that collects them is a member of the job.
     logs, logs_command = _logs(manifest, data) if phases else ("", "")
@@ -3044,6 +3195,10 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
             also = _evidence(data, leaves) if run is not None else ()
             if also:
                 steps.append(workflowgen.evidence_upload(archive, also))
+        elif step.kernel_step == RESULTS_UPLOAD:
+            steps.append(_results_step(job, key, _reports(data)))
+        elif step.kernel_step == RESULTS_DOWNLOAD:
+            steps.append(_download_step(key, _reports(data)))
         elif step.kernel_step == ARCH_CHECK:
             steps.append(arch_check_step(PREPARE["arch"] if chain is not None else ""))
         elif step.kernel_step == ANONYMOUS_PULL:
@@ -3120,8 +3275,11 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         # si#1167: a release's call queues per tagged commit, apart from the schedule's runs on the ref.
         ref = f"inputs.{CALL_INPUT} || github.ref" if job.checkout_ref == CALLED_REF else "github.ref"
         gated["concurrency"] = {"group": f"{key}-${{{{ {ref} }}}}", "cancel-in-progress": False}
-    if job.env:
-        gated["env"] = {env.env_name: env.env_value for env in job.env}
+    handed: dict[str, object] = {}
+    if _hands_on(job):
+        handed, gated["outputs"] = _handing_on(job)
+    if job.env or handed:
+        gated["env"] = {**{env.env_name: env.env_value for env in job.env}, **handed}
     if job.permission:
         # si#1112: a job-level block replaces the workflow's, so it starts from the workflow's scopes (a `packages:
         # read` si#1130 added included) and raises those its tasks need.
@@ -3149,7 +3307,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         if platform:
             cell["defaults"] = CELL_DEFAULTS
         if route:
-            cell["env"] = {**{env.env_name: env.env_value for env in job.env}, ROUTE_VARIABLE: "${{ matrix.route }}"}
+            cell["env"] = {**{env.env_name: env.env_value for env in job.env}, **handed, ROUTE_VARIABLE: "${{ matrix.route }}"}
         leaf = leaves[0]
         if chain is not None:
             # si#993: nothing crosses into a chain's job (`_refuse_chain_crossings`), so no hand-off is unpacked.
@@ -3165,6 +3323,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         if orphan:
             cadence = chain.matrix.cadence if chain is not None else leaf.spec.ci.cadence
             last = [other for other in selection.leaves if other.spec.after_all and not _replaced(other)
+                    and not (reported and other.spec.task == workflowgen.REPORT_TASK)  # si#1368: the last job runs it
                     and other.spec.ci.cadence in ("", cadence)]
             parts.append(_orphan_note(selection, cadence, last))
         note = "\n\n".join(part for part in parts if part)
@@ -3182,7 +3341,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
             said += "\n\n" + textwrap.fill(CALLED_NOTE.format(input=CALL_INPUT), width=95)
         said += _left_out(selection, "")
     else:
-        said = _derived_note(selection, next(leaf.spec.ci.cadence for leaf in leaves if not leaf.spec.after_all))
+        said = _derived_note(selection, next((leaf.spec.ci.cadence for leaf in leaves if not leaf.spec.after_all), ""))
     if stops:
         said += "\n\n" + textwrap.fill(STOP_NOTE.format(members=", ".join(f"`{w}`" for w in stops)), width=95)
     if phases:

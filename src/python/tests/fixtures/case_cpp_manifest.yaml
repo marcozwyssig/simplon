@@ -41,7 +41,7 @@ ci:
           body:
             image: "silkeh/clang:19"
             workdir: /src
-            argv: ["ctest", "--test-dir", "build", "--output-on-failure"]
+            argv: ["ctest", "--test-dir", "build", "--output-on-failure", "--output-junit", "ctest.xml"]
           where: "build unit"
           extra: []
       analyse:

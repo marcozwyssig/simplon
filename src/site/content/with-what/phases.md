@@ -333,14 +333,12 @@ ci:
 lock, not from a requirements file) and a `unittest` suite (not run by pytest) keep their own product
 tasks. A second product of either shape asking for it is the trigger that reopens the question.
 
-**`test:report` does not pick up `test:unit`.** The report step merges the directories a product declares
-under `merge:` in its `suites:` section and renders them; `test:unit` writes no results of its own and
-reads no `suites:` section, so there is nothing for the report to find. Allure results would need
-`allure-pytest` in the product's requirements, which the kernel does not add on its own. A product that
-wants its unit results in the archive carries that plugin in its requirements, points it at a directory
-from its pytest configuration (`addopts = --alluredir=...` in the file named by `config`), and declares
-the directory under `merge:`. That `--alluredir` path is relative to the product root, because `test:unit`
-runs pytest from there, and that is the directory to declare. Without that, the verdict of `test:unit` is its exit code and nothing more.
+**Its tests are in the run's report without a plugin** (si#1368). The kernel asks pytest for a JUnit XML
+(`--junit-xml`, which every pytest can write), and the
+[report of the run](../test-levels/#one-report-per-run) shows them under `unit`. Where the product's own pytest
+configuration already asks for one, the kernel adds none and reads that file. For steps and attachments in the report
+the product carries `allure-pytest` in its requirements, points it at a directory (`addopts = --alluredir=...`, relative
+to the product root) and declares that directory under `suites: report: merge:`; those results then replace the XML.
 
 ### `release`
 

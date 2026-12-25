@@ -31,7 +31,9 @@ from simplon.adapters import hostpath   # noqa: E402  (needs the sys.path line a
 #: si#1135: DELIVERY_REGISTRY_CONFIG too, which a derived CI job's registry login exports and the launcher
 #: mounts: a launcher test run in that job would otherwise see the mount on every container line.
 AMBIENT = ("DELIVERY_HOST_ROOT", "DELIVERY_MOUNT_ROOT", "DELIVERY_DIR_CACHE", "DELIVERY_DIR_CACHE_HOST",
-           "DELIVERY_ESTATES_MOUNT", "DELIVERY_ESTATES_HOST", "DELIVERY_REGISTRY_CONFIG")
+           "DELIVERY_ESTATES_MOUNT", "DELIVERY_ESTATES_HOST", "DELIVERY_REGISTRY_CONFIG",
+           # si#1368: the run this suite is itself a level of, and the CI job it runs in
+           "DELIVERY_RUN", "DELIVERY_TEST_JOB", "DELIVERY_TEST_ATTEMPT", "DELIVERY_TEST_PLAN", "DELIVERY_TEST_NEEDS")
 
 
 @pytest.fixture(autouse=True)

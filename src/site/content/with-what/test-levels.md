@@ -421,9 +421,9 @@ and a `trx` plugin beside the Allure reader.
 Two details from the same measurement, because they change what you should expect:
 
 - **ctest names its suite `(empty)`.** `ctest --output-junit` writes `<testsuite name="(empty)">`, so its
-  cases arrive under a suite of that name. `parent_suite:` cannot improve it - it acts on Allure raw
-  results only, which is [what the merge will not do to your
-  files](#what-the-merge-reports-and-what-it-will-not-do-to-your-files);
+  cases would arrive under a suite of that name. The [one report](#one-report-per-run) writes the level there instead, in
+  its own copy; `parent_suite:` acts on Allure raw results only ([what the merge will not do to your
+  files](#what-the-merge-reports-and-what-it-will-not-do-to-your-files));
 - **the .NET SDK image ships a TRX logger and no JUnit one.**
   `dotnet test --logger "trx;LogFileName=results.trx"` needs no `PackageReference` at all; `--logger
   junit` answers `Could not find a test logger with AssemblyQualifiedName, URI or FriendlyName 'junit'`
@@ -441,8 +441,8 @@ red, whatever its runner's exit code says:
 > level missing looks exactly like one where that level passed, which is why an exit code of 0 is not
 > enough here
 
-The commonest way to meet it is not a broken runner. The kernel's own C++ profile runs
-`ctest --test-dir build --output-on-failure`, which prints `100% tests passed, 0 tests failed out of 3`
+The commonest way to meet it is not a broken runner.
+`ctest --test-dir build --output-on-failure` prints `100% tests passed, 0 tests failed out of 3`
 and writes **no results file**: declare `results_from:` without adding `--output-junit` to the command and
 you get exactly the line above. That pair is driven in `src/python/tests/test_suites_results_from_e2e.py`, with the
 archive read back out of its own embedded data.
@@ -714,9 +714,67 @@ The one exception is the section-level `precondition`. An unhealthy environment 
 because collecting twenty minutes of failures against a cluster that is down tells you nothing you did
 not already know.
 
+## One report per run
+
+**Every run that executes tests ends with one Allure report over all of them** (si#1368), grouped by level: `unit`,
+`system`, `acceptance`. It is written to the reports directory: `build/reports/` with `layout: { template: 1 }` or
+without a `suites:` section, else where `suites: reports:` says. One `test unit` gives the same report with that one
+level. The product writes nothing for it.
+
+**What a level is:** every gate of `suites:`, every `test:unit` command, and a command of the `test` group named after a
+level (`test system`), or `build unit`.
+
+**Where the results come from:**
+
+| runner | what the kernel does |
+|---|---|
+| a `suite:` gate | takes the Allure results it writes anyway |
+| `test:unit` | asks pytest for a JUnit XML |
+| Gradle, Maven, or any runner that writes JUnit or TRX | finds every such file written while the command ran, in any module |
+| ctest, `dotnet test`, npm, a plain `pytest` | the same, once the runner is told to write one: `--output-junit`, `--logger trx`, `jest-junit`, `--junit-xml`. The scaffolded C++, .NET and Python `unit` commands do; one scaffolded before v0.85.0 needs the option added |
+| a directory named in `report: merge:` or `results_from:` | takes that and does not search |
+
+The kernel recognises a result file by its content, so no folder is listed for the usual case. Two test commands that
+run at the same moment can both find a file; name the directories then.
+
+**What the report says about a level that is not simply green or red.** Each is an entry of its own beside the levels,
+so the overview is never all green with one missing, and the same sentence is in the report's *Environment*, in the
+terminal and on the workflow run's page:
+
+| entry | shown as | meaning |
+|---|---|---|
+| `system: NOT RUN` | skipped | this run did not start it |
+| `unit: NO RESULTS` | unknown | it passed and left no result file. Gradle does this when everything is up to date |
+| `unit: NO RESULTS` | broken | it failed, or was killed, before it wrote one; or its job's results did not arrive |
+| an extra test under `unit` | broken | the command was red and every test it reported is green |
+
+**Only this run's results are in it.** A run is one start of the launcher with every step of its plan. `test report`
+typed on its own has no run behind it: it takes what each level left last and gives the time of each. A command
+started with arguments of its own (`test unit --tests X`) may run a part of its tests, so it is left out, as is an
+[exploratory gate run](#exploratory-runs-are-quarantined).
+
+**A report never changes a verdict.** When it cannot be made, the run says so and keeps the exit code of the tests.
+`test:report` and `test:accept` stay red on a failed render, as below.
+
+### In CI: one report per workflow run
+
+The derived workflows need a placed `test:report` command. In CI no step renders at its end; `test report` does it.
+
+- **All test levels in one job:** `test report` is that job's last step, as before, and the artifact `allure-report`
+  now holds every level.
+- **Levels in several jobs or matrix cells:** each test job hands its results on as an artifact, also when it is red, and
+  a last job `test-report` makes the one report. It runs also when others failed, on a GitHub-hosted machine if the
+  workflow uses one already, else on the product's own. Its own failure shows as a red job and does not change the
+  run's verdict.
+- **Re-running one failed job** runs `test-report` again, with that job's new results and the other jobs' old ones. A job
+  whose results did not arrive is named, and its earlier attempt's results are not used instead. The results are kept
+  30 days; after that a re-run names the other jobs as missing.
+- **The nightly, a gate's file and the release** are runs of their own, each with its own report. The release keeps its
+  test archive as before.
+
 ## The report step
 
-`test:report` runs no tests. It merges the result directories named in `report.merge` into this run's
+`test:report` runs no tests. It renders the [one report](#one-report-per-run) and merges the result directories named in `report.merge` into this run's
 results - tagging anything not already labelled with `parent_suite`, so a module's results group under one
 heading - and renders the merged single-file HTML archive to a timestamped name.
 

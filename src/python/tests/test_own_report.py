@@ -42,9 +42,11 @@ HANDOFF_PREFIX = workflowgen.HANDOFF_ARCHIVE.split("{artifact}")[0].format()
 
 
 def _uploads_the_report(step: dict) -> bool:
-    """An upload-artifact step that is not the kernel's hand-off between jobs."""
+    """An upload-artifact step that is not the kernel's hand-off between jobs, an artifact's or (si#1368) the results'
+    a test job hands to the job that renders the report."""
     return (ARTIFACT_ACTION in str(step.get("uses", ""))
-            and not str((step.get("with") or {}).get("path", "")).startswith(HANDOFF_PREFIX))
+            and not str((step.get("with") or {}).get("path", "")).startswith(HANDOFF_PREFIX)
+            and not str((step.get("with") or {}).get("name", "")).startswith(cipipeline.RESULTS_ARTIFACT))
 
 
 def _manifest() -> dict:

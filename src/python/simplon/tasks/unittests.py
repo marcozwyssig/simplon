@@ -73,6 +73,7 @@ from simplon.adapters import cachedir, hostinstall, pyvenv
 from simplon.kernel import log, verdict
 from simplon.kernel.run import run as _run
 from simplon.manifest import context
+from simplon.tasks import runreport
 
 #: The seconds a `test:unit` run may take when the command names no `timeout`. A run that hangs is
 #: neither green nor red, so there is always a limit; this one is generous because it bounds a product's
@@ -343,6 +344,21 @@ def run(paths: Sequence[str] = (), requirements: str = "", config: str = "",
         return _suite(product.name, root, requirements_path, roots, config_args, limit, held)
 
 
+def _junit(root: Path, config_args: list[str]) -> list[str]:
+    """`--junit-xml=` into the hand-in of the run's report (si#1368), which every pytest can write without a plugin.
+
+    Not where the product's own configuration already asks for one: the command line wins, so its file would no longer
+    be written. The report then finds that file."""
+    junit = runreport.junit_file()
+    if junit is None:
+        return []
+    configured = [*(root / each for each in config_args[1:]),
+                  *(root / name for name in ("pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg"))]
+    said = os.environ.get("PYTEST_ADDOPTS", "") + "".join(
+        path.read_text(encoding="utf-8", errors="replace") for path in configured if path.is_file())
+    return [] if "--junit" in said else [f"--junit-xml={junit}"]
+
+
 def _suite(product: str, root: Path, requirements: Path, roots: list[str], config_args: list[str], limit: int,
            held: contextlib.ExitStack) -> int:
     """Build or reuse the venv and run the suite in it, while `held` keeps the venv's lock shared."""
@@ -354,7 +370,8 @@ def _suite(product: str, root: Path, requirements: Path, roots: list[str], confi
         log.error(f"test:unit: pytest collected no tests in {', '.join(empty)}; a root with no tests is red, "
                   f"not green. Point `paths` at the directories that hold the tests, or remove the entry")
         return 1
-    result = _run([python, "-m", "pytest", *config_args, *roots], capture=False, cwd=str(root), timeout=limit)
+    result = _run([python, "-m", "pytest", *config_args, *_junit(root, config_args), *roots], capture=False,
+                  cwd=str(root), timeout=limit)
     if result.timed_out:
         log.error(f"test:unit: the suite in {', '.join(roots)} did not finish within its timeout of {limit} s "
                   f"and was stopped; it has no verdict. Find the test that hangs, or raise `timeout:`")
