@@ -52,6 +52,8 @@ gate lists to the section it names, sections of past releases included, or raise
   tickets in its title. A commit without a pull request is listed and stays green; a range that holds only such commits
   is red. `release notes` lists squash merges too. Ranges with merge commits only answer as before
   ([what counts](../../how/manifest/#releases---where-the-notes-live-and-from-when-they-are-complete)).
+- **Collecting a large suite's results for the report is fast again** (si#1378). 0.85.0 compared every result file with
+  every other, so a run that leaves over 100000 of them took 26 minutes longer. The time now grows with their number.
 
 **Also in this release:** the kernel pins its own 0.85.0 image (#1376). The 0.85.0 notes say which pin is not in it
 (#1369), and the 0.5.0 and 0.6.0 sections name one change each that they had left out (si#1374).

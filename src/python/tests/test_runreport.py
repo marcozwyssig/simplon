@@ -12,6 +12,8 @@ import textwrap
 
 import pytest
 
+from types import SimpleNamespace
+
 from simplon.manifest import context
 from simplon.manifest.context import ProductContext
 from simplon.tasks import allure, runreport, testrun, unittests
@@ -294,3 +296,39 @@ def test_a_command_with_arguments_of_its_own_is_partial_and_stays_out(product):
 def test_the_run_id_is_gone_after_the_run(product):
     _typed(["test", "unit"])
     assert runreport.RUN_ENV not in os.environ
+
+
+# --- many result files --------------------------------------------------------------------------------------
+
+
+def test_collecting_many_result_files_does_not_compare_each_with_every_other(tmp_path, monkeypatch):
+    """simplon's own suite leaves over 100000 files, and comparing them pairwise took 26 minutes of its CI job."""
+    # arrange: a level before this one took half of what lies in the shared directory
+    count, shared, handins = 300, tmp_path / "shared", tmp_path / "levels"
+    shared.mkdir()
+    files = [shared / f"{n}-result.json" for n in range(count)]
+    for path in files:
+        path.write_text('{"status": "passed"}', encoding="utf-8")
+    (handins / "system").mkdir(parents=True)
+    (handins / "system" / runreport.RECORD).write_text(json.dumps(
+        {"slug": "system", "claims": [runreport._stamp(path) for path in files[:150]]}), encoding="utf-8")
+    handin = runreport.HandIn(UNIT, handins / "unit", tmp_path, SimpleNamespace(
+        merge=("shared",), gates=(), parent_suite=""), 0.0)
+    handin.open()
+    compared = 0
+    equal = runreport.Path.__eq__
+
+    def counted(self, other):
+        nonlocal compared
+        compared += 1
+        return equal(self, other)
+
+    monkeypatch.setattr(runreport.Path, "__eq__", counted)
+
+    # act
+    handin.close(runreport.PASSED, "passed")
+
+    # assert: only what no level took before, looked up and not searched for
+    assert handin.record["cases"] == 150
+    assert compared < 10 * count
+    assert isinstance(runreport._claims(handins), frozenset)
