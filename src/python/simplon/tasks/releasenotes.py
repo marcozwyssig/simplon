@@ -8,7 +8,7 @@ and never write a word, and nothing says anything. That is the exact case netctl
 `impl:` belongs in the platform as soon as it needs no product knowledge.
 
 And this needs none. Which versions EXIST is `git tag`; which ones the page DOCUMENTS is its headings;
-which tickets landed between two tags is `git log`; and the four verdicts over those three are the same
+which tickets landed between two tags is `git log`; and the verdicts over those three are the same
 in every repository. What is a product's own is DATA, and there are exactly three values of it - which
 page holds the notes, from which release there has to be a section at all, and from which release a
 section has to name every ticket in its range. All three arrive through the manifest's `releases:`
@@ -37,7 +37,7 @@ second it merges. Neither fact was hidden - neither was ever stated either. So e
 names what `HEAD` resolved to before it names anything else.
 
 GENERATING IS THE SAME WALK (si#344 C.3, decision 16). `release:notes` writes, for the tag being cut, one
-line per merge since the previous `vX.Y.Z` tag with the tickets it names, through `merges_in` and
+line per merge since the previous `vX.Y.Z` tag with the tickets it names, through `merges_in`, `commits_in` and
 `tickets_of` - the functions the guard reads with. It does not grow a second walk, and the hand-written
 page stays: generated notes name every ticket in their range by construction, which is what the guard
 enforces on prose, but they do not say what a change MEANT.
@@ -133,6 +133,15 @@ _HOUSE = re.compile(r"\bsi#(\d+)\b|\bsi(\d+)-")
 #: the notes PR is merged that way it names ITSELF, which no notes could have anticipated. So this
 #: subject is not read for tickets; the commits it brought in are read instead.
 _GITHUB_PR_MERGE = re.compile(r"Merge pull request #\d+ from \S+")
+
+#: The subject GitHub gives a squash-merged pull request (si#1374): the title, then the pull request's number in
+#: brackets as the last thing. Only the LAST one is it: in `foo (#12) (#34)` the 12 is part of the title.
+_SQUASH = re.compile(r"(.*)\(#(\d+)\)")
+
+#: The title GitHub gives a pull request that reverts another. What it quotes is the OTHER change's title, so the
+#: numbers in it are not this change's: demanding them would be answered by the section's line about that change,
+#: and the revert itself would go out undescribed.
+_REVERT = re.compile(r'Revert ".*"\s*')
 
 #: The subject GitHub composes for the merge it builds ITSELF - two full hashes and not one word more
 #: (si#97). Matched in that EXACT machine format on purpose: a subject a person wrote is a subject a
@@ -370,6 +379,45 @@ def merges_in(root: Path, start: str, end: str) -> list[tuple[str, str]]:
         if subject and not is_githubs_own_merge(subject):
             found.append((sha, subject))
     return found
+
+
+def commits_in(root: Path, start: str, end: str) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """The ordinary commits on `start..end`'s first-parent line, newest first: the squash-merged pull requests, and
+    the commits that name none (si#1374), each as `(sha, subject)`.
+
+    A squash merge leaves no merge commit, so `merges_in` cannot see it: a range of three squashes read as "0
+    merges, 0 tickets" and was reported complete. THE FIRST-PARENT LINE ONLY, because a branch's own commits
+    belong to the merge that brought them. That also keeps GitHub's ephemeral merge harmless: it is a merge, so it
+    is not here, and the branch under test is its SECOND parent.
+
+    A subject is all that tells a squash, so a commit pushed directly with an issue's `(#N)` at its end is read as
+    one, and the finding does not claim the number is a pull request's. The committer would tell the two apart on
+    github.com only, and not once a squash is picked onto a release branch.
+    """
+    squashes: list[tuple[str, str]] = []
+    direct: list[tuple[str, str]] = []
+    for line in _git(root, "log", "--first-parent", "--no-merges", "--format=%H\t%s",
+                     f"{start}..{end}" if start else end).splitlines():
+        sha, _, subject = line.partition("\t")
+        subject = subject.strip()
+        (squashes if _SQUASH.fullmatch(subject) else direct).append((sha, subject))
+    return squashes, direct
+
+
+def squash_names(subject: str, own: Own) -> tuple[int, set[int], dict[str, int]]:
+    """What a squash-merged pull request's subject says: its own number, the product's tickets its title names, and
+    the other repositories'. A section names the change by the number, or by the tickets like any merge.
+
+    The number is accepted here although a merge that names a ticket is not satisfied by it: the subject carries it
+    from the start, and `checks from the #205 review (#207)` is described by #207 and not by #205. The BODY is not
+    read, as a merge's is not: GitHub puts the branch's commit messages there, or whatever the person merging
+    typed, and nothing tells a ticket carried from one argued about.
+    """
+    squash = _SQUASH.fullmatch(subject)
+    if squash is None:
+        raise ValueError(f"not a squash merge's subject: {subject!r}")  # `commits_in` hands on nothing else
+    title = "" if _REVERT.fullmatch(squash[1]) else squash[1]
+    return int(squash[2]), tickets_in(title, own), _references(title, own)[1]
 
 
 def syncs_in(root: Path, start: str, end: str) -> set[str]:
@@ -643,14 +691,15 @@ def range_of(released: list[Version], version: Version) -> tuple[str, str]:
 def check() -> int:
     """Measure the product's releases page against the tags and merges its repository carries.
 
-    Four verdicts, and each one exists for a failure that was silent before it:
+    Five verdicts, and each one exists for a failure that was silent before it:
 
       1. a release is tagged, published, and never written up;
       2. the page promises a version nobody can install;
       3. a merge lands naming no ticket, so no section can be asked to describe it - the precondition
          the fourth rests on, held as its own verdict rather than assumed, because a rule reading merge
          subjects is worth exactly what those subjects say;
-      4. a section describes the pull request it was written in instead of the release it names.
+      4. a section describes the pull request it was written in instead of the release it names;
+      5. a range holds commits and no change this check can read, so 3 and 4 ruled on nothing (si#1374).
 
     Every one of them reports EVERY offender rather than the first, because a gate that stops at one
     finding turns a five-minute fix into five runs.
@@ -721,7 +770,7 @@ def _page_text(spec: Declared) -> str | None:
 
 
 def _assess(root: Path, spec: Declared, product: str) -> int:
-    """The four verdicts over one product, separated from `check` so the manifest and the git failures
+    """The verdicts over one product, separated from `check` so the manifest and the git failures
     are handled once, at the seam, rather than in the middle of the rule."""
     body = _page_text(spec)
     if body is None:
@@ -820,8 +869,10 @@ def _assess(root: Path, spec: Declared, product: str) -> int:
     #   and what HEAD resolved to are the two facts that make a red legible, and a run that prints them
     #   only on failure teaches nobody why a green run was green either.
     body_of = sections(body)
+    unnamed = 0
     for version, (start, end) in sorted(ranges.items()):
         merges = merges_in(root, start, end)
+        squashes, direct = commits_in(root, start, end)
         syncs = syncs_in(root, start, end)
         silent = [(sha, subject) for sha, subject in merges
                   if sha not in syncs
@@ -829,22 +880,46 @@ def _assess(root: Path, spec: Declared, product: str) -> int:
         merged = {number for sha, subject in merges for number in tickets_of(root, sha, subject, own)}
         # si#270 cause A: on a `pull_request` run the branch's own commits are in range and are not
         # merges, so nothing read them and the branch could not fail on its own ticket.
-        merged |= branch_tickets(root, end, own)
+        branch = branch_tickets(root, end, own)
+        merged |= branch
         # si#270 cause B: which of these numbers are a pull request's rather than a ticket's, so the
         # finding can ask for the spelling that is true.
         vorgang = {number: foreign_of(root, sha, subject, own)
                    for sha, subject in merges if fell_back_to_the_pull_request(root, sha, subject, own)
                    for number in tickets_of(root, sha, subject, own)}
         named = tickets_in(body_of[version], own)
+        # si#1374: a squash is named by its own number, or by every ticket its title carries.
+        asked: dict[int, str] = {}
+        for _, subject in squashes:
+            number, tickets, foreign = squash_names(subject, own)
+            merged |= {number} if number in named or not tickets else tickets
+            asked |= {ticket: f" (or #{number})" for ticket in tickets} or {
+                number: f" (at the end of {subject!r})" + _why_foreign(foreign)}
         held = version >= spec.complete_from
         missing = sorted(merged - named) if held else []
         house = house_spelled(root, start, end) if missing else set()
         lookalike = {name: number for name, number in _references(body_of[version], own)[1].items()
                      if number in missing}
-        ruled += len(merges)
+        ruled += len(merges) + len(squashes)
+        unnamed += len(direct)
         log.info(f"  {tag_of(version):<10} {start}..{end}  {_plural(len(merges), 'merge')}, "
+                 + (f"{_plural(len(squashes), 'squashed pull request')}, " if squashes else "") +
                  f"{_plural(len(merged), 'ticket')}, "
                  + (f"{len(merged & named)} named" if held else "not held to completeness"))
+        # Said and not red: a direct push is legitimate, and it leaves no number a section could be asked for.
+        for sha, subject in direct:
+            log.info(f"    {sha[:8]} {subject!r} names no pull request, so no section is asked to describe it")
+        # Red all the same when there is nothing else: this range holds work and the check read none of it. A
+        # branch under test that names its ticket is something it read, so that branch is not blamed for the base.
+        if held and direct and not merges and not squashes and not branch:
+            findings.append(
+                f"{start}..{end}: this range holds {_plural(len(direct), 'commit')} and no change this check can "
+                f"read, so the {tag_of(version)} section is not known to be complete. It reads merge commits, and "
+                f"squash merges whose subject ends in the pull request's number, `(#42)`. "
+                + (f"Bring the work in through a pull request, merged or squashed (on a branch whose pull request is "
+                   f"not merged yet, the run on that pull request is the one that counts)" if version not in released
+                   else f"That range is released and cannot change: raise `{SECTION}: complete_from:` above "
+                        f"{spell(version)}"))
         if silent:
             findings.append(
                 f"{start}..{end}: these merges name no ticket in their subject, so no release section "
@@ -858,7 +933,7 @@ def _assess(root: Path, spec: Declared, product: str) -> int:
                 f"the {tag_of(version)} section names {len(merged) - len(missing)} of the {len(merged)} "
                 f"changes merged into {start}..{end}; missing: "
                 + ", ".join(_spell(number, number in vorgang, number in house)
-                            + _why_foreign(vorgang.get(number, {})) for number in missing)
+                            + _why_foreign(vorgang.get(number, {})) + asked.get(number, "") for number in missing)
                 + (". A `#N` there is a PULL REQUEST and not a ticket - write it in that spelling, "
                    "because `si#N` would assert an issue of that number and there is none"
                    if vorgang.keys() & set(missing) else "")
@@ -871,14 +946,16 @@ def _assess(root: Path, spec: Declared, product: str) -> int:
         return 1
 
     log.ok(f"the release notes are complete: {ruled} tags, sections and merges ruled on, and every "
-           f"section from {spell(spec.complete_from)} on names every change its range carries")
+           f"section from {spell(spec.complete_from)} on names every change its range carries"
+           + (f"; not ruled on: {_plural(unnamed, 'commit')} without a pull request, listed above" if unnamed else ""))
     return 0
 
 
 # --- release:notes - the notes generated from the same walk (si#344 C.3, decision 16) ---------------------
 
 def render(root: Path, tag: str, own: Own) -> str:
-    """The notes for `tag`: one bullet per merge in the range `range_of` gives it, newest first. Pure over git.
+    """The notes for `tag`: one bullet per merge, or squash-merged pull request (si#1374), in the range `range_of`
+    gives it, newest first. Pure over git.
 
     A `tag` that is not a `vX.Y.Z` version cannot be placed among the tags, so it is measured from the
     newest one to `HEAD`, as every tag was before si#477. `write` refuses only an empty tag, and that is
@@ -887,10 +964,17 @@ def render(root: Path, tag: str, own: Own) -> str:
     previous, end = _notes_range(root, tag)
     merges = merges_in(root, previous, end)
     lines = [f"## {tag}", ""]
-    if not merges:
+    squashes, _ = commits_in(root, previous, end)
+    if not merges and not squashes:
         lines.append(f"no merge since {previous}." if previous else "no merge in this repository yet.")
+    squashed = {sha for sha, _ in squashes}
+    if squashes:
+        span = f"{previous}..{end}" if previous else end
+        place = {sha: at for at, sha in enumerate(_git(root, "log", "--format=%H", span).split())}
+        merges = sorted(merges + squashes, key=lambda one: place[one[0]])
     for sha, subject in merges:
-        tickets = sorted(tickets_of(root, sha, subject, own))
+        # A squash's subject carries every number it has already, its pull request's at the end.
+        tickets = [] if sha in squashed else sorted(tickets_of(root, sha, subject, own))
         lines.append(f"- {subject}" + (f" ({', '.join(f'#{n}' for n in tickets)})" if tickets else ""))
     return "\n".join(lines) + "\n"
 

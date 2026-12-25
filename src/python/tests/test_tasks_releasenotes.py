@@ -701,6 +701,24 @@ def test_the_notes_list_every_merge_since_the_previous_tag_with_its_tickets(tmp_
     assert "si10-old" not in text
 
 
+def test_the_notes_list_a_squash_merge_beside_the_merges_newest_first(tmp_path):
+    """si#1374: over squash merges only, the notes said "no merge since" the very changes they were written for."""
+    # arrange
+    root = _repo(tmp_path)
+    _commit(root, "chore: the root commit")
+    _git(root, "tag", "v0.4.0")
+    _commit(root, "fix: the older one (#204)")
+    _merge(root, "si41-thing", ["feat(#41): the thing"], "merge: the thing (si#41)")
+    _commit(root, "fix: the newer one (#12) (#207)")
+
+    # act
+    notes = releasenotes.render(root, "v0.5.0", OWN)
+
+    # assert
+    assert [line for line in notes.splitlines() if line.startswith("- ")] == [
+        "- fix: the newer one (#12) (#207)", "- merge: the thing (si#41) (#41)", "- fix: the older one (#204)"]
+
+
 def test_without_a_previous_tag_the_notes_cover_the_whole_history(tmp_path):
     # arrange
     root = _repo(tmp_path)

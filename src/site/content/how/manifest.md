@@ -2058,6 +2058,16 @@ is every release at or above `from` written up at all; does the page promise a v
 install; does every merge in a documented range name a ticket in its subject; and does every section
 from `complete_from` on name each of them.
 
+**A squash merge counts like a merge commit** (si#1374). It is an ordinary commit on the range's
+first-parent line whose subject ends in the pull request's number, `fix: the check (#207)`. The section
+names it by that number, or by every ticket the title carries: `(#12) (#34)` is pull request 34 with
+ticket 12, and either is enough. A `Revert "..."` is named by its own number only. The body is not read.
+A commit on that line that names no pull request (a direct push, a rebase merge) is printed with its sha and
+subject and is not red. A range from `complete_from` on that holds only such commits **is** red, because the
+gate read none of the work in it: bring the work in through a pull request, or, when the range is already
+released, raise `complete_from`. A branch cut right after a release is in that state on your own machine until
+its pull request runs.
+
 **Nothing reads the prose.** What a change *meant* is knowledge no tool has. The whole claim is that a
 number appears somewhere in the section, which is deliberately the weakest claim that catches the
 failure this exists for - a release section that describes the pull request it was written in rather
@@ -2095,8 +2105,8 @@ declares this section places it in one line under `test`. A checkout with no tag
 *checkout* - `actions/checkout` fetches no tags unless you ask - rather than blamed on the page, and a
 run that ruled on nothing is red rather than green.
 
-**The page can also be the release's notes** (si#1137). `release:notes` writes one line per merge by
-default; pinned with `with: { source: page }` it writes the tag's own `## X.Y.Z` section of this page to
+**The page can also be the release's notes** (si#1137). `release:notes` writes one line per merge, squash
+merges included, by default; pinned with `with: { source: page }` it writes the tag's own `## X.Y.Z` section of this page to
 its `release-notes` artifact instead, which `release:github-draft` then takes as the release's body. A
 missing or empty section is red and writes nothing, naming the page and the heading. That is the check
 the gate above cannot make before the tag, because it rules on a version only once the tag exists: place

@@ -32,6 +32,10 @@ This release opens M2.4 (every product on its model).
 under `env: pass:`, `token_from:` or `ci: env:`. Such a secret must be set in the repository's Actions secrets: the
 release now checks it before the cut.
 
+A product that squash-merges pull requests and runs `test release-notes` can go red on the bump. Add each number the
+gate lists to the section it names, sections of past releases included, or raise `releases: complete_from:` above them
+(si#1374).
+
 **What changed in every release:**
 
 - **A `ci: prepare:` command gets its variables** (si#1370). Its step was written without `env:` and nothing said so, so
@@ -40,7 +44,14 @@ release now checks it before the cut.
   reaches no preparation. A name no workflow can fill, or one name with two values in a prepared aggregate, is refused
   with `ci: prepare:` and the command named ([the rules](../../how/manifest/#a-product-with-no-workflows-ci)).
 
-**Also in this release:** the kernel pins its own 0.85.0 image (#1376).
+- **`test release-notes` sees squash-merged pull requests** (si#1374). It read merge commits only, so a range of squash
+  merges had "0 merges" and counted as complete. A squash is now held like a merge: the section names its `(#N)`, or the
+  tickets in its title. A commit without a pull request is listed and stays green; a range that holds only such commits
+  is red. `release notes` lists squash merges too. Ranges with merge commits only answer as before
+  ([what counts](../../how/manifest/#releases---where-the-notes-live-and-from-when-they-are-complete)).
+
+**Also in this release:** the kernel pins its own 0.85.0 image (#1376). The 0.85.0 notes say which pin is not in it
+(#1369), and the 0.5.0 and 0.6.0 sections name one change each that they had left out (si#1374).
 
 ## 0.85.0
 
@@ -9284,6 +9295,11 @@ its own range: every ticket number merged into a release has to appear in that
 release's section. Not the wording, which no tool can derive; the completeness,
 which it can.
 
+### Added later
+
+**The clock a test step is measured with can be set by the test** (si#68), so a busy machine no longer turns the
+suite red. This commit was pushed without a merge, and the check did not see it until si#1374.
+
 ## 0.5.0
 
 Fourteen changes went into this tag. This section named two of them for the first
@@ -9490,6 +9506,9 @@ chapter is held against the product by `tests/test_case_python_chapter.py`: the
 commands against the assembled command tree, the coordinates against the
 catalogue, the five outcomes against `simplon.verdict.Verdict`, and every version
 it names against `git tag`.
+
+**`CLAUDE.md` no longer types how many catalogue tasks one rule would reject** (si#48); it points at the assertion
+that computes it. This commit was pushed without a merge, and the check did not see it until si#1374.
 
 ## 0.4.0
 
