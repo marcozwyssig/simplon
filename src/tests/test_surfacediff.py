@@ -138,6 +138,39 @@ def test_nothing_changed_is_an_empty_diff_and_says_so(tmp_path):
                            "(additive changes are not listed)")]
 
 
+def test_a_package_that_moved_between_the_two_refs_is_compared_where_it_stood_at_each(tmp_path):
+    """si#1366: `src/simplon` became `src/python/simplon`, and the release after it compares across the move."""
+    # arrange
+    root = _repo(tmp_path)
+    _tree(root, BEFORE, "before", tag="v0.1.0")
+    after = dict(BEFORE)
+    after["adapters/vm.py"] = BEFORE["adapters/vm.py"].replace("def warn() -> tuple[str, ...]: ...\n", "")
+    _tree(root, after, "after")
+    (root / "src" / "python").mkdir()
+    _git(root, "mv", "src/simplon", "src/python/simplon")
+    _git(root, "commit", "-q", "-m", "moved")
+
+    # act
+    got = surfacediff.diff(root, "v0.1.0", "HEAD")
+
+    # assert
+    assert got == surfacediff.Diff("v0.1.0", "HEAD", (surfacediff.Change("simplon.adapters.vm.warn", ("removed",)),), ())
+
+
+def test_an_earlier_ref_without_a_surface_file_is_unknown(tmp_path):
+    # arrange
+    root = _repo(tmp_path)
+    _git(root, "commit", "-q", "--allow-empty", "-m", "nothing yet")
+    _git(root, "tag", "v0.1.0")
+    _tree(root, BEFORE, "after")
+
+    # act
+    got = surfacediff.diff(root, "v0.1.0", "HEAD")
+
+    # assert
+    assert got == surfacediff.Unknown("no simplon/cli/surface.py tracked at v0.1.0")
+
+
 def test_no_earlier_tag_is_unknown_not_an_empty_list(tmp_path):
     # arrange
     root = _repo(tmp_path)

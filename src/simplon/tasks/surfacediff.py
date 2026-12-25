@@ -299,16 +299,20 @@ def _changes(old: _Shape, new: _Shape) -> list[str]:
     return []
 
 
-def _surface_path(root: Path, end: str) -> str | None:
-    listing = gitops.git(root, "ls-tree", "-r", "--name-only", end)
+def _surface_path(root: Path, ref: str) -> str | None:
+    listing = gitops.git(root, "ls-tree", "-r", "--name-only", ref)
     if not listing.ok:
-        raise _Unreadable(f"`git ls-tree {end}` failed (rc={listing.rc}): "
+        raise _Unreadable(f"`git ls-tree {ref}` failed (rc={listing.rc}): "
                           f"{(listing.err or '').strip() or 'no output'}")
     hits = [line.strip() for line in (listing.out or "").splitlines()
             if line.strip() == SURFACE_FILE or line.strip().endswith("/" + SURFACE_FILE)]
     if len(hits) > 1:
-        raise _Unreadable(f"more than one {SURFACE_FILE} at {end}: {', '.join(hits)}")
+        raise _Unreadable(f"more than one {SURFACE_FILE} at {ref}: {', '.join(hits)}")
     return hits[0] if hits else None
+
+
+def _package_dir(surface_path: str) -> str:
+    return str(PurePosixPath(surface_path).parents[len(SURFACE_FILE.split("/")) - 2])
 
 
 def diff(root: Path, start: str, end: str) -> Diff | Absent | Unknown:
@@ -321,10 +325,13 @@ def diff(root: Path, start: str, end: str) -> Diff | Absent | Unknown:
         return Absent(end)
     if not start:
         return Unknown("no earlier vX.Y.Z tag to compare with")
-    package_dir = str(PurePosixPath(surface_path).parents[len(SURFACE_FILE.split("/")) - 2])
     try:
-        before, after = _Ref(root, start, package_dir), _Ref(root, end, package_dir)
-        promised_before, promised_after = before.library(surface_path), after.library(surface_path)
+        # Asked at each ref: the package may have moved between them (si#1366).
+        earlier_path = _surface_path(root, start)
+        if earlier_path is None:
+            return Unknown(f"no {SURFACE_FILE} tracked at {start}")
+        before, after = _Ref(root, start, _package_dir(earlier_path)), _Ref(root, end, _package_dir(surface_path))
+        promised_before, promised_after = before.library(earlier_path), after.library(surface_path)
     except _Unreadable as exc:
         return Unknown(str(exc))
     # One entry per DEFINITION: a class re-exported by four promised modules is one thing to check, named
