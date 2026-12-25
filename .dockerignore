@@ -1,4 +1,4 @@
-# The build context for deploy/image/Dockerfile, which is the product ROOT - so what is excluded here is
+# The build context for src/docker/simplon/Dockerfile, which is the product ROOT - so what is excluded here is
 # what would otherwise be streamed to the daemon on every build.
 #
 # `.git` IS NOT EXCLUDED, deliberately and against the usual advice: setuptools-scm derives the kernel's
@@ -7,9 +7,9 @@
 # tree, once per build, and the alternative (passing the number in as a build argument) is the second
 # source for one number that si#200 removed.
 #
-# The venv is the entry that matters: deploy/orchestrator/.venv holds an installed toolchain and dwarfs
+# The venv is the entry that matters: src/python/orchestrator/.venv holds an installed toolchain and dwarfs
 # everything else in the repository.
-deploy/orchestrator/.venv
+src/python/orchestrator/.venv
 #
 # The agent worktrees are the entry that matters on a maintainer's machine (si#915): each one under
 # .claude/worktrees is a full checkout with its own venv and build output, and together they dwarf the

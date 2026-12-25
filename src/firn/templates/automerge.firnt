@@ -1,12 +1,12 @@
 template AutoMerge {
 
-  // src/simplon/model/automerge.py (si#874): the merge policy of simplon.automerge as data, and the bash script the
+  // src/python/simplon/model/automerge.py (si#874): the merge policy of simplon.automerge as data, and the bash script the
   // auto-merge job runs, generated from its one instance. A WHOLE module with no protected region. The script's
   // label and method are the instance's, never typed here, and each rule's comment is its reason and source.
   //
   // THE SCRIPT IS WRITTEN IN THE MODEL'S RULE ORDER: one block per rule, chosen by its key. A rule whose key has no
   // block here renders a script that stops red at that rule, so a rule added to the model without its code cannot
-  // pass src/tests/test_automerge_script.py.
+  // pass src/python/tests/test_automerge_script.py.
   //
   // An output line has no escape: `${` and `<<` open something, so the script spells its variables `$NAME` and
   // never uses a here-string.

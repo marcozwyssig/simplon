@@ -22,7 +22,7 @@ names. This chapter is the one that says what they are.
 
 ## The five, and the one beside them
 
-The wording below is the catalogue's own - `src/simplon/catalogue.yaml` declares each group with the
+The wording below is the catalogue's own - `src/python/simplon/catalogue.yaml` declares each group with the
 `help:` a product inherits, so this table is a reading of the file every product merges onto:
 
 | group | what it means | takes an environment |
@@ -333,14 +333,12 @@ ci:
 lock, not from a requirements file) and a `unittest` suite (not run by pytest) keep their own product
 tasks. A second product of either shape asking for it is the trigger that reopens the question.
 
-**`test:report` does not pick up `test:unit`.** The report step merges the directories a product declares
-under `merge:` in its `suites:` section and renders them; `test:unit` writes no results of its own and
-reads no `suites:` section, so there is nothing for the report to find. Allure results would need
-`allure-pytest` in the product's requirements, which the kernel does not add on its own. A product that
-wants its unit results in the archive carries that plugin in its requirements, points it at a directory
-from its pytest configuration (`addopts = --alluredir=...` in the file named by `config`), and declares
-the directory under `merge:`. That `--alluredir` path is relative to the product root, because `test:unit`
-runs pytest from there, and that is the directory to declare. Without that, the verdict of `test:unit` is its exit code and nothing more.
+**Its tests are in the run's report without a plugin** (si#1368). The kernel asks pytest for a JUnit XML
+(`--junit-xml`, which every pytest can write), and the
+[report of the run](../test-levels/#one-report-per-run) shows them under `unit`. Where the product's own pytest
+configuration already asks for one, the kernel adds none and reads that file. For steps and attachments in the report
+the product carries `allure-pytest` in its requirements, points it at a directory (`addopts = --alluredir=...`, relative
+to the product root) and declares that directory under `suites: report: merge:`; those results then replace the XML.
 
 ### `release`
 
@@ -705,7 +703,7 @@ file, or what firn makes of the product's model
 redirecting it.
 
 `support:model-migrate` (`support model migrate`, si#1219) replaces `<product>.yaml` with the firn model the product
-writes from then on, `delivery/model/<product>.firn`
+writes from then on, `src/firn/delivery/<product>.firn`
 ([From YAML to a firn model](../../how/manifest/#from-yaml-to-a-firn-model)). It is run once per product.
 
 `support:model` (`support manifest model <path>`, si#346) writes the validated manifest as a firn model,
@@ -718,8 +716,8 @@ firn names take no `-` yet (firn#962 will allow it), so names are mangled - the 
 that commits the export lists it under `generated:`, so `test generated` fails when the file is not what the command
 writes. simplon did so until its manifest became a model itself (si#1345); a product on a model needs no second one.
 A product's exported model names four of simplon's M2 packages, `simplon.manifest`, `simplon.pipeline`,
-`simplon.catalogue` and `simplon.vocabulary`, and since si#522 the wheel ships exactly those four as
-package data, `simplon/m2/simplon/`. Their source stays in this repository's `src/firn/`: firn refuses a
+`simplon.catalogue` and `simplon.vocabulary`, and since si#522 the wheel ships those as
+package data with `simplon.layout`, the directory template (si#1366), `simplon/m2/simplon/`. Their source stays in this repository's `src/firn/`: firn refuses a
 model folder inside its own `simplon` target (E105), so the build copies them, and `test_wheel` holds the
 copy to the source byte for byte. `architecture` and `components` describe simplon's own code and do not
 ship. `test:manifest-model` (`test manifest-model`, which `support toolchain firn` scaffolds) uses them:

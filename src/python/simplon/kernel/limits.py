@@ -1,0 +1,49 @@
+"""The time limits of the kernel's network-bound subprocess calls: one default per tool class (si#654).
+
+A hung remote is a hung run, and a run that hangs is neither green nor red. These are the defaults a call
+of that class gets when it does not say otherwise; a call that needs another limit passes its own
+`timeout=` and says why next to it. `src/python/tests/test_network_limits.py` scans the kernel for a `run()` of one
+of these classes that carries no `timeout=`, so a new one cannot join quietly.
+
+Past its limit `run` stops the child and returns a Result with `timed_out`, whose `err` names the tool,
+the operation and the limit (si#653, si#654).
+
+WHAT THE NUMBERS ARE. Only `GH` rests on a measurement: it is the 60 s `adapters/gh.py` and
+`adapters/tracker.py` already used, whose own note measured both of the tracker's calls well under 2 s.
+The others are generous bounds chosen without one, so that a slow but working transfer is not cut off;
+a measured run that needs more is the reason to change them.
+
+`stream()` is outside this on purpose: an upload (`oras push`, `gh release upload`, `docker push`) is a
+transfer somebody is watching, and its length is the size of what it carries.
+"""
+from __future__ import annotations
+
+#: git operations that talk to a remote. `gitops._git` gives each of them `GIT_REMOTE`. `submodule` is here
+#: for `submodule update --init`, which clones (si#741); a local `submodule` subcommand under the same
+#: generous bound loses nothing.
+GIT_REMOTE_OPS = frozenset({"clone", "fetch", "ls-remote", "pull", "push", "submodule"})
+
+#: A git operation against a remote: fetch, pull, push, ls-remote, submodule update.
+GIT_REMOTE = 300.0
+
+#: One `gh` call (an API request, not an upload).
+GH = 60.0
+
+#: One `oras` call that reads (a manifest, a tag list), not a push or a pull.
+ORAS = 120.0
+
+#: One registry login, `oras login` or `docker login` (si#773). Each client gives up on its own on a
+#: registry that accepts and never answers - measured, docker after 25 s and oras after 67 s (its TLS
+#: handshake timeout, retried) - but that is each client's business, and a registry that answers too
+#: slowly to trip either would still hold the run. ORAS's bound, for the same unmeasured reason.
+REGISTRY_LOGIN = 120.0
+
+#: One `docker pull` of a product's image.
+DOCKER_PULL = 900.0
+
+#: firn turning a product's model into its manifest, at the start of every command of such a product (si#1333).
+#: Measured under 1 s for the largest model there is; a start is waited for by a person, so far below DOCKER_PULL.
+FIRN_START = 60.0
+
+#: The pull of the firn image before a first start: 41 MB, 5 s measured. Waited for like the start itself.
+FIRN_PULL = 300.0

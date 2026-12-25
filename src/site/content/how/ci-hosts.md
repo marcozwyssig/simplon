@@ -280,7 +280,7 @@ line belongs on the **host** that runs the containers, because a container canno
 quota'd out of: `df` inside it reports the quota, which is right for the preflight and useless for "which
 of my machines is about to break".
 
-`deploy/ci-hosts/` in this repository carries that sweep as a shell script and a systemd timer for a
+`src/shell/ci-hosts/` in this repository carries that sweep as a shell script and a systemd timer for a
 Proxmox host: it walks the runner containers with `pct`, reports any whose root filesystem is over 80%
 used, and exits non-zero so that whatever already watches failed units is the alert channel. It is
 deliberately **not** a simplon command and deliberately does **not** prune: a threshold that pages somebody
@@ -290,7 +290,7 @@ every day from the person who needs to know it does.
 ## Refuse to start, and alert, when the runner cannot run a container
 
 On 2026-11-11 a runner update on ghr-8 left the runner's user unable to use the docker socket. The runner
-kept taking jobs, and each one went red about thirty steps in, on symptoms. `deploy/ci-hosts/` carries the
+kept taking jobs, and each one went red about thirty steps in, on symptoms. `src/shell/ci-hosts/` carries the
 host-side check for it (si#624). It runs **on the runner machine**, not on the Proxmox host, because the
 question is what the runner's own user may do with that machine's socket. It is green only when a container
 ran: `docker run --rm --network none` of the kernel's pinned busybox. A daemon that answers `docker version`
@@ -316,11 +316,11 @@ for a socket no group can write.
 Install, on the runner machine, as root:
 
 ```bash
-install -m 0755 deploy/ci-hosts/runner-docker-check.sh /usr/local/sbin/
+install -m 0755 src/shell/ci-hosts/runner-docker-check.sh /usr/local/sbin/
 unit=$(systemctl list-units --type=service --no-legend --plain 'actions.runner.*' | awk '{ print $1 }')
 mkdir -p "/etc/systemd/system/$unit.d"
-install -m 0644 deploy/ci-hosts/runner-docker-check.conf "/etc/systemd/system/$unit.d/"
-install -m 0644 deploy/ci-hosts/runner-docker-check.service deploy/ci-hosts/runner-docker-check.timer \
+install -m 0644 src/shell/ci-hosts/runner-docker-check.conf "/etc/systemd/system/$unit.d/"
+install -m 0644 src/shell/ci-hosts/runner-docker-check.service src/shell/ci-hosts/runner-docker-check.timer \
     /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now runner-docker-check.timer

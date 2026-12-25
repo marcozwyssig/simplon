@@ -1,0 +1,69 @@
+"""The one report of si#1368 rendered by the pinned allure: that it groups by level is allure's doing, so only allure can
+say it. What goes into it is `test_runreport.py`'s subject."""
+from __future__ import annotations
+
+import json
+import textwrap
+
+import pytest
+
+from conftest import docker_is_usable
+from simplon.manifest import context
+from simplon.manifest.context import ProductContext
+from simplon.tasks import runreport
+from test_suites_results_from_e2e import _archive, _embedded
+
+pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to render in")
+
+MANIFEST = textwrap.dedent("""\
+    product: demo
+    layout: { template: 1 }
+    suites:
+      gates:
+        - { name: system, suite: tests/system, results: clear, junit: system.xml }
+        - { name: acceptance, suite: tests/acceptance, junit: acceptance.xml }
+    ci:
+      test:
+        commands:
+          unit: { task: "toolchain:run", with: { image: "x:1", argv: [any] } }
+    """)
+
+TRX = ('<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results><UnitTestResult executionId="1" testId="1" '
+       'testName="T.Net" outcome="Passed" startTime="2026-01-01T00:00:00Z" endTime="2026-01-01T00:00:01Z"/></Results>'
+       '<TestDefinitions><UnitTest name="T.Net" id="1"><Execution id="1"/><TestMethod className="T" name="Net"/>'
+       '</UnitTest></TestDefinitions></TestRun>')
+
+
+def test_the_rendered_report_has_one_group_per_level_and_names_what_did_not_run(monkeypatch, tmp_path):
+    # arrange: JUnit from two classes, a TRX and a raw result with a parentSuite of its own; acceptance never ran
+    (tmp_path / "demo.yaml").write_text(MANIFEST, encoding="utf-8")
+    monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
+    monkeypatch.delenv(runreport.RUN_ENV, raising=False)
+    monkeypatch.delenv(runreport.PLAN_ENV, raising=False)
+    levels = tmp_path / "build/reports/levels"
+    raw = {"uuid": "1", "historyId": "1", "name": "logs in", "status": "passed", "start": 1, "stop": 2,
+           "labels": [{"name": "parentSuite", "value": "Mine"}, {"name": "suite", "value": "login"}]}
+    for slug, name, files in (
+            ("test-unit", "unit", {"TEST-a.xml": '<testsuite name="A"><testcase classname="A" name="x"/></testsuite>',
+                                   "TEST-b.xml": '<testsuite name="B"><testcase classname="B" name="x"><failure/>'
+                                                 '</testcase></testsuite>', "net.trx": TRX}),
+            ("system", "system", {"1-result.json": json.dumps(raw)})):
+        (levels / slug).mkdir(parents=True)
+        for file, text in files.items():
+            (levels / slug / file).write_text(text, encoding="utf-8")
+        (levels / slug / runreport.RECORD).write_text(json.dumps(
+            {"slug": slug, "heading": name, "state": "passed", "line": "passed", "cases": 1, "started": 1}))
+
+    # act
+    from simplon.tasks import testrun
+    assert testrun.report_cmd() == 0
+
+    # assert
+    archive = _archive(tmp_path / "build/reports")
+    groups = {item["name"]: item["statistic"] for item in _embedded(archive, "widgets/suites.json")["items"]}
+    assert set(groups) == {"unit", "system", "acceptance: NOT RUN"}
+    assert (groups["unit"]["total"], groups["unit"]["failed"]) == (3, 1)
+    assert groups["system"]["passed"] == 1
+    assert groups["acceptance: NOT RUN"]["skipped"] == 1
+    said = {item["name"]: item["values"] for item in _embedded(archive, "widgets/environment.json")}
+    assert said["level.acceptance"][0].startswith("NOT RUN")

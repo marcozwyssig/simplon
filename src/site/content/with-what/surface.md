@@ -145,7 +145,8 @@ take.
 The line that does hold inside `simplon/tasks/` is **named versus unnamed**: a module some catalogue
 coordinate points its body at is reachable, by coordinate first and by import where a composition
 root has reason to. A module in there that **no** coordinate names is innards (`allure`, `automerge`, `binary`, `buildcopy`, `cipipeline`, `dockercontainer`, `firneditor`, `gitops`,
-`handoff`, `homebrewclosure`, `profiles`, `proxmoxapi`, `releasecells`, `releasepipeline` and `surfacediff` today), and nothing outside the directory imports any of them.
+`handoff`, `homebrewclosure`, `profiles`, `proxmoxapi`, `releasecells`, `releasepipeline`, `runreport` and `surfacediff` today), and nothing outside the directory imports any of them, except that the CLI imports `runreport`.
+`runreport` makes the one test report of a run (si#1368); the CLI, `testrun`, `unittests` and `cipipeline` call it.
 `cipipeline` decides what a product's derived CI workflow contains (si#858); only `tasks.workflows`, the body of `support github workflows`, calls it.
 `dockercontainer` is the kernel's `backend: docker` (si#880); only `deploy.drivable_backends` names it.
 `automerge` derives the auto-merge workflow of a product that writes `merge: auto` (si#874); only `cipipeline` calls it.
@@ -213,7 +214,7 @@ Short enough to state, and the half you most need, because everything else is yo
 
 `adapters.brew` · `adapters.diskguard` · `adapters.firnrelease` · `adapters.gh` · `adapters.github` · `adapters.hostinstall` · `adapters.modelstart` · `adapters.nodetool` · `adapters.openvsx` · `adapters.oras` · `adapters.pypi` · `adapters.repofile` · `adapters.systempackages` · `adapters.treearchive` · `adapters.uvtool` · `cli.bootstrap` · `cli.placeholder` · `cli.product` ·
 `manifest.catalogue` · `manifest.clitaxonomy` · `manifest.deliverymodel` · `manifest.launcherenv` · `manifest.manifestmodel` · `manifest.merge` · `manifest.modelfiles` · `manifest.modelschema` · `manifest.ports` · `manifest.runners` · `manifest.signatures` · `manifest.sources` · `manifest.starter` · `manifest.taskkeys` · `manifest.vsixregistry` · `manifest.yamlkeys` · `manifest.yamllines` ·
-`model.automerge` · `model.workflowschema` · `kernel.limits` · `kernel.moved` · `kernel.provenance` ·
+`model.automerge` · `model.layouttemplate` · `model.workflowschema` · `kernel.limits` · `kernel.moved` · `kernel.provenance` ·
 `kernel.runhost` · `kernel.secrets` · `kernel.steplog` · `test_impls` · `ui.clipboard`
 
 `model.task` and `model.artifactschema` left this list in 0.33.0 (si#473). Every task class firn
@@ -224,8 +225,8 @@ are promised, its text is not. Promoting `model.task` made it collide with the t
 `simplon.tasks.tasks` (the bodies of `support tasks generate` and `support tasks catalogue`), so that
 module is `simplon.tasks.taskverbs` since 0.33.0.
 
-**The firn M2 is a promise too** (si#522). The four packages the wheel ships under `simplon/m2/simplon/`
-(`manifest`, `pipeline`, `catalogue`, `vocabulary`) are what a product's exported manifest model is
+**The firn M2 is a promise too** (si#522). The five packages the wheel ships under `simplon/m2/simplon/`
+(`manifest`, `pipeline`, `catalogue`, `vocabulary`, and since si#1366 `layout`, the [directory template](../layout/)) are what a product's exported manifest model is
 validated against, and what its delivery model (si#1219) is written in, so their type, attribute and literal names are part of the interface. They are
 versioned with the kernel: an export and the M2 it is checked against always come from the same kernel,
 so there is no skew to bridge, and a rename or removal is a breaking change named in the release notes,

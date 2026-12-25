@@ -1,0 +1,563 @@
+"""The launcher's drift check (si#690): `support launchers`, the same shape as `support completion`.
+
+Measured by cleon-firn's session (2026-11-14): `cleon-firn.sh` / `.cmd` are rendered from
+`simplon/templates/launch.{sh,cmd}.j2` with no product edits, and nothing checked that they still match
+the template - `support completion` and `support github workflows` have a `--check`, the launcher had
+none, and netctl carried its own guard test for the same question. The launchers are committed, so the
+template and the file can disagree, and one command has to serve the pre-commit hook and the CI step.
+
+THE ONE RENDERER OF THE LAUNCHERS LIVES HERE (moved down from `cli.bootstrap`, si#690, the si#392
+precedent): a task may not import the cli layer, and `simplon init` - scaffold and `--launchers-only` -
+imports it from here. What `--check` compares is `launcher_bytes`, the bytes `write_launchers` writes,
+read off the same inputs: the block dir off the existing shell launcher's `LAUNCH_ORCH_DIR` line, the
+names the manifest passes through, the python root's shape. A refusal names the command that was typed
+(`who`), so one reached through `support launchers` does not speak for `simplon init`.
+
+A KERNEL MECHANISM: the root and the product name arrive through `simplon.manifest.context.current()`.
+"""
+from __future__ import annotations
+
+import difflib
+import posixpath
+import re
+from collections.abc import Callable
+from importlib.resources import files
+from pathlib import Path
+
+import yaml
+
+from simplon.kernel import log
+from simplon.manifest import context, launcherenv, layout, yamlkeys
+from simplon.manifest.layout import validate_relative_dir
+from simplon.model import layouttemplate
+
+#: Who a refusal below speaks for when the caller does not say: the route that existed first (si#407).
+INIT_ROUTE = "simplon init --launchers-only"
+
+
+# A product name is a lowercase slug: it becomes the shim/manifest filename, the manifest `product:` label,
+# the LAUNCH_PRODUCT diagnostic token and the `<PRODUCT>_ENV` variable stem. The package itself is the FIXED
+# identifier `orchestrator` (as in netctl), so a hyphenated slug never has to be a Python identifier.
+_PRODUCT_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+
+# A product that has a package of its own calls it `orchestrator` (`entry_module`). The BLOCK DIR
+# above it is LAUNCH_ORCH_DIR: it holds `.venv`, `requirements.txt` and the package (`<block>/orchestrator`
+# under the template, `<block>/src/python/orchestrator` before it, si#936), and it is the part
+# that MOVES (#4). The package NAME does not move with it: it is an identifier resolved on PYTHONPATH,
+# which the shim points at `$LAUNCH_ORCH_DIR` (templated) or `$LAUNCH_ORCH_DIR/src/python` wherever that is. `paths.py` finds the repo root
+# by walking up to the manifest marker (netctl#737), so a deeper block dir needs no hand-edit either.
+#
+# THE DEFAULT IS WHERE THE BLOCK ACTUALLY GOES (si#130), and it did not used to be. `orchestrator/` at the
+# target root was the layout this scaffolder grew up in and nobody else's practice: netctl passes
+# `deploy/provision/orchestrator`, biz-cockpit passes it, and si#24 moved the kernel's own block under
+# `deploy/` too, because each of their structure rules reserves the repository root. So the old default
+# was a shape every consumer corrected on the command line, and the page that documented it taught the
+# layout twice - once as shown, once as corrected four lines below.
+#
+# It is still a PARAMETER and not a decree, and the alternative simply changed sides: a product that owns
+# its repository root now passes `--orch-dir orchestrator`, which is the mirror image of what every
+# product passed before. Nothing existing moves - every current consumer already states the value it
+# wants, and this changes what a NEW scaffold does.
+DEFAULT_ORCH_DIR = "deploy/provision/orchestrator"   # the PRE-template default (si#130); see TEMPLATE_ORCH_DIR
+
+# si#936: where a FRESH `init` puts the block when it declares the directory template (`src/<technology>/
+# <project>`: the orchestrator is a python project). This is the default for a fresh init. `DEFAULT_ORCH_DIR`
+# stays what it was, the shape existing products keep, and `--launchers-only` reads the block off the
+# launcher (and the shape off the manifest's `layout.template`) rather than defaulting at all.
+TEMPLATE_ORCH_DIR = layouttemplate.PLACES["orchestrator"]
+
+def python_root(templated: bool) -> str:
+    """Where, below the block dir, the python import root sits: the block dir itself under the template
+    (it IS the python project dir, si#936 R9), `/src/python` for a product that predates it."""
+    return "" if templated else "/src/python"
+
+
+#: What the launcher runs for a product with no entry package (si#671), and for one that has its own.
+KERNEL_ENTRY = "simplon.cli.product"
+PACKAGE_ENTRY = "orchestrator"
+
+
+def entry_package(block: Path) -> Path | None:
+    """The product's own entry package under the block dir, or None when it has none (si#671).
+
+    ITS `__main__.py` DECIDES, not the directory: `python -m orchestrator` needs exactly that file. A
+    directory alone is what git leaves behind (`__pycache__/`) when the package is deleted, and also where a
+    product with no entry point of its own keeps the modules its `impl:`s name."""
+    for root in ("src/python", ""):
+        package = block / root / PACKAGE_ENTRY
+        if (package / "__main__.py").is_file():
+            return package
+    return None
+
+
+def entry_module(target: Path, orch_dir: str) -> str:
+    """The module the launchers of the product at `target` run. DECIDED AT RENDER TIME and written into the
+    launcher, so at run time a package that is missing or fails to import stays a failure: a launcher that
+    looked for itself could not tell a deleted package from a broken checkout."""
+    return PACKAGE_ENTRY if entry_package(target / orch_dir) else KERNEL_ENTRY
+
+
+def pkg_dir_for(orch_dir: str, templated: bool = True) -> str:
+    """The directory of the product's own package, relative to the scaffold target, for a given block dir. A fresh
+    scaffold is templated, so that is the default; `templated=False` is the pre-template shape."""
+    return f"{orch_dir}{python_root(templated)}/orchestrator"
+
+
+def validate_orch_dir(value: str) -> str:
+    """Return the normalised block directory if it is a plain relative path, else raise ValueError. The
+    rule and its reasoning live in `validate_relative_dir`; this names the value and the good example."""
+    return validate_relative_dir(
+        value, "orchestrator directory",
+        f"give a plain relative path under the scaffold target, e.g. {TEMPLATE_ORCH_DIR!r} (the default for a fresh init; {DEFAULT_ORCH_DIR!r} is "
+        f"the pre-template shape) or 'orchestrator' for a product that owns its repository root; the Windows shim gets its "
+        f"backslashes written for it",
+        inside="the target directory")
+
+
+def validate_product_name(name: str) -> str:
+    """Return the trimmed product name if it is a legal lowercase slug, else raise ValueError. Enforced up
+    front so a bad name fails loudly here, not as a broken filename / manifest label downstream."""
+    trimmed = (name or "").strip()
+    if not _PRODUCT_RE.match(trimmed):
+        raise ValueError(
+            f"product name {name!r} is invalid; use a lowercase slug matching {_PRODUCT_RE.pattern} "
+            f"(a letter, then letters/digits/hyphens), e.g. 'fooctl'")
+    return trimmed
+
+
+def env_var_name(name: str) -> str:
+    """The active-environment variable stem for a product: `netctl` -> `NETCTL_ENV`, `foo-ctl` -> `FOO_CTL_ENV`."""
+    return name.upper().replace("-", "_") + "_ENV"
+
+
+#: The container route's check that the kernel which runs is the image's own (si#366), as one line of
+#: Python both launchers paste after `pip install --user`. A `simplon==` pin in requirements.txt other
+#: than the image's own was installed into the user base, which comes first on sys.path, and every command
+#: then ran that kernel and said nothing.
+#:
+#: RUN AS `python -I`, AND THAT IS THE POINT. Isolated mode keeps the user site off sys.path, so the
+#: simplon this compares against is the image's - and the code doing the comparing is the image's
+#: interpreter with no kernel import at all. A check inside the kernel would run in the shadow itself, and
+#: the shadow that matters is the OLD one (a requirements.txt left behind by an image bump), which would
+#: not carry it. `-I` also ignores PYTHONUSERBASE, so the user base is handed over as an argument.
+#:
+#: AN EDITABLE INSTALL IS NOT A SHADOW: `-e .` is how simplon's own requirements.txt runs the working tree
+#: being developed, on purpose. Only an index install of another version is refused.
+#:
+#: ONE LINE, AND NO CHARACTER EITHER SHELL TOUCHES inside double quotes - no `$`, backtick, `"`, `\\`, `!`
+#: for bash; no `%`, `^`, `&`, `|`, `<`, `>` for cmd.exe. `test_the_check_survives_both_launchers_quoting`
+#: holds that, and the argv is: user base, requirements file, pin file, product - the last three only for
+#: the sentence.
+USERBASE_CHECK = (
+    "import sys,sysconfig; from importlib import metadata as m; ub,req,pin,prod=sys.argv[1:5]; "
+    "site=sysconfig.get_path('purelib','posix_user',{'userbase':ub}); "
+    "found=[d for d in m.distributions(path=[site]) if (d.metadata['Name'] or '').lower()=='simplon']; "
+    "own=m.version('simplon'); "
+    "bad=[d.version for d in found if not d.version==own and not 'editable' in (d.read_text('direct_url.json') or '')]; "
+    "bad and print(prod+': '+req+' pins simplon '+bad[0]+', and pip installed it over the simplon '+own+' the kernel "
+    "image carries ('+pin+'), so every command would run '+bad[0]+' - make the simplon pin there and the image "
+    "in that file agree, and run again.',file=sys.stderr); "
+    "sys.exit(2 if bad else 0)"
+)
+
+
+#: IS THIS VENV WHOLE, ASKED THE ONLY WAY A WINDOWS VENV CAN BE ASKED (si#847, the `.cmd` half of si#844).
+#: The `.sh` reads the interpreter out of pip's shebang. On Windows there is none to read: it is embedded in
+#: `pip.exe`, and `Scripts\\python.exe` is a redirector that finds its base python through `pyvenv.cfg`. A
+#: venv whose base Python was uninstalled or moved keeps both files, so `if not exist "%VPIP%"` passed it.
+#: So the launcher's host python STARTS the venv's python, with a time limit, and asks it to import pip and
+#: name its prefix. Presence is not capability; this is the smallest real instance.
+#:
+#: Three values, one meaning each: 0 whole (silent), 3 broken (one line naming the venv and why; the
+#: launcher rebuilds), 2 no verdict (it did not answer in time; a slow venv is not thrown away on a guess).
+#: Any other value is the probe itself failing, and the launcher treats it as no verdict too. The prefix is
+#: compared with `samefile`, the rule `simplon.adapters.pyvenv._pip_is_this_venvs` applies, so a venv
+#: reached through a link is not rebuilt every run.
+#:
+#: Same constraints as USERBASE_CHECK: one line, nothing cmd.exe touches inside double quotes. argv: venv,
+#: its python, product (for the sentence), seconds. `test_launch_cmd_venv_check` runs it against real venvs.
+VENV_CHECK = (
+    "import os,subprocess,sys,threading; venv,py,prod,secs=sys.argv[1:5]; "
+    "say=lambda what,rc: sys.exit(print(prod+': the venv at '+venv+' '+what,file=sys.stderr) or rc); "
+    "os.path.isfile(py) or say('has no python at '+py,3); "
+    "p=subprocess.Popen([py,'-c','import sys,pip; print(sys.prefix)'],stdin=subprocess.DEVNULL,"
+    "stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True); "
+    "t=threading.Timer(float(secs),p.kill); t.start(); out,err=p.communicate(); late=not t.is_alive(); "
+    "t.cancel(); "
+    "late and say('did not answer within '+secs+' s when its python was started; it is left as it is',2); "
+    "p.returncode and say('has a python that does not run with pip ('+([l.strip() for l in err.splitlines() "
+    "if l.strip()] or ['exit code '+str(p.returncode)])[-1]+')',3); "
+    "here=out.strip(); "
+    "os.path.isdir(here) and os.path.samefile(here,venv) or say('has a python that runs as '+(here or 'nothing')"
+    "+', not as this venv',3)"
+)
+
+
+#: What a refusal both shells print verbatim may not hold: quotes and the metacharacters of bash (inside
+#: single quotes) and cmd.exe (an `echo`). Parentheses are escaped for cmd.exe, inside whose `if (...)` block
+#: a bare `)` would end the block.
+_UNSAFE_IN_A_SHELL_LINE = set("'\"%!^&|<>`$")
+
+
+def retired_check(shell: str, product: str) -> str:
+    """The launcher lines that refuse a retired variable before a route is picked (si#1224 review), from the one
+    table `estates.RETIRED`. `shell` is `sh` or `cmd`; `product` is the name the batch launcher prints."""
+    from simplon.adapters import estates
+
+    lines: list[str] = []
+    for retired, instead in estates.RETIRED.items():
+        said = f"{retired} is retired (si#1224): {instead}"
+        unsafe = sorted(_UNSAFE_IN_A_SHELL_LINE & set(said))
+        if unsafe:
+            raise ValueError(f"the refusal of {retired} holds {''.join(unsafe)}, which a launcher cannot print as it is")
+        if shell == "sh":
+            lines += [f'if [ -n "${{{retired}:-}}" ]; then',
+                      f"    printf '%s: %s\\n' \"$LAUNCH_PRODUCT\" '{said}' >&2",
+                      "    exit 1",
+                      "fi"]
+        else:
+            lines += [f"if defined {retired} (",
+                      f"    >&2 echo {product}: {said.replace('(', '^(').replace(')', '^)')}",
+                      "    exit /b 1",
+                      ")"]
+    return "\n".join(lines)
+
+
+#: The parts of the "no orchestrator here" check only a launcher that runs the product's own package has
+#: (si#671). The message's last lines are the way out for a product that deleted the package on purpose.
+_PACKAGE_NEEDED_CMD = (
+    'if not defined ORCH_MISSING if not exist "%LAUNCH_ORCH_DIR%{{ python_root_win }}\\%LAUNCH_MODULE%\\" '
+    'set "ORCH_MISSING=%LAUNCH_ORCH_DIR%{{ python_root_win }}\\%LAUNCH_MODULE%"\n')
+_WITHOUT_PACKAGE_SH = """\
+        printf '%s: If the package was deleted on purpose, render the launchers again; they then run %s\\n' \\
+            "$LAUNCH_PRODUCT" '""" + KERNEL_ENTRY + """:' >&2
+        printf '%s:   simplon init %s --dir . --launchers-only\\n' "$LAUNCH_PRODUCT" "$LAUNCH_PRODUCT" >&2
+"""
+_WITHOUT_PACKAGE_CMD = """\
+    >&2 echo {{ product }}: If the package was deleted on purpose, render the launchers again; they then run
+    >&2 echo {{ product }}: """ + KERNEL_ENTRY + """:
+    >&2 echo {{ product }}:   simplon init {{ product }} --dir . --launchers-only
+"""
+
+
+def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[str, ...] = (),
+                     templated: bool = True, estates_var: str = "", module: str = KERNEL_ENTRY) -> str:
+    """Read a launcher template from package data and fill in the product name + the block dir.
+
+    Package data rather than a string constant: the launchers are read by
+    humans debugging a broken checkout, and a .sh file in the tree beats a
+    triple-quoted blob in a Python module.
+
+    The block dir goes in twice under two spellings, because cmd.exe wants
+    backslashes: a nested `deploy/provision/orchestrator` carried over verbatim
+    is the kind of path that half-works until it meets a tool that does not
+    normalise it. Only `LAUNCH_ORCH_DIR` is substituted -- the venv, the
+    requirements file and PYTHONPATH DERIVE from that variable inside the
+    template, which is what keeps a half-parametrised shim from being possible.
+
+    THE BATCH LAUNCHER IS THE EXCEPTION, and si#201 widened it rather than
+    introduced it. Its container route needs the block dir in POSIX form (the
+    path inside a Linux container) and the product's environment-variable
+    prefix, and cmd.exe strips a prefix off a variable only through delayed
+    expansion -- the `endlocal & set "X=!Y!"` shape, which is the kind of batch
+    a reader debugging a broken checkout should not have to hold in their head.
+    So `{{ orch_dir }}` and `{{ product_env_prefix }}` are substituted there
+    too, for the same reason `{{ orch_dir_win }}` already was.
+
+    `env_pass` is the union of the commands' `env: pass:` lists (si#467, si#492), as space-separated NAMES: both
+    launchers read no YAML, so the list is written into them, and each name is forwarded by name only.
+    Validated by `launcherenv.declared` before it gets here, so nothing in it needs quoting.
+
+    `{{ forwarded }}` / `{{ forwarded_sh }}` are the FIXED names both launchers forward, from the one
+    constant `launcherenv.FORWARDED`, space- and `|`-separated for the batch loop and the shell `case` arm:
+    two hand-kept copies drifted by `GH_TOKEN` (si#479).
+
+    `{{ estates_var }}` is the variable `cd: estates: env_var:` names (si#883), or empty: the `.sh` container
+    route mounts the operator's directory it names. Validated as a POSIX name by `estates.declared` first.
+
+    `{{ python_root }}` is where the import root sits below the block dir (si#936): empty when `templated`
+    (the block dir is the python project dir), `/src/python` otherwise, so a product that predates the
+    template re-renders to the launcher it already has. `_win` is the backslash spelling, `_hint` the
+    prose one the "no orchestrator here" message prints.
+
+    `module` is what the launcher runs (`entry_module`). The package is one of the paths the launcher needs
+    only when it is what it runs, so the check and its message carry it only then (si#671).
+    """
+    # files("simplon") and then joinpath -- not files("simplon.templates"):
+    # the templates directory is not a package and has no __init__.py.
+    raw = files("simplon").joinpath("templates", template).read_text(encoding="utf-8")
+    own = module == PACKAGE_ENTRY
+    return (raw.replace("{{ package_needed_sh }}", ' "$LAUNCH_ORCH_DIR{{ python_root }}/$LAUNCH_MODULE"' if own else "")
+               .replace("{{ package_needed_cmd }}", _PACKAGE_NEEDED_CMD if own else "")
+               .replace("{{ block_holds }}", " and {{ python_root_hint }}" + module if own else "")
+               .replace("{{ block_holds_win }}", " and {{ python_root_hint_win }}" + module if own else "")
+               .replace("{{ without_package_sh }}", _WITHOUT_PACKAGE_SH if own else "")
+               .replace("{{ without_package_cmd }}", _WITHOUT_PACKAGE_CMD if own else "")
+               .replace("{{ module }}", module)
+               .replace("{{ userbase_check }}", USERBASE_CHECK)
+               .replace("{{ venv_check }}", VENV_CHECK)
+               .replace("{{ product }}", name)
+               .replace("{{ product_env_prefix }}", env_var_name(name).removesuffix("_ENV"))
+               .replace("{{ env_pass }}", " ".join(env_pass))
+               .replace("{{ estates_var }}", estates_var)
+               .replace("{{ retired_check_sh }}", retired_check("sh", name))
+               .replace("{{ retired_check_cmd }}", retired_check("cmd", name))
+               .replace("{{ forwarded_sh }}", "|".join(launcherenv.FORWARDED))
+               .replace("{{ forwarded }}", " ".join(launcherenv.FORWARDED))
+               .replace("{{ python_root_hint }}", "" if templated else "src/python/")
+               .replace("{{ python_root_hint_win }}", "" if templated else "src\\python\\")
+               .replace("{{ python_root_win }}", python_root(templated).replace("/", "\\"))
+               .replace("{{ python_root }}", python_root(templated))
+               .replace("{{ orch_dir_win }}", orch_dir.replace("/", "\\"))
+               .replace("{{ orch_dir }}", orch_dir))
+
+
+def shim_relpath(name: str) -> str:
+    """The rendered shim's relative path (the one file that must be executable)."""
+    return f"{validate_product_name(name)}.sh"
+
+
+#: The two line endings a scaffolded file can carry, named so the choice below reads as a choice.
+CRLF, LF = "\r\n", "\n"
+
+#: The suffixes cmd.exe reads. Everything else a scaffold writes - the shell shim, the manifest, the
+#: generated python - is read on the host the product RUNS on, and that host wants LF.
+_BATCH_SUFFIXES = (".cmd",)
+
+
+def newline_for(rel: str) -> str:
+    """The line ending the scaffolded file at `rel` must carry, decided by the host that will RUN it (si#57).
+
+    NOT the host that scaffolds it, which is what `Path.write_text` does by default: `newline=None`
+    translates `\n` to `os.linesep`, so the launcher a Linux CI job writes reaches a Windows user as LF and
+    the launcher a Windows developer writes reaches a Linux user as CRLF. A generator whose output depends
+    on the machine it happened to run on is the defect either way, and the file extension is the only thing
+    in the scaffold that knows which host the file is for.
+
+    THE TWO HALVES ARE NOT EQUALLY WELL EVIDENCED, and this docstring says so rather than implying they
+    are. The shell half is measured: a shim written with CRLF does not launch at all on this host - the
+    kernel reads `bash\r` as the interpreter name and reports "No such file or directory"; the test beside
+    it runs exactly that. The batch half is this repository's own standing claim, carried in
+    `.gitattributes` (`*.cmd text eol=crlf`) and in `tests/test_launch_cmd.py`: cmd.exe mis-parses the
+    multi-line `if (...)` blocks the launcher is built from when the file is LF-only. That claim is
+    inherited, not reproduced - there is no Windows here to shoot it at. What is reproduced is the
+    inconsistency: the kernel keeps that promise for its OWN `simplon.cmd` through `.gitattributes`, and a
+    scaffolded product is handed no `.gitattributes` at all.
+
+    So the pin lives in `write` rather than in a `.gitattributes` shipped alongside: the bytes were wrong
+    where they were written, and a file that only takes effect once the product is in git would leave the
+    scaffold itself producing whatever its host had.
+    """
+    return CRLF if rel.endswith(_BATCH_SUFFIXES) else LF
+
+
+#: The one line of a rendered shell launcher that names the block dir (`launch.sh.j2`).
+_ORCH_LINE = re.compile(r'^LAUNCH_ORCH_DIR="\$ROOT/(?P<dir>[^"]+)"\s*$', re.MULTILINE)
+
+
+def launcher_orch_dir(name: str, target: Path, asked: str | None, *, who: str = INIT_ROUTE) -> str:
+    """The block dir the product's EXISTING shell launcher names, for `--launchers-only` (si#407).
+
+    READ, NOT ASKED FOR, and the measurement is why: two of seven launchers in this family (agile-cockpit,
+    simplon) sit on `deploy/orchestrator` rather than the default, and a re-render that forgot `--orch-dir`
+    would write a launcher pointing at a block that is not there - and say it had succeeded. So the line
+    the last render wrote is the source. `asked` is an `--orch-dir` on the same command line: equal to the
+    line it changes nothing, and a different one is the block's new place once the block is there and gone from the old
+    one (`_moved_to`, si#1366). A launcher without the line - absent, or hand-written - is refused too: there is
+    nothing to read, and a default would be the guess this function exists not to make. `who` is the
+    command a refusal speaks for (si#690): `support launchers` reaches this too."""
+    shim = target / shim_relpath(name)
+    if not shim.is_file():
+        raise ValueError(f"{who}: there is no {shim.name} under {target} to re-render; "
+                         f"scaffold the product with `simplon init` first")
+    found = _ORCH_LINE.search(shim.read_text(encoding="utf-8"))
+    if found is None:
+        raise ValueError(f"{who}: {shim.name} carries no `LAUNCH_ORCH_DIR=\"$ROOT/...\"` "
+                         f"line, so the block it launches cannot be read off it; add that line with the "
+                         f"block's folder and run this again")
+    current = validate_orch_dir(found.group("dir"))
+    wanted = current if asked is None else validate_orch_dir(asked)
+    return current if wanted == current else _moved_to(wanted, current, target, f"{who}: --orch-dir says {asked!r} and "
+                                                       f"{shim.name} launches {current!r}")
+
+
+def _moved_to(wanted: str, current: str, target: Path, contradiction: str) -> str:
+    """`wanted`, when the block was moved there from `current`; ValueError with the way out otherwise (si#1366).
+
+    THE PRODUCT MOVES THE FOLDER, with `git mv`, and this only follows: the block is the product's. Its
+    `requirements.txt` says where it is, since every block has one and a `.venv` git ignores stays behind. In both
+    places, or in neither, which one was meant is a guess."""
+    there, here = ((target / block / "requirements.txt").is_file() for block in (wanted, current))
+    if there and not here:
+        return wanted
+    if here and not there:
+        raise ValueError(f"{contradiction}, where the block still is; drop --orch-dir to keep it there, or move it with "
+                         f"`mkdir -p {posixpath.dirname(wanted) or '.'} && git mv {current} {wanted}` and run this again")
+    raise ValueError(f"{contradiction}, and {'both hold' if there else 'neither holds'} a requirements.txt, so which one "
+                     f"is the block is a guess; leave it in one of them and run this again")
+
+
+def _document(name: str, target: Path, who: str) -> tuple[object, Path]:
+    """The raw manifest of the product `name` at `target` and the file a person edits, or None for the document
+    when there is none. A firn model is a manifest too (si#1333): its text comes from the one start there is."""
+    path = target / f"{name}.yaml"
+    product = context.ProductContext(name=name, root=target, manifest_path=path)
+    try:
+        if product.from_model():
+            path = context.model_path(name, target) or path
+            return yaml.load(product.manifest_text(), Loader=yamlkeys.UniqueKeyLoader) or {}, path
+        if not path.is_file():
+            return None, path
+        with path.open(encoding="utf-8") as stream:
+            return yaml.load(stream, Loader=yamlkeys.UniqueKeyLoader) or {}, path
+    except context.ManifestUnreadable as unreadable:
+        raise ValueError(f"{who}: {unreadable}") from None
+    except yaml.YAMLError as exc:
+        raise ValueError(f"{who}: cannot read {path}: {exc}") from exc
+
+
+def launcher_env_pass(name: str, target: Path, *, who: str = INIT_ROUTE) -> tuple[str, ...]:
+    """The names `<product>.yaml` at `target` passes through (its commands' `env: pass:`, si#492, and what
+    the kernel derives for a `deploy:up`/`deploy:down`/`deploy:carrier` command, si#810/si#812), for the launchers
+    `--launchers-only` renders. The manifest is READ, never written. One that is not there yields
+    no names - the scaffold writes it beside the launchers, so a checkout without it has nothing to say - and
+    one that is broken is refused the way the kernel's loader refuses it, with the same sentence."""
+    return _launcher_names(name, target, launcherenv.declared, who=who)
+
+
+def launcher_left_out(name: str, target: Path, *, who: str = INIT_ROUTE) -> tuple[str, ...]:
+    """The derived names the launchers `--launchers-only` renders cannot forward (si#824), for it to name."""
+    return _launcher_names(name, target, launcherenv.left_out, who=who)
+
+
+def _launcher_names(name: str, target: Path, reader: Callable[..., tuple[str, ...]], *,
+                    who: str) -> tuple[str, ...]:
+    """`reader` (`launcherenv.declared` or `left_out`) over `<product>.yaml` at `target`, with the deploy
+    tasks' derivation; () when there is no manifest to read."""
+    data, path = _document(name, target, who)
+    if not isinstance(data, dict):
+        return ()
+    from simplon.tasks import deploy     # si#810/si#812: what the deploy tasks read, derived from the manifest
+
+    return reader(data, str(path), derive=lambda task: deploy.variables_read(data, task), product=name)
+
+
+def launcher_estates_var(name: str, target: Path, *, who: str = INIT_ROUTE) -> str:
+    """The variable `<product>.yaml` at `target` names in `cd: estates: env_var:` (si#883), for the launchers
+    to mount the operator's directory on the container route; "" when there is no manifest, no section or no
+    variable. READ, never written; a broken section is refused with the loader's own sentence."""
+    from simplon.adapters import estates
+
+    data, path = _document(name, target, who)
+    if not isinstance(data, dict):
+        return ""
+    spec = estates.declared(data)
+    return spec.env_var if spec is not None else ""
+
+
+def launcher_templated(name: str, target: Path, orch_dir: str | None = None, *, who: str = INIT_ROUTE) -> bool:
+    """Whether the launchers `--launchers-only` renders take the templated python root (si#936 R9, R10).
+
+    THE BLOCK ON DISK WINS when `orch_dir` is given and it holds one shape: Python under `<orch>/src/python` is
+    the untemplated shape (any package: one that names its own modules by `impl:` may have deleted
+    `orchestrator`, si#671), `<orch>/orchestrator` the templated one. Files decide, not directories, so a
+    `__pycache__` git left behind does not make this checkout render differently from a fresh clone. A product sets `template: 1` before it
+    moves its orchestrator (netctl does), and a re-render in between must not break the launcher. With neither
+    on disk the manifest decides.
+
+    The manifest: whether `<product>.yaml` at `target` declares `layout: template: 1` (si#936 R9):
+    the python import root the launchers name follows that shape, so a re-render has to learn it from the
+    manifest rather than assume. READ, never written; no manifest, or one that does not declare it, is the
+    pre-template shape, so such a product's launchers re-render byte for byte as before."""
+    if orch_dir is not None:
+        for shape, templated in (("src/python", False), ("orchestrator", True)):
+            if any((target / orch_dir / shape).rglob("*.py")):
+                return templated
+    data, path = _document(name, target, who)
+    return isinstance(data, dict) and layout.declared(data, str(path)).templated
+
+
+def write_launchers(name: str, target: Path, orch_dir: str, *, who: str = INIT_ROUTE) -> dict[str, str]:
+    """Write ONLY the two launchers (si#407) and say, per file, what happened: `unchanged`, `replaced` or
+    `written`. Overwrites without `force` - re-rendering them is the whole request - and touches nothing
+    else, the manifest and `requirements.txt` above all, which is what `--force` costs today.
+    The union of the commands' `env: pass:` lists is read and rendered into both (si#467, si#492)."""
+    shim = shim_relpath(name)
+    outcome: dict[str, str] = {}
+    for rel, encoded in launcher_bytes(name, target, orch_dir, who=who).items():
+        path = target / rel
+        if path.is_file() and path.read_bytes() == encoded:
+            outcome[rel] = "unchanged"
+            continue
+        outcome[rel] = "replaced" if path.exists() else "written"
+        path.write_bytes(encoded)
+        path.chmod(0o755 if rel == shim else 0o644)
+    return outcome
+
+
+def launcher_bytes(name: str, target: Path, orch_dir: str, *, who: str = INIT_ROUTE) -> dict[str, bytes]:
+    """The two launchers `write_launchers` writes under `target`, byte for byte with their line endings,
+    as {relative path -> bytes}, the shell launcher first. Writes nothing: `support launchers --check`
+    (si#690) compares the tree with exactly what a re-render would put there.
+
+    The launchers alone, not the whole skeleton `bootstrap.render` produces: they carry none of its
+    `@@...@@` placeholders, so they need no kernel pin, and a checkout whose version names no release
+    still re-renders and checks them."""
+    product = validate_product_name(name)
+    block = validate_orch_dir(orch_dir)
+    env_pass = launcher_env_pass(product, target, who=who)
+    templated = launcher_templated(product, target, orch_dir, who=who)
+    estates_var = launcher_estates_var(product, target, who=who)
+    module = entry_module(target, block)
+    return {rel: _render_launcher(product, template, block, env_pass, templated, estates_var, module)
+                 .replace("\n", newline_for(rel)).encode("utf-8")
+            for rel, template in ((shim_relpath(product), "launch.sh.j2"), (f"{product}.cmd", "launch.cmd.j2"))}
+
+
+def generate(check: bool = False) -> int:
+    """Re-render the product's two launchers from the kernel's templates; `--check` reports drift, writes nothing.
+
+    `--check` returns 1 when a launcher differs from what `simplon init --launchers-only` would render,
+    with the diff, and ALSO when one is missing: a launcher nobody committed is drift, not nothing to check.
+    A launcher the kernel cannot re-render (no `LAUNCH_ORCH_DIR` line to read the block dir off) is 1 with
+    the reason, never 0.
+    """
+    ctx = context.current()
+    typed = f"{context.launcher(ctx.name)} support launchers"
+    try:
+        orch_dir = launcher_orch_dir(ctx.name, ctx.root, None, who=typed)
+        if not check:
+            for rel, what in write_launchers(ctx.name, ctx.root, orch_dir, who=typed).items():
+                log.ok(f"{rel} {what}" + (" - commit it" if what != "unchanged" else ""))
+            # si#824, as `--launchers-only` says it: a derived name off the list is said at the render.
+            for name in launcher_left_out(ctx.name, ctx.root, who=typed):
+                log.warn(launcherenv.cannot_carry(name))
+            return 0
+        expected = launcher_bytes(ctx.name, ctx.root, orch_dir, who=typed)
+    except ValueError as exc:
+        log.error(str(exc))
+        return 1
+
+    drifted = False
+    for rel, want in expected.items():
+        path = ctx.root / rel
+        if not path.is_file():
+            log.error(f"{rel} is missing - render it with `{typed}`")
+            drifted = True
+            continue
+        have = path.read_bytes()
+        if have == want:
+            log.ok(f"{rel} agrees with the kernel's launcher template")
+            continue
+        drifted = True
+        expected_ending = "CRLF" if want.count(b"\r\n") else "LF"
+        if have.replace(b"\r\n", b"\n") == want.replace(b"\r\n", b"\n"):
+            log.error(f"{rel} differs from the kernel's launcher template only in its line endings "
+                      f"(it must carry {expected_ending}) - re-render it with `{typed}`")
+            continue
+        log.error(f"{rel} differs from the kernel's launcher template - re-render it with `{typed}`")
+        print("".join(difflib.unified_diff(
+            have.decode("utf-8", "replace").replace("\r\n", "\n").splitlines(keepends=True),
+            want.decode("utf-8").replace("\r\n", "\n").splitlines(keepends=True),
+            fromfile=f"{rel} (in the tree)", tofile=f"{rel} (rendered)")))
+    return 1 if drifted else 0

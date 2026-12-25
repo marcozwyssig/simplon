@@ -23,6 +23,65 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.85.0
+
+This release opens M2.3.4 (one directory template for the whole repository).
+
+**What a product has to do:** nothing on YAML. A product already on a firn model moves it: `mkdir -p src/firn && git mv
+delivery/model src/firn/delivery`, then a `delivery/firn.pin` to `src/firn/delivery/firn.pin`, then the rest of
+`delivery/` is deleted. For the editor it adds the
+[`firn.toml` of simplon's own model](https://github.com/marcozwyssig/simplon/blob/main/src/firn/delivery/firn.toml)
+beside it. Only simplon was on a model (measured 2026-12-25). The launchers stay as they are.
+Nobody has to move a directory: the template is reported, not enforced ([the steps](../../how/manifest/#moving-an-existing-product-to-the-template)
+for a product that wants to). A product with the `claude` toolchain runs `./<product>.sh support claude md` and commits
+the result.
+
+For [one test report per run](../../with-what/test-levels/#one-report-per-run) (si#1368): regenerate the workflows with
+`./<product>.sh support github workflows` and commit them; a product whose test levels run in several jobs gets a job
+`test-report`. A `unit` command that runs ctest, `dotnet test` or a plain `pytest` through `toolchain:run` adds the option
+that writes a result file (`--output-junit ctest.xml`, `--logger trx`, `--junit-xml=build/python/unit.xml`); without it
+the report names the level as having left no results. `suites: report: merge:` lines keep working and can go where they
+only named Gradle's or Maven's result folders.
+
+**What changed in every release:**
+
+- **One Allure report per run, over unit, system and acceptance tests** (si#1368). Every run that executes tests ends
+  with one report, grouped by level; `test unit` alone gives the same with one level. Unit tests of pytest, Gradle and
+  Maven get in without a plugin or a `merge:` line. A level that did not run, left no results, or whose CI job's results
+  were lost stands in the report by name and never as green. In CI there is one report per workflow run, also when a job
+  is red: where the levels run in several jobs, a last job `test-report` brings them together.
+- **A product's delivery model lives in `src/firn/delivery/`** (si#1365), no longer in `delivery/model/`, and
+  `support model migrate` writes it there. A model or a `firn.pin` at the old place is refused with the new place named.
+- **The model opens in firn's editor from a fresh checkout** (si#1365). The committed `firn.toml` beside it makes it a
+  firn project, and every start puts the metamodel it depends on below `build/firn/delivery/`. Before, those files were
+  written once, by the migration, so another checkout never had them.
+- **Another firn model in the same product keeps working** (si#1365), as long as a `firn.toml` at the repository root
+  names its own folders and not all of `src/firn`
+  ([beside another firn model](../../how/manifest/#the-manifest-as-a-firn-model)).
+- **`support layout` covers the whole repository** (si#1366). It reads git's files, finds a component by its build file at
+  any depth, and reports each folder outside `src`, the tests directory and the root list with its number of files. The
+  last line is the number of files left to move. It still exits 0 on every tree it could read, so expect a longer report
+  and no red step; a git that does not answer is red now instead of "0 undeclared".
+- **`layout:` takes more** (si#1366): fourteen technology names instead of six, nested keys such as `java/shop/orders`, and
+  a single file as a project. The names, the root list and the kernel's places are the firn package `simplon.layout`, which
+  ships in the metamodel, so a blueprint can read them ([the tables](../../with-what/layout/)).
+- **An orchestrator block can move** (si#1366): `git mv` the folder, then `simplon init --dir . --launchers-only --orch-dir
+  <new>`. Before, that refused and named `init --force`, which refused as well and named `--launchers-only`.
+- **`website: source:` defaults to `src/site`** (si#1366). A tree with a `docs/site` folder keeps that default.
+- **`support toolchain python` excludes the product's own orchestrator block from the type check** (si#1366). It excluded
+  the folder of older products, so a new product's check was red over the kernel's imports. The line is in the
+  product's manifest, so one written before is corrected there: the folder after `--exclude` in `build analyse`.
+- **The generated `CLAUDE.md` names `src/markdown/superpowers/`** (si#1366) as the place for plans and specs the agent
+  skills write.
+- **`template = 1` works in a firn model** (si#1366). Under `layout` it was typed as a text, so a model that said it was
+  refused as a version the kernel does not know. A migrated model had it as an untyped entry and was not affected.
+- **For people who work on simplon itself** (si#1366): the repository follows the directory template. The code and its
+  tests are in `src/python/`, `firn.toml` is in the root, and `docs/`, `deploy/orchestrator` and `deploy/ci-hosts` are
+  gone; the README says what stands where. The first command makes a new venv in `src/python/orchestrator/`, and the
+  old `deploy/orchestrator/.venv` can be deleted. The wheel holds the same files as before.
+
+**Also in this release:** the kernel pins its own 0.84.0 image (#1369).
+
 ## 0.84.0
 
 This release continues M2.3 (what the products asked for).

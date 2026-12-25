@@ -46,7 +46,7 @@ any of that is also true.
 ## The manifest as a firn model
 
 A product can write its manifest as a firn model instead of the YAML file (si#1333). The model is every `.firn`
-file below `delivery/model/`; `<product>.sh` then marks the product's root. **A product has one of the two:** with
+file below `src/firn/delivery/`; `<product>.sh` then marks the product's root. **A product has one of the two:** with
 the YAML file and a model in one checkout every command is refused, and the message names both.
 
 Nothing generated is committed. Each run starts firn's docker image once, hands it the model together with the
@@ -55,8 +55,8 @@ the result of their run. So every command needs docker, `help` included, and the
 network for the image. `support model show` prints the manifest, to read it or to compare two commits. A product on
 YAML starts no firn.
 
-**The firn version is the kernel's.** A product that needs another one names it in `delivery/firn.pin`, one line
-with a tag or a digest. Blank lines and `#` comments may stand around it, and a reference without a version, or
+**The firn version is the kernel's.** A product that needs another one names it in `src/firn/delivery/firn.pin`,
+one line with a tag or a digest. Blank lines and `#` comments may stand around it, and a reference without a version, or
 with `latest`, is refused.
 
 | the start says | what to do |
@@ -64,8 +64,9 @@ with `latest`, is refused.
 | docker is missing | install it; on a CI runner `DELIVERY_DOCKER_BOOTSTRAP=1` lets the kernel bring it |
 | docker is installed but not running | start it |
 | the registry refused the pull | give the repository read access to the package, or log in |
-| the image does not exist | correct `delivery/firn.pin`, or delete it for the kernel's own |
+| the image does not exist | correct `src/firn/delivery/firn.pin`, or delete it for the kernel's own |
 | the image is not on this machine and its registry is not reachable | start once with the network; later starts work without it |
+| the model is at its old place, `delivery/model/` | move it as the message says; it was read there before 0.85.0 (si#1365) |
 | the model is wrong | firn's own message follows, with the file and the line in the checkout |
 | firn gave no answer in time | the container was stopped; start again |
 | the file is not the manifest this run began with | start the command again |
@@ -73,6 +74,17 @@ with `latest`, is refused.
 
 A start that fails is an error, and no earlier result is used in its place. A model changed while a run is going on
 does not change that run: it keeps the manifest it began with.
+
+**The model is a firn project of its own** (si#1365), so it can use another firn version than the product's other
+models. `firn.toml` beside it is for firn's editor, and for `firn fmt` or `firn validate` by hand; no start reads it,
+and `support model migrate` writes it. It is committed and does not change with the kernel. What it depends on, the
+metamodel, is the kernel's: every start puts it below `build/firn/delivery/`, which git ignores. In a fresh checkout,
+and after a `clean`, the editor therefore says that this dependency has no `firn.toml` until one command has run.
+
+**Beside another firn model.** A `firn.toml` at the repository root names in `model` the folders of its own models, for
+example `src/firn/other`. A list that covers all of `src/firn` covers the delivery model too, and firn then refuses the
+root project with `cannot resolve 'simplon.manifest.Product'` in `src/firn/delivery/`, because that project does not
+have the metamodel. The product's commands still start. Name the folders one by one.
 
 ## The command tree
 
@@ -547,7 +559,7 @@ website:
   output: "build/website"
   base_url: "https://example.github.io/myctl/"
   theme: "github.com/imfing/hextra@v0.12.3"
-  # source: "docs/site"   # omitted: that is the default
+  # source: "src/site"   # omitted: that is the default
 ```
 
 `image` and `output` are **required to be declared** rather than defaulted. A kernel that named the image
@@ -555,9 +567,10 @@ would be choosing a documentation generator on every product's behalf, and one t
 would hand a recursive delete a directory nobody typed. A missing section fails at load, naming the key,
 instead of as a container run against a directory that is not there.
 
-**`source` defaults to `docs/site`** (si#183). `docs/` is the documentation root - architecture, specs,
-plans and the site all belong in it - so a product that says nothing lands on the convention, and one
-that names a path still gets exactly what it named. Omitting the key is the recommended way to write it.
+**`source` defaults to `src/site`** (si#1366), the [directory template](../../with-what/layout/)'s place for a
+website, so a product that says nothing lands on the convention, and one that names a path still gets exactly what it
+named. Until 0.85.0 the default was `docs/site` (si#183), and a tree that has a `docs/site` folder keeps it. Omitting
+the key is the recommended way to write it.
 Note the line the default does not cross: `source` is only ever read, `output` is handed to
 `shutil.rmtree` before every build, and that is the whole reason one of them has a default and the other
 never will.
@@ -570,7 +583,7 @@ under the product root, for a blunter reason: `output` is handed to a recursive 
 `output: /var/tmp/x` would delete `/var/tmp/x`.
 
 **It is a default and not a rule, and that was measured rather than preferred.** A `source:` outside
-`docs/` REFUSED would turn away a product that has done nothing wrong. Measured over the same population
+one place REFUSED would turn away a product that has done nothing wrong. Measured over the same population
 si#159 and si#172 used - every manifest this kernel can reach: its own, the five then in
 `simplon.cli.surface.CONSUMERS`, and secure-windows-images - three of those seven declare a `site:` section
 and the three do not agree: cleon at `site`, biz-cockpit at `docs/website`, simplon at `docs/site` (until si#344 B1; it names `src/site` now, and the argument below was made at `docs/site`). Two of those three would
@@ -579,9 +592,7 @@ this platform declines to write ([the rules chapter](../../with-what/rules/) say
 
 By that same count the default serves none of the three, because all three name the key. It is for the
 **fourth**: the day your product gets a website, it writes four keys instead of five and lands on the
-convention without having had to read this page. Simplon itself is the first consumer - its own manifest
-leaves `source:` out, so the default is exercised by every `build docs` in the kernel's own repository
-rather than only by a test.
+convention without having had to read this page.
 
 **Deploying the site to GitHub Pages is a switch, not a consequence of the section** (si#862). A product
 whose release workflow the kernel derives says when and with which command:
@@ -718,7 +729,7 @@ that carries `commands:` or `environments:` at any depth is refused as a misspel
 
 What was missing is the other half: **which names are already taken**. The product si#159 was reported
 from builds three Windows Server *releases*, and it learned that `releases:` already means
-`{page, from, complete_from}` to `test:release-notes` by reading `src/simplon/tasks/releasenotes.py`. A
+`{page, from, complete_from}` to `test:release-notes` by reading `src/python/simplon/tasks/releasenotes.py`. A
 reserved name that can only be found in the source is a trap with a delay on it, so every one is
 published here: the sections a kernel reader reads, and `ci:` and `support:`, which only the
 loader reads. `cd:` is both - the loader reads its commands, and the environment readers the matrix beside
@@ -2913,7 +2924,8 @@ adds nothing to the condition.
 
 **`after_all: true` on a task puts its leaf last** and runs it `if: always()`: `test:report` says it,
 so the report is written over every verdict, red ones included. Its upload follows it, `if: always()`,
-archiving `suites: reports:`, which a product with a `test:report` leaf therefore has to declare. An
+archiving the reports directory. Where the test levels run in several jobs or cells of the workflow, both move to a
+last job, `test-report` ([one report per run](../../with-what/test-levels/#in-ci-one-report-per-workflow-run)). An
 `after_all` leaf that produces what another leaf consumes is refused: last, it would run after its
 consumer.
 
@@ -3779,14 +3791,22 @@ layout:
   tests: tests            # default: tests
 ```
 
-**The directory template (si#936)** is four more keys, all optional. `template: 1` is the marker (the int
-`1`, nothing else: `"1"`, `true` and `2` are refused). The three maps are keyed `<technology>/<project>`,
-the technology one of `cpp`, `dotnet`, `java`, `python`, `site`, `firn` (a project can be declared under `firn`, but `firn` is not an output kind), and each value is a plain relative path:
+**The directory template (si#936, for the whole repository since si#1366)**: what you author stands in
+`src/<technology>/<component>`, your suites in `tests/`, and at the root only what a tool looks for there. The
+technology names, the root list and the kernel's own places are tables on [the template's page](../../with-what/layout/).
+
+It is four more keys, all optional. `template: 1` is the marker (the int
+`1`, nothing else: `"1"`, `true` and `2` are refused). The three maps say where something stands instead. A key is
+`<technology>/<project>`, the technology one of the template's names and the project at any depth, and a value is a plain
+relative path:
 
 ```yaml
 layout:
   template: 1
-  projects:      {java/netctl: src/netctl/src/java}       # where a project's sources sit
+  projects:                                               # where a project's sources sit
+    java/netctl: src/netctl/src/java
+    java/shop/orders: services/orders                     # stands for src/java/shop/orders
+    markdown/changelog: CHANGELOG.md                      # one file is a project too
   project_tests: {java/netctl: src/netctl/test}           # where its tests sit
   outputs:       {java/netctl: build/netctl}              # where its build output lands
 ```
@@ -3802,6 +3822,43 @@ On its own the marker changes nothing `layout` answers. With `template: 1` three
 The output root itself does not move.
 
 Nothing here refuses a tree, only a value that cannot be read.
+
+**`support layout` counts what is left.** It reads the files git tracks or would track:
+
+```text
+  conformant  src/java/shop/orders  (src/<technology>/<project>)
+  declared    docs/website  (src/site/shop, 8 files)
+  undeclared  docs/adr  (outside src, tests and the root list, 22 files)
+1 conformant, 1 declared, 1 undeclared (22 files)
+```
+
+A component is found by its build file, at any depth. The orchestrator block needs no line in `layout:`, because the
+launcher names it. The command exits 0 on every tree it could read; where git does not answer it is red, and in a tree
+without a checkout the last line says that only `src` and the tests directory were read.
+
+#### Moving an existing product to the template
+
+Nothing forces a move: declared is a final state too. Each step below is one commit, green on its own, and lowers the
+last number of `support layout`.
+
+1. **Declare everything that deviates**, in `projects`, `project_tests` and `tests`, until the report says
+   `0 undeclared`. From here each step moves one folder and removes its line.
+2. **Documents:** `docs/adr` and the like to `src/markdown/` or `src/adoc/`, plans and specs of the agent skills to
+   `src/markdown/superpowers/`. Check the links between pages and to code.
+3. **The website** to `src/site`, and `website: source:` with it. Check that the site builds with the same pages.
+4. **Dockerfiles** to `src/docker/<image>/` and **compose files** to `src/compose/<stack>/`, with `dockerfile:` and
+   `compose:` in the manifest. The build context stays the root, so `COPY` lines stay; check the relative paths inside a
+   compose file. A running stack that reads its compose file from git asks for the old path until it is deployed again.
+5. **The orchestrator block:** `mkdir -p src/python`, `git mv <old> src/python/orchestrator`, then
+   `simplon init --dir . --launchers-only --orch-dir src/python/orchestrator`. Check for the old path in the manifest,
+   `mypy.ini` and `.dockerignore`, then run `./<product>.sh help`.
+6. **One firn project:** `firn.toml` at the root. Its `model` names folders such as `src/firn/model` and not `src/firn`,
+   which would load the [delivery model](#the-manifest-as-a-firn-model) too. With several projects each keeps its own.
+7. **`template: 1`.** It moves reports, suite venvs and rendered documents below the output root, so check each CI step
+   that uploads `tests/reports`, and `outputPath` in the docToolchain configuration.
+8. **Code**, component by component, only where you want it.
+
+`deploy/completions`, `deploy/image/image.pin` and `deploy/carriers` are the kernel's own and stay where they are.
 
 **`build_root:` is the question `workdir:` looks like it answers and does not.** `workdir:` is the path
 your tree is *mounted* at inside the container - `toolchain:run` writes
@@ -4581,11 +4638,10 @@ it away.
 
 ## From YAML to a firn model
 
-`support model migrate` (si#1219) replaces `<product>.yaml` with `delivery/model/<product>.firn`. It runs firn on the new
-model first and compares: the same document, the same order of commands, artifacts and every list, the same loaded
+`support model migrate` (si#1219) replaces `<product>.yaml` with `src/firn/delivery/<product>.firn`. It runs firn on the
+new model first and compares: the same document, the same order of commands, artifacts and every list, the same loaded
 manifest, and as many comments as before. Then it writes the model and removes the YAML. Where the two differ it names
-the first difference and writes nothing. Commit the model, `delivery/.gitignore` and the removal; everything else below
-`delivery/` is the kernel's and ignored.
+the first difference and writes nothing. Commit the model, the `firn.toml` beside it and the removal.
 
 ```firn
 package product.myctl

@@ -14,8 +14,8 @@ dist/
 # The version file setuptools-scm writes at build time (#3). It is a build OUTPUT that happens to land
 # among the sources, because it has to sit inside the package to be shipped in the wheel - the same shape
 # as the generated command reference below. Committing it would put a fourth spelling of the version back
-# into the tree, which is the whole thing #3 removes; `src/simplon/__init__.py` copes with its absence.
-src/simplon/_version.py
+# into the tree, which is the whole thing #3 removes; `src/python/simplon/__init__.py` copes with its absence.
+src/python/simplon/_version.py
 
 # The documentation website (#2): the SOURCES belong here, the generated half does not.
 #
@@ -37,18 +37,10 @@ src/site/resources/
 src/site/public/
 src/site/.hugo_build.lock
 
-# The test report and the raw results behind it (si#248). Both are OUTPUTS of a run: `test suite` writes
-# the raw allure results and `test report` merges them into a timestamped single-file archive. They sit
-# beside the suite rather than under build/ because that is where `suites:` declares them, and they are
-# ignored for the same reason build/ is - committing a report would put a run's verdict in the tree,
-# where the next reader cannot tell which run it belongs to.
-tests/allure-results/
-tests/reports/
-
 # firn's build cache in simplon's firn project (si#371). firn v0.1.0 writes one (build.bin, inputs.hash) with
 # one target and none with two (measured 2026-10-12 by si#344 B1's final review; Task 5's "still written"
 # was a leftover). The line stays for a one-target run and a test's copy; what `firn gen` writes is committed
-# (`generated:` in delivery/model/simplon.firn).
-src/.firn-cache/
+# (`generated:` in src/firn/delivery/simplon.firn).
+/.firn-cache/
 # The firn editor's workspace, written per host by `support install` (si#900): it names this host's runtime.
 /simplon.code-workspace

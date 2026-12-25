@@ -146,10 +146,11 @@ scaffolder writes it alongside the ones below; nothing above changes.
 |---|---|
 | `configure` | `cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo` |
 | `compile` | `cmake --build build -j` |
-| `unit` | `ctest --test-dir build --output-on-failure` |
+| `unit` | `ctest --test-dir build --output-on-failure --output-junit ctest.xml` |
 | `analyse` | `run-clang-tidy -p build -quiet -warnings-as-errors=*` |
 
-Those are the four cppdemo runs, unedited. The manifest entry for one of them is the whole of what the
+Those are the four cppdemo runs; `--output-junit` came later (si#1368), so that the run's
+[test report](../../with-what/test-levels/#one-report-per-run) has the tests. The manifest entry for one of them is the whole of what the
 product writes about compiling C++:
 
 ```yaml

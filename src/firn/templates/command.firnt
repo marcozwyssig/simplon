@@ -1,6 +1,6 @@
 template Command {
 
-  // src/simplon/model/command.py (si#1021, Marco 2026-12-09 decision 4): the WHOLE module. What a command's `ci:`
+  // src/python/simplon/model/command.py (si#1021, Marco 2026-12-09 decision 4): the WHOLE module. What a command's `ci:`
   // says is generated, one frozen dataclass per `simplon.pipeline.Ci*` class and a field per property, named as the
   // manifest's key; the hand-written parts (EnvValue, param_value, ParamPresentation and the command kinds) sit in
   // two protected regions, the pattern the task classes use (tasks.firnt).
@@ -52,7 +52,7 @@ template Command {
   file "model/command.py" language python {
     |# GENERATED from src/firn/model/simplon/pipeline/pipeline.firn (the Ci* classes) by `./simplon.sh build model`.
     |# Edit only inside the protected regions; firn rewrites everything else on every run. If this file is missing
-    |# or empty, every `./simplon.sh` command stops at import: `git checkout -- src/simplon/model/command.py`.
+    |# or empty, every `./simplon.sh` command stops at import: `git checkout -- src/python/simplon/model/command.py`.
     protected "command.head" {
     }
     |

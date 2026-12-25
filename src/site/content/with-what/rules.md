@@ -605,6 +605,8 @@ diagnosis, it declares nothing. **Expression rules:** a map key that is not `<te
 `template:` that is not the int 1, plus a project name that is empty, blank, `.`, `..` or a path (diagnosis, the
 shared helper). The two expression rules would load, and the value would simply never be read as meant. Nothing
 there refuses a tree, only a value that cannot be read (no product manifest declared the keys when they were added, measured 2026-12-02; simplon declares them now).
+si#1366 makes two of them narrower and adds none: a project name may be nested (`java/shop/orders`), and the list of
+technology names is fourteen long, from the firn package `simplon.layout`.
 
 si#467 added seven diagnoses and no expression rule. They come with `launcher: env: pass:`, the names
 forwarded by name into the kernel's container. A section, `env:` or `pass:` of the wrong shape, and an

@@ -1,6 +1,6 @@
 template Catalogue {
 
-  // The kernel's catalogue (src/simplon/catalogue.yaml), generated WHOLE (si#561): `kinds:` from
+  // The kernel's catalogue (src/python/simplon/catalogue.yaml), generated WHOLE (si#561): `kinds:` from
   // simplon.vocabulary (spec B.2), `groups:` from groups.firn and `tasks:` from tasks.firn in simplon.catalogue.
   // It has no protected region, so a hand edit is lost on the next `build model` and `test generated` is red
   // over it first. The loader reads the YAML; the why of each entry is the `//` comments of the model.

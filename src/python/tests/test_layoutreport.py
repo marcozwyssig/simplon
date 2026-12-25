@@ -1,0 +1,359 @@
+"""Unit tests for simplon.tasks.layoutreport (si#936, si#1366): the survey of a repository's files against the
+directory template. A REPORT: it states what it finds and refuses no tree. AAA throughout; `survey` gets its files as
+a set, and `listing` and `report` run a real git over tmp_path."""
+import subprocess
+
+import pytest
+
+from simplon.manifest import context, layout
+from simplon.manifest.context import ProductContext
+from simplon.tasks import layoutreport
+
+
+def _write(root, *files):
+    for name in files:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("x", encoding="utf-8")
+
+
+def _survey(root, *files, lay=layout.Layout(), output="build", reports="tests/reports", block=""):
+    """The survey of a tree that holds `files`."""
+    _write(root, *files)
+    return layoutreport.survey(root, set(files), lay, output, reports, product="demo", block=block)
+
+
+def _lines(findings, state):
+    return [(f.path, f.files) for f in findings if f.state == state]
+
+
+def _paths(findings, state):
+    return [f.path for f in findings if f.state == state]
+
+
+def _declared(**section):
+    return layout.declared({"layout": section})
+
+
+def test_a_conformant_tree_reports_only_conformant(tmp_path):
+    """`src/<technology>/<project>` and the two suites need no declaration."""
+    # act
+    found = _survey(tmp_path, "src/README.md", "src/java/netctl/A.java", "src/python/sidecar/a.py", "tests/README.md",
+                    "tests/acceptance/a.feature", "tests/system/b.py", lay=layout.Layout(template=1))
+
+    # assert
+    assert [(f.path, f.state) for f in found] == [("src/java/netctl", "conformant"),
+                                                  ("src/python/sidecar", "conformant")]
+
+
+# --- components -------------------------------------------------------------------------------------------------
+
+def test_a_component_is_the_topmost_folder_with_a_build_file(tmp_path):
+    """At any depth, one line each, and nothing for the folders between."""
+    # act
+    found = _survey(tmp_path, "src/java/shop/orders/pom.xml", "src/java/shop/orders/domain/pom.xml",
+                    "src/java/shop/orders/domain/src/A.java", "src/java/shop/stock/build.gradle.kts",
+                    "src/java/shop/README.md", "src/java/README.md", "src/java/loose/A.java")
+
+    # assert
+    assert _paths(found, "conformant") == ["src/java/loose", "src/java/shop/orders", "src/java/shop/stock"]
+    assert _paths(found, "undeclared") == []
+
+
+@pytest.mark.parametrize("files, component", [
+    (("src/site/hugo.yaml", "src/site/content/a/b.md"), "src/site"),
+    (("src/typescript/web/package.json", "src/typescript/web/src/a.ts"), "src/typescript/web"),
+    (("src/docker/base/Dockerfile.arm64", "src/docker/base/entry.sh"), "src/docker/base"),
+    (("src/dotnet/app/App.csproj", "src/dotnet/app/x/A.cs"), "src/dotnet/app"),
+    (("src/markdown/notes.md",), "src/markdown"),
+])
+def test_a_technologys_own_folder_or_the_first_below_it_is_one_component(tmp_path, files, component):
+    # act
+    found = _survey(tmp_path, *files)
+
+    # assert
+    assert [(f.path, f.state) for f in found] == [(component, "conformant")]
+
+
+def test_a_firn_project_at_the_root_owns_the_whole_of_src_firn(tmp_path):
+    """Its model folders are not components of their own, and without it each `firn.toml` is one."""
+    # arrange
+    files = ("src/firn/model/a.firn", "src/firn/doc/b.firn", "src/firn/delivery/firn.toml")
+
+    # act / assert
+    assert _paths(_survey(tmp_path, "firn.toml", *files), "conformant") == ["src/firn"]
+    assert _paths(_survey(tmp_path, *files), "conformant") == ["src/firn/delivery", "src/firn/doc", "src/firn/model"]
+
+
+# --- declared ---------------------------------------------------------------------------------------------------
+
+def test_a_product_declared_path_by_path_has_no_undeclared(tmp_path):
+    # arrange
+    lay = _declared(tests="test", projects={"java/netctl": "src/netctl", "python/sidecar": "src/sidecar"},
+                    project_tests={"java/netctl": "src/netctl/test", "python/sidecar": "src/sidecar/test"})
+
+    # act
+    found = _survey(tmp_path, "src/netctl/src/java/A.java", "src/netctl/test/B.java", "src/sidecar/test/c.py",
+                    "test/system/d.py", lay=lay)
+
+    # assert
+    assert _lines(found, "undeclared") == []
+    assert ("test", 1) in _lines(found, "declared") and ("src/netctl", 2) in _lines(found, "declared")
+
+
+def test_an_undeclared_component_dir_is_reported_with_its_files(tmp_path):
+    """A `src/<x>` that is neither a technology nor declared is the work left, and what a declaration beside it does
+    not cover is too."""
+    # act
+    found = _survey(tmp_path, "src/netctl/src/A.java", "src/netctl/README.md", "src/netctl/test/B.java", "src/java/ok/C.java",
+                    "src/firn.toml", lay=_declared(project_tests={"java/netctl": "src/netctl/test"}))
+
+    # assert
+    assert _lines(found, "undeclared") == [("src/firn.toml", 1), ("src/netctl", 2)]
+
+
+def test_a_parent_projects_value_covers_all_children(tmp_path):
+    # act
+    found = _survey(tmp_path, "src/a/x", "src/b/c/y", lay=_declared(projects={"java/all": "src"}))
+
+    # assert
+    assert [tuple(f) for f in found] == [("src", "declared", "src/java/all", 2)]
+
+
+def test_a_project_may_be_one_file(tmp_path):
+    # act
+    found = _survey(tmp_path, "CHANGELOG.md", lay=_declared(projects={"markdown/changelog": "CHANGELOG.md"}))
+
+    # assert
+    assert [tuple(f) for f in found] == [("CHANGELOG.md", "declared", "src/markdown/changelog", 1)]
+
+
+def test_a_declared_path_that_is_missing_is_reported(tmp_path):
+    # act
+    found = _survey(tmp_path, lay=_declared(projects={"java/netctl": "src/gone"}))
+
+    # assert
+    assert ("src/gone", "undeclared", "declared but missing", 0) in found
+    assert ("src/gone", "declared", "src/java/netctl", 0) in found
+
+
+def test_a_declared_output_that_is_not_built_yet_is_not_undeclared(tmp_path):
+    """Build output legitimately does not exist in a fresh checkout; a missing source dir does not get that excuse."""
+    # act
+    found = _survey(tmp_path, lay=_declared(outputs={"java/netctl": "build/java/netctl"}, projects={"python/x": "src/x"}))
+
+    # assert
+    assert ("build/java/netctl", "declared", "not built yet", 0) in found
+    assert _paths(found, "undeclared") == ["src/x"]
+
+
+def test_the_block_the_launcher_names_is_declared_once(tmp_path):
+    """Nobody writes it a second time in `layout:`; where the template has it, it is a component like any other."""
+    # act
+    old = _survey(tmp_path, "deploy/orchestrator/requirements.txt", "deploy/other/x", block="deploy/orchestrator")
+    new = _survey(tmp_path, "src/python/orchestrator/requirements.txt", block="src/python/orchestrator")
+
+    # assert
+    assert _lines(old, "declared") == [("deploy/orchestrator", 1)] and _lines(old, "undeclared") == [("deploy/other", 1)]
+    assert [(f.path, f.state) for f in new] == [("src/python/orchestrator", "conformant")]
+
+
+# --- the tests directory ----------------------------------------------------------------------------------------
+
+def test_project_tests_below_the_tests_directory_are_declared_once(tmp_path):
+    """It was reported as declared and as undeclared in one run."""
+    # act
+    found = _survey(tmp_path, "tests/unit/a.py", "tests/other/b.py", lay=_declared(project_tests={"python/x": "tests/unit"}))
+
+    # assert
+    assert _lines(found, "declared") == [("tests/unit", 1)]
+    assert _lines(found, "undeclared") == [("tests/other", 1)]
+
+
+def test_a_declared_reports_dir_in_the_tests_dir_is_declared(tmp_path):
+    # act
+    found = _survey(tmp_path, "test/system/a", "test/reports/r.xml", lay=_declared(template=1, tests="test"),
+                    reports="test/reports")
+
+    # assert
+    assert _paths(found, "undeclared") == []
+    assert ("test/reports", "declared", "reports", 1) in found
+
+
+def test_a_stray_reports_dir_in_a_templated_product_is_undeclared(tmp_path):
+    """The template writes reports to build/reports, so `tests/reports` there is leftover."""
+    # act
+    found = _survey(tmp_path, "tests/reports/r.xml", lay=layout.Layout(template=1), reports="build/reports")
+
+    # assert
+    assert _paths(found, "undeclared") == ["tests/reports"]
+
+
+# --- outside src and tests --------------------------------------------------------------------------------------
+
+def test_a_folder_outside_is_one_line_with_its_count(tmp_path):
+    # act
+    found = _survey(tmp_path, "docs/adr/1.md", "docs/adr/old/2.md", "docs/index.md", "wsgi.py", "tests/system/x")
+
+    # assert
+    assert _lines(found, "undeclared") == [("docs", 1), ("docs/adr", 2), ("wsgi.py", 1)]
+    assert found[1].detail == "outside src, tests and the root list"
+
+
+def test_the_root_list_is_no_finding(tmp_path):
+    # act
+    found = _survey(tmp_path, "demo.sh", "demo.cmd", "demo.yaml", ".github/workflows/ci.yml", "settings.gradle.kts",
+                    "gradle/wrapper/gradle-wrapper.jar", "gradlew.bat", "deploy/completions/demo.bash",
+                    "deploy/image/image.pin", "deploy/carriers/demo/state.json")
+
+    # assert
+    assert found == []
+
+
+@pytest.mark.parametrize("path", ["other.sh", "sub/README.md", "deploy/image/Dockerfile", ".github", "settings.gradle.d/x",
+                                  ".env.example"])
+def test_a_path_that_only_resembles_a_root_entry_is_outside(tmp_path, path):
+    # act / assert
+    assert [f.state for f in _survey(tmp_path, path)] == ["undeclared"]
+
+
+def test_a_languages_build_stands_in_the_build_root(tmp_path):
+    # act
+    found = _survey(tmp_path, "kernel/settings.gradle", "kernel/gradle/libs.toml", "build.gradle",
+                    lay=_declared(build_root="kernel"))
+
+    # assert
+    assert _lines(found, "undeclared") == [("build.gradle", 1)]
+
+
+# --- the files are git's -----------------------------------------------------------------------------------------
+
+@pytest.fixture
+def checkout(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    return tmp_path
+
+
+def test_git_says_which_files_there_are(checkout):
+    """Ignored output is no file, a file not yet added is one, and one that moved counts where it is now."""
+    # arrange
+    _write(checkout, "docs/moved.md", "docs/with \"quotes\" and ä.md", "build/out.bin")
+    (checkout / ".gitignore").write_text("build/\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(checkout), "add", "-A"], check=True)
+    (checkout / "src").mkdir()
+    (checkout / "docs/moved.md").rename(checkout / "src/moved.md")
+
+    # act
+    listed = layoutreport.listing(checkout, "tests")
+
+    # assert
+    assert listed.files == {".gitignore", "docs/with \"quotes\" and ä.md", "src/moved.md"} and listed.partial == ""
+
+
+def test_a_product_its_outer_repository_ignores_is_not_an_empty_tree(checkout):
+    # arrange
+    _write(checkout, "inner/src/stray/x")
+    (checkout / ".gitignore").write_text("inner/\n", encoding="utf-8")
+
+    # act
+    listed = layoutreport.listing(checkout / "inner", "tests")
+
+    # assert
+    assert listed == ({"src/stray/x"}, "git lists no file here")
+
+
+def _run_report(monkeypatch, tmp_path, data):
+    ctx = ProductContext("sample", tmp_path, tmp_path / "sample.yaml")
+    monkeypatch.setattr(context, "_current", ctx)
+    monkeypatch.setattr(ProductContext, "manifest_data", lambda self: data)
+    return layoutreport.report()
+
+
+def test_a_failed_git_is_not_zero_undeclared(monkeypatch, checkout, capsys):
+    # arrange
+    _write(checkout, "docs/x.md")
+    (checkout / ".git" / "HEAD").write_text("broken", encoding="utf-8")
+
+    # act
+    rc = _run_report(monkeypatch, checkout, {})
+
+    # assert
+    said = "".join(capsys.readouterr())
+    assert rc == 1 and "undeclared (" not in said and "not a git repository" in said
+
+
+def test_a_tree_without_a_checkout_says_what_was_not_looked_at(monkeypatch, tmp_path, capsys):
+    # arrange
+    _write(tmp_path, "docs/x.md", "src/python/a/a.py")
+
+    # act
+    rc = _run_report(monkeypatch, tmp_path, {})
+
+    # assert
+    assert rc == 0
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "1 conformant, 0 declared, 0 undeclared (0 files) in src and tests; the rest was not looked at, "
+        "this is no git checkout")
+
+
+def test_the_last_line_is_the_number_of_files_left(monkeypatch, checkout, capsys):
+    # arrange
+    _write(checkout, "docs/adr/1.md", "docs/adr/2.md", "wsgi.py", "lib/orch/requirements.txt")
+    (checkout / "sample.sh").write_text('LAUNCH_ORCH_DIR="$ROOT/lib/orch"\n', encoding="utf-8")
+
+    # act
+    rc = _run_report(monkeypatch, checkout, {})
+
+    # assert
+    out = capsys.readouterr().out.splitlines()
+    assert rc == 0, "a report, whatever it finds"
+    assert "  undeclared  docs/adr  (outside src, tests and the root list, 2 files)" in out
+    assert "  declared    lib/orch  (src/python/orchestrator, by the launcher, 1 file)" in out
+    assert out[-1] == "0 conformant, 1 declared, 2 undeclared (3 files)"
+
+
+def test_report_without_suites_uses_the_templated_reports_default(monkeypatch, tmp_path, capsys):
+    """No `suites:` section: a templated product's reports are `<output>/reports`, so `tests/reports` is a stray."""
+    # arrange
+    _write(tmp_path, "tests/reports/r.xml")
+
+    # act
+    rc = _run_report(monkeypatch, tmp_path, {"layout": {"template": 1}})
+
+    # assert
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "undeclared  tests/reports" in out, f"the stray must be reported: {out}"
+
+
+def test_report_honours_an_explicit_suites_reports(monkeypatch, tmp_path, capsys):
+    """A valid `suites.reports` is the reports dir the survey accepts."""
+    # arrange
+    _write(tmp_path, "qa/out/r.xml")
+    data = {"layout": {"template": 1, "tests": "qa"},
+            "suites": {"reports": "qa/out", "gates": [{"name": "unit", "suite": "x", "junit": "u.xml"}]}}
+
+    # act
+    rc = _run_report(monkeypatch, tmp_path, data)
+
+    # assert
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "declared    qa/out  (reports, 1 file)" in out, f"qa/out must be declared: {out}"
+    assert "undeclared" not in out.replace("0 undeclared", ""), out
+
+
+def test_report_warns_on_malformed_suites_and_still_honours_the_explicit_reports(monkeypatch, tmp_path, capsys):
+    """A malformed `suites:` is said out loud, not swallowed, and an explicit `reports` string still counts."""
+    # arrange
+    _write(tmp_path, "qa/out/r.xml")
+    data = {"layout": {"template": 1, "tests": "qa"},
+            "suites": {"reports": "qa/out", "gates": [{"name": "unit", "suite": "x"}]}}
+
+    # act
+    rc = _run_report(monkeypatch, tmp_path, data)
+
+    # assert
+    out = capsys.readouterr().out
+    assert rc == 0, "a report exits 0 on a readable manifest"
+    assert "junit" in out, f"the refusal text must be surfaced as a warning: {out}"
+    assert "declared    qa/out  (reports, 1 file)" in out, f"qa/out must still be honoured: {out}"

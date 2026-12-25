@@ -1,0 +1,121 @@
+# shapes: a manifest nobody ships, holding every value shape the reachable manifests hold and a few they do not.
+#
+#   indented text keeps its indentation
+
+product: shapes  # the name
+
+# above ci
+ci:
+  main_queue: single
+  prepare: ["support ready"]   # by its path
+  build:
+    # above commands
+    commands:
+      # above the first command
+      pack: # behind a key
+        task: pack
+        help: "Pack it.\n\nTwo paragraphs, a \"quote\", a back\\slash and a\ttab; ${x} and @@y@@."
+        with: { level: 3, dry: false, name: "", none: null, map: {}, list: [], offset: -2 }
+        produces: { directory: dist }
+      notes:
+        task: notes
+        produces:
+          file: notes
+        # a comment that closes `notes`
+      # a comment that stands above `all`
+      all:
+        depends_on: [build pack, notes]
+        help: "Build everything."
+        parallel: true
+        keep_awake: false
+  test:
+    commands:
+      unit: { task: "test:gate", with: { name: unit }, help: "Unit tests." }
+      pack: { task: check, help: "Check the pack.", consumes: { directory: dist } }
+      every:
+        help: "Every test."
+        # the qualified name of a word that is unique, and one that is not
+        depends_on:
+          - test unit
+          # above an element
+          - test pack   # behind an element
+        stop_on_failure: true
+support:
+  commands:
+    ready: { task: ready, help: 'Get ready: "now".' }
+
+tasks:
+  pack:
+    impl: "shapes.cli:pack"
+    help: |
+      Pack it.  # not a comment
+
+      Really.
+    params: { level: { help: "how hard", short: "-l" }, dry: { help: "write nothing" } }
+    output: { directory: { accepts: directory } }
+  notes: { impl: "shapes.cli:notes", help: "Write notes.", unattended: true, output: { file: { accepts: file } } }
+  check: { impl: "shapes.cli:check", help: "Check.", input: { directory: { accepts: directory } } }
+  ready: { impl: "shapes.cli:ready", help: "Ready." }
+
+artifacts:
+  dist: { kind: directory, path: build/dist }
+  notes: { kind: file, path: "build/notes.md" }
+  "vendor/tool.bin": { kind: file, path: "build/tool" }
+  image:
+    # above the kind, which is no line of the model
+    kind: image
+    tag: 3                                   # a number where the kind has a text
+    platforms: [linux/amd64, linux/arm64]
+    contexts: []                             # a list with nothing in it
+    # above a table
+    build_args: { VERSION: "3", "a.b": 1 }   # behind a table
+    name: { any: [thing] }
+  library: { kind: maven, modules: [one, two], group: org.example }
+  tool:
+    kind: file
+    path: "build/tool.bin"
+    url: "https://github.com/o/n/releases/download/v1/tool.bin"
+    token_from: TOOLS_TOKEN
+
+output: build            # a section that is a scalar
+suites:
+  gates:
+    - name: unit   # behind an element of a list of records
+      suite: tests/unit
+      args: true
+    - { name: "ci/deep", suite: tests/deep }
+system_packages: {}
+generated:
+  completion: { path: "deploy/shapes.bash", by: "support completion" }
+
+# a section of the product's own, called what a group is called
+build_data: &shared
+  "yes": "a word YAML 1.1 reads as a flag"
+  "on": [1, true, null, "true", "1", "", {}, []]
+  true-ish: "no"
+  text: "a key named like a property"
+  entry: { key: { key: "deep" } }
+  package: 007x
+  "": "an empty key"
+  "a b/c.d": 0
+  ünï: "ä → 𝔘"
+release: { url: "https://example.org/#fragment", again: *shared }
+pack:
+  - [a, [b, 1]]
+  - { x: 1, y: { z: [a, b] } }
+  # above a scalar
+  - plain text with a colon: "no"
+texts:
+  - one  # first
+  # second
+  - "two # not a comment"
+  - |
+    three
+    lines
+# a number the kernel reads as one
+layout:
+  template: 1
+number: 42
+off_switch: off
+nothing: ~
+# the last line

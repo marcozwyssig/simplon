@@ -1,0 +1,296 @@
+"""One report per run over every test level (si#1368): what a level hands in, what the report's input is made of, and
+what stands there for a level that did not run, left nothing, or whose job's results did not arrive.
+
+The renderer is stubbed; that the pinned allure groups these files the way the module says was measured and is in its
+head. `test_runreport_e2e.py` renders one for real.
+"""
+from __future__ import annotations
+
+import json
+import os
+import textwrap
+
+import pytest
+
+from simplon.manifest import context
+from simplon.manifest.context import ProductContext
+from simplon.tasks import allure, runreport, testrun, unittests
+
+UNIT, SYSTEM = (runreport.Entry(name, name, name, (f"test {name}",)) for name in ("unit", "system"))
+GREEN = '<testsuite name="x" tests="1"><testcase classname="demo.CalcTest" name="adds"/></testsuite>'
+RED = '<testsuite name="x"><testcase classname="demo.CalcTest" name="adds"><failure/></testcase></testsuite>'
+
+MANIFEST = textwrap.dedent("""\
+    product: demo
+    layout: { template: 1 }
+    suites:
+      gates:
+        - { name: system, suite: tests/system, results: clear, junit: system.xml }
+    ci:
+      build:
+        commands:
+          unit: { task: "toolchain:run", with: { image: "x:1", argv: [gradle, test] } }
+          app: { task: "toolchain:run", with: { image: "x:1", argv: [gradle, build] } }
+      test:
+        commands:
+          unit: { task: "toolchain:run", with: { image: "x:1", argv: [gradle, test] } }
+          system: { task: "test:gate", with: { name: system } }
+          report: { task: "test:report" }
+    """)
+
+
+@pytest.fixture
+def product(monkeypatch, tmp_path):
+    """A product on disk, a run of its own, and the renderer replaced by a copy of what it was given."""
+    (tmp_path / "demo.yaml").write_text(MANIFEST, encoding="utf-8")
+    monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
+    for name in (runreport.RUN_ENV, runreport.PLAN_ENV, runreport.NEEDS_ENV, runreport.JOB_ENV,
+                 runreport.ATTEMPT_ENV, "CI", "GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"):
+        monkeypatch.delenv(name, raising=False)
+    rendered: list[dict[str, str]] = []
+
+    def render(reports, results, prefix="allure"):
+        rendered.append({p.name: p.read_text(encoding="utf-8") for p in runreport.Path(results).iterdir()})
+        return allure.Render(report="r.html", tool="allure")
+
+    monkeypatch.setattr(allure, "render_report", render)
+    return tmp_path, rendered
+
+
+def _typed(argv, body=lambda: None, rc=0):
+    """One start of the launcher around `body`."""
+    with pytest.raises(SystemExit):
+        with runreport.of_run(argv):
+            body()
+            raise SystemExit(rc)
+
+
+def _tree(files):
+    """{top-level name in the Suites tree: [(test, status)]}, read from the files the way allure's plugins do."""
+    tree: dict[str, list[tuple[str, str]]] = {}
+    for name, text in files.items():
+        if name.endswith("-result.json"):
+            body = json.loads(text)
+            labels = {label["name"]: label["value"] for label in body["labels"]}
+            tree.setdefault(labels.get("parentSuite", labels.get("suite", "")), []).append(
+                (body["name"], body["status"]))
+        elif name.endswith(".xml"):
+            root = allure.ElementTree.fromstring(text)
+            for case in root.iter("testcase"):
+                tree.setdefault(root.get("name"), []).append((case.get("name"), "failed" if len(case) else "passed"))
+    return tree
+
+
+def _write(path, text=GREEN):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _handin(directory, entry=UNIT, *, state="passed", text=GREEN, **record):
+    directory.mkdir(parents=True)
+    if text:
+        (directory / "junit.xml").write_text(text, encoding="utf-8")
+    body = {"slug": entry.slug, "heading": entry.heading, "state": state, "line": state, "cases": int(bool(text)),
+            "red": int(text == RED), "started": 1.0, **record}
+    (directory / runreport.RECORD).write_text(json.dumps(body), encoding="utf-8")
+
+
+# --- one level's command ---------------------------------------------------------------------------------
+
+
+def test_a_gradle_run_is_in_the_report_without_a_merge_line(product):
+    # arrange: two modules with one class name, and a result of last week beside them
+    root, rendered = product
+    _write(root / "old/build/test-results/test/TEST-demo.OldTest.xml")
+    os.utime(root / "old/build/test-results/test/TEST-demo.OldTest.xml", (1, 1))
+
+    # act
+    _typed(["test", "unit"], lambda: [_write(root / f"{m}/build/test-results/test/TEST-demo.CalcTest.xml")
+                                      for m in ("core", "app")])
+
+    # assert: one report, both modules' tests under the level, last week's not, and the gate named as not run
+    assert len(rendered) == 1
+    tree = _tree(rendered[0])
+    assert sorted(tree["unit"]) == [("demo.CalcTest.adds", "passed"), ("demo.CalcTest.adds [2]", "passed")]
+    assert tree["system: NOT RUN"][0][1] == "skipped"
+    assert not any("OldTest" in name for name in rendered[0])
+
+
+def test_a_runner_that_wrote_nothing_is_said_and_not_shown_green(product):
+    _, rendered = product
+    _typed(["test", "unit"])
+    ((said, status),) = _tree(rendered[0])["unit: NO RESULTS"]
+    assert status == "unknown" and "left no results" in said
+
+
+def test_a_red_command_without_a_red_test_puts_a_broken_entry_beside_the_green_tests(product):
+    root, rendered = product
+    _typed(["test", "unit"], lambda: _write(root / "build/test-results/test/TEST-a.xml"), rc=1)
+    assert [status for _, status in _tree(rendered[0])["unit"]].count("broken") == 1
+
+
+def test_a_red_test_is_red_in_the_report_and_the_exit_code_is_the_commands(product):
+    root, rendered = product
+    with pytest.raises(SystemExit) as ended:
+        with runreport.of_run(["test", "unit"]):
+            _write(root / "build/test-results/test/TEST-a.xml", RED)
+            raise SystemExit(3)
+    assert ended.value.code == 3
+    assert _tree(rendered[0])["unit"] == [("demo.CalcTest.adds", "failed")]
+
+
+def test_a_command_that_runs_no_level_makes_no_report(product):
+    root, rendered = product
+    _typed(["build", "app"], lambda: _write(root / "build/test-results/test/TEST-a.xml"))
+    assert rendered == [] and not (root / "build/reports").exists()
+
+
+def test_a_fault_of_the_report_never_changes_the_verdict(product, monkeypatch, capsys):
+    monkeypatch.setattr(runreport, "render", lambda *a, **k: 1 / 0)
+    with pytest.raises(SystemExit) as ended:
+        with runreport.of_run(["test", "unit"]):
+            raise SystemExit(0)
+    assert ended.value.code == 0
+    captured = capsys.readouterr()
+    assert "this run has no test report" in captured.out + captured.err
+
+
+def test_the_results_of_an_earlier_run_do_not_get_in(product):
+    root, rendered = product
+    _handin(root / "build/reports/levels/system", SYSTEM, run="1-earlier")
+    _typed(["test", "unit"], lambda: _write(root / "build/test-results/test/TEST-a.xml"))
+    tree = _tree(rendered[0])
+    assert "system" not in tree and "system: NOT RUN" in tree
+
+
+def test_in_ci_a_step_hands_in_and_renders_nothing(product, monkeypatch):
+    root, rendered = product
+    monkeypatch.setenv("CI", "true")
+    _typed(["test", "unit"], lambda: _write(root / "build/test-results/test/TEST-a.xml"))
+    assert rendered == []
+    assert json.loads((root / "build/reports/levels/test-unit/level.json").read_text())["state"] == "passed"
+
+
+def test_a_level_that_was_killed_is_not_green(product):
+    root, rendered = product
+    _handin(root / "build/reports/levels/test-unit", UNIT, state="started", text="", slug="test-unit")
+    assert testrun.report_cmd() == 0
+    assert _tree(rendered[0])["unit: NO RESULTS"][0][1] == "broken"
+
+
+def test_the_products_own_directory_wins_and_no_test_is_there_twice(product):
+    root, rendered = product
+    (root / "demo.yaml").write_text(MANIFEST.replace("  gates:", "  report: { merge: [mine] }\n  gates:"))
+    context._current = ProductContext("demo", root, root / "demo.yaml")
+    raw = json.dumps({"uuid": "1", "name": "adds", "status": "passed", "historyId": "h",
+                      "labels": [{"name": "suite", "value": "old"}]})
+
+    def body():
+        _write(runreport.Path(runreport.junit_file()))
+        _write(root / "mine/1-result.json", raw)
+    _typed(["test", "unit"], body)
+    assert _tree(rendered[0])["unit"] == [("adds", "passed")]
+
+
+# --- test:unit --------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("configured, asked", [("", True), ("[tool.pytest.ini_options]\naddopts='--junitxml=a.xml'", False)])
+def test_unit_asks_pytest_for_a_junit_file_unless_the_product_already_does(product, configured, asked):
+    root, _ = product
+    (root / "pyproject.toml").write_text(configured)
+    handin = runreport.begin(UNIT, cfg=None)
+    try:
+        assert unittests._junit(root, []) == ([f"--junit-xml={handin.directory / 'junit.xml'}"] if asked else [])
+    finally:
+        runreport.end(handin, runreport.PASSED, "passed")
+    assert unittests._junit(root, []) == []
+
+
+# --- the jobs of one workflow run ---------------------------------------------------------------------------
+
+
+def _jobs(tmp_path, units, needs, expected=(UNIT, SYSTEM)):
+    dst = tmp_path / "out"
+    lines = runreport.assemble_jobs(dst, handins=runreport._read(tmp_path / "in"), expected=expected,
+                                    units=units, needs=needs)
+    return lines, _tree({p.name: p.read_text() for p in dst.iterdir()})
+
+
+UNITS = (runreport.Unit("ci", "ci", "attempt", ("unit",)), runreport.Unit("nightly", "nightly", "attempt", ("system",)))
+
+
+def _needs(**jobs):
+    return {name: {"result": result, "outputs": {"attempt": attempt}} for name, (result, attempt) in jobs.items()}
+
+
+def test_every_jobs_results_are_in_one_report(tmp_path):
+    _handin(tmp_path / "in/a/unit", UNIT, job="ci", attempt="1")
+    _handin(tmp_path / "in/b/system", SYSTEM, job="nightly", attempt="1", text=RED, state="failed")
+    _, tree = _jobs(tmp_path, UNITS, _needs(ci=("success", "1"), nightly=("failure", "1")))
+    assert tree == {"unit": [("demo.CalcTest.adds", "passed")], "system": [("demo.CalcTest.adds", "failed")]}
+
+
+def test_a_job_whose_results_did_not_arrive_is_named(tmp_path):
+    _handin(tmp_path / "in/a/unit", UNIT, job="ci", attempt="1")
+    _, tree = _jobs(tmp_path, UNITS, _needs(ci=("success", "1"), nightly=("failure", "")))
+    ((said, status),) = tree["system: NO RESULTS"]
+    assert status == "broken" and "no results arrived from job nightly, which ended with 'failure'" in said
+
+
+def test_a_rerun_of_one_job_replaces_its_results_and_keeps_the_other_jobs(tmp_path):
+    # arrange: `ci` ran again and is attempt 2; `nightly` did not and is still attempt 1
+    _handin(tmp_path / "in/a1/unit", UNIT, job="ci", attempt="1", text=RED, state="failed")
+    _handin(tmp_path / "in/a2/unit", UNIT, job="ci", attempt="2")
+    _handin(tmp_path / "in/b/system", SYSTEM, job="nightly", attempt="1")
+    _, tree = _jobs(tmp_path, UNITS, _needs(ci=("success", "2"), nightly=("success", "1")))
+    assert tree == {"unit": [("demo.CalcTest.adds", "passed")], "system": [("demo.CalcTest.adds", "passed")]}
+
+
+def test_a_rerun_that_left_nothing_does_not_show_the_attempt_before_it(tmp_path):
+    _handin(tmp_path / "in/a1/unit", UNIT, job="ci", attempt="1")
+    _handin(tmp_path / "in/b/system", SYSTEM, job="nightly", attempt="1")
+    _, tree = _jobs(tmp_path, UNITS, _needs(ci=("failure", "2"), nightly=("success", "1")))
+    assert "unit" not in tree
+    assert "those of attempt 1 are not this one's" in tree["unit: NO RESULTS"][0][0]
+
+
+def test_a_skipped_job_and_a_level_no_job_runs_are_not_run(tmp_path):
+    lines, tree = _jobs(tmp_path, UNITS[1:], _needs(nightly=("skipped", "")))
+    assert set(tree) == {"system: NOT RUN", "unit: NOT RUN"}
+    assert {line.state for line in lines} == {runreport.NOT_RUN}
+
+
+def test_two_cells_of_one_level_stay_two_groups(tmp_path):
+    units = tuple(runreport.Unit(f"unit ({v})", "unit", f"attempt-{v}", ("unit",)) for v in ("a", "b"))
+    for v, text in (("a", GREEN), ("b", RED)):
+        _handin(tmp_path / f"in/{v}/unit", UNIT, job=f"unit ({v})", attempt="1", text=text)
+    needs = {"unit": {"result": "failure", "outputs": {"attempt-a": "1", "attempt-b": "1"}}}
+    _, tree = _jobs(tmp_path, units, needs, expected=(UNIT,))
+    assert tree["unit (unit (a))"] == [("demo.CalcTest.adds", "passed")]
+    assert tree["unit (unit (b))"] == [("demo.CalcTest.adds", "failed")]
+
+
+def test_two_groups_of_one_level_are_two_lines_of_the_environment(tmp_path):
+    """A properties file ends a key at the first blank, so the second group's line replaced the first one's."""
+    runreport._say([runreport.Line(f"unit ({job})", runreport.PASSED, job) for job in ("ci", "lab")], tmp_path, (UNIT,))
+    said = allure.read_environment(str(tmp_path / allure.ENVIRONMENT))
+    assert (said["level.unit-(ci)"], said["level.unit-(lab)"]) == ("ci", "lab")
+
+
+# --- what counts as a level -----------------------------------------------------------------------------------
+
+
+def test_build_unit_is_not_missed_when_the_product_has_a_unit_level_elsewhere(product):
+    assert [entry.slug for entry in runreport._expected()] == ["system", "test-unit"]
+
+
+def test_a_command_with_arguments_of_its_own_is_partial_and_stays_out(product):
+    root, rendered = product
+    _typed(["test", "unit", "--tests", "X"], lambda: _write(root / "build/test-results/test/TEST-a.xml"))
+    assert rendered == []
+
+
+def test_the_run_id_is_gone_after_the_run(product):
+    _typed(["test", "unit"])
+    assert runreport.RUN_ENV not in os.environ
