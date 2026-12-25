@@ -38,7 +38,7 @@ def _migrate() -> int:
 
 def _project(root: Path, model: str) -> Path:
     """A firn project of the kernel's files and `model`, as a start puts it together."""
-    for path, content in {**modelfiles.kernel_files().files, "model/demo.firn": model.encode()}.items():
+    for path, content in {**modelfiles.kernel_files().files, f"{modelfiles.PROJECT_DIR}/demo.firn": model.encode()}.items():
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).write_bytes(content)
     return root
@@ -61,8 +61,11 @@ def test_a_manifest_becomes_a_model_that_gives_it_back(tmp_path, monkeypatch, na
     rc = _migrate()
 
     # assert: the YAML is gone, and what a start would do with the model gives the same manifest
-    model = tmp_path / "delivery" / "model" / f"{name}.firn"
+    model = tmp_path / "src" / "firn" / "delivery" / f"{name}.firn"
     assert rc == 0 and not source.exists()
+    assert model.with_name("firn.toml").read_text(encoding="utf-8") == modelfiles.EDITOR_PROJECT
+    opened = firn_result(tmp_path, "validate", cwd=modelfiles.PROJECT_DIR)       # as the editor opens it, at once
+    assert opened.rc == 0, said(opened)
     assert model_comment_count(model) == len(deliverymodel.yaml_comments(text))
     again = _generated(tmp_path / "start", model.read_text(encoding="utf-8"))
     old, new = (deliverymodel.written_out(yaml.load(t, Loader=yamlkeys.UniqueKeyLoader)) for t in (text, again))
@@ -104,7 +107,7 @@ def test_a_model_that_says_something_else_is_named_and_nothing_is_written(tmp_pa
     # assert
     out = "".join(capfd.readouterr())
     assert rc == 1 and reason in out and "nothing written" in out
-    assert source.read_text(encoding="utf-8") == SHAPES and not (tmp_path / "delivery").exists()
+    assert source.read_text(encoding="utf-8") == SHAPES and not (tmp_path / "src").exists()
 
 
 @needs_docker
@@ -131,7 +134,7 @@ def test_two_elements_in_another_order_are_a_difference(tmp_path, monkeypatch, c
 def test_a_product_with_a_model_is_not_migrated_again(tmp_path, monkeypatch, capfd):
     # arrange
     source = _product(monkeypatch, tmp_path, "shapes", SHAPES)
-    model = tmp_path / "delivery" / "model" / "part.firn"
+    model = tmp_path / "src" / "firn" / "delivery" / "part.firn"
     model.parent.mkdir(parents=True)
     model.write_text("package product.shapes\n")
 
@@ -145,7 +148,7 @@ def test_a_manifest_the_kernel_refuses_is_not_migrated(tmp_path, monkeypatch, ca
     source = _product(monkeypatch, tmp_path, "shapes", SHAPES.replace("task: pack\n", "task: gone\n"))
 
     assert _migrate() == 1
-    assert "gone" in "".join(capfd.readouterr()) and source.exists() and not (tmp_path / "delivery").exists()
+    assert "gone" in "".join(capfd.readouterr()) and source.exists() and not (tmp_path / "src").exists()
 
 
 # --- a value has one shape ------------------------------------------------------------------------------------
@@ -169,7 +172,7 @@ def test_a_value_with_two_shapes_or_none_is_refused_by_name(tmp_path, body, name
 
     # assert: E025, with the resource and its line, and no manifest
     out = result.out + result.err
-    assert result.rc == 1 and "E025" in out and name in out and "--> model/demo.firn:" in out, said(result)
+    assert result.rc == 1 and "E025" in out and name in out and "--> src/firn/delivery/demo.firn:" in out, said(result)
     assert not (tmp_path / modelfiles.OUTPUT).exists()
 
 
@@ -267,7 +270,7 @@ def test_an_artifact_that_does_not_fit_its_kind_is_refused_with_its_line(tmp_pat
     # assert
     out = result.out + result.err
     assert result.rc == 1 and f"[{code}]" in out and said_ in out, said(result)
-    assert f"--> model/demo.firn:{line}:" in out, said(result)
+    assert f"--> src/firn/delivery/demo.firn:{line}:" in out, said(result)
     assert not (tmp_path / modelfiles.OUTPUT).exists()
 
 
@@ -351,4 +354,4 @@ def test_a_fresh_scaffold_migrates_and_lists_its_words(tmp_path, monkeypatch, ca
     # assert
     out = "".join(capfd.readouterr())
     assert rc == 0 and "still the text of `simplon init`" in out
-    assert re.search(r"delivery/model/demo\.firn:\d+-\d+  demo delivery manifest", out)
+    assert re.search(r"src/firn/delivery/demo\.firn:\d+-\d+  demo delivery manifest", out)

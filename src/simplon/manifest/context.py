@@ -16,7 +16,7 @@ OVERRIDE the product-derived defaults:
 Product toggles keep their own ``<PRODUCT>_*`` namespace and never leak in here.
 
 A PRODUCT WRITES ITS MANIFEST AS YAML OR AS A FIRN MODEL (si#1333), never both. `<root>/<product>.yaml` is
-read as it always was. With `.firn` files below `<root>/delivery/model/` in its place the text comes from firn,
+read as it always was. With `.firn` files below `<root>/src/firn/delivery/` in its place the text comes from firn,
 run once per process tree by `simplon.adapters.modelstart`, and `manifest_path` is a file of that model: every
 message that names the manifest then names a file a person edits. Readers ask `manifest_data()`, `manifest()` or `manifest_text()`
 and never open `manifest_path` themselves.
@@ -24,6 +24,7 @@ and never open `manifest_path` themselves.
 from __future__ import annotations
 
 import os
+import posixpath
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -141,13 +142,23 @@ IMAGE_PIN = f"{modelfiles.PROJECT_DIR}/firn.pin"
 
 def model_path(product: str, root: Path) -> Path | None:
     """The file that stands for a product's firn model in messages and in `manifest_path`, or None when it has no
-    model. ANY `.firn` file below `delivery/model/` makes one (`modelfiles.model_files`); the one named after the
-    product is preferred, because a model of several files has no other first one."""
+    model. ANY `.firn` file below `src/firn/delivery/` makes one (`modelfiles.model_files`); the one named after the
+    product is preferred, because a model of several files has no other first one.
+
+    A model at the place it had until 0.85.0 is refused, unless a YAML is the manifest (si#1365): read as no model it
+    would be a checkout without a manifest, and beside the new one a part of the model that is missing."""
     names = modelfiles.model_files(root)
+    if not (root / f"{product}.yaml").is_file() and any((root / modelfiles.OLD_MODEL_DIR).rglob("*.firn")):
+        raise ManifestUnreadable(
+            f"simplon: {root / modelfiles.OLD_MODEL_DIR} holds .firn files, and the delivery model of {product} "
+            f"belongs below {modelfiles.PROJECT_DIR}/ since 0.85.0. Move it: "
+            f"`mkdir -p {posixpath.dirname(modelfiles.PROJECT_DIR)} && git mv {modelfiles.OLD_MODEL_DIR} "
+            f"{modelfiles.PROJECT_DIR}`; then move a "
+            f"{modelfiles.OLD_PROJECT_DIR}/firn.pin there too and delete the rest of {modelfiles.OLD_PROJECT_DIR}/")
     if not names:
         return None
-    named = f"{modelfiles.MODEL_DIR}/{product}.firn"
-    return root / modelfiles.PROJECT_DIR / (named if named in names else next(iter(names)))
+    named = f"{modelfiles.PROJECT_DIR}/{product}.firn"
+    return root / (named if named in names else next(iter(names)))
 
 
 class Section(NamedTuple):
@@ -273,7 +284,7 @@ class ProductContext:
         if written.is_file():
             raise ManifestUnreadable(
                 f"simplon: {self.name} has a hand-written manifest, {written}, and a firn model below "
-                f"{self.root / modelfiles.PROJECT_DIR / modelfiles.MODEL_DIR}, and a product has one of the two. "
+                f"{self.root / modelfiles.PROJECT_DIR}, and a product has one of the two. "
                 f"Delete the one that is not meant")
         return True
 
@@ -286,7 +297,7 @@ class ProductContext:
         return self.manifest_path.read_text(encoding="utf-8")
 
     def start_image(self) -> str | None:
-        """The firn image every start of this product runs: the kernel's, or the one `delivery/firn.pin` names.
+        """The firn image every start of this product runs: the kernel's, or the one `IMAGE_PIN` names.
         None for a product on YAML, which runs none. Reads files only; a broken pin file is refused."""
         if not self.from_model():
             return None
@@ -377,9 +388,8 @@ class ProductContext:
             return cls(name=name, root=root, manifest_path=Path(env_manifest))
         # A product that builds its context by hand still names `<product>.yaml`; with a model there and no such
         # file, the model is the manifest (si#1333).
-        model = model_path(name, root)
-        if model is not None and not manifest_path.is_file():
-            manifest_path = model
+        if not manifest_path.is_file():
+            manifest_path = model_path(name, root) or manifest_path
         return cls(name=name, root=root, manifest_path=manifest_path)
 
 

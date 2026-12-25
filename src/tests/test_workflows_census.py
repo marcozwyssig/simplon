@@ -120,15 +120,16 @@ def _moved(answers: dict[str, object], *, launcher: str = "#!/usr/bin/env bash\n
     root holds a second script, which is no launcher."""
     repo = "/repos/me/swi-repo/contents"
     answers[f"{repo}/"] = [{"name": "swi.sh", "type": "file"}, {"name": "helper.sh", "type": "file"},
-                           {"name": "delivery", "type": "dir"}]
+                           {"name": "src", "type": "dir"}]
     answers |= {
         f"{repo}/swi.sh": _file(launcher), f"{repo}/helper.sh": _file("echo LAUNCH_PRODUCT\n"),
-        f"{repo}/delivery": [{"name": "model", "type": "dir"}, {"name": ".gitignore", "type": "file"}],
-        f"{repo}/delivery/model": [{"name": "swi.firn", "type": "file"}, {"name": "ci", "type": "dir"},
+        f"{repo}/src": [{"name": "firn", "type": "dir"}, {"name": "README.md", "type": "file"}],
+        f"{repo}/src/firn": [{"name": "delivery", "type": "dir"}],
+        f"{repo}/src/firn/delivery": [{"name": "swi.firn", "type": "file"}, {"name": "ci", "type": "dir"},
                                    {"name": "notes.md", "type": "file"}],
-        f"{repo}/delivery/model/ci": [{"name": "more.firn", "type": "file"}],
-        f"{repo}/delivery/model/swi.firn": _file("package swi\n"),
-        f"{repo}/delivery/model/ci/more.firn": _file("package swi.ci\n"),
+        f"{repo}/src/firn/delivery/ci": [{"name": "more.firn", "type": "file"}],
+        f"{repo}/src/firn/delivery/swi.firn": _file("package swi\n"),
+        f"{repo}/src/firn/delivery/ci/more.firn": _file("package swi.ci\n"),
     }
     del answers[f"{repo}/swi.yaml"]
 
@@ -156,10 +157,10 @@ def test_a_product_that_moved_to_a_model_stays_in_the_census(firn, launcher):
 
     # assert: both files of the model went to firn, and its manifest was classified like a YAML
     assert [(p.repository, p.manifest) for p in found.products] == [
-        ("me/alpha", "alpha.yaml"), ("me/swi-repo", "delivery/model/swi.firn")]
+        ("me/alpha", "alpha.yaml"), ("me/swi-repo", "src/firn/delivery/swi.firn")]
     assert found.products[1].rows == (workflowscensus.Row(".github/workflows/pub.yml", "missing", "pub",
                                                           "because (#1)", ("#1",)),)
-    assert firn == [("swi", {"model/swi.firn": b"package swi\n", "model/ci/more.firn": b"package swi.ci\n"})]
+    assert firn == [("swi", {"src/firn/delivery/swi.firn": b"package swi\n", "src/firn/delivery/ci/more.firn": b"package swi.ci\n"})]
     assert found.left_out == ()
 
 
@@ -174,7 +175,8 @@ def test_a_launcher_with_neither_form_is_named_and_not_dropped(monkeypatch, tmp_
     # assert
     data = json.loads((tmp_path / "site/data/census.json").read_text(encoding="utf-8"))
     assert rc == 0 and len(data["products"]) == 2
-    assert data["left_out"] == ["me/notes has the launcher init.sh and neither init.yaml nor a firn model"]
+    assert data["left_out"] == ["me/notes has the launcher init.sh and neither init.yaml nor a firn model below "
+                                "src/firn/delivery/"]
     said = " ".join("".join(capsys.readouterr()).split())
     assert "me/notes has the launcher init.sh" in said
 
@@ -189,7 +191,7 @@ def test_a_model_without_a_launcher_is_named_too(firn):
 
     # assert
     assert [p.repository for p in found.products] == ["me/alpha"]
-    assert found.left_out == ("me/swi-repo has a firn model below delivery/model/ and no launcher",)
+    assert found.left_out == ("me/swi-repo has a firn model below src/firn/delivery/ and no launcher",)
 
 
 def test_a_product_with_both_forms_is_red(firn):

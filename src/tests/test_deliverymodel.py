@@ -280,7 +280,7 @@ def test_a_kernel_without_its_m2_says_where_it_looked(tmp_path, monkeypatch):
 
 def test_a_product_has_a_model_when_a_firn_file_is_there_and_not_for_a_folder(tmp_path):
     # arrange
-    folder = tmp_path / "delivery" / "model" / "parts"
+    folder = tmp_path / "src" / "firn" / "delivery" / "parts"
     assert modelfiles.model_files(tmp_path) == {}
     folder.mkdir(parents=True)
     (folder / "notes.txt").write_text("x")
@@ -291,25 +291,43 @@ def test_a_product_has_a_model_when_a_firn_file_is_there_and_not_for_a_folder(tm
     (folder.parent / "a.firn").write_text("a")
 
     # assert
-    assert modelfiles.model_files(tmp_path) == {"model/a.firn": b"a", "model/parts/b.firn": b"b"}
+    assert modelfiles.model_files(tmp_path) == {
+        "src/firn/delivery/a.firn": b"a", "src/firn/delivery/parts/b.firn": b"b"}
 
 
-def test_the_stage_leaves_the_model_and_the_pin_and_replaces_its_own(tmp_path):
+def test_the_stage_holds_the_kernels_metamodel_and_nothing_older(tmp_path):
     # arrange
-    project = tmp_path / "delivery"
-    (project / "model").mkdir(parents=True)
-    (project / "model" / "a.firn").write_text("a")
-    (project / "firn.pin").write_text("pin")
-    (project / "m2").mkdir()
-    (project / "m2" / "old.firn").write_text("of an earlier kernel")
+    staged = tmp_path / "build" / "firn" / "delivery"
+    (staged / "m2").mkdir(parents=True)
+    (staged / "m2" / "old.firn").write_text("of an earlier kernel")
 
     # act
     modelfiles.stage(tmp_path)
 
-    # assert
-    assert (project / "model" / "a.firn").read_text() == "a" and (project / "firn.pin").read_text() == "pin"
-    assert not (project / "m2" / "old.firn").exists()
-    for path, content in modelfiles.kernel_files().files.items():
-        assert (project / path).read_bytes() == content
-    ignored = (project / ".gitignore").read_text().split()
-    assert "/m2/" in ignored and not {"/model/", "/firn.pin", "/.gitignore"} & set(ignored)
+    # assert: whole, ignored by git wherever the product's own .gitignore ends, and nothing outside it
+    wanted = {path: content for path, content in modelfiles.kernel_files().files.items() if path.startswith("m2/")}
+    assert {path.relative_to(staged).as_posix(): path.read_bytes() for path in staged.rglob("*") if path.is_file()} \
+        == {**wanted, ".gitignore": b"*\n"}
+    assert [path.name for path in tmp_path.iterdir()] == ["build"]
+
+
+def test_a_second_stage_writes_nothing(tmp_path):
+    modelfiles.stage(tmp_path)
+    before = {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
+    modelfiles.stage(tmp_path)
+    assert {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")} == before
+
+
+def test_the_editors_project_points_at_what_a_start_stages():
+    import os
+    import tomllib
+
+    project = tomllib.loads(modelfiles.EDITOR_PROJECT)
+    path, = (entry["path"] for entry in project["dependencies"].values())
+    assert os.path.normpath(os.path.join(modelfiles.PROJECT_DIR, path)) == f"{modelfiles.STAGED}/m2"
+    assert set(project["dependencies"]) == {modelfiles.M2_PROJECT} and "target" not in project
+
+
+def test_simplons_own_model_has_the_editors_project_a_migration_writes():
+    root = Path(__file__).resolve().parents[2]
+    assert (root / modelfiles.PROJECT_DIR / "firn.toml").read_text(encoding="utf-8") == modelfiles.EDITOR_PROJECT

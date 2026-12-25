@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon
 SRC = Path(__file__).resolve().parents[1]
 
 _FILES = {
-    "firn.toml": 'name = "m"\nmodel = ["model", "m2"]\ntemplates = ["templates"]\n[target.manifest]\npath = "out"\n',
+    "firn.toml": 'name = "m"\nmodel = ["src/firn/delivery", "m2"]\ntemplates = ["templates"]\n[target.manifest]\npath = "out"\n',
     "m2/p.firn": """package p
 Step typeOf firn.core.Class extends firn.core.NamedResource {
   allowRoot = true
@@ -79,9 +79,9 @@ exec "{sys.executable}" -m simplon.cli.product "$@"
 @pytest.fixture
 def product(tmp_path):
     root, site = tmp_path / "demo", tmp_path / "site"
-    (root / "delivery" / "model").mkdir(parents=True)
+    (root / "src" / "firn" / "delivery").mkdir(parents=True)
     site.mkdir()
-    (root / "delivery" / "model" / "demo.firn").write_text(_MODEL, encoding="utf-8")
+    (root / "src" / "firn" / "delivery" / "demo.firn").write_text(_MODEL, encoding="utf-8")
     (root / "demo.sh").write_text(_LAUNCHER, encoding="utf-8")
     (root / "demo.sh").chmod(0o755)
     (site / "sitecustomize.py").write_text(_SITE, encoding="utf-8")
@@ -126,25 +126,25 @@ def test_a_plan_of_five_steps_starts_firn_once_and_leaves_no_file(product):
 def test_a_warning_is_shown_once_for_a_whole_plan_and_the_exit_code_stays(product):
     # a reference through the old name of a renamed step is firn's W200, which it writes to stdout
     root, call = product
-    model = root / "delivery" / "model" / "demo.firn"
+    model = root / "src" / "firn" / "delivery" / "demo.firn"
     model.write_text(model.read_text() + _RENAMED, encoding="utf-8")
     done, starts = call("--no-tui", "test", "all", E2E_FILES=json.dumps({**_FILES, "m2/p.firn": _LINKED}))
     assert done.returncode == 0 and starts == 1, done.stdout + done.stderr
     assert (done.stdout + done.stderr).count("probe ran") >= 5
     assert (done.stdout + done.stderr).count("warning[W200]") == 1 and "warning[W200]" in done.stderr
-    assert "delivery/model/demo.firn:" in done.stderr and "output file" not in done.stderr
+    assert "src/firn/delivery/demo.firn:" in done.stderr and "output file" not in done.stderr
     shown, _ = call("support", "model", "show", E2E_FILES=json.dumps({**_FILES, "m2/p.firn": _LINKED}))
     assert shown.returncode == 0 and "W200" not in shown.stdout and "W200" in shown.stderr
 
 
 def test_a_wrong_model_is_red_with_firns_text_and_the_path_in_the_checkout(product):
     root, call = product
-    model = root / "delivery" / "model" / "demo.firn"
+    model = root / "src" / "firn" / "delivery" / "demo.firn"
     model.write_text(model.read_text().replace("needs =", "nedes ="), encoding="utf-8")
     done, _ = call("help")
     assert done.returncode == 1 and "Traceback" not in done.stderr, done.stderr
     assert "the model of demo is wrong" in done.stderr and "error[E" in done.stderr
-    assert "delivery/model/demo.firn:" in done.stderr
+    assert "src/firn/delivery/demo.firn:" in done.stderr
 
 
 def test_a_model_that_is_no_product_is_red_too(product):

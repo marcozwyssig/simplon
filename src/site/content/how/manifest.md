@@ -46,7 +46,7 @@ any of that is also true.
 ## The manifest as a firn model
 
 A product can write its manifest as a firn model instead of the YAML file (si#1333). The model is every `.firn`
-file below `delivery/model/`; `<product>.sh` then marks the product's root. **A product has one of the two:** with
+file below `src/firn/delivery/`; `<product>.sh` then marks the product's root. **A product has one of the two:** with
 the YAML file and a model in one checkout every command is refused, and the message names both.
 
 Nothing generated is committed. Each run starts firn's docker image once, hands it the model together with the
@@ -55,8 +55,8 @@ the result of their run. So every command needs docker, `help` included, and the
 network for the image. `support model show` prints the manifest, to read it or to compare two commits. A product on
 YAML starts no firn.
 
-**The firn version is the kernel's.** A product that needs another one names it in `delivery/firn.pin`, one line
-with a tag or a digest. Blank lines and `#` comments may stand around it, and a reference without a version, or
+**The firn version is the kernel's.** A product that needs another one names it in `src/firn/delivery/firn.pin`,
+one line with a tag or a digest. Blank lines and `#` comments may stand around it, and a reference without a version, or
 with `latest`, is refused.
 
 | the start says | what to do |
@@ -64,8 +64,9 @@ with `latest`, is refused.
 | docker is missing | install it; on a CI runner `DELIVERY_DOCKER_BOOTSTRAP=1` lets the kernel bring it |
 | docker is installed but not running | start it |
 | the registry refused the pull | give the repository read access to the package, or log in |
-| the image does not exist | correct `delivery/firn.pin`, or delete it for the kernel's own |
+| the image does not exist | correct `src/firn/delivery/firn.pin`, or delete it for the kernel's own |
 | the image is not on this machine and its registry is not reachable | start once with the network; later starts work without it |
+| the model is at its old place, `delivery/model/` | move it as the message says; it was read there before 0.85.0 (si#1365) |
 | the model is wrong | firn's own message follows, with the file and the line in the checkout |
 | firn gave no answer in time | the container was stopped; start again |
 | the file is not the manifest this run began with | start the command again |
@@ -73,6 +74,17 @@ with `latest`, is refused.
 
 A start that fails is an error, and no earlier result is used in its place. A model changed while a run is going on
 does not change that run: it keeps the manifest it began with.
+
+**The model is a firn project of its own** (si#1365), so it can use another firn version than the product's other
+models. `firn.toml` beside it is for firn's editor, and for `firn fmt` or `firn validate` by hand; no start reads it,
+and `support model migrate` writes it. It is committed and does not change with the kernel. What it depends on, the
+metamodel, is the kernel's: every start puts it below `build/firn/delivery/`, which git ignores. In a fresh checkout,
+and after a `clean`, the editor therefore says that this dependency has no `firn.toml` until one command has run.
+
+**Beside another firn model.** A `firn.toml` at the repository root names in `model` the folders of its own models, for
+example `src/firn/other`. A list that covers all of `src/firn` covers the delivery model too, and firn then refuses the
+root project with `cannot resolve 'simplon.manifest.Product'` in `src/firn/delivery/`, because that project does not
+have the metamodel. The product's commands still start. Name the folders one by one.
 
 ## The command tree
 
@@ -4581,11 +4593,10 @@ it away.
 
 ## From YAML to a firn model
 
-`support model migrate` (si#1219) replaces `<product>.yaml` with `delivery/model/<product>.firn`. It runs firn on the new
-model first and compares: the same document, the same order of commands, artifacts and every list, the same loaded
+`support model migrate` (si#1219) replaces `<product>.yaml` with `src/firn/delivery/<product>.firn`. It runs firn on the
+new model first and compares: the same document, the same order of commands, artifacts and every list, the same loaded
 manifest, and as many comments as before. Then it writes the model and removes the YAML. Where the two differ it names
-the first difference and writes nothing. Commit the model, `delivery/.gitignore` and the removal; everything else below
-`delivery/` is the kernel's and ignored.
+the first difference and writes nothing. Commit the model, the `firn.toml` beside it and the removal.
 
 ```firn
 package product.myctl

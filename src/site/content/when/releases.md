@@ -23,6 +23,27 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.85.0
+
+This release opens M2.3.4 (one directory template for the whole repository).
+
+**What a product has to do:** nothing on YAML. A product already on a firn model moves it: `mkdir -p src/firn && git mv
+delivery/model src/firn/delivery`, then a `delivery/firn.pin` to `src/firn/delivery/firn.pin`, then the rest of
+`delivery/` is deleted. For the editor it adds the
+[`firn.toml` of simplon's own model](https://github.com/marcozwyssig/simplon/blob/main/src/firn/delivery/firn.toml)
+beside it. Only simplon was on a model (measured 2026-12-25). The launchers stay as they are.
+
+**What changed in every release:**
+
+- **A product's delivery model lives in `src/firn/delivery/`** (si#1365), no longer in `delivery/model/`, and
+  `support model migrate` writes it there. A model or a `firn.pin` at the old place is refused with the new place named.
+- **The model opens in firn's editor from a fresh checkout** (si#1365). The committed `firn.toml` beside it makes it a
+  firn project, and every start puts the metamodel it depends on below `build/firn/delivery/`. Before, those files were
+  written once, by the migration, so another checkout never had them.
+- **Another firn model in the same product keeps working** (si#1365), as long as a `firn.toml` at the repository root
+  names its own folders and not all of `src/firn`
+  ([beside another firn model](../../how/manifest/#the-manifest-as-a-firn-model)).
+
 ## 0.84.0
 
 This release continues M2.3 (what the products asked for).

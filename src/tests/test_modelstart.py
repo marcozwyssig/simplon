@@ -100,8 +100,8 @@ def fresh(monkeypatch):
 @pytest.fixture
 def product(tmp_path):
     root = tmp_path / "demo"
-    (root / "delivery" / "model").mkdir(parents=True)
-    (root / "delivery" / "model" / "demo.firn").write_text("package demo\n", encoding="utf-8")
+    (root / "src" / "firn" / "delivery").mkdir(parents=True)
+    (root / "src" / "firn" / "delivery" / "demo.firn").write_text("package demo\n", encoding="utf-8")
     (root / "demo.sh").write_text("", encoding="utf-8")
     return context.ProductContext.resolve("demo", root, root / "demo.yaml")
 
@@ -134,15 +134,13 @@ def test_firn_gets_the_model_and_the_kernels_files_on_stdin_and_nothing_is_mount
     import io
     import tarfile
 
-    (product.root / "delivery" / "m2").mkdir()
-    (product.root / "delivery" / "m2" / "staged.firn").write_text("old", encoding="utf-8")
-    (product.root / "delivery" / "firn.toml").write_text("the editor's", encoding="utf-8")
+    (product.root / "src" / "firn" / "delivery" / "firn.toml").write_text("the editor's", encoding="utf-8")
     product.manifest_data()
 
     line = client.lines("run")[0]
     assert " -v" not in line and "--mount" not in line and "--network none" in line and "--pull never" in line
     sent = tarfile.open(fileobj=io.BytesIO(base64.b64decode((client.home / "stdin").read_bytes())))
-    assert sent.getnames() == ["firn.toml", "model/demo.firn"]
+    assert sent.getnames() == ["firn.toml", "src/firn/delivery/demo.firn"]
     assert sent.extractfile("firn.toml").read() == b'name = "m"\n'
 
 
@@ -188,8 +186,8 @@ def test_another_product_or_checkout_starts_its_own(client, product, tmp_path, o
     product.manifest_data()
     name = "other" if other == "another product" else "demo"
     root = tmp_path / "elsewhere"
-    (root / "delivery" / "model").mkdir(parents=True)
-    (root / "delivery" / "model" / "x.firn").write_text("package x\n", encoding="utf-8")
+    (root / "src" / "firn" / "delivery").mkdir(parents=True)
+    (root / "src" / "firn" / "delivery" / "x.firn").write_text("package x\n", encoding="utf-8")
     client.answers("product: second\n")
     _another_process()
     assert context.ProductContext.resolve(name, root, root / f"{name}.yaml").manifest_data() == {"product": "second"}
@@ -244,7 +242,7 @@ def test_docker_missing(client, product, monkeypatch, tmp_path):
     empty.mkdir()
     monkeypatch.setenv("PATH", str(empty))
     said = _refusal(product)
-    assert "docker is missing" in said and "Install docker" in said and "delivery/model" in said
+    assert "docker is missing" in said and "Install docker" in said and "src/firn/delivery" in said
 
 
 def test_docker_not_running(client, product):
@@ -279,11 +277,11 @@ def test_an_image_that_cannot_be_had(client, product, monkeypatch, tmp_path, wor
 
 
 def test_a_missing_tag_names_the_products_own_pin(client, product):
-    (product.root / "delivery" / "firn.pin").write_text("ghcr.io/x/firn:v9\n", encoding="utf-8")
+    (product.root / context.IMAGE_PIN).write_text("ghcr.io/x/firn:v9\n", encoding="utf-8")
     client.says("run", _ABSENT)
     client.says("image", "exit 1")
     client.says("pull", "echo 'ghcr.io/x/firn:v9: not found' >&2; exit 1")
-    assert f"the pin is in {product.root / 'delivery' / 'firn.pin'}" in _refusal(product)
+    assert f"the pin is in {product.root / context.IMAGE_PIN}" in _refusal(product)
 
 
 def test_an_image_not_there_yet_is_pulled_once_and_said_on_stderr(client, product, capsys):
@@ -296,11 +294,11 @@ def test_an_image_not_there_yet_is_pulled_once_and_said_on_stderr(client, produc
 
 
 def test_a_wrong_model_says_what_firn_says_with_the_path_in_the_checkout(client, product):
-    client.says("run", "printf \"error[E200]: cannot resolve 'x'\\n --> model/demo.firn:4:3\\n --> "
+    client.says("run", "printf \"error[E200]: cannot resolve 'x'\\n --> src/firn/delivery/demo.firn:4:3\\n --> "
                        "m2/model/simplon/a.firn:1:1\\n\" >&2; exit 101")
     said = _refusal(product)
     assert "the model of demo is wrong" in said and "error[E200]: cannot resolve 'x'" in said
-    assert "--> delivery/model/demo.firn:4:3" in said and "--> m2/model/simplon/a.firn:1:1" in said
+    assert "--> src/firn/delivery/demo.firn:4:3" in said and "--> m2/model/simplon/a.firn:1:1" in said
 
 
 def test_a_firn_that_hangs_is_stopped_at_its_limit(client, product, monkeypatch):
@@ -362,7 +360,7 @@ def test_a_yaml_and_a_model_together_are_refused_everywhere_with_both_paths(clie
     for ask in (both.manifest_data, both.manifest, both.manifest_text, both.start_image, product.manifest_data):
         with pytest.raises(context.ManifestUnreadable) as refused:
             ask()
-        assert str(written) in str(refused.value) and str(product.root / "delivery" / "model") in str(refused.value)
+        assert str(written) in str(refused.value) and str(product.root / "src" / "firn" / "delivery") in str(refused.value)
     assert client.lines("run") == []
 
 
@@ -379,7 +377,7 @@ def test_the_launcher_marks_the_root_where_there_is_no_yaml(product, monkeypatch
     deep = product.root / "deploy" / "orchestrator"
     deep.mkdir(parents=True)
     found = context.bootstrap("demo", deep)
-    assert (found.root, found.manifest_path) == (product.root, product.root / "delivery" / "model" / "demo.firn")
+    assert (found.root, found.manifest_path) == (product.root, product.root / "src" / "firn" / "delivery" / "demo.firn")
 
 
 def test_a_launcher_with_neither_gets_the_message_it_always_got(tmp_path):
@@ -391,11 +389,78 @@ def test_a_launcher_with_neither_gets_the_message_it_always_got(tmp_path):
 
 
 def test_the_model_file_named_in_messages_is_one_that_exists(product):
-    model = product.root / "delivery" / "model"
+    model = product.root / "src" / "firn" / "delivery"
     (model / "a.firn").write_text("", encoding="utf-8")
     assert context.model_path("demo", product.root) == model / "demo.firn"
     (model / "demo.firn").unlink()
     assert context.model_path("demo", product.root) == model / "a.firn"
+
+
+def test_a_model_at_the_old_place_is_refused_with_the_new_one_named(client, product, monkeypatch):
+    # si#1365: read as "no model" it would be a checkout with no manifest
+    old = product.root / "delivery" / "model"
+    old.parent.mkdir()
+    (product.root / "src" / "firn" / "delivery").rename(old)
+    monkeypatch.setattr(context, "_current", None)
+    for ask in (lambda: context.bootstrap("demo", product.root), product.manifest_data,
+                lambda: context.ProductContext.resolve("demo", product.root, product.root / "demo.yaml")):
+        with pytest.raises(context.ManifestUnreadable) as refused:
+            ask()
+        assert "git mv delivery/model src/firn/delivery" in str(refused.value)
+    assert client.lines("run") == []
+
+
+def test_files_left_at_the_old_place_beside_a_model_are_refused_too(client, product):
+    old = product.root / "delivery" / "model" / "more.firn"
+    old.parent.mkdir(parents=True)
+    old.write_text("package demo.more\n", encoding="utf-8")
+    assert "delivery/model" in _refusal(product) and client.lines("run") == []
+
+
+def test_a_product_on_yaml_keeps_a_firn_project_of_its_own_at_the_old_place(client, tmp_path):
+    (tmp_path / "delivery" / "model").mkdir(parents=True)
+    (tmp_path / "delivery" / "model" / "own.firn").write_text("package own\n", encoding="utf-8")
+    (tmp_path / "demo.yaml").write_text(MANIFEST, encoding="utf-8")
+    ctx = context.ProductContext.resolve("demo", tmp_path, tmp_path / "demo.yaml")
+    assert ctx.manifest_data() == yaml.safe_load(MANIFEST) and client.lines("run") == []
+
+
+def test_a_pin_at_the_old_place_is_refused_and_not_passed_over(client, product):
+    # passed over, the start would run the kernel's firn in place of the one the product names
+    old = product.root / "delivery" / "firn.pin"
+    old.parent.mkdir()
+    old.write_text("ghcr.io/x/firn:v2\n", encoding="utf-8")
+    said = _refusal(product)
+    assert str(old) in said and context.IMAGE_PIN in said and client.lines("run") == []
+
+
+# ---- the metamodel for the editor ------------------------------------------------------------------
+
+
+def _kernel_with(monkeypatch, content: bytes) -> None:
+    monkeypatch.setattr(modelfiles, "kernel_files", lambda: modelfiles.KernelFiles(
+        {"firn.toml": b"", "m2/firn.toml": content}, "out/manifest.yaml"))
+
+
+def test_a_start_puts_the_metamodel_below_build_even_when_the_model_is_wrong(client, product, monkeypatch):
+    _kernel_with(monkeypatch, b"the kernel's")
+    client.says("run", "echo wrong >&2; exit 101")
+    assert "is wrong" in _refusal(product)
+    assert (product.root / modelfiles.STAGED / "m2" / "firn.toml").read_bytes() == b"the kernel's"
+
+
+def test_a_metamodel_that_cannot_be_put_there_costs_a_line_and_not_the_run(client, product, monkeypatch, capsys):
+    _kernel_with(monkeypatch, b"the kernel's")
+    (product.root / "build" / "firn").mkdir(parents=True)
+    (product.root / modelfiles.STAGED).write_text("a file in the way", encoding="utf-8")
+    assert product.manifest_data() == yaml.safe_load(MANIFEST)
+    assert "firn's editor" in capsys.readouterr().err
+
+
+def test_another_products_model_is_read_without_writing_into_it(client, product):
+    before = sorted(product.root.rglob("*"))
+    modelstart.generated("demo", product.root)
+    assert sorted(product.root.rglob("*")) == before
 
 
 def test_the_kernels_firn_is_the_one_its_own_model_is_checked_with(client, product):
@@ -405,7 +470,7 @@ def test_the_kernels_firn_is_the_one_its_own_model_is_checked_with(client, produ
 
 
 def test_a_product_names_another_image_in_its_pin_file(client, product):
-    (product.root / "delivery" / "firn.pin").write_text("# why\n\nghcr.io/x/firn:v2\n", encoding="utf-8")
+    (product.root / context.IMAGE_PIN).write_text("# why\n\nghcr.io/x/firn:v2\n", encoding="utf-8")
     assert product.start_image() == "ghcr.io/x/firn:v2"
     product.manifest_data()
     assert " ghcr.io/x/firn:v2 " in client.lines("run")[0]
@@ -415,7 +480,7 @@ def test_a_product_names_another_image_in_its_pin_file(client, product):
                                            ("ghcr.io/x/firn\n", "must pin a version"),
                                            ("ghcr.io/x/firn:latest\n", "not the moving tag 'latest'")])
 def test_a_pin_file_without_a_version_is_refused_and_named(client, product, pin, expected):
-    path = product.root / "delivery" / "firn.pin"
+    path = product.root / context.IMAGE_PIN
     path.write_text(pin, encoding="utf-8")
     with pytest.raises(context.ManifestUnreadable) as refused:
         product.start_image()
@@ -427,7 +492,7 @@ def test_a_pin_file_without_a_version_is_refused_and_named(client, product, pin,
 
 #: firn v0.27.1's own words, measured: the warning on stdout, which the script sends to stderr, then the tally.
 _WARNED = """warning[W200]: 'demo.old' is an old name of 'demo.new'
-  --> model/demo.firn:13:7
+  --> src/firn/delivery/demo.firn:13:7
    |
 13 |       depends_on = demo.old
    |       ^^^^^^^^^^^^^^^^^^^^^
@@ -448,7 +513,7 @@ def test_a_warning_is_shown_on_stderr_whole_with_the_path_in_the_checkout(client
     said = capsys.readouterr()
     assert said.out == ""
     assert "firn accepts the model of demo and says" in said.err and "output file" not in said.err
-    assert "warning[W200]" in said.err and "--> delivery/model/demo.firn:13:7" in said.err
+    assert "warning[W200]" in said.err and "--> src/firn/delivery/demo.firn:13:7" in said.err
     assert "13 |       depends_on = demo.old" in said.err
 
 
@@ -567,8 +632,8 @@ def test_init_writes_what_is_missing_beside_a_model_and_no_yaml(client, product,
     block = launchers.launcher_orch_dir("demo", product.root, None)
     assert (product.root / block / "requirements.txt").is_file()
     readme = (product.root / "tests" / "README.md").read_text(encoding="utf-8")
-    assert "demo.yaml" not in readme and "delivery/model/" in readme and "@@" not in readme
-    assert "delivery/model/demo.firn" in said.out and "fill in" not in said.out
+    assert "demo.yaml" not in readme and "src/firn/delivery/" in readme and "@@" not in readme
+    assert "src/firn/delivery/demo.firn" in said.out and "fill in" not in said.out
     # a second run with --force finds nothing that differs, and still writes no YAML
     assert bootstrap.main(["init", "demo", "--dir", str(product.root), "--force"]) == 0
     assert not (product.root / "demo.yaml").exists()
@@ -586,7 +651,7 @@ def test_manifest_migrate_beside_a_model_says_what_the_manifest_is(product, monk
     from simplon.cli import bootstrap
     monkeypatch.chdir(product.root)
     assert bootstrap.main(["manifest", "migrate"]) == 2
-    assert "the firn model below delivery/model/" in capsys.readouterr().err
+    assert "the firn model below src/firn/delivery/" in capsys.readouterr().err
 
 
 # ---- the file goes when the run ends ---------------------------------------------------------------

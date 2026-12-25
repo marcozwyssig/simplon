@@ -3553,7 +3553,7 @@ support_model_migrate typeOf simplon.pipeline.CatalogueTask {
   key = "support:model-migrate"
   body = "simplon.tasks.modelmigrate:migrate"
   help = "Replace the hand-written manifest with a firn model"
-  details = "Writes `delivery/model/<product>.firn`, comments included, and removes `<product>.yaml`. firn first generates the manifest from the model: where the two differ, the first difference is named and nothing is written."
+  details = "Writes `src/firn/delivery/<product>.firn`, comments included, and removes `<product>.yaml`. firn first generates the manifest from the model: where the two differ, the first difference is named and nothing is written."
   unattended = true
   params p_image typeOf simplon.pipeline.TaskParam {
     key = "image"

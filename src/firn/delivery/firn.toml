@@ -1,0 +1,8 @@
+# The delivery model as a firn project, for firn's editor. The kernel does not read this file.
+# The metamodel is the kernel's: every start of a command puts it below build/.
+name = "delivery"
+model = ["."]
+templates = []
+
+[dependencies]
+simplon-m2 = { path = "../../../build/firn/delivery/m2" }

@@ -39,7 +39,7 @@ def product(tmp_path, monkeypatch):
     monkeypatch.setenv(modelstart.SAID_ENV, "")
     monkeypatch.setattr(modelstart, "_texts", {})
     monkeypatch.setattr(modelstart, "_refusals", {})
-    model = tmp_path / "delivery" / "model" / "demo.firn"
+    model = tmp_path / "src" / "firn" / "delivery" / "demo.firn"
     model.parent.mkdir(parents=True)
     model.write_text(_MODEL, encoding="utf-8")
     monkeypatch.setattr(context, "_current", context.ProductContext.resolve("demo", tmp_path, tmp_path / "demo.yaml"))
@@ -56,8 +56,8 @@ def test_the_printed_lines_are_a_model_that_gives_the_commands(product, tmp_path
     # assert: firn makes the profile's commands of them, and the kernel loads the result
     assert stopped.value.code == 1
     again = tmp_path / "again"
-    (again / "delivery" / "model").mkdir(parents=True)
-    (again / "delivery" / "model" / "demo.firn").write_text(printed, encoding="utf-8")
+    (again / "src" / "firn" / "delivery").mkdir(parents=True)
+    (again / "src" / "firn" / "delivery" / "demo.firn").write_text(printed, encoding="utf-8")
     text = modelstart.generated("demo", again)
     data, prof = yaml.safe_load(text), profiles.profile(language, version="1.2")
     assert data["toolchains"] == ["uv", language]
@@ -73,14 +73,14 @@ def test_the_printed_lines_are_a_model_that_gives_the_commands(product, tmp_path
 
 def test_the_census_reads_a_model_with_the_kernels_own_firn(tmp_path: Path):
     # act: no product context is needed for it, and nothing is handed to this process' children
-    manifest, text = workflowscensus._from_model("me/demo", "demo", {"delivery/model/demo.firn": _MODEL})
+    manifest, text = workflowscensus._from_model("me/demo", "demo", {"src/firn/delivery/demo.firn": _MODEL})
 
     # assert
-    assert manifest == "delivery/model/demo.firn"
+    assert manifest == "src/firn/delivery/demo.firn"
     assert workflowscensus.classify(text, {".github/workflows/pub.yml": "name: pub"}, "me/demo") == (
         workflowscensus.Row(".github/workflows/pub.yml", "exception", "pub", "it is typed by hand (#7)", ("#7",)),)
 
 
 def test_a_model_firn_refuses_is_red_with_firns_words():
     with pytest.raises(github.Unanswered, match=r"(?s)me/demo: its firn model gives no manifest.*error\[E"):
-        workflowscensus._from_model("me/demo", "demo", {"delivery/model/demo.firn": _MODEL.replace("ci test", "xx test")})
+        workflowscensus._from_model("me/demo", "demo", {"src/firn/delivery/demo.firn": _MODEL.replace("ci test", "xx test")})

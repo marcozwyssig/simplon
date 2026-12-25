@@ -37,7 +37,7 @@
 # differently and its own block says why - there is no second consumer for it to agree with, and
 # inventing one would be a source nothing reads.
 #
-# THE INTERPRETER IS THE ONE THE GATE PROVES. delivery/model/simplon.firn declares python 3.12 for its own CI job, so
+# THE INTERPRETER IS THE ONE THE GATE PROVES. src/firn/delivery/simplon.firn declares python 3.12 for its own CI job, so
 # that is the interpreter every push is measured on and the one this image runs. `requires-python` is
 # >=3.11, so the image is a statement about what is tested, not about what is possible.
 #

@@ -509,7 +509,7 @@ layout:
   tests: test
 ```
 """
-_LAYOUT_IN_MODEL = """in the model below `delivery/model/` rather than
+_LAYOUT_IN_MODEL = """in the model below `src/firn/delivery/` rather than
 working around it per command:
 
 ```firn
@@ -778,8 +778,8 @@ def _manifest_migrate(args: list[str]) -> int:
     if not candidates and modelfiles.model_files(Path.cwd()):
         # si#1346: "found no *.yaml" would read as a broken checkout.
         print(f"simplon manifest migrate: nothing to migrate - the manifest here is the firn model below "
-              f"{modelfiles.PROJECT_DIR}/{modelfiles.MODEL_DIR}/, and this command rewrites the older forms of a "
-              f"YAML manifest", file=sys.stderr)
+              f"{modelfiles.PROJECT_DIR}/, and this command rewrites the older forms of a YAML manifest",
+              file=sys.stderr)
         return 2
     if len(candidates) != 1:
         print(f"simplon manifest migrate: name the manifest - found "

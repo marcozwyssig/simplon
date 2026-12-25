@@ -3,8 +3,9 @@
 COMPARED BEFORE ANYTHING IS WRITTEN. The model goes into a throwaway firn project below the output root, `firn fmt`
 puts it into firn's canonical form, and `firn gen` writes the manifest from it with the template the kernel ships.
 That manifest has to be the YAML again: the same document, the same order wherever a name or a list is the author's,
-the same loaded manifest, and as many comments as before. Only then does the product get `delivery/model/<product>.firn`
-and lose the YAML. On any difference nothing is written and the first differing path is named.
+the same loaded manifest, and as many comments as before. Only then does the product get
+`src/firn/delivery/<product>.firn` and lose the YAML. On any difference nothing is written and the first differing path
+is named.
 
 THE YAML GOES LAST, so a run that is cut off leaves both, and the kernel then says so instead of picking one.
 
@@ -92,13 +93,13 @@ def _checked(where: str, image: str, product: context.ProductContext, text: str)
     project = outputs.root() / STAGE
     if project.exists():
         shutil.rmtree(project)
-    files = {**kernel.files, f"{modelfiles.MODEL_DIR}/{product.name}.firn": exported.text.encode()}
+    files = {**kernel.files, f"{modelfiles.PROJECT_DIR}/{product.name}.firn": exported.text.encode()}
     for path, content in files.items():
         (project / path).parent.mkdir(parents=True, exist_ok=True)
         (project / path).write_bytes(content)
     _firn(where, image, project, ["fmt"])
     _firn(where, image, project, ["gen"])
-    model = (project / modelfiles.MODEL_DIR / f"{product.name}.firn").read_text(encoding="utf-8")
+    model = (project / modelfiles.PROJECT_DIR / f"{product.name}.firn").read_text(encoding="utf-8")
     generated = project / kernel.output
     if not generated.is_file():
         raise _Stopped("firn ended with rc 0 and wrote no manifest")
@@ -133,7 +134,8 @@ def migrate(ctx: typer.Context, image: str = "") -> int:
     where = ctx.command_path or "support:model-migrate"
     product = context.current()
     source = product.manifest_path
-    target = product.root / modelfiles.PROJECT_DIR / modelfiles.MODEL_DIR / f"{product.name}.firn"
+    target = product.root / modelfiles.PROJECT_DIR / f"{product.name}.firn"
+    editor = target.with_name("firn.toml")
     try:
         if modelfiles.model_files(product.root):
             log.error(f"nothing written: {product.name} already has a model below {target.parent}")
@@ -145,16 +147,17 @@ def migrate(ctx: typer.Context, image: str = "") -> int:
         return 1
     try:
         _write(target, model)
-        project = modelfiles.stage(product.root)
+        if not editor.exists():
+            _write(editor, modelfiles.EDITOR_PROJECT)
+        modelfiles.stage(product.root)
         source.unlink()
     except OSError as failed:
         log.error(f"the model is right and the migration is not finished: {failed}. A product has a YAML manifest or "
-                  f"a model: delete {target.parent.parent} and start again, or delete {source}")
+                  f"a model: delete {target} and start again, or delete {source}")
         return 1
     shown = target.relative_to(product.root).as_posix()
     log.ok(f"{shown} replaces {source.name}: the same manifest, {comments} comments carried")
-    print(f"To commit: {shown}, {(project / '.gitignore').relative_to(product.root).as_posix()} and the removal of "
-          f"{source.name}")
+    print(f"To commit: {shown}, {editor.relative_to(product.root).as_posix()} and the removal of {source.name}")
     left = scaffold_paragraphs(model, product.name)
     if left:
         print("Comments that are still the text of `simplon init`, to delete by hand if they no longer help:")

@@ -48,7 +48,7 @@ from simplon.kernel.run import Result, run
 from simplon.manifest import context, modelfiles, outputs
 
 #: The firn every product starts with: the version this kernel's own model is built and checked with
-#: (`delivery/model/simplon.firn`; `test_modelstart` holds the two together). A product names another in
+#: (`src/firn/delivery/simplon.firn`; `test_modelstart` holds the two together). A product names another in
 #: `context.IMAGE_PIN`.
 FIRN_IMAGE = docker.pinned_image(f"{FIRN_IMAGE_REPOSITORY}:v0.27.1", "simplon.adapters.modelstart")
 
@@ -72,7 +72,6 @@ _SCRIPT = (f'mkdir /tmp/w && cd /tmp/w && base64 -d | tar x || exit {_NOT_UNPACK
 _OFFLINE = re.compile(r"no such host|connection refused|network is unreachable|no route to host|i/o timeout|"
                       r"TLS handshake timeout|context deadline exceeded|Client\.Timeout|"
                       r"[Tt]emporary failure in name resolution|server misbehaving")
-_MODEL_FILE = re.compile(rf"(?<![\w./-])({modelfiles.MODEL_DIR}/[^\s:'\"]+\.firn)")
 #: What `firn gen` says when nothing is wrong, measured with v0.27.1: its count of the files it wrote.
 _TALLY = re.compile(r"^\d+ output files?: .*$", re.MULTILINE)
 _NO_SUCH_TAG = re.compile(r": not found\s*$|manifest unknown", re.MULTILINE)
@@ -88,6 +87,10 @@ _written: list[tuple[int, Path]] = []
 def image(root: Path) -> str:
     """The firn image a start of the product at `root` runs. Reads files only."""
     pin = root / context.IMAGE_PIN
+    old = root / modelfiles.OLD_PROJECT_DIR / pin.name
+    if old.exists():
+        # passed over, the start would run the kernel's firn in place of the one the product names (si#1365)
+        raise context.ManifestUnreadable(f"simplon: {old} is read no more; move it to {context.IMAGE_PIN}")
     if not pin.exists():
         return FIRN_IMAGE
     named = context.first_reference(str(pin))
@@ -185,7 +188,15 @@ def _handed(product: str, root: Path) -> str | None:
 
 
 def _started(product: str, root: Path) -> str:
-    """firn's answer, handed on to the children of this process, and its warnings, shown."""
+    """firn's answer, handed on to the children of this process, and its warnings, shown. The metamodel for the editor
+    is put in place first: a model that is wrong is when a person opens it."""
+    try:
+        modelfiles.stage(root)
+    except RuntimeError:
+        pass                              # the kernel lacks its own files: `_generated` refuses the start with that
+    except OSError as failed:
+        print(f"simplon: the metamodel for firn's editor could not be written below {root / modelfiles.STAGED} "
+              f"({failed}); this run does not need it", file=sys.stderr)
     manifest, said = _generated(product, root)
     _show(product, root, said)
     hand_over(product, root, manifest)
@@ -212,9 +223,9 @@ def _show(product: str, root: Path, said: str) -> None:
 
 
 def _packed(product: str, root: Path) -> tuple[str, str]:
-    """The project as firn reads it, a tar in base64, and the path of the file it writes: `delivery/` with the
-    kernel's files in it, taken from the kernel and never from a copy below `delivery/`. Base64, because `run`
-    hands on text."""
+    """The project as firn reads it, a tar in base64, and the path of the file it writes: the model by its path in the
+    checkout and the kernel's files beside it, taken from the kernel and never from the copy `modelfiles.stage` made.
+    Base64, because `run` hands on text."""
     supplied, output = modelfiles.kernel_files()
     files = {**supplied, **modelfiles.model_files(root)}
     packed = io.BytesIO()
@@ -230,7 +241,7 @@ def _generated(product: str, root: Path) -> tuple[str, str]:
     """Run firn on the model: the manifest, and what firn said beside it. Four things can be wrong, and each has
     its own message: the docker client and its daemon, the image, the model, and a firn that does not answer."""
     firn = image(root)
-    model = root / modelfiles.PROJECT_DIR / modelfiles.MODEL_DIR
+    model = root / modelfiles.PROJECT_DIR
     try:
         project, output = _packed(product, root)
     except OSError as failed:
@@ -247,8 +258,7 @@ def _generated(product: str, root: Path) -> tuple[str, str]:
     if result.rc == 125 and not result.timed_out and docker.reachable() and not _present(firn):
         _pull(firn, root)
         result = _run_firn(product, firn, project, output)
-    # firn names a file by its path in the project, and a person opens it by its path in the checkout.
-    said = _MODEL_FILE.sub(rf"{modelfiles.PROJECT_DIR}/\1", (result.err or "").strip())
+    said = (result.err or "").strip()
     if result.ok and result.out.strip():
         return result.out, said
     if result.timed_out:

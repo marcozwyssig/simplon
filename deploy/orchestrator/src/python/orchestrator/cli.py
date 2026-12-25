@@ -6,7 +6,7 @@ root: it creates the root Typer app, ships the command-impl callables the manife
 resolve to, and hands the app + product context + environments + aliases to Simplon's binding layer
 (simplon.cli). The generic assembly (a sub-app per group, hidden flat aliases, the flat-group collapse,
 the CI/CD panels) and the env-first dispatch live in the kernel, driven entirely by the manifest - so a
-fresh product adds groups/commands in delivery/model/simplon.firn and impl callables HERE, and nowhere else.
+fresh product adds groups/commands in src/firn/delivery/simplon.firn and impl callables HERE, and nowhere else.
 
 build.wheel, test.suite and support.doctor below are the manifest's BODIES; keep them as
 module-level callables so the manifest's impl refs resolve (simplon.manifest.load.resolve_impl

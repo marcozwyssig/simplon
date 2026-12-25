@@ -12,7 +12,7 @@
 #
 # `[typecheck]` (#8): the type gate's mypy is an OPTIONAL extra of the kernel, so a product that never
 # declares `test typecheck-python` inherits no constraint on which checker it may install. Simplon declares it
-# (delivery/model/simplon.firn), so simplon asks for it here - which is the same three-step adoption every other product
+# (src/firn/delivery/simplon.firn), so simplon asks for it here - which is the same three-step adoption every other product
 # performs, performed on the kernel itself. It also puts mypy in the host venv the gate runs in, so the
 # checker reads the SAME installed set the kernel runs against rather than whatever is on PATH.
 -e .[typecheck,report]

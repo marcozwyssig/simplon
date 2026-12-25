@@ -6,7 +6,7 @@ Typed into a page, it is wrong on the first day nobody checks it; computed here,
 last run measured and says when that was.
 
 THE POPULATION IS COMPUTED, NOT LISTED. A product is a repository of the owner of THIS product's repository that
-carries a root `<stem>.sh` beside its manifest: a root `<stem>.yaml`, or a firn model below `delivery/model/`
+carries a root `<stem>.sh` beside its manifest: a root `<stem>.yaml`, or a firn model below `src/firn/delivery/`
 (si#1346). The stem is not the repository's name (secure-windows-images carries `swi.sh` and `swi.yaml`). Beside a
 model the launcher is told from any other script by its `LAUNCH_PRODUCT=<stem>` line. A launcher with NEITHER form,
 or a model without a launcher, is no product that can be measured: it is named, in the log and in the data file.
@@ -26,8 +26,8 @@ WHAT EACH FILE IS. Every `*.yml`/`*.yaml` under `.github/workflows/` of a produc
 READ-ONLY, AND NO PRODUCT CODE RUNS. Only GET requests leave this module, and a fetched manifest is parsed with
 `yaml.safe_load` as data; nothing of another product is imported or executed. A fetched MODEL becomes that manifest
 in firn's container as at a start (`adapters.modelstart`): no network, no mount, the model on stdin. It is always THIS
-kernel's firn and metamodel; an image a product names in `delivery/firn.pin` is that product's choice for its own
-runs and is not started here. A model they cannot read is red, like a YAML nobody can parse.
+kernel's firn and metamodel; an image a product names in `src/firn/delivery/firn.pin` is that product's choice for
+its own runs and is not started here. A model they cannot read is red, like a YAML nobody can parse.
 
 A FAILED FETCH IS RED, NEVER AN EMPTY TABLE (the recurring defect). Every request either answers 200 or raises
 `github.Unanswered` with the status and GitHub's own message, and the task then writes NOTHING: the previous data
@@ -313,11 +313,12 @@ def _below(get: Get, repository: str, path: str) -> dict[str, str]:
 
 def _model(get: Get, repository: str, root: Sequence[Mapping[str, object]]) -> dict[str, str]:
     """The firn model of `repository`, {} when it has none. A directory is followed only where its parent listed it."""
-    if modelfiles.PROJECT_DIR not in _names(root, "dir"):
-        return {}
-    if modelfiles.MODEL_DIR not in _names(_listing(get, repository, modelfiles.PROJECT_DIR), "dir"):
-        return {}
-    return _below(get, repository, f"{modelfiles.PROJECT_DIR}/{modelfiles.MODEL_DIR}")
+    above = ""
+    for name in modelfiles.PROJECT_DIR.split("/"):
+        if name not in _names(_listing(get, repository, above) if above else root, "dir"):
+            return {}
+        above = f"{above}/{name}".lstrip("/")
+    return _below(get, repository, above)
 
 
 def _from_model(repository: str, stem: str, model: Mapping[str, str]) -> tuple[str, str]:
@@ -352,16 +353,17 @@ def measure(get: Get, owner: str) -> Census:
         model = _model(get, repository, root)
         if model and written:
             raise github.Unanswered(f"{repository} carries {written[0]}.yaml and a firn model below "
-                                    f"{modelfiles.PROJECT_DIR}/{modelfiles.MODEL_DIR}/, and a product has one of the "
+                                    f"{modelfiles.PROJECT_DIR}/, and a product has one of the "
                                     f"two, so its workflows cannot be classified")
         found = [(f"{stem}.yaml", _text(get, repository, f"{stem}.yaml")) for stem in written]
         if model:
             found += [_from_model(repository, stem, model) for stem in launchers]
             if not launchers:
-                left_out.append(f"{repository} has a firn model below {modelfiles.PROJECT_DIR}/{modelfiles.MODEL_DIR}/ "
+                left_out.append(f"{repository} has a firn model below {modelfiles.PROJECT_DIR}/ "
                                 f"and no launcher")
         else:
-            left_out += [f"{repository} has the launcher {stem}.sh and neither {stem}.yaml nor a firn model"
+            left_out += [f"{repository} has the launcher {stem}.sh and neither {stem}.yaml nor a firn model "
+                         f"below {modelfiles.PROJECT_DIR}/"
                          for stem in launchers]
         for manifest, text in found:
             rows = classify(text, _workflow_files(get, repository, root), f"{repository}/{manifest}")
@@ -378,7 +380,7 @@ def document(found: Census, owner: str, measured: datetime.date) -> dict[str, ob
         "measured": measured.isoformat(),
         "owner": owner,
         "population": (f"every repository {owner} owns with a root `<stem>.sh` beside a root `<stem>.yaml` or a "
-                       f"firn model below `delivery/model/`"),
+                       f"firn model below `src/firn/delivery/`"),
         "classes": list(CLASSES),
         "counts": counts(every),
         "products": [{"repository": product.repository, "manifest": product.manifest,

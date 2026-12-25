@@ -34,7 +34,7 @@ OWN_ORCH_DIR = "deploy/orchestrator"
 #: and the site spell `orchestrator/` as the last segment of every block path they show, and since si#130
 #: what they show is a scaffolded product's real default. `test_getting_started_scaffold.py` sweeps those
 #: two pages for the same leftover; these files are about THIS tree.
-CONFIGURES_THIS_REPO = ["simplon.sh", "simplon.cmd", "mypy.ini", "delivery/model/simplon.firn"]
+CONFIGURES_THIS_REPO = ["simplon.sh", "simplon.cmd", "mypy.ini", "src/firn/delivery/simplon.firn"]
 
 
 def _own_shim(template: str) -> str:

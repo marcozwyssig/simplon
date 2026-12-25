@@ -705,7 +705,7 @@ file, or what firn makes of the product's model
 redirecting it.
 
 `support:model-migrate` (`support model migrate`, si#1219) replaces `<product>.yaml` with the firn model the product
-writes from then on, `delivery/model/<product>.firn`
+writes from then on, `src/firn/delivery/<product>.firn`
 ([From YAML to a firn model](../../how/manifest/#from-yaml-to-a-firn-model)). It is run once per product.
 
 `support:model` (`support manifest model <path>`, si#346) writes the validated manifest as a firn model,
