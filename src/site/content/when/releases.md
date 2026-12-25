@@ -47,6 +47,9 @@ no command declares. No reachable product does that (measured 2026-12-25).
   product's prefix or is one the launcher forwards anyway. The venv route's install runs without the declared names
   too ([what crosses](../../how/manifest/#a-commands-env-pass---the-variables-that-cross-to-its-toolchain)). The
   `.cmd` launcher does the same; it was checked as text, not run on Windows.
+- **`support:firn-regions-move` names the refusal when firn also warns** (si#1362, reported by cleon-firn). One warning
+  beside firn's refusal of a pair made the task give the general reason of exit code 4 instead. The exit code and the
+  tree were always right.
 
 ## 0.83.0
 
