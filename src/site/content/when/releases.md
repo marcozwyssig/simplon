@@ -40,8 +40,8 @@ no command declares. No reachable product does that (measured 2026-12-25).
   to GitHub's API for that repository and nowhere else. When it is missing or does not see the repository, the message
   says so and names the permission it needs
   ([the key](../../how/manifest/#a-file-from-outside-fetched-once-and-handed-to-the-build)). It was measured against a
-  local stand-in for GitHub, not against a private repository. The checksum stays the one the manifest pins; a
-  `SHA256SUMS` file as its source is not part of this release.
+  local stand-in for GitHub, not against a private repository. The checksum stays the one the manifest pins;
+  reading it from a `SHA256SUMS` file was decided against.
 - **A declared name reaches the kernel's process only** (completes si#757). A name a command declares under
   `env: pass:` is on the kernel's own line and not on the dependency install's, now also when it starts with the
   product's prefix or is one the launcher forwards anyway. The venv route's install runs without the declared names

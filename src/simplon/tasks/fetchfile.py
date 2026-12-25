@@ -111,8 +111,9 @@ THE RELEASE OF ANOTHER REPOSITORY IS READ WITH A SECRET THE ENTRY NAMES (si#1057
     does not see it" and "no such release" or "no such asset" are two answers. Between "it does not exist" and "it
     may not be seen" GitHub does not tell, and the message says both.
 NOT MEASURED: a private asset of another repository on github.com. The tests read one from a local HTTP stand-in.
-STILL OPEN FROM THE TICKET: a `SHA256SUMS` file as the source of the checksum. A list fetched beside the asset is served by
-whoever serves the asset, so an asset replaced together with its list would pass, where the pinned `sha256:` is red.
+REJECTED (Marco, 2026-12-25): a `SHA256SUMS` file beside the asset as the source of the checksum. The sha256 stays pinned in
+the manifest, where a change to it is reviewed. Reopens when a product has to pin so many files of one release that one
+pinned checksum of the list itself would be the smaller manifest.
 """
 from __future__ import annotations
 
