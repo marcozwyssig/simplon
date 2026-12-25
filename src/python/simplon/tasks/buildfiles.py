@@ -32,7 +32,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from simplon.manifest import context
+from simplon.manifest import context, layout
 from simplon.kernel import log
 
 #: The extensions that make a directory a target. `.cs` is here because the same model feeds the .NET
@@ -93,14 +93,17 @@ class Target:
     level: str | None = None
 
 
-def read_tree(root: Path, overrides: Mapping[str, Mapping[str, object]]) -> list[Target]:
+def read_tree(root: Path, overrides: Mapping[str, Mapping[str, object]], technology: str = "") -> list[Target]:
     """Read the product tree into the model, and apply the manifest's `targets:` block over it.
 
     `src/<name>/` holding sources is a target - a library, or an executable when it holds a main. Each
     `tests/<name>_test.<ext>` is one test target. Everything comes back sorted by name, because what
     comes out of here decides the order of every line in every generated file.
+
+    `technology` is given for a product on the directory template (`layout: template: 1`, si#1367): its
+    targets stand in `src/<technology>/<name>/`. See `_target_directories`.
     """
-    targets = _library_targets(root) + _test_targets(root)
+    targets = _library_targets(root, technology) + _test_targets(root)
     targets.sort(key=lambda t: t.name)
     _unique(targets)
     return _overridden(targets, overrides)
@@ -151,8 +154,31 @@ def _origin(target: Target) -> str:
     return target.directory.as_posix()
 
 
-def _library_targets(root: Path) -> list[Target]:
-    """The directories under `src/`, one target each, WITH EVERYTHING BENEATH THEM (si#131).
+def _target_directories(root: Path, technology: str) -> list[Path]:
+    """The directories that are one target each: `src/<name>/`, and on the template `src/<technology>/<name>/`.
+
+    On the template (si#1367) a folder named like another technology belongs to that tool and is not read. Any
+    other `src/<name>/` still is, so a product halfway through its move keeps building. A source directly in
+    `src/<technology>/` belongs to no project; it is refused, because a build written without it would look right.
+    """
+    src = root / "src"
+    if not src.is_dir():
+        return []
+    directories = [p for p in src.iterdir() if p.is_dir() and not (technology and p.name in layout.TECHNOLOGIES)]
+    own = src / technology
+    if technology and own.is_dir():
+        stray = _sources(own)
+        if stray:
+            log.die(f"{stray[0].relative_to(root).as_posix()} stands directly in `src/{technology}/`, where the "
+                    f"directory template keeps one folder per project - move it to `src/{technology}/<name>/`. "
+                    f"Nothing was written.")
+            raise SystemExit(1)
+        directories += [p for p in own.iterdir() if p.is_dir()]
+    return sorted(directories)
+
+
+def _library_targets(root: Path, technology: str) -> list[Target]:
+    """The product's target directories, one target each, WITH EVERYTHING BENEATH THEM (si#131).
 
     A NESTED DIRECTORY IS NOT ITS OWN TARGET; its sources fold into the target above it. Three things
     decided that, and the first is the one si#102 got wrong by accident. Making `src/net/tcp/` a target
@@ -172,16 +198,13 @@ def _library_targets(root: Path) -> list[Target]:
     A `_test`-suffixed source is LIFTED OUT rather than compiled in, which is si#134's whole subject -
     see `_colocated_tests`.
     """
-    src = root / "src"
-    if not src.is_dir():
-        return []
     out: list[Target] = []
-    for directory in sorted(p for p in src.iterdir() if p.is_dir()):
+    for directory in _target_directories(root, technology):
         found = _tree_sources(directory)
         sources = [p for p in found if not p.stem.endswith(TEST_SUFFIX)]
         kind = ""
         if sources:
-            _no_buried_main(directory, sources)
+            _no_buried_main(root, directory, sources)
             kind = "executable" if any((directory / m).is_file() for m in MAIN_FILES) else "static"
             out.append(Target(name=directory.name, kind=kind,
                               directory=directory.relative_to(root),
@@ -214,7 +237,7 @@ def _colocated_tests(root: Path, directory: Path, kind: str) -> list[Target]:
             for source in _tree_sources(directory) if source.stem.endswith(TEST_SUFFIX)]
 
 
-def _no_buried_main(directory: Path, sources: list[Path]) -> None:
+def _no_buried_main(root: Path, directory: Path, sources: list[Path]) -> None:
     """Refuse a `main` below a target's root, which folding would otherwise archive in silence.
 
     `src/net/tools/main.cpp` folds into the library `net` under the rule above, and the result is a
@@ -229,11 +252,12 @@ def _no_buried_main(directory: Path, sources: list[Path]) -> None:
     """
     buried = [p for p in sources if p.name in MAIN_FILES and p.parent != directory]
     if buried:
-        log.die(f"{buried[0].relative_to(directory.parent.parent).as_posix()} is a `main` below the "
+        beside = directory.parent.relative_to(root).as_posix()
+        log.die(f"{buried[0].relative_to(root).as_posix()} is a `main` below the "
                 f"target `{directory.name}`, and a nested directory folds into the target above it - "
                 f"so this would be compiled INTO the library, where a stray `main` is invisible. An "
-                f"executable is a `src/<name>/` holding its main at the root: move it to "
-                f"`src/{buried[0].parent.name}/`. Nothing was written.")
+                f"executable is a `{beside}/<name>/` holding its main at the root: move it to "
+                f"`{beside}/{buried[0].parent.name}/`. Nothing was written.")
         raise SystemExit(1)
 
 
@@ -839,7 +863,7 @@ def cmake() -> int:
     which is exactly what the tree-first rule at the head of this module refuses.
     """
     product = context.current()
-    return _written(cmake_files(_model(product), product.root, product.name), product.root)
+    return _written(cmake_files(_model(product, "cpp"), product.root, product.name), product.root)
 
 
 def dotnet() -> int:
@@ -849,11 +873,12 @@ def dotnet() -> int:
     .NET developer sees are the two the product already carries. See `cmake` for why this takes nothing.
     """
     product = context.current()
-    return _written(dotnet_files(_model(product), product.root, product.name), product.root)
+    return _written(dotnet_files(_model(product, "dotnet"), product.root, product.name), product.root)
 
 
-def _model(product: context.ProductContext) -> list[Target]:
-    """This product's targets, or a refusal - never an empty list.
+def _model(product: context.ProductContext, technology: str) -> list[Target]:
+    """This product's targets, or a refusal - never an empty list. `technology` is the directory template's name
+    for the caller's tool, and counts only where the product is on the template.
 
     A tree with no target renders a project that configures, compiles nothing, and is then COMMITTED,
     which is the worst of the three outcomes available: it is wrong, it is silent, and it is in the
@@ -861,11 +886,14 @@ def _model(product: context.ProductContext) -> list[Target]:
     a layout the reader believes is already there, so the refusal says what was looked for rather than
     that nothing was found.
     """
-    targets = read_tree(product.root, _declared_targets(product, product.manifest_data()))
+    document = product.manifest_data()
+    templated = layout.declared(document, str(product.manifest_path)).templated
+    targets = read_tree(product.root, _declared_targets(product, document), technology if templated else "")
     if not targets:
-        log.die(f"{product.name}: nothing to build under {product.root} - a target is a `src/<name>/` "
+        where = f"src/{technology}/<name>" if templated else "src/<name>"
+        log.die(f"{product.name}: nothing to build under {product.root} - a target is a `{where}/` "
                 f"directory holding {', '.join(SOURCE_SUFFIXES)} sources at any depth, a "
-                f"`src/<name>/<unit>{TEST_SUFFIX}.<ext>` unit test beside the unit it tests, or a "
+                f"`{where}/<unit>{TEST_SUFFIX}.<ext>` unit test beside the unit it tests, or a "
                 f"`tests/<name>{TEST_SUFFIX}.<ext>` file. Nothing was written, because an empty "
                 f"project is the worst answer available here: it configures cleanly, produces nothing, "
                 f"and is then committed.")

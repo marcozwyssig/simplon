@@ -227,7 +227,7 @@ DOTNET_TARGETS = {
 DOTNET_ENV = {"DOTNET_CLI_HOME": "/tmp"}
 
 
-def _product(monkeypatch, tmp_path, name, sources, targets):
+def _product(monkeypatch, tmp_path, name, sources, targets, **sections):
     """A real product on disk with its context registered: the sources, and a manifest carrying the
     `build: targets:` block. Nothing is stubbed - the manifest is read back off the disk by the task.
 
@@ -239,7 +239,7 @@ def _product(monkeypatch, tmp_path, name, sources, targets):
         path = tmp_path / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
-    manifest = {"product": name, "build": {"targets": targets}}
+    manifest = {"product": name, "build": {"targets": targets}, **sections}
     (tmp_path / f"{name}.yaml").write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
     monkeypatch.setattr(context, "_current",
                         ProductContext(name, tmp_path, tmp_path / f"{name}.yaml"))
@@ -530,3 +530,35 @@ def test_the_generated_solution_builds_and_the_output_runs_in_the_image_that_bui
     # assert: the solution really is what was built - all three projects, by name
     for project in ("Calculator", "Calculator.Tests", "E2eDemo"):
         assert f"{project} -> " in output
+
+
+# --- the directory template, built by the real tools (si#1367) --------------------------------------
+
+
+@needs_docker
+@pytest.mark.parametrize("technology, profile, write, sources, targets, env, binary", [
+    ("cpp", CPP, buildfiles.cmake, CPP_SOURCES, CPP_TARGETS, None, ["./build/src/cpp/e2edemo/e2edemo"]),
+    ("dotnet", DOTNET, buildfiles.dotnet, DOTNET_SOURCES, DOTNET_TARGETS, DOTNET_ENV,
+     ["dotnet", f"src/dotnet/E2eDemo/bin/Debug/{buildfiles.TARGET_FRAMEWORK}/E2eDemo.dll"])])
+def test_a_product_on_the_directory_template_builds_and_runs(monkeypatch, tmp_path, capfd, technology, profile, write,
+                                                             sources, targets, env, binary):
+    """The same product one folder deeper, which is where `simplon init` puts it."""
+    # arrange
+    def moved(path):
+        return path.replace("src/", f"src/{technology}/", 1) if path.startswith("src/") else path
+
+    _product(monkeypatch, tmp_path, "e2edemo", {moved(rel): text for rel, text in sources.items()},
+             {name: {**body, **({"include": [moved(i) for i in body["include"]]} if "include" in body else {})}
+              for name, body in targets.items()}, layout={"template": 1})
+    assert write() == 0
+    capfd.readouterr()
+
+    # act
+    steps = [_step(profile, step, env=env) for step in ("configure", "compile", "unit") if technology == "cpp"
+             or step == "compile"]
+    ran = _in_image(profile, binary, where="deploy up", env=env)
+    output = _drain(capfd)
+
+    # assert
+    assert (set(steps), ran) == ({0}, 0), output
+    assert "e2edemo: 2 + 3 = 5" in output
