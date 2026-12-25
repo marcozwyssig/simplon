@@ -903,7 +903,7 @@ support_layout typeOf simplon.pipeline.CatalogueTask {
   key = "support:layout"
   body = "simplon.tasks.layoutreport:report"
   help = "Show where the tree differs from the directory template"
-  details = "Says where this product's tree follows the directory template and where it declares otherwise."
+  details = "Names the components that follow it, what the manifest declares elsewhere, and each folder outside it with its number of files. The last line is the number of files left; it is a report, so it exits 0."
   unattended = true
 }
 
