@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import textwrap
 
 import pytest
@@ -1138,17 +1139,88 @@ def test_an_after_all_leaf_that_produces_for_a_leaf_is_refused():
         cipipeline.derive(loaded, {})
 
 
-def test_a_report_without_suites_names_the_upload():
-    body = """
+def test_a_report_without_suites_is_uploaded_from_the_build_output():
+    """si#1368: `test:report` is over every test level, so a product without `suites:` has one too."""
+    doc, _ = _rendered("""
         ci:
           test:
             commands:
               one: { task: ship, unattended: true }
               report: { task: "test:report" }
+        """)
+    (upload,) = [step for step in _steps(doc) if step.get("uses") == workflowgen.UPLOAD_ACTION]
+    assert upload["with"]["path"] == "build/reports/*.html"
+
+
+# --- one test report per workflow run (si#1368) -------------------------------------------------------------
+
+_UNIT_ON_TWO = """
+        ci:
+          test:
+            commands:
+              unit: { task: "test:unit", with: { paths: [t], requirements: r.txt }, unattended: true, ci: { python: ["3.12", "3.13"] } }
+              report: { task: "test:report" }
         """
-    loaded = _load(body)
-    with pytest.raises(ValueError, match=r"report upload.*`suites: reports:`.*the 'suites' section is missing"):
-        cipipeline.derive(loaded, yaml.safe_load(_text(body)))
+
+
+def test_a_run_whose_levels_are_in_several_jobs_gets_one_report_job():
+    """The main job and two cells run `test unit`: each hands its results on, and one job renders one report."""
+    doc, _ = _rendered(_UNIT_ON_TWO)
+    jobs = doc["jobs"]
+    last = jobs["test-report"]
+
+    # the report is in the last job alone, and one artifact of that name is written in a run
+    reports = [name for name, job in jobs.items() for step in job["steps"]
+               if (step.get("with") or {}).get("name") == "allure-report"]
+    rendered = [name for name, job in jobs.items() for step in job["steps"]
+                if str(step.get("run", "")).endswith("test report")]
+    assert reports == rendered == ["test-report"]
+
+    # it waits for every other job, runs when one is red, and its own red is not the run's verdict
+    assert set(last["needs"]) == set(jobs) - {"test-report"}
+    assert last["if"] == "${{ !cancelled() }}" and last["continue-on-error"] is True
+    assert last["runs-on"] == "ubuntu-latest"
+    assert "concurrency" not in last
+
+    # it is told which job, cell and level to expect, by the names the jobs give themselves
+    plan = {unit["name"]: unit for unit in json.loads(last["env"]["DELIVERY_TEST_PLAN"])}
+    (cells,) = [name for name in jobs if name not in ("ci", "test-report")]
+    assert set(plan) == {"ci", f"{cells} (3.12)", f"{cells} (3.13)"}
+    assert jobs[cells]["env"]["DELIVERY_TEST_JOB"] == f"{cells} (${{{{ matrix.python }}}})"
+    for unit in plan.values():
+        assert unit["output"] in jobs[unit["needs"]]["outputs"]
+        assert "." not in unit["output"]         # GitHub refuses a dot in an output's name
+        assert unit["levels"] == ["test-unit"]
+
+
+def test_a_test_job_hands_its_results_on_when_it_is_red_and_under_a_name_of_its_attempt():
+    doc, _ = _rendered(_UNIT_ON_TWO)
+    fetched = doc["jobs"]["test-report"]["steps"]
+    pattern = next(step["with"]["pattern"] for step in fetched if step.get("uses") == workflowgen.DOWNLOAD_ACTION)
+    names = set()
+    for name, job in doc["jobs"].items():
+        for step in job["steps"]:
+            if step.get("name") == "Hand the test results to the report":
+                assert step["if"] == "always()" and step["continue-on-error"] is True
+                assert step["with"]["path"] == "build/reports/levels/"
+                assert step["with"]["name"].startswith(pattern.removesuffix("*"))
+                assert step["with"]["name"].endswith("${{ github.run_attempt }}")
+                names.add(step["with"]["name"])
+    assert len(names) == 2                       # the main job's and the cells', whose name carries the cell
+    assert sum("matrix.python" in name for name in names) == 1
+
+
+def test_a_run_whose_levels_are_in_one_job_keeps_its_report_step_there():
+    """No further job where nothing has to be brought together: on one machine it would only be another wait."""
+    doc, _ = _rendered(_UNIT_ON_TWO.replace(', ci: { python: ["3.12", "3.13"] }', ""))
+    assert list(doc["jobs"]) == ["ci"]
+    assert _runs(doc)[-1] == "test report"
+
+
+def test_a_product_without_a_report_command_gets_no_report_job():
+    doc, _ = _rendered(_UNIT_ON_TWO.replace('              report: { task: "test:report" }\n', ""))
+    assert "test-report" not in doc["jobs"]
+    assert "DELIVERY_TEST_JOB" not in yaml.safe_dump(doc)
 
 
 # --- the switch: `support github workflows` derives ci.yml where no entry declares it (si#858 task 7) -----

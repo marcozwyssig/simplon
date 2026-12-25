@@ -50,6 +50,8 @@ def _data(**overrides):
 
 def _register(monkeypatch, tmp_path, data):
     """Register a ProductContext whose root is tmp_path and whose manifest yields `data`."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "sample.yaml").write_text("product: sample\n", encoding="utf-8")   # the report reads its commands
     ctx = ProductContext("sample", tmp_path, tmp_path / "sample.yaml")
     monkeypatch.setattr(context, "_current", ctx)
     monkeypatch.setattr(ProductContext, "manifest_data", lambda self: data)

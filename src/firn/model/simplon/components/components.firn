@@ -319,6 +319,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_completiongen typeOf simplon.architecture.Module {
     path = "tasks.completiongen"
   }
+  module m_tasks_runreport typeOf simplon.architecture.Module {
+    path = "tasks.runreport"
+  }
   module m_tasks_taskgen typeOf simplon.architecture.Module {
     path = "tasks.taskgen"
   }

@@ -105,7 +105,7 @@ from simplon.manifest import context, launcherenv, layout, outputs, signatures
 from simplon.model import task
 from simplon.kernel import log, verdict
 from simplon.adapters import pyvenv
-from simplon.tasks import allure
+from simplon.tasks import allure, runreport
 from simplon.tasks import binary as compiled
 from simplon.kernel.awake import keep_awake
 from simplon.model.command import TaskCommand
@@ -1150,7 +1150,13 @@ def assess_gate(gate: Gate, cfg: Suites, extra: list[str], *, filtered: bool,
     """
     reports = _reports_dir(cfg)
     verdict.clear_gate_record(reports, gate.name, filtered=filtered)
+    # si#1368: the gate's results for the one report of the run; an exploratory run is quarantined and hands nothing in.
+    results = Path(results_dir(cfg, filtered=filtered))
+    level = runreport.Entry(gate.name, level_of(gate.name), gate.name, ())
+    handin = None if filtered else runreport.begin(level, cfg=cfg, results=results, search=not gate.suite)
     gv = _stoppable(gate, cfg, extra, filtered=filtered, earlier=earlier)
+    runreport.end(handin, runreport.NOT_RUN if gv.verdict is Verdict.NOT_RUN else
+                  runreport.PASSED if gv.ok else runreport.FAILED, gv.line, results)
     verdict.write_gate_record(reports, gv, filtered=filtered)
     return gv
 
@@ -1285,6 +1291,9 @@ def report(cfg: Suites | None = None, *, filtered: bool = False, run: RunVerdict
     """
     cfg = cfg or config()
     root = context.current().root
+    # si#1368: a step of a plan knows when its run began; typed on its own, this command has no run behind it.
+    run_id, began = runreport.run_of() if since is None else (os.environ.get(runreport.RUN_ENV, ""), since)
+    since = began
     results = results_dir(cfg, filtered=filtered)
     os.makedirs(results, exist_ok=True)
     if run is not None and run.owns_results:
@@ -1315,8 +1324,8 @@ def report(cfg: Suites | None = None, *, filtered: bool = False, run: RunVerdict
         # to tag, and `Merge._unreached` carries the reason, measured against allure itself.
         _say_merge(merged)
     log.ok(f"allure results written to {results}")
-    render = allure.render_report(_reports_dir(cfg), results,
-                                  prefix="allure-filtered" if filtered else "allure")
+    render = (allure.render_report(_reports_dir(cfg), results, prefix="allure-filtered") if filtered
+              else runreport.render(cfg, run=run_id, since=since))
     return 1 if render.failed else 0
 
 
@@ -1528,7 +1537,16 @@ def report_cmd() -> int:
     """REPORT step: merge the per-module results the earlier gates already wrote into the shared Allure
     results and render the merged single-file Allure HTML archive. Runs NO tests; it archives the verdict of
     the gates that ran before it. Green when the archive was written, and green on a host with no render
-    tool at all; red only when a render tool was present and failed to produce the archive (#6)."""
+    tool at all; red only when a render tool was present and failed to produce the archive (#6).
+
+    Since si#1368 the report is over every test level (`runreport`), so a product without `suites:` has one too, and
+    in the last job of a derived workflow it is made of what the other jobs handed on."""
+    if runreport.of_jobs():
+        return 1 if runreport.render_jobs().failed else 0
+    ctx = context.current()
+    if runreport.suites_of(ctx.manifest_data(), str(ctx.manifest_path)) is None:
+        run, since = runreport.run_of()
+        return 1 if runreport.render(None, run=run, since=since).failed else 0
     return report()
 
 

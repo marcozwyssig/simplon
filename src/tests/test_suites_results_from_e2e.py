@@ -165,15 +165,12 @@ def ctest_selecting_a_label_nothing_carries() -> int:
                       "--output-junit", f"/src/{WROTE_INTO}/ctest.xml"])
 
 
-def ctest_as_the_profile_runs_it() -> int:
-    """ctest EXACTLY as the kernel's own cpp profile declares it - and it writes no results file at all.
-
-    This is the red half, and it is the kernel's own argv rather than a crippled one invented for the
-    test: `profiles.PROFILES["cpp"]["commands"]["unit"]` has no `--output-junit`, so a product that
-    declares `results_from:` and nothing else gets rc 0, three passing tests on the terminal, and an
-    archive with the level missing. That is precisely the pair si#133 exists to break up.
+def ctest_without_a_results_file() -> int:
+    """ctest as the kernel's cpp profile declared it until si#1368 gave it `--output-junit`, and as products scaffolded
+    before still run it: rc 0, three passing tests on the terminal, and no results file at all. That is precisely the
+    pair si#133 exists to break up.
     """
-    return _in_image(CPP.commands["unit"]["argv"])
+    return _in_image(["ctest", "--test-dir", "build", "--output-on-failure"])
 
 
 # --- reading the archive back -------------------------------------------------------------------------
@@ -224,9 +221,17 @@ def _cases(archive: Path) -> set:
     return names
 
 
-def _cfg(reports="build/reports"):
+def _cfg(gate, reports="build/reports"):
     return testrun.Suites(reports=reports, filtered_results=f"{testrun.RESULTS}-filtered",
-                          gates=(), merge=(), parent_suite="Cpp")
+                          gates=(gate,), merge=(), parent_suite="Cpp")
+
+
+def _assert_only_simplons_own_entry(archive: Path) -> None:
+    """No test of the level, and since si#1368 the archive says so itself: an empty one looked like nothing to do."""
+    (said,) = _cases(archive)
+    assert said.startswith("simplon: ") and "left no results" in said, said
+    counted = _embedded(archive, "widgets/summary.json")["statistic"]
+    assert (counted["total"], counted["broken"]) == (1, 1), counted
 
 
 # --- the drive ------------------------------------------------------------------------------------------
@@ -244,9 +249,9 @@ def test_a_levels_own_ctest_results_reach_the_rendered_archive(monkeypatch, tmp_
     # arrange: a compiled C++ product, and a gate that names where ctest will write
     root = _product(monkeypatch, tmp_path)
     assert compile_it() == 0, "the fixture project did not compile, so nothing below is evidence"
-    cfg = _cfg()
     gate = testrun.Gate(name="unit", impl="test_suites_results_from_e2e:ctest_writing_junit",
                         results="clear", results_from=WROTE_INTO)
+    cfg = _cfg(gate)
 
     # act: the gate, then the report step that renders the archive
     gv = testrun.assess_gate(gate, cfg, [], filtered=False)
@@ -262,19 +267,19 @@ def test_a_levels_own_ctest_results_reach_the_rendered_archive(monkeypatch, tmp_
 
 @needs_docker
 def test_a_level_whose_runner_wrote_no_results_is_red_and_the_archive_is_empty(monkeypatch, tmp_path):
-    """THE RED THIS FEATURE IS FOR, driven with the kernel's own profile argv.
+    """THE RED THIS FEATURE IS FOR, driven with the argv every product had before si#1368.
 
-    ctest exits 0 and prints `100% tests passed`; it writes no results file, because the profile's `unit`
-    command has no `--output-junit` in it. Before si#133 that was a green gate and an archive with the
+    ctest exits 0 and prints `100% tests passed`; it writes no results file, because there is no
+    `--output-junit` in it. Before si#133 that was a green gate and an archive with the
     level silently missing - indistinguishable from an archive where the level passed. It is now a red
-    gate that names the directory, and the archive that comes out is empty rather than plausible.
+    gate that names the directory, and the archive holds simplon's own broken entry rather than plausible tests.
     """
     # arrange
     root = _product(monkeypatch, tmp_path)
     assert compile_it() == 0
-    cfg = _cfg()
-    gate = testrun.Gate(name="unit", impl="test_suites_results_from_e2e:ctest_as_the_profile_runs_it",
+    gate = testrun.Gate(name="unit", impl="test_suites_results_from_e2e:ctest_without_a_results_file",
                         results="clear", results_from=WROTE_INTO)
+    cfg = _cfg(gate)
 
     # act
     gv = testrun.assess_gate(gate, cfg, [], filtered=False)
@@ -285,8 +290,7 @@ def test_a_level_whose_runner_wrote_no_results_is_red_and_the_archive_is_empty(m
     assert gv.rc != 0
     assert WROTE_INTO in gv.line, gv.line
     archive = _archive(root / "build" / "reports")
-    assert _cases(archive) == set()
-    assert _embedded(archive, "widgets/summary.json")["statistic"]["total"] == 0
+    _assert_only_simplons_own_entry(archive)
 
 
 # --- the limit this drive met, measured rather than assumed --------------------------------------------
@@ -328,10 +332,10 @@ def test_a_level_whose_runner_selected_nothing_is_red_even_though_it_wrote_a_fil
     # arrange
     root = _product(monkeypatch, tmp_path)
     assert compile_it() == 0
-    cfg = _cfg()
     gate = testrun.Gate(name="unit",
                         impl="test_suites_results_from_e2e:ctest_selecting_a_label_nothing_carries",
                         results="clear", results_from=WROTE_INTO)
+    cfg = _cfg(gate)
 
     # act
     gv = testrun.assess_gate(gate, cfg, [], filtered=False)
@@ -343,5 +347,4 @@ def test_a_level_whose_runner_selected_nothing_is_red_even_though_it_wrote_a_fil
     assert gv.verdict is Verdict.FAILED, f"a file with no case in it counted as results: {gv.line}"
     assert "holds a test case" in gv.line, gv.line
     archive = _archive(root / "build" / "reports")
-    assert _cases(archive) == set()
-    assert _embedded(archive, "widgets/summary.json")["statistic"]["total"] == 0
+    _assert_only_simplons_own_entry(archive)

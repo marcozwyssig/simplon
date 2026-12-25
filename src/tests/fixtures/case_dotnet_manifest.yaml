@@ -47,7 +47,7 @@ ci:
           body:
             image: "mcr.microsoft.com/dotnet/sdk:9.0"
             workdir: /src
-            argv: ["dotnet", "test"]
+            argv: ["dotnet", "test", "--logger", "trx"]
           where: "build unit"
           extra: []
       # The analyse step names the SAME image as the compile step, which is the design's section 3 rule:

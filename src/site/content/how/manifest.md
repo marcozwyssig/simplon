@@ -2925,7 +2925,8 @@ adds nothing to the condition.
 
 **`after_all: true` on a task puts its leaf last** and runs it `if: always()`: `test:report` says it,
 so the report is written over every verdict, red ones included. Its upload follows it, `if: always()`,
-archiving `suites: reports:`, which a product with a `test:report` leaf therefore has to declare. An
+archiving the reports directory. Where the test levels run in several jobs or cells of the workflow, both move to a
+last job, `test-report` ([one report per run](../../with-what/test-levels/#in-ci-one-report-per-workflow-run)). An
 `after_all` leaf that produces what another leaf consumes is refused: last, it would run after its
 consumer.
 

@@ -33,8 +33,20 @@ delivery/model src/firn/delivery`, then a `delivery/firn.pin` to `src/firn/deliv
 [`firn.toml` of simplon's own model](https://github.com/marcozwyssig/simplon/blob/main/src/firn/delivery/firn.toml)
 beside it. Only simplon was on a model (measured 2026-12-25). The launchers stay as they are.
 
+For [one test report per run](../../with-what/test-levels/#one-report-per-run) (si#1368): regenerate the workflows with
+`./<product>.sh support github workflows` and commit them; a product whose test levels run in several jobs gets a job
+`test-report`. A `unit` command that runs ctest, `dotnet test` or a plain `pytest` through `toolchain:run` adds the option
+that writes a result file (`--output-junit ctest.xml`, `--logger trx`, `--junit-xml=build/python/unit.xml`); without it
+the report names the level as having left no results. `suites: report: merge:` lines keep working and can go where they
+only named Gradle's or Maven's result folders.
+
 **What changed in every release:**
 
+- **One Allure report per run, over unit, system and acceptance tests** (si#1368). Every run that executes tests ends
+  with one report, grouped by level; `test unit` alone gives the same with one level. Unit tests of pytest, Gradle and
+  Maven get in without a plugin or a `merge:` line. A level that did not run, left no results, or whose CI job's results
+  were lost stands in the report by name and never as green. In CI there is one report per workflow run, also when a job
+  is red: where the levels run in several jobs, a last job `test-report` brings them together.
 - **A product's delivery model lives in `src/firn/delivery/`** (si#1365), no longer in `delivery/model/`, and
   `support model migrate` writes it there. A model or a `firn.pin` at the old place is refused with the new place named.
 - **The model opens in firn's editor from a fresh checkout** (si#1365). The committed `firn.toml` beside it makes it a

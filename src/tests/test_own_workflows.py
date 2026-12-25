@@ -190,7 +190,7 @@ def test_the_generated_workflow_runs_only_commands_the_manifest_declares():
                 if "run" in step and HANDOFF_PREFIX not in step["run"]
                 and step["run"] != workflowgen.UNPACK_SCRIPT + "\n"
                 and step.get("name") not in workflowgen.KERNEL_STEP_NAMES
-                and step.get("name") != cipipeline.REGISTRY_LOGIN_NAME]
+                and step.get("name") not in (cipipeline.REGISTRY_LOGIN_NAME, cipipeline.REGISTRY_PULL_NAME)]
 
         # Assert
         assert runs, f"{name} runs no product command at all"
@@ -295,8 +295,9 @@ def test_ci_runs_every_unattended_leaf_but_the_stated_ones():
     """
     derived = [step.command for step in workflowgen.derive(_loaded(), ["build", "test"],
                                                            where="measurement").steps]
-    (main,) = [job for job in _ci_workflow().jobs if job.name == cipipeline.KEY]
-    ran = {step.command for step in main.steps if step.command.split(" ", 1)[0] in cipipeline.CI_PHASES}
+    # si#1368: `test report` runs in the last job, over the results of this one and of the suite's python cell.
+    ran = {step.command for job in _ci_workflow().jobs if job.name in (cipipeline.KEY, cipipeline.REPORT_JOB)
+           for step in job.steps if step.command.split(" ", 1)[0] in cipipeline.CI_PHASES}
 
     assert ran == set(derived) - {"build model", "build homebrew-formula", "test homebrew-formula",
                                    "build maven-pack", "test maven-m2"}
@@ -457,23 +458,26 @@ def test_simplon_without_its_ci_entry_derives_every_leaf_report_last():
     ran = [words_of(step["run"]) for step in job["steps"] if step.get("run", "").startswith(launcher)]
     leaves = [words for words in ran if words.split(" ", 1)[0] in cipipeline.CI_PHASES]
     selection = cipipeline.select(manifest, artifacts=artifactsection.declared(data), data=data)
-    expected = [leaf.words for leaf in selection.leaves if not leaf.spec.after_all] + ["test report"]
+    expected = [leaf.words for leaf in selection.leaves if not leaf.spec.after_all]
     # The manifest's own order, walked here rather than read off `select`, so a sort that reshuffles what no
     # port forces turns this red too: no leaf of this manifest consumes from a later one, so the two agree.
     walked = [f"{group.replace('.', ' ')} {name}" for group, members in manifest.commands.items()
               for name in members]
-    ordered = set(expected[:-1])
+    ordered = set(expected)
     in_manifest_order = [words for words in walked if words in ordered]
     by_leaf = {words_of(step["run"]): step for step in job["steps"] if step.get("run", "").startswith(launcher)}
     prepared = [step["id"] for step in job["steps"] if step.get("id", "").startswith("prepare_")]
     gate = "${{ " + " && ".join(["!cancelled()", *(f"steps.{i}.outcome == 'success'" for i in prepared)]) + " }}"
     # The report's upload; the others keep what release.yml consumes (si#862, #789, test_cipipeline holds them).
-    (upload,) = [step for step in job["steps"] if step.get("uses", "").startswith("actions/upload-artifact")
+    # si#1368: the suite runs here and in a python cell, so the report and its upload are in the last job.
+    last = yaml.safe_load(rendered)["jobs"][cipipeline.REPORT_JOB]["steps"]
+    (upload,) = [step for step in last if step.get("uses", "").startswith("actions/upload-artifact")
                  and step["with"]["name"] == workflowgen.RELEASE_ARCHIVE]
+    (report,) = [step for step in last if step.get("run") == f"{launcher}test report"]
 
-    assert expected != ["test report"]
+    assert expected
     assert leaves == expected
-    assert leaves[:-1] == in_manifest_order
+    assert leaves == in_manifest_order
     # `build model` (test_ci_does_not_regenerate_before_the_staleness_gate) and both homebrew leaves
     # (test_ci_leaves_the_homebrew_leaves_out) are the D13 leaves ci.yml leaves out on purpose.
     assert [words for words in D13 if words not in leaves] == [
@@ -495,13 +499,13 @@ def test_simplon_without_its_ci_entry_derives_every_leaf_report_last():
     assert producer == "leaf_build_image"
     assert by_leaf["test image"].get("if") == consumer
     # Every other later leaf has the gate, and at most the success of leaves that ran before it.
-    for at, words in enumerate(leaves[1:-1], start=1):
+    for at, words in enumerate(leaves[1:], start=1):
         extra = by_leaf[words]["if"].removeprefix(gate.removesuffix(" }}")).removesuffix(" }}")
         earlier = {by_leaf[before].get("id") for before in leaves[:at]}
         assert all(clause.removeprefix("steps.").removesuffix(".outcome == 'success'") in earlier
                    for clause in extra.split(" && ")[1:]), (words, extra)
         assert extra == "" or extra.startswith(" && steps.leaf_"), (words, extra)
-    assert by_leaf["test report"].get("if") == "always()"
+    assert report.get("if") == "always()"
     assert upload.get("if") == "always()"
 
 
