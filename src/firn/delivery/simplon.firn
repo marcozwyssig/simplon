@@ -71,8 +71,8 @@ simplon typeOf simplon.manifest.Product {
     // arrangement #3 deleted from pyproject.toml.
     //
     // IT CANNOT BE RUN FROM A LINKED GIT WORKTREE, and that is worth knowing before it is discovered:
-    // the wheel is built INSIDE the image, so the context has to carry a real `.git` - deploy/image/
-    // Dockerfile states it, guards it and names the fix.
+    // the wheel is built INSIDE the image, so the context has to carry a real `.git` - src/docker/
+    // simplon/Dockerfile states it, guards it and names the fix.
     //
     // ci.yml BUILDS it on every push and publishes it nowhere. Building needs no credential, so the half of
     // the loop that can run on every push does - which is what keeps the Dockerfile from rotting between the
@@ -272,7 +272,7 @@ Writes the catalogue (kinds, groups, tasks), the artifact schema, one class per 
     // be the exception.
     //
     // No `with:` - the defaults are exactly right here: mypy.ini at the product root, mypy run in the
-    // host venv (`deploy/orchestrator/requirements.txt` installs `-e .[typecheck]`, so the checker sees
+    // host venv (`src/python/orchestrator/requirements.txt` installs `-e .[typecheck]`, so the checker sees
     // same installed set the kernel runs against), and the roots stated by the config rather than on the
     // argv.
     //
@@ -415,7 +415,7 @@ Writes the catalogue (kinds, groups, tasks), the artifact schema, one class per 
     // The kernel's image, RUN (si#344 C.3). The release rule asks for a test result about every artifact
     // a release publishes, and `release push-image` publishes `kernel` - which until this nothing ran. The
     // verdict record it writes is the evidence `release push-image` consumes. The image has no ENTRYPOINT
-    // on purpose (deploy/image/Dockerfile, si#201), so the argv names the command.
+    // on purpose (src/docker/simplon/Dockerfile, si#201), so the argv names the command.
     run image typeOf simplon.pipeline.TaskCommand {
       task = simplon.catalogue.test_image
       input image typeOf simplon.pipeline.Binding {
@@ -769,7 +769,7 @@ The release check refuses a commit without a green ci.yml run. Typed in a checko
   artifacts kernel typeOf simplon.vocabulary.Image {
     registry = "ghcr.io/marcozwyssig"
     repository = "simplon"
-    dockerfile = "deploy/image/Dockerfile"
+    dockerfile = "src/docker/simplon/Dockerfile"
     context = "."
     // Both, so a Mac with Apple silicon runs the container route natively (si#368): with amd64 alone
     // the route did not start there at all ("no matching manifest for linux/arm64"). A release builds

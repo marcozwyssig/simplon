@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT / "src" / "python"))
 # them on the path. Since `release all` plans `test suite`, reading its leaves' signatures - which the
 # release job's renderer and `cli.receivers` both do (si#490) - imports them, so the suite needs the same
 # path the launcher gives a command. Appended, not prepended: nothing here may shadow `simplon`.
-sys.path.append(str(ROOT / "deploy" / "orchestrator" / "src" / "python"))
+sys.path.append(str(ROOT / "src" / "python" / "orchestrator"))
 
 from simplon.adapters import hostpath   # noqa: E402  (needs the sys.path line above)
 

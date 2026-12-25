@@ -9,7 +9,7 @@ Only DRAFT releases tagged `v0.0.0-si553-<uuid8>` are created, and never a tag: 
 and is never published here. The fixture deletes its draft in a `finally` and then asserts that no release
 with that tag and no remote tag remains, so a run that cannot clean up is red rather than quiet.
 
-    SIMPLON_E2E_GITHUB_REPO=marcozwyssig/simplon deploy/orchestrator/.venv/bin/python -m pytest \\
+    SIMPLON_E2E_GITHUB_REPO=marcozwyssig/simplon src/python/orchestrator/.venv/bin/python -m pytest \\
         tests/test_githubattach_e2e.py -q
 
 GitHub's release LISTING lags a create by several seconds (measured: a draft `create_git_release` answered was

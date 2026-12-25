@@ -27,7 +27,7 @@ from simplon.tasks import taskgen
 
 _SRC = Path(simplon.__file__).resolve().parents[1]
 _ROOT = _SRC.parents[1]
-_ORCH = _ROOT / "deploy" / "orchestrator" / "src" / "python"
+_ORCH = _ROOT / "src" / "python" / "orchestrator"
 
 
 def _simplon(*argv: str) -> subprocess.CompletedProcess:

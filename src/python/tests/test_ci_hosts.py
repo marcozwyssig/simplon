@@ -1,4 +1,4 @@
-"""`deploy/ci-hosts/runner-docker-check.sh` (si#624), run as a real process against this machine's docker.
+"""`src/shell/ci-hosts/runner-docker-check.sh` (si#624), run as a real process against this machine's docker.
 
 What runs here is the `--self` half - the check ExecStartPre= makes - as this process and, where the suite
 runs as root, as a uid without the socket's group. The timer half reads a systemd unit's main process
@@ -18,7 +18,7 @@ import pytest
 from conftest import docker_is_usable
 from simplon.tasks import imagefile
 
-SCRIPT = Path(__file__).resolve().parents[3] / "deploy" / "ci-hosts" / "runner-docker-check.sh"
+SCRIPT = Path(__file__).resolve().parents[3] / "src" / "shell" / "ci-hosts" / "runner-docker-check.sh"
 
 needs_docker = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run the check against")
 

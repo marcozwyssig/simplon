@@ -122,7 +122,7 @@ from simplon.kernel import moved
 #: matters because the previous list was not: on 2026-09-06 (#51) every repository this account can read
 #: was fetched and searched for `from simplon ...` / `import simplon ...`, rather than for the phrase
 #: "simplon", which is what the earlier count did and why it missed one. The kernel's own
-#: `deploy/orchestrator/` is a consumer too and is deliberately NOT in this tuple - it is in this
+#: `src/python/orchestrator/` is a consumer too and is deliberately NOT in this tuple - it is in this
 #: repository, so no measurement of another repository can go stale about it.
 #:
 #: Re-measured on 2026-10-13 for si#399 by parsing every `.py` file of every repository: firn and

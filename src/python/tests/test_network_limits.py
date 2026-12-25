@@ -155,7 +155,7 @@ def test_a_registry_login_against_a_silent_registry_times_out_with_its_own_messa
 def _provided_oras() -> str:
     """An oras this host already has (on PATH, or the one the kernel downloaded into this checkout's
     build/tools/bin); "" when there is none. The suite does not download one: the kernel image carries no
-    oras (deploy/image/Dockerfile)."""
+    oras (src/docker/simplon/Dockerfile)."""
     downloaded = ROOT / "build" / "tools" / "bin" / "oras"
     return shutil.which("oras") or (str(downloaded) if downloaded.is_file() else "")
 

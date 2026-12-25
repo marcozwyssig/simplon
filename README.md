@@ -92,20 +92,18 @@ names, resolved on `PYTHONPATH`, which the launcher points at
 ## Layout
 
 `src/python/simplon/` is the kernel: the import package, the thing that gets
-published. `deploy/orchestrator/` is Simplon's own product surface -- its
-manifest, its commands -- because Simplon is a product of itself and builds and
-tests itself with itself. The two layouts differ on purpose: the kernel uses
-the conventional src-layout, while the orchestrator block has exactly the shape
-`simplon init` writes into every product. If that shape is awkward, Simplon
-feels it first.
+published. `src/python/tests/` is its suite. `src/python/orchestrator/` is
+Simplon's own product surface -- its commands -- because Simplon is a product of itself and builds and
+tests itself with itself. The orchestrator block stands where `simplon init`
+writes it in every new product and has the same shape. If that shape is
+awkward, Simplon feels it first.
 
-It sits under `deploy/` rather than at the repo root, and that is the same
-`--orch-dir` any other product passes: Simplon scaffolded its own launchers
-with it. The kernel's block is one level shallower than the default a product
-gets, because it has no `provision/` layer to sit under; what the two share is
-that the repo root is not the block's home, which is exactly what the default
-now says. A kernel that offers a parameter and then keeps the one placement it
-made configurable is not using what it ships.
+The rest follows the directory template, `src/<technology>/<project>`: the
+firn models in `src/firn/`, the website in `src/site/`, the plans in
+`src/markdown/`, the image's Dockerfile in `src/docker/simplon/` and the
+scripts for a CI host in `src/shell/ci-hosts/`. `deploy/` holds what the
+kernel writes or reads there in every product: the shell completion and the
+image pin.
 
 ## Why a gate is red
 

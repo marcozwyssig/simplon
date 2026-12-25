@@ -8,7 +8,7 @@ Only DRAFT releases tagged `v0.0.0-si685-<uuid8>` are made, by `release:github-d
 never a tag: `release:asset` finds the draft and attaches to it, so it creates nothing. The fixture deletes the
 draft by id and asserts that no release and no remote tag remain.
 
-    SIMPLON_E2E_GITHUB_REPO=marcozwyssig/simplon deploy/orchestrator/.venv/bin/python -m pytest \\
+    SIMPLON_E2E_GITHUB_REPO=marcozwyssig/simplon src/python/orchestrator/.venv/bin/python -m pytest \\
         tests/test_asset_e2e.py -q
 
 What the stand-in of `test_tasks_asset.py` cannot say and this does: that GitHub's own asset listing carries

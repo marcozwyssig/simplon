@@ -1,6 +1,6 @@
 """simplon's own orchestrator bodies reach their tools through the kernel's one subprocess seam (si#670 item 6).
 
-`deploy/orchestrator/src/python/orchestrator/cli.py` carried its own `subprocess.run` calls next to
+`src/python/orchestrator/orchestrator/cli.py` carried its own `subprocess.run` calls next to
 `simplon.kernel.run.run`, and the two copies had drifted: `_head_commit_time` caught `OSError`, so git
 missing from PATH was a sentence, while the hand-off canary's (retired by si#1119) did not, so the same machine
 gave a traceback. Through `run()` a child that never starts is a Result (si#653).
@@ -15,7 +15,7 @@ import pytest
 
 from conftest import ROOT  # noqa: E402 - the one product-root anchor (si#283)
 
-sys.path.insert(0, str(ROOT / "deploy" / "orchestrator" / "src" / "python"))
+sys.path.insert(0, str(ROOT / "src" / "python" / "orchestrator"))
 from orchestrator import cli  # noqa: E402 - the product's own module, only reachable from here
 
 

@@ -84,7 +84,7 @@ from conftest import ROOT
 
 MANIFEST = ownmanifest.PATH
 WORKFLOWS = ROOT / ".github" / "workflows"
-REQUIREMENTS = ROOT / "deploy" / "orchestrator" / "requirements.txt"
+REQUIREMENTS = ROOT / "src" / "python" / "orchestrator" / "requirements.txt"
 CONFIG = ROOT / "mypy.ini"
 
 #: The catalogue coordinate the kernel carries, and the command that instantiates it in this manifest's
@@ -444,7 +444,7 @@ def test_theConfigurationExistsAndCoversTheTreesThisRepositoryShips() -> None:
 
     assert config.has_section("mypy")
     covered = [root.strip() for root in config["mypy"]["files"].split(",")]
-    assert covered == ["src/python", "deploy/orchestrator/src/python/orchestrator"]
+    assert covered == ["src/python"]
 
 
 def test_theGateChecksTheFloorTheWheelPromises_notWhicheverPythonIsAtHand() -> None:

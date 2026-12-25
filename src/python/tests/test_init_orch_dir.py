@@ -13,7 +13,7 @@ What the launcher RUNS (LAUNCH_MODULE) is the same under every layout: it is an 
 PYTHONPATH, not a location. Only the block dir that holds `.venv` and `requirements.txt` moves.
 
 si#24 added the third consumer of this parameter, and it is the kernel itself: simplon's own block sits
-under `deploy/orchestrator` now, so the flag is no longer something the kernel offers and declines to
+under `deploy/orchestrator` then (`src/python/orchestrator` since si#1366), so the flag is no longer something the kernel offers and declines to
 use. Its own placement is held in `test_own_orch_block.py`; what belongs HERE is the depth, which is why
 the two subprocess tests at the foot of this module run at five levels as well as six.
 
@@ -41,7 +41,7 @@ NESTED = bootstrap.DEFAULT_ORCH_DIR
 # the block to where the default already puts it would pass with `--orch-dir` deleted.
 SHORT = "orchestrator"
 
-# The kernel's OWN block dir (si#24). It is here, beside biz-cockpit's, because the depth is the thing
+# The kernel's OWN block dir from si#24 to si#1366. It is here, beside biz-cockpit's, because the depth is the thing
 # under test and this one is a third value: `orchestrator` is four levels above the package, `deploy/
 # orchestrator` five, `deploy/provision/orchestrator` six. The marker walk carries all three; a fixed
 # parent depth carries exactly one, and si#24 found a `parents[4]` in the kernel's own cli.py that had

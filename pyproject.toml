@@ -123,8 +123,9 @@ where = ["src/python"]
 # si#378: the same thing again, with si#371's `src/firn/` - simplon's own firn project, which is data
 # with no `__init__.py`, shipped as a top-level `firn/` directory by namespace discovery. Excluding by
 # name only guards a directory once it has leaked, so `test_wheel.py` now pins the property: the wheel
-# installs `simplon` and nothing beside it. Since si#1366 `src/firn` and `src/site` stand beside the package root.
-exclude = ["tests*"]
+# installs `simplon` and nothing beside it. Since si#1366 `src/firn` and `src/site` stand beside the package root, and
+# simplon's own orchestrator block stands in it.
+exclude = ["tests*", "orchestrator*"]
 
 [tool.setuptools.package-data]
 simplon = ["catalogue.yaml", "py.typed", "templates/*.j2", "templates/firn-editor/*", "templates/delivery/*"]

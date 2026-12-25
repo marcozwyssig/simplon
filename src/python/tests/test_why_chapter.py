@@ -72,7 +72,8 @@ CONTENT = ROOT / "src" / "site" / "content"
 #: throughout"). A rule that stopped at `src/site/content/` would leave that half of the sentence held
 #: up by
 #: nothing - which is how the first round of si#29 shipped a callout that was wrong about two docstrings.
-CODE = (ROOT / "src", ROOT / "tests")
+CODE = (ROOT / "src" / "python" / "simplon", ROOT / "src" / "python" / "tests",
+        ROOT / "src" / "python" / "orchestrator" / "orchestrator", ROOT / "tests")
 
 #: The vocabulary that gives the OTHER sense away. "discipline" next to any of these is the owner's
 #: meaning - a kind of work with its own commands - not rigour, and that is the collision the callout

@@ -114,7 +114,7 @@ def test_the_kernels_own_launcher_on_disk_matches_what_support_launchers_would_n
     # Arrange: si#57 came out of si#24's cross-check, which found this exact byte difference between the
     # kernel's committed launcher and the one its own scaffolder writes
     root = ROOT
-    rendered = launchers.launcher_bytes("simplon", root, "deploy/orchestrator")
+    rendered = launchers.launcher_bytes("simplon", root, "src/python/orchestrator")
 
     # Act / Assert: no difference left, and now at the byte level - `.gitattributes` keeps the kernel's
     # copy CRLF and the scaffolder finally writes the same thing for everybody else

@@ -90,7 +90,7 @@ def test_the_results_directory_is_the_same_one_on_both_sides_of_the_manifest():
     them, and a rename on either side renders an archive of nothing and exits 0."""
     # arrange
     import sys
-    sys.path.insert(0, str(ROOT / "deploy" / "orchestrator" / "src" / "python"))
+    sys.path.insert(0, str(ROOT / "src" / "python" / "orchestrator"))
     from orchestrator import cli  # noqa: PLC0415 - the product's own module, only reachable from here
 
     cfg = _suites()
@@ -114,7 +114,7 @@ def test_the_suite_really_writes_into_that_directory():
     # arrange
     import inspect
     import sys
-    sys.path.insert(0, str(ROOT / "deploy" / "orchestrator" / "src" / "python"))
+    sys.path.insert(0, str(ROOT / "src" / "python" / "orchestrator"))
     from orchestrator import cli  # noqa: PLC0415
 
     # act

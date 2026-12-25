@@ -77,7 +77,7 @@ def test_the_kernel_declares_the_image_it_ships_the_coordinates_for():
 
     # assert
     assert cfg.registry and cfg.repository
-    assert cfg.dockerfile == "deploy/image/Dockerfile" and cfg.context == "."
+    assert cfg.dockerfile == "src/docker/simplon/Dockerfile" and cfg.context == "."
 
 
 def test_the_declared_dockerfile_and_context_are_on_the_disk():
@@ -282,7 +282,7 @@ def test_the_context_keeps_the_tracked_claude_settings():
 def test_the_image_carries_the_kernel_from_this_tree_rather_than_from_a_release():
     # arrange: a Dockerfile installing `simplon==<version>` off PyPI could only be built after a release,
     # so the ci.yml step that keeps it from rotting could not exist
-    dockerfile = (ROOT / "deploy" / "image" / "Dockerfile").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "src" / "docker" / "simplon" / "Dockerfile").read_text(encoding="utf-8")
 
     # act / assert
     assert "python -m build --wheel" in dockerfile
@@ -300,7 +300,7 @@ def test_the_docker_client_in_the_image_is_the_version_the_kernel_already_pins()
     this goes red.
     """
     # arrange
-    dockerfile = (ROOT / "deploy" / "image" / "Dockerfile").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "src" / "docker" / "simplon" / "Dockerfile").read_text(encoding="utf-8")
 
     # act
     declared = [line.split("=", 1)[1].strip() for line in dockerfile.splitlines()
@@ -326,7 +326,7 @@ def test_gh_is_in_the_image_because_without_it_a_container_walk_files_nothing():
     that would not have needed a human to notice it twice.
     """
     # arrange
-    dockerfile = (ROOT / "deploy" / "image" / "Dockerfile").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "src" / "docker" / "simplon" / "Dockerfile").read_text(encoding="utf-8")
 
     # act: the INSTRUCTIONS only, the same reading the oras test uses - this file argues in prose, and a
     # sweep over the comments would be asking whether the word appears rather than whether the tool is
@@ -350,7 +350,7 @@ def test_the_gh_version_in_the_image_is_pinned_to_one_exact_release():
     moving target, which is what would make two builds of one commit carry two different tools.
     """
     # arrange
-    dockerfile = (ROOT / "deploy" / "image" / "Dockerfile").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "src" / "docker" / "simplon" / "Dockerfile").read_text(encoding="utf-8")
 
     # act
     declared = [line.split("=", 1)[1].strip() for line in dockerfile.splitlines()
@@ -369,7 +369,7 @@ def test_oras_is_still_out_of_the_image_because_nothing_measured_asked_for_it():
     # see. oras is reached only by `release:artifact` and the read-back in `release:image`, it has a
     # provisioning gate that works (`simplon.adapters.oras.ensure_oras`), and it changed no verdict in the
     # both-routes gate run - so the argument si#200 made against baking a tool in still holds for it
-    dockerfile = (ROOT / "deploy" / "image" / "Dockerfile").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "src" / "docker" / "simplon" / "Dockerfile").read_text(encoding="utf-8")
 
     # act: the INSTRUCTIONS only - this file argues its decisions in prose, and a sweep that read
     # the comments would be asking whether the word appears rather than whether the tool is there
@@ -534,7 +534,7 @@ def test_buildx_is_in_the_image_because_a_container_route_build_needs_buildkit()
     plugin goes where the docker CLI looks for system-wide plugins, so it works for any `--user`.
     """
     # arrange
-    dockerfile = (ROOT / "deploy" / "image" / "Dockerfile").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "src" / "docker" / "simplon" / "Dockerfile").read_text(encoding="utf-8")
 
     # act: the INSTRUCTIONS only, as the gh and oras tests read them
     instructions = [line for line in dockerfile.splitlines()
@@ -552,7 +552,7 @@ def test_the_buildx_version_in_the_image_is_pinned_to_one_exact_release():
     Python constant mirroring the ARG would be a second source with nothing reading it (si#46). What can
     be asserted is that the number is an exact release, so two builds of one commit carry one plugin."""
     # arrange
-    dockerfile = (ROOT / "deploy" / "image" / "Dockerfile").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "src" / "docker" / "simplon" / "Dockerfile").read_text(encoding="utf-8")
 
     # act
     declared = [line.split("=", 1)[1].strip() for line in dockerfile.splitlines()

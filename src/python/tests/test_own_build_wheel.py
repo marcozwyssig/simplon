@@ -17,7 +17,7 @@ import pytest
 from conftest import ROOT  # noqa: E402 - the one product-root anchor (si#283)
 from simplon.kernel.run import Result
 
-sys.path.insert(0, str(ROOT / "deploy" / "orchestrator" / "src" / "python"))
+sys.path.insert(0, str(ROOT / "src" / "python" / "orchestrator"))
 from orchestrator import cli  # noqa: E402 - the product's own module, only reachable from here
 
 

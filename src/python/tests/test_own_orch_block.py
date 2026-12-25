@@ -6,17 +6,9 @@ the one consumer the old default happened to suit, which is the shape si#47 and 
 kernel that offers something and exempts itself from it. So the block moved to `deploy/orchestrator`, and
 what these tests hold is that it moved as a USE of `--orch-dir` rather than as a hand-edit beside it.
 
-WHAT IS NOT HELD HERE, deliberately. The DEFAULT belongs next door, in `test_init_orch_dir.py`. When this
-file was written the default was `orchestrator/` at the target root and this move was simplon's own tree
-rather than an instruction to anybody else's; si#130 has since moved the default to
-`deploy/provision/orchestrator`, which is a level DEEPER than the kernel's own block. That is not a
-contradiction and it is worth saying why: the kernel keeps `deploy/orchestrator` because it has no
-`provision/` layer to sit under, and what both placements have in common - that the repository root is
-not the block's home - is exactly what si#130 made the default.
-
-The DEPTH belongs next door too (`test_init_orch_dir.py`): `deploy/orchestrator` puts the generated
-package five directories below the root where the default puts it four, and the marker walk is what
-carries that. Two subprocess tests there take the evidence at five levels, the way si#4 took it at six.
+Since si#1366 it stands in `src/python/orchestrator`, where the directory template puts it and where a fresh
+`init` writes it, in the shape a fresh `init` gives it. The DEFAULT itself belongs next door, in
+`test_init_orch_dir.py`, and so does the DEPTH the marker walk has to carry.
 """
 import ast
 import configparser
@@ -27,7 +19,7 @@ from conftest import ROOT
 from simplon.cli import bootstrap
 
 #: Simplon's own block dir, as a POSIX-relative path -- the value `--orch-dir` was given.
-OWN_ORCH_DIR = "deploy/orchestrator"
+OWN_ORCH_DIR = "src/python/orchestrator"
 
 #: The files that CONFIGURE this repository, as opposed to the pages that describe how a product is
 #: scaffolded. The distinction is the whole reason this is a list and not a sweep of the tree: the README
@@ -42,7 +34,7 @@ def _own_shim(template: str) -> str:
     # si#936: the kernel predates the template; si#1170: its manifest derives names, read as `support launchers` reads them
     from simplon.tasks import launchers
     return bootstrap._render_launcher("simplon", template, OWN_ORCH_DIR, launchers.launcher_env_pass("simplon", ROOT),
-                                      templated=False, module=launchers.entry_module(ROOT, OWN_ORCH_DIR))
+                                      templated=True, module=launchers.entry_module(ROOT, OWN_ORCH_DIR))
 
 
 def _counts_out_a_parent(rel: str) -> bool:
@@ -56,28 +48,28 @@ def _counts_out_a_parent(rel: str) -> bool:
     return any(isinstance(node, ast.Attribute) and node.attr == "parents" for node in ast.walk(tree))
 
 
-def test_the_kernels_own_block_sits_under_deploy_and_not_at_the_root() -> None:
+def test_the_kernels_own_block_sits_where_the_template_puts_it_and_not_at_the_root() -> None:
     # arrange / act
-    block = ROOT / "deploy" / "orchestrator"
+    block = ROOT / OWN_ORCH_DIR
 
     # assert: the whole block moved together -- the requirements file and the package source, which are
     # the two halves the shim derives from LAUNCH_ORCH_DIR
     assert (block / "requirements.txt").is_file()
-    assert (block / "src" / "python" / "orchestrator" / "cli.py").is_file()
+    assert (block / "orchestrator" / "cli.py").is_file()
     # The REPOSITORY must not carry the old block any more. Deliberately asked of git rather than of the
     # filesystem: a checkout that predates the move keeps an untracked `orchestrator/.venv` and its
     # `__pycache__`, and `exists()` cannot tell that leftover from a block somebody committed back. Two
     # states, one answer - the very confusion this repository is built to refuse. `git ls-files` answers
     # the question actually being asked, and a stale venv is a local cleanup rather than a red suite.
-    tracked = subprocess.run(["git", "ls-files", "orchestrator"], cwd=ROOT,
+    tracked = subprocess.run(["git", "ls-files", "orchestrator", "deploy/orchestrator"], cwd=ROOT,
                              capture_output=True, text=True, check=True).stdout.split()
-    assert not tracked, f"the old root-level block is still tracked: {tracked[:5]}"
+    assert not tracked, f"an old block is still tracked: {tracked[:5]}"
 
 
 def test_the_kernels_own_shims_are_exactly_what_its_own_scaffolder_writes() -> None:
     """The self-binding assertion, and the reason this file exists.
 
-    A shim edited by hand to say `deploy/orchestrator` would pass every other test here and would still
+    A shim edited by hand to say `src/python/orchestrator` would pass every other test here and would still
     mean the kernel had NOT used `--orch-dir` -- it would mean somebody had done by hand what the flag
     does, in the one repository whose job is to prove the flag works. Held as byte equality against the
     template render, so the day the launcher template grows a line, simplon's own launcher grows it too
@@ -100,13 +92,13 @@ def test_the_kernels_own_shim_is_executable() -> None:
 def test_no_file_that_configures_this_repository_still_names_a_root_level_block() -> None:
     """The ticket's acceptance criterion, scoped to the files it can honestly be asked of.
 
-    `orchestrator/src/python` and `orchestrator/requirements.txt` are the two spellings that mean "the
-    block", and under si#24 every one of them in THIS repository's own configuration has to be prefixed
-    by `deploy/`. A bare occurrence is a path the move did not reach -- the failure mode si#4 named: a
+    `orchestrator/orchestrator` and `orchestrator/requirements.txt` are the two spellings that mean "the
+    block", and every one of them in THIS repository's own configuration has to be prefixed by
+    `src/python/` (si#1366). A bare occurrence is a path the move did not reach -- the failure mode si#4 named: a
     shim whose LAUNCH_ORCH_DIR moved and whose derived paths did not.
     """
     # arrange
-    tails = ("orchestrator/src/python", "orchestrator/requirements.txt")
+    tails = ("orchestrator/orchestrator", "orchestrator/requirements.txt")
     files = [ROOT / rel for rel in CONFIGURES_THIS_REPO]
     files += sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
 
@@ -117,7 +109,7 @@ def test_no_file_that_configures_this_repository_still_names_a_root_level_block(
         for tail in tails:
             start = 0
             while (hit := text.find(tail, start)) != -1:
-                if not text[:hit].endswith("deploy/"):
+                if not text[:hit].endswith("src/python/"):
                     stray.append(f"{path.relative_to(ROOT)}: ...{text[max(0, hit - 40):hit + len(tail)]}")
                 start = hit + len(tail)
 
@@ -139,7 +131,7 @@ def test_the_type_gate_checks_the_block_where_it_now_lives() -> None:
     covered = [root.strip() for root in parser["mypy"]["files"].split(",")]
 
     # assert: every root it names is a directory that exists
-    assert covered == ["src/python", f"{OWN_ORCH_DIR}/src/python/orchestrator"]
+    assert covered == ["src/python"] and OWN_ORCH_DIR.startswith("src/python/")
     for root in covered:
         assert (ROOT / root).is_dir(), f"mypy.ini covers {root}, which is not there"
 
@@ -155,7 +147,7 @@ def test_the_kernels_own_cli_reads_its_root_from_the_product_context() -> None:
     with the first is the thing to delete, not to guard.
     """
     # arrange
-    rel = "deploy/orchestrator/src/python/orchestrator/cli.py"
+    rel = f"{OWN_ORCH_DIR}/orchestrator/cli.py"
 
     # act / assert
     assert "ROOT = paths.ROOT" in (ROOT / rel).read_text(encoding="utf-8")
@@ -165,7 +157,7 @@ def test_the_kernels_own_cli_reads_its_root_from_the_product_context() -> None:
 def test_the_product_adapter_derives_the_root_by_walking_rather_than_counting() -> None:
     # the other half of the same statement, in the file that is supposed to own it: paths.py hands the
     # kernel a start location and nothing else, and simplon.manifest.context.bootstrap does the walking
-    rel = "deploy/orchestrator/src/python/orchestrator/paths.py"
+    rel = f"{OWN_ORCH_DIR}/orchestrator/paths.py"
 
     assert 'context.bootstrap("simplon", Path(__file__).resolve().parent)' in (
         ROOT / rel).read_text(encoding="utf-8")
@@ -173,7 +165,7 @@ def test_the_product_adapter_derives_the_root_by_walking_rather_than_counting() 
 
 
 def test_the_kernels_block_is_what_its_scaffolder_would_have_written_there(tmp_path) -> None:
-    """The ticket's Gegenprobe: `simplon init --orch-dir deploy/orchestrator` and the kernel's own tree
+    """The ticket's Gegenprobe: `simplon init --orch-dir src/python/orchestrator` and the kernel's own tree
     must agree about the SHAPE -- the file set and where it hangs.
 
     Not about the CONTENTS: simplon's manifest and its `cli.py` are grown, they carry its three real
@@ -181,15 +173,17 @@ def test_the_kernels_block_is_what_its_scaffolder_would_have_written_there(tmp_p
     the two disagreed about that, one of them would be wrong and it would not be obvious which.
     """
     # arrange
-    bootstrap.write("simplon", tmp_path, orch_dir=OWN_ORCH_DIR, templated=False)
+    bootstrap.write("simplon", tmp_path, orch_dir=OWN_ORCH_DIR, templated=True)
 
     # act: every path the scaffolder places under the block, relative to the block
-    block = tmp_path / "deploy" / "orchestrator"
+    block = tmp_path / OWN_ORCH_DIR
     # the kernel keeps a package of its own (it has bodies and gates there), which a scaffold does not write (si#671)
-    package = {rel for rel in (f"src/python/orchestrator/{p.name}" for p in
-                               (ROOT / OWN_ORCH_DIR / "src/python/orchestrator").glob("*.py"))}
-    scaffolded = sorted(p.relative_to(block).as_posix() for p in block.rglob("*") if p.is_file())
-    own_block = ROOT / "deploy" / "orchestrator"
+    package = {rel for rel in (f"orchestrator/{p.name}" for p in
+                               (ROOT / OWN_ORCH_DIR / "orchestrator").glob("*.py"))}
+    # the kernel's own tests stand beside it in src/python/tests, not in the block
+    scaffolded = sorted(p.relative_to(block).as_posix() for p in block.rglob("*")
+                        if p.is_file() and p.name != ".gitkeep")
+    own_block = ROOT / OWN_ORCH_DIR
     own = sorted(p.relative_to(own_block).as_posix() for p in own_block.rglob("*")
                  if p.is_file() and ".venv" not in p.parts and "__pycache__" not in p.parts)
 

@@ -19,7 +19,7 @@ rem python-without-pip directory on any platform.
 set "LAUNCH_PRODUCT=simplon"
 set "LAUNCH_ROOT=%~dp0"
 if "%LAUNCH_ROOT:~-1%"=="\" set "LAUNCH_ROOT=%LAUNCH_ROOT:~0,-1%"
-set "LAUNCH_ORCH_DIR=%LAUNCH_ROOT%\deploy\orchestrator"
+set "LAUNCH_ORCH_DIR=%LAUNCH_ROOT%\src\python\orchestrator"
 rem What both routes run: the product's own package, or `simplon.cli.product`, the kernel's entry point for a
 rem product that has none (si#671). Written by the render, never decided here.
 set "LAUNCH_MODULE=orchestrator"
@@ -52,12 +52,12 @@ rem block below is parsed - no delayed expansion needed.
 set "ORCH_MISSING="
 if not exist "%LAUNCH_ORCH_DIR%\" set "ORCH_MISSING=%LAUNCH_ORCH_DIR%"
 if not defined ORCH_MISSING if not exist "%REQ%" set "ORCH_MISSING=%REQ%"
-if not defined ORCH_MISSING if not exist "%LAUNCH_ORCH_DIR%\src\python\%LAUNCH_MODULE%\" set "ORCH_MISSING=%LAUNCH_ORCH_DIR%\src\python\%LAUNCH_MODULE%"
+if not defined ORCH_MISSING if not exist "%LAUNCH_ORCH_DIR%\%LAUNCH_MODULE%\" set "ORCH_MISSING=%LAUNCH_ORCH_DIR%\%LAUNCH_MODULE%"
 if defined ORCH_MISSING (
     >&2 echo simplon: no orchestrator here.
     >&2 echo simplon:   LAUNCH_ORCH_DIR = %LAUNCH_ORCH_DIR%
     >&2 echo simplon:   missing         = %ORCH_MISSING%
-    >&2 echo simplon: the block holds requirements.txt and src\python\orchestrator. If it moved,
+    >&2 echo simplon: the block holds requirements.txt and orchestrator. If it moved,
     >&2 echo simplon: point LAUNCH_ORCH_DIR ^(above, in this file^) at it, or write it again with
     >&2 echo simplon:   simplon init simplon --dir . --orch-dir ^<dir^> --force
     >&2 echo simplon: If the package was deleted on purpose, render the launchers again; they then run
@@ -143,7 +143,7 @@ if errorlevel 1 (
 rem THE BLOCK DIR IN THE CONTAINER'S COORDINATES. Substituted rather than derived, unlike the .sh: cmd
 rem strips a prefix off a variable only through delayed expansion, and the file already carries the block
 rem dir in two spellings for exactly that class of reason (see `_render_launcher`).
-set "ORCH_IN_SRC=/src/deploy/orchestrator"
+set "ORCH_IN_SRC=/src/src/python/orchestrator"
 
 rem THE HOST ROOT IS A DRIVE PATH HERE, AND THE KERNEL CANNOT USE IT YET. `%LAUNCH_ROOT%` is `C:\...`,
 rem and the kernel reading it back is running in a LINUX container, where nothing joins a drive-letter
@@ -185,7 +185,7 @@ set "DOCKER_ENV=%DOCKER_ENV% -e "LAUNCH_ORCH_DIR=%ORCH_IN_SRC%" -e "LAUNCH_MODUL
 rem The pin file in the container's coordinates, so a refusal can name the image (si#344). Spelled from the
 rem same default LAUNCH_IMAGE_PIN carries above: a hand-moved pin has to be moved here too.
 set "DOCKER_ENV=%DOCKER_ENV% -e LAUNCH_IMAGE_PIN=/src/deploy/image/image.pin"
-set "DOCKER_ENV=%DOCKER_ENV% -e PYTHONPATH=%ORCH_IN_SRC%/src/python"
+set "DOCKER_ENV=%DOCKER_ENV% -e PYTHONPATH=%ORCH_IN_SRC%"
 set "DOCKER_ENV=%DOCKER_ENV% -e PYTHONUSERBASE=/src/build/container/python -e HOME=/tmp"
 rem THE DOWNLOAD CACHE IS OFF ON THIS ROUTE (si#600). The `.sh` mounts the host's cache at /cache/dist;
 rem this file does not, because a drive-letter `-v` source is the undriven gap above and there was no
@@ -220,7 +220,7 @@ if errorlevel 1 (
     if not exist "%LAUNCH_ROOT%\build\container\python" mkdir "%LAUNCH_ROOT%\build\container\python"
     docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" pip install --user -q --disable-pip-version-check --root-user-action=ignore --no-warn-script-location -r "%ORCH_IN_SRC%/requirements.txt" || exit /b 1
     rem si#366: a simplon the install put over the image's own would run instead of it, silently.
-    docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "import sys,sysconfig; from importlib import metadata as m; ub,req,pin,prod=sys.argv[1:5]; site=sysconfig.get_path('purelib','posix_user',{'userbase':ub}); found=[d for d in m.distributions(path=[site]) if (d.metadata['Name'] or '').lower()=='simplon']; own=m.version('simplon'); bad=[d.version for d in found if not d.version==own and not 'editable' in (d.read_text('direct_url.json') or '')]; bad and print(prod+': '+req+' pins simplon '+bad[0]+', and pip installed it over the simplon '+own+' the kernel image carries ('+pin+'), so every command would run '+bad[0]+' - make the simplon pin there and the image in that file agree, and run again.',file=sys.stderr); sys.exit(2 if bad else 0)" /src/build/container/python "deploy\orchestrator\requirements.txt" "deploy\image\image.pin" "simplon" || exit /b 2
+    docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "import sys,sysconfig; from importlib import metadata as m; ub,req,pin,prod=sys.argv[1:5]; site=sysconfig.get_path('purelib','posix_user',{'userbase':ub}); found=[d for d in m.distributions(path=[site]) if (d.metadata['Name'] or '').lower()=='simplon']; own=m.version('simplon'); bad=[d.version for d in found if not d.version==own and not 'editable' in (d.read_text('direct_url.json') or '')]; bad and print(prod+': '+req+' pins simplon '+bad[0]+', and pip installed it over the simplon '+own+' the kernel image carries ('+pin+'), so every command would run '+bad[0]+' - make the simplon pin there and the image in that file agree, and run again.',file=sys.stderr); sys.exit(2 if bad else 0)" /src/build/container/python "src\python\orchestrator\requirements.txt" "deploy\image\image.pin" "simplon" || exit /b 2
     docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -c "import pathlib,os; p=pathlib.Path('/src/build/container/python/.deps-stamp'); p.touch()" || exit /b 1
 )
 
@@ -331,6 +331,6 @@ if errorlevel 1 (
     python -c "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()" "%STAMP%"
 )
 
-set "PYTHONPATH=%LAUNCH_ORCH_DIR%\src\python;%PYTHONPATH%"
+set "PYTHONPATH=%LAUNCH_ORCH_DIR%;%PYTHONPATH%"
 "%VPY%" -u -m %LAUNCH_MODULE% %*
 exit /b %ERRORLEVEL%

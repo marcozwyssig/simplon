@@ -67,7 +67,7 @@ def test_every_kernel_module_imports_without_the_unix_only_modules():
 def test_the_kernels_own_cli_assembles_without_the_unix_only_modules():
     """simplon's own composition root places `support runner privileges`, whose module imported `pwd`."""
     done = _run_blocked("import orchestrator.cli\nprint(len(orchestrator.cli.app.registered_groups))",
-                        cwd=ROOT, pythonpath=[ROOT / "deploy" / "orchestrator" / "src" / "python"])
+                        cwd=ROOT, pythonpath=[ROOT / "src" / "python" / "orchestrator"])
     assert done.returncode == 0, done.stderr
     assert int(done.stdout.strip()) > 0, done.stdout
 

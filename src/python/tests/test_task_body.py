@@ -82,7 +82,7 @@ def test_assembling_the_cli_imports_the_class_of_a_placed_coordinate_only():
             "        seen.add(name)\n"
             "sys.meta_path.insert(0, H())\n"
             "sys.argv = ['simplon', '--help']\n"
-            f"sys.path.insert(0, {str(ROOT / 'deploy' / 'orchestrator' / 'src' / 'python')!r})\n"
+            f"sys.path.insert(0, {str(ROOT / 'src' / 'python' / 'orchestrator')!r})\n"
             "with contextlib.redirect_stdout(io.StringIO()):\n"
             "    try:\n"
             "        runpy.run_module('orchestrator', run_name='__main__')\n"
