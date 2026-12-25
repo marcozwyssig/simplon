@@ -1395,7 +1395,8 @@ ci:
     ci: { platforms: [macos-arm64, windows-x64] }
   ```
 
-  **Not covered**, so such a mirror is asked without a token there: a `ci: prepare:` command, and a `build:fetch`
+  **Not covered**, so such a mirror is asked without a token there: a `ci: prepare:` command (which does get the secret
+  `token_from:` names, si#1370), and a `build:fetch`
   inside the aggregate `website: by:` names, which the `docs` job runs as one step.
 - **`token_from:`** is optional (si#1057): the name of the secret `url:` is read with, for a release asset of
   **another** repository on github.com, a private one's.
@@ -1419,7 +1420,7 @@ ci:
   a 404 names the variable. With it, the run tells "the token does not see the repository" from "the release or the asset
   is not there"; a repository that does not exist and one the token may not see are one answer from GitHub. A url that is
   no release asset on github.com refuses the key. What "Only `build:fetch` holds that token" and "Not covered" say above
-  holds for this token too.
+  holds for this token too, except that a `ci: prepare:` command gets it (si#1370).
 - **The sha256 belongs to one file.** When the version moves, the download arrives with another
   checksum. Nothing is stored, and the run is red and names both the checksum and where the version was
   read from.
@@ -2453,7 +2454,7 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   `build:image-file`, gets `packages: read` in every derived workflow, wherever the leaf stands: a main job, a cadence
   or gate job, a `python:`, `routes:` or `platforms:` cell, and in release.yml the `release` and `artifacts` jobs, a
   promotion job and a host job (si#1301). A cell and a host job are given the reads the catalogue names for their tasks and
-  never a write, because they publish nothing. A `ci: prepare:` command gets no token at all (below).
+  never a write, because they publish nothing. A `ci: prepare:` command gets no token of the run (below).
   `build:fetch` gets the token only for an entry with a mirror in a GitHub release (si#1299), and no scope beyond
   `contents: read`. The secret an entry's `token_from:` names (si#1057) is no token of the run's: it comes as an
   `env: pass:` name does.
@@ -2877,9 +2878,16 @@ cadence or gate job and every python or route cell job, whatever body the comman
 success. A command the merged tree does not hold is refused at load, naming it, and so is a value that is not
 a non-empty list. Without the key no derived job prepares, and the file says nothing about it.
 
-**A preparation step gets no token** (si#1301), whatever its task declares: neither the run's `GITHUB_TOKEN` nor an
-`env: pass:` secret, in ci.yml and in release.yml alike. A preparation runs in every derived job off a platform cell, so a
-token there would reach every one of them, the publishing ones with their write scopes included. So a command that
+**A preparation step gets the variables its command names** (si#1370): each `env: pass:` name and the secret of an
+entry's `token_from:`, from the Actions secret of the same name, in the step's own `env:`, in ci.yml, a cadence or
+gate file, release.yml and pages.yml alike. An aggregate gets those of all its leaves. In ci.yml, a cadence and a gate
+file it gets their `ci: env:` literals too, as their own steps do; two leaves that give one name two values are refused.
+The release checks these secrets with the others before the cut. A preparation runs in every derived job off a platform
+cell, so name there only what every one of them may read.
+
+**It gets no token of the run** (si#1301), whatever its task declares: neither `GITHUB_TOKEN` nor the token minted for
+`token: app`. The run's token would reach every one of those jobs, the publishing ones with their write scopes
+included. So a command that
 reads GitHub Packages (`build:conan-cache`, `build:nuget-restore`, or a `build:image` whose Dockerfile names a private ghcr.io image) does not
 belong in `ci: prepare:`: place it as a leaf, ahead of the leaf that needs what it fetches. Rejected: handing the token
 to a preparation whose task declares `token: github`. **Reopen** when a reachable product needs a preparation that

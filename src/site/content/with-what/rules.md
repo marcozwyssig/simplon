@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 659 | nothing - the declaration had no working meaning |
+| diagnosis | 660 | nothing - the declaration had no working meaning |
 | expression rule | 92 | something it could otherwise have said |
-| **all load-time refusals** | **751** | |
+| **all load-time refusals** | **752** | |
 
 si#1324 added two diagnoses around `suites: logs_command:`, the command that collects the logs between a lab's test
 phases: one that names no command of the manifest, and one without `suites: logs:`, the directory it leaves them in.
@@ -263,7 +263,8 @@ without a gate, alone or beside a matrix axis, no derived job reads it, so it wo
 
 si#992 added two diagnoses with `ci: prepare:`, the commands every derived job runs before its leaves: a value
 that is not a non-empty list of command words names nothing to run, and a word the merged tree does not hold
-would render a preparation step that fails on every run, with every leaf after it skipped.
+would render a preparation step that fails on every run, with every leaf after it skipped. si#1370 added a third:
+a prepared aggregate runs as one step, so two leaves that set one variable to two values cannot both be right.
 
 si#1010 brought the rendering of a workflow into the count. A workflow is rendered from the validated
 manifest, which neither seam hands on, so what the kernel refuses while it writes one was invisible to the

@@ -23,6 +23,25 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.86.0
+
+This release opens M2.4 (every product on its model).
+
+**What a product has to do:** a product with `ci: prepare:` regenerates the workflows with
+`./<product>.sh support github workflows` and commits them. They change only where a prepared command names a variable
+under `env: pass:`, `token_from:` or `ci: env:`. Such a secret must be set in the repository's Actions secrets: the
+release now checks it before the cut.
+
+**What changed in every release:**
+
+- **A `ci: prepare:` command gets its variables** (si#1370). Its step was written without `env:` and nothing said so, so
+  a command that reads a secret through `env: pass:` or `token_from:` ran without it. The step now carries the variables
+  of the command, or of every leaf of an aggregate, in every derived workflow. The run's own `GITHUB_TOKEN` still
+  reaches no preparation. A name no workflow can fill, or one name with two values in a prepared aggregate, is refused
+  with `ci: prepare:` and the command named ([the rules](../../how/manifest/#a-product-with-no-workflows-ci)).
+
+**Also in this release:** the kernel pins its own 0.85.0 image (#1376).
+
 ## 0.85.0
 
 This release opens M2.3.4 (one directory template for the whole repository).
@@ -79,8 +98,6 @@ only named Gradle's or Maven's result folders.
   tests are in `src/python/`, `firn.toml` is in the root, and `docs/`, `deploy/orchestrator` and `deploy/ci-hosts` are
   gone; the README says what stands where. The first command makes a new venv in `src/python/orchestrator/`, and the
   old `deploy/orchestrator/.venv` can be deleted. The wheel holds the same files as before.
-
-**Also in this release:** the kernel pins its own 0.84.0 image (#1369).
 
 ## 0.84.0
 
