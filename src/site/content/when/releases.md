@@ -51,6 +51,8 @@ no command declares. No reachable product does that (measured 2026-12-25).
   beside firn's refusal of a pair made the task give the general reason of exit code 4 instead. The exit code and the
   tree were always right.
 
+**Also in this release:** the kernel pins its own 0.83.0 image (#1364).
+
 ## 0.83.0
 
 This release opens M2.3.2 (phases in the TUI).
