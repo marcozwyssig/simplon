@@ -175,6 +175,8 @@ Bias toward caution over speed; for trivial tasks, use judgement.
   development, writing and executing plans, verification before completion,
   code review) go first; implementation skills carry them out. A lookup is not
   a task. Load skills on demand, one per task, never all upfront.
+- **Plans and specs the skills write go to `src/markdown/superpowers/`**, not to
+  `docs/superpowers/`.
 - **No fix before the root cause is found.** Reading the code first often
   produces facts a long lab run cannot.
 - **Use subagents for fan-out reads** and for review before a change goes up.

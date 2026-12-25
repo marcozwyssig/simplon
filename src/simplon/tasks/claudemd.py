@@ -27,6 +27,7 @@ from pathlib import Path
 
 from simplon.kernel import log
 from simplon.manifest import context
+from simplon.model import layouttemplate
 from simplon.tasks import claudeplugins
 
 BEGIN = "<!-- Begin product region: keep this text on regeneration -->"
@@ -45,6 +46,7 @@ def render(product: str, launcher: str, region: str) -> str:
     """The whole CLAUDE.md: the central part for `product`, then `region` between the markers."""
     central = (resources.files("simplon") / "templates" / "CLAUDE.md.j2").read_text(encoding="utf-8")
     central = central.replace("{{ product }}", product).replace("{{ launcher }}", launcher)
+    central = central.replace("{{ superpowers }}", layouttemplate.PLACES["superpowers"])
     return f"{central}{BEGIN}\n{region}{END}\n"
 
 

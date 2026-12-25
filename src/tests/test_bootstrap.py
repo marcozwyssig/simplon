@@ -6,6 +6,7 @@ not clobbered). No Typer, no product deps; AAA throughout, incl. negative cases.
 from simplon.model.command import AggregateCommand
 import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -16,9 +17,10 @@ import simplon
 from simplon.cli import bootstrap
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import environments as env_mod
-from simplon.manifest import layout
+from simplon.manifest import context, layout
 from simplon.manifest import load as manifest
 from simplon.manifest import yamlkeys
+from simplon.tasks import layoutreport
 
 
 def _load_scaffold(name: str = "fooctl"):
@@ -712,6 +714,26 @@ def test_a_fresh_init_places_the_orchestrator_under_src_python(tmp_path):
     assert bootstrap.TEMPLATE_ORCH_DIR == "src/python/orchestrator"
     assert (target / "src/python/orchestrator/requirements.txt").is_file(), "no block under src/python"
     assert not (target / bootstrap.DEFAULT_ORCH_DIR).exists(), "the old default block was written as well"
+
+
+@pytest.mark.parametrize("checkout", [True, False])
+def test_the_layout_report_finds_nothing_left_in_a_fresh_product(tmp_path, monkeypatch, capsys, checkout):
+    """What `init` writes follows the template it switches on (si#1366)."""
+    # arrange
+    target = tmp_path / "demo"
+    assert bootstrap.main(["init", "demo", "--dir", str(target)]) == 0
+    if checkout:
+        subprocess.run(["git", "init", "-q", str(target)], check=True)
+    monkeypatch.setattr(context, "_current", context.ProductContext("demo", target, target / "demo.yaml"))
+    capsys.readouterr()
+
+    # act
+    rc = layoutreport.report()
+
+    # assert
+    out = capsys.readouterr().out
+    assert rc == 0 and "1 conformant, 0 declared, 0 undeclared (0 files)" in out, out
+    assert ("not looked at" in out) is not checkout
 
 
 def test_a_freshly_rendered_manifest_places_support_layout():

@@ -54,6 +54,7 @@ from simplon.manifest import artifactsection, context, outputs
 from simplon.adapters import docker, githubpackages, hostpath
 from simplon.kernel import log
 from simplon.manifest.layout import validate_relative_dir
+from simplon.model import layouttemplate
 from simplon.kernel.run import run
 
 #: The manifest section this module owns. A section rather than flat keys: it is five related values, and
@@ -64,10 +65,9 @@ OUTPUT_KIND = "site"
 
 SECTION = "website"
 
-#: Where a product's Hugo sources are, when its manifest does not say (si#183). `docs/` is the
-#: documentation root - architecture, specs, plans and the site all belong in it, so one repository stops
-#: answering "where is the documentation" in two places. simplon itself used this leaf until si#344 B1
-#: moved its site to `src/site`; its manifest names that path now.
+#: Where a product's Hugo sources are, when its manifest does not say (si#183): the directory template's place for a
+#: website, below `src/` like every other project (si#1366). Until then it was `docs/site`, and a tree that has that
+#: folder keeps it (`OLD_SOURCE`); no reachable manifest used the default when it moved (measured 2026-12-25).
 #:
 #: A DEFAULT AND NOT A RULE, and the difference was measured rather than preferred. si#155 gave this key
 #: no default at all, on the reasoning that one product's layout must not be imposed on the next. That
@@ -91,7 +91,8 @@ SECTION = "website"
 #: build. A default there would recursively delete a directory the product never typed, on the first run
 #: of a manifest whose author forgot a key. `source` is only ever read. The kernel may assume where to
 #: LOOK; it may not assume what to DELETE.
-DEFAULT_SOURCE = "docs/site"
+DEFAULT_SOURCE = layouttemplate.PLACES["site"]
+OLD_SOURCE = "docs/site"
 
 #: Where the product root is bind-mounted inside the container. The kernel's own choice, like docs.py's
 #: `/project`: it is a path INSIDE a container the kernel creates, so no product ever sees it.
@@ -275,7 +276,7 @@ def _inside_the_product(value: str, key: str, where: str) -> str:
         inside="the product root")
 
 
-def declared(data: Mapping[str, object], source: str = "manifest") -> Site:
+def declared(data: Mapping[str, object], source: str = "manifest", *, root: Path | None = None) -> Site:
     """The website the manifest declares, validated LOUDLY.
 
     `image` is required to BE declared rather than defaulted, because it is a statement the kernel
@@ -291,7 +292,8 @@ def declared(data: Mapping[str, object], source: str = "manifest") -> Site:
     names one, and what it names still wins. A missing section fails here, naming the key, rather than as a container run
     against a path that is not there.
 
-    `source` is the one that DOES default, to `DEFAULT_SOURCE`, and the block on that constant is where
+    `source` is the one that DOES default, to `DEFAULT_SOURCE`, or to `OLD_SOURCE` where the product's `root` still has
+    that folder, and the block on that constant is where
     the reasoning and the census behind it live. A product that names a path still gets exactly what it
     named, and the default is normalised by the same `_inside_the_product` a declared path goes through
     rather than being exempted from it. `source: ""` is still a mistake rather than an omission, because
@@ -312,7 +314,8 @@ def declared(data: Mapping[str, object], source: str = "manifest") -> Site:
     # one is ruled on. `_str` draws exactly that line and draws it the same way for every optional key in
     # this section, so `source: ""` and `source: 3` refuse while an omitted key and a bare `source:` (YAML
     # null, which `theme:` and `base_url:` have always read as "not declared") both default.
-    src = _str(section, "source", where) or DEFAULT_SOURCE
+    default = OLD_SOURCE if root is not None and (root / OLD_SOURCE).is_dir() else DEFAULT_SOURCE
+    src = _str(section, "source", where) or default
     theme = _str(section, "theme", where)
     # The image pin is `simplon.adapters.docker.pinned_image` rather than a rule of this module's own (si#47):
     # `docs:render` holds its docToolchain tag to the SAME gate, and so do the images the kernel names
@@ -757,7 +760,7 @@ def build() -> int:
     reported success for nothing.
     """
     ctx = context.current()
-    cfg = declared(ctx.manifest_data(), source=str(ctx.manifest_path))
+    cfg = declared(ctx.manifest_data(), source=str(ctx.manifest_path), root=ctx.root)
     fetched = includes(ctx.manifest_data())
     # si#319: the output tree must be the CALLER'S, not merely writable. `docker.user_args`'s own head
     # records what an earlier root-run hugo leaves behind - a `build/website/index.html` owned by `0:0`

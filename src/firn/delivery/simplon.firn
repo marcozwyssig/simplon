@@ -36,7 +36,7 @@ simplon typeOf simplon.manifest.Product {
     }
     // The Hugo run itself. Its values live in the `site:` section below rather than here, because they
     // are the product's data and `docs:site` reads them through the manifest -- see
-    // src/simplon/tasks/site.py, which is also where the kernel's `source:` default (docs/site) lives;
+    // src/simplon/tasks/site.py, which is also where the kernel's `source:` default (src/site) lives;
     // this manifest names its own `source:` (src/site) in that section since si#344 B1.
     // The acceptance document (si#204), generated exactly the way the reference above is and pinned for
     // the same reason: the Hugo project exists, so where the page belongs is not an open question a
@@ -1162,7 +1162,7 @@ The release check refuses a commit without a green ci.yml run. Typed in a checko
   // The documentation website's data (#2). Five values since si#344 B1. `source:` was ABSENT from si#183 on,
   // so this manifest was the first consumer of the kernel's `docs/site` default; it names `src/site` now,
   // because firn writes into the site (the kinds reference page is generated) and may only write below its
-  // project root, which is `src/`. The DEFAULT stays `docs/site` for every other product, and this repository
+  // project root, which is `src/`. The default is `src/site` too since si#1366, and this repository
   // is therefore no longer the one that exercises it - `test_tasks_site.py` pins the default instead.
   //
   // The other four are required to BE declared. si#155's reasoning holds for them and no longer holds for

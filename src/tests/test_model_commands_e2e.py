@@ -42,6 +42,7 @@ def product(tmp_path, monkeypatch):
     model = tmp_path / "src" / "firn" / "delivery" / "demo.firn"
     model.parent.mkdir(parents=True)
     model.write_text(_MODEL, encoding="utf-8")
+    (tmp_path / "demo.sh").write_text('LAUNCH_ORCH_DIR="$ROOT/src/python/orchestrator"\n', encoding="utf-8")
     monkeypatch.setattr(context, "_current", context.ProductContext.resolve("demo", tmp_path, tmp_path / "demo.yaml"))
     return tmp_path
 

@@ -59,7 +59,7 @@ def test_the_site_section_is_declared_and_valid(product):
     # Assert: the four values Hugo actually needs, plus the theme the page's whole look hangs on.
     #
     # `source` is declared by the manifest since si#344 B1 (it was the kernel's default before);
-    # `test_simplon_names_its_own_site_source_and_the_default_is_unchanged` pins the declaration itself.
+    # `test_simplon_names_its_own_site_source_which_is_the_default` pins the declaration itself.
     assert declared.source == "src/site"
     # `output` is left out of the manifest on purpose, since si#314: a built site is a KIND of
     # build output, so the section must not carry the key at all and the value must still resolve - here
@@ -73,9 +73,9 @@ def test_the_site_section_is_declared_and_valid(product):
     assert declared.base_url.startswith("https://")
 
 
-def test_simplon_names_its_own_site_source_and_the_default_is_unchanged():
-    # arrange: simplon's site moved under src/ (si#344 B1) so firn can write into it. The DEFAULT stays
-    # `docs/site`, because it is every product's (si#183); simplon now names its path instead.
+def test_simplon_names_its_own_site_source_which_is_the_default():
+    # arrange: simplon's site moved under src/ (si#344 B1) so firn can write into it, and since
+    # si#1366 the default is the same place. The manifest still names it.
     from simplon.tasks import site
     import yaml
     data = ownmanifest.document()
@@ -85,7 +85,7 @@ def test_simplon_names_its_own_site_source_and_the_default_is_unchanged():
 
     # assert
     assert declared == "src/site"
-    assert site.DEFAULT_SOURCE == "docs/site"
+    assert site.DEFAULT_SOURCE == declared
     assert (ROOT / declared / "hugo.yaml").is_file()
 
 

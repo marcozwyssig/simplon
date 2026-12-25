@@ -216,3 +216,12 @@ def test_text_after_the_end_marker_is_refused_not_dropped(product, monkeypatch):
     assert rc == 1
     assert product.md.read_text() == before
     assert any("after the end marker" in msg for _, msg in lines)
+
+
+def test_the_central_part_names_the_templates_place_for_plans_and_specs():
+    """si#1366: the skills write to `docs/superpowers/` unless the product's agreements say otherwise."""
+    # act
+    text = claudemd.render("demo", "./demo.sh", "")
+
+    # assert
+    assert "`src/markdown/superpowers/`" in text and "{{" not in text

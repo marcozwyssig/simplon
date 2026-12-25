@@ -200,21 +200,26 @@ def test_a_named_output_still_wins_over_the_kinds_directory():
     assert cfg.output == "public"
 
 
-def test_a_section_that_names_no_source_takes_the_documentation_root():
-    """si#183: `docs/` is where documentation lives, so a product that says nothing lands there.
+@pytest.mark.parametrize("there, source", [((), "src/site"), (("docs/site",), "docs/site"), (("src/site",), "src/site"),
+                                           (("docs/site", "src/site"), "docs/site")])
+def test_a_section_that_names_no_source_takes_the_templates_place(tmp_path, there, source):
+    """si#1366: the website is a project like any other, below `src/`. A product that built from the default of before
+    keeps its `docs/site`, whose folder is on disk.
 
     The one key that gained a default, and the reason it is safe to give it one: `source` is only ever
     READ. The block on `site.DEFAULT_SOURCE` carries the census this was decided on.
     """
     # arrange: the four keys a product must still declare, and no `source`
     section = {key: value for key, value in _SITE.items() if key != "source"}
+    for folder in there:
+        (tmp_path / folder).mkdir(parents=True)
 
     # act
-    cfg = site_task.declared({"website": section})
+    cfg = site_task.declared({"website": section}, root=tmp_path)
 
     # assert
-    assert cfg.source == "docs/site"
-    assert cfg.source == site_task.DEFAULT_SOURCE
+    assert cfg.source == source
+    assert site_task.DEFAULT_SOURCE == "src/site"
 
 
 def test_a_section_that_names_a_source_keeps_it():

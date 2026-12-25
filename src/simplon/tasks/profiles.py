@@ -19,10 +19,12 @@ data, and swapping 19 for 20 is a one-line diff.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from simplon.kernel import log
+from simplon.model import layouttemplate
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,9 @@ target = getattr(importlib.import_module(module), attribute)
 app = target if hasattr(target, "openapi") else target()
 pathlib.Path(sys.argv[2]).write_text(json.dumps(app.openapi(), indent=2) + "\n")
 """
+
+#: Where a command names the product's orchestrator block; `profile` puts the folder in.
+ORCHESTRATOR = "{orchestrator}"
 
 #: The kernel's starting points, one per language. Data, not behaviour: nothing here runs, and after
 #: `support:toolchain` has written a copy into a product's manifest, nothing here reaches that product
@@ -373,7 +378,7 @@ PROFILES: dict[str, Profile] = {
         # `analyse` EXCLUDES THE ORCHESTRATOR, and that is the one thing the docker runs above could not
         # have found - it took driving a real `simplon init` product. `mypy .` over a scaffolded pydemo
         # is rc 1 with FIVE errors and every one of them in the kernel's own scaffold:
-        # `deploy/provision/orchestrator/.../cli.py: Cannot find implementation or library stub for
+        # `<block>/.../cli.py: Cannot find implementation or library stub for
         # module named "simplon"` (and `typer`, and `simplon.manifest.environments`). Not one was about the
         # product. The orchestrator is HOST-venv Python by construction - its `requirements.txt`
         # installs the kernel into `.venv`, and `test:typecheck-python` is the command that checks it,
@@ -382,11 +387,9 @@ PROFILES: dict[str, Profile] = {
         # says so. Measured with it: `Success: no issues found in 3 source files`, rc 0; with a
         # deliberate type error in the product's own package, rc 1 and one error naming that file.
         #
-        # The path is `simplon.cli.bootstrap.DEFAULT_ORCH_DIR`, declared twice on purpose and held together
-        # by `test_the_python_analyse_excludes_the_directory_the_scaffolder_writes`: an import would
-        # give this table behaviour, which is the one thing the module head promises it does not have. A
-        # product that moved it with `--orch-dir`, or that states its roots in a `mypy.ini` the way the
-        # kernel does for itself, edits the scaffolded line - which is what scaffolding is for.
+        # The folder is the product's, filled in by `profile` from what its launcher names (si#1366). A product
+        # that states its roots in a `mypy.ini` the way the kernel does for itself, or moves the block later,
+        # edits the scaffolded line - which is what scaffolding is for.
         #
         # AND THE PRODUCT'S OWN DEPENDENCIES NEED NO MANIFEST EDIT. `toolchain:run`'s variadic `extra`
         # appends, so `build deps -r requirements.txt` installs them beside the two tools; measured, and
@@ -443,7 +446,7 @@ PROFILES: dict[str, Profile] = {
             "analyse": {"workdir": "/src", "network": "none",
                         "env": {"PYTHONUSERBASE": "/src/.simplon-toolchain"},
                         "argv": ["python", "-m", "mypy",
-                                 "--exclude", "^deploy/provision/orchestrator/", "."]},
+                                 "--exclude", f"^{ORCHESTRATOR}/", "."]},
             # THE API CONTRACT AS A GENERATED FILE (si#240). Two positional arguments and both are the
             # product's: the app, spelled the way uvicorn spells it (`MODULE:ATTRIBUTE`, and the product
             # already types that string to run its own server), and where the contract is committed.
@@ -523,8 +526,9 @@ PROFILES: dict[str, Profile] = {
 }
 
 
-def profile(language: str, **params: str) -> Profile:
-    """The profile for a language, with its image resolved from the caller's parameters.
+def profile(language: str, *, orchestrator: str = layouttemplate.PLACES["orchestrator"], **params: str) -> Profile:
+    """The profile for a language, with its image resolved from the caller's parameters and `orchestrator`, the
+    product's orchestrator block, written where a command names it (as a regular expression, si#1366).
 
     An unknown language is refused by NAME and told what exists, because the answer a reader needs there
     is which names exist and how they are spelled - not that the lookup failed.
@@ -543,7 +547,9 @@ def profile(language: str, **params: str) -> Profile:
         log.die(f"firn publishes no firn-builder image before v{'.'.join(map(str, BUILDER_SINCE))} "
                 f"(asked for v{params.get('version')}); name that release or a later one")
         raise SystemExit(1)
-    return Profile(image=prof.image.format(**params), commands=prof.commands,
+    commands = {name: {**body, "argv": [word.replace(ORCHESTRATOR, re.escape(orchestrator)) for word in body["argv"]]}
+                if "argv" in body else body for name, body in prof.commands.items()}
+    return Profile(image=prof.image.format(**params), commands=commands,
                    placements=prof.placements)
 
 

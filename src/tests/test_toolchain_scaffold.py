@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from simplon.cli import bootstrap
-from simplon.manifest import catalogue
+from simplon.manifest import catalogue, context
 from simplon.manifest import load as manifest_mod
 from simplon.tasks import toolchain
 
@@ -415,7 +415,10 @@ def test_host_toolchain_adds_only_the_list_entry(manifest, capsys):
     assert "claude: added to toolchains" in capsys.readouterr().out
 
 
-def test_language_adds_commands_and_the_list_entry(manifest):
+def test_language_adds_commands_and_the_list_entry(manifest, monkeypatch):
+    # arrange: `python` asks the launcher where the block is
+    monkeypatch.setattr(context, "_current", context.ProductContext("demo", manifest.parent, manifest))
+
     # act
     toolchain.scaffold("python", version="3.12")
 
@@ -587,3 +590,20 @@ def test_the_command_help_names_every_toolchain_and_every_host_one_as_versionles
     for host in profiles.HOST_TOOLCHAINS:
         assert host in params["version"]["help"]
     assert "node:" in params["version"]["help"]
+
+
+@pytest.mark.parametrize("extra, block", [((), "src/python/orchestrator"),
+                                          (("--orch-dir", "deploy/orchestrator"), "deploy/orchestrator")])
+def test_the_python_type_check_excludes_the_block_the_launcher_names(tmp_path, monkeypatch, extra, block):
+    """si#1366: it excluded the old default, which a new product does not have, so its type check was red over the
+    kernel's own imports."""
+    # arrange
+    assert bootstrap.main(["init", "demo", "--dir", str(tmp_path), *extra]) == 0
+    monkeypatch.setattr(context, "_current", context.ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
+
+    # act
+    rc = toolchain.scaffold("python", version="3.12")
+
+    # assert
+    argv = yaml.safe_load((tmp_path / "demo.yaml").read_text())["ci"]["build"]["commands"]["analyse"]["with"]["argv"]
+    assert rc == 0 and argv[argv.index("--exclude") + 1] == f"^{block}/"

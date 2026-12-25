@@ -54,7 +54,7 @@ import yaml
 from simplon.manifest import catalogue, context, deliverymodel, launcherenv, layout, outputs, yamllines
 from simplon.adapters import cachedir, docker, hostpath, labinstance
 from simplon.kernel import log
-from simplon.tasks import buildcopy, profiles
+from simplon.tasks import buildcopy, launchers, profiles
 
 
 @dataclass(frozen=True)
@@ -656,7 +656,8 @@ def scaffold(language: str, version: str = "") -> int:
         log.die(f"{language} needs a version: its image is pinned to one "
                 f"(`support toolchain {language} <version>`)")
         raise SystemExit(1)
-    prof = profiles.profile(language, version=version)
+    prof = profiles.profile(language, version=version,
+                            **({"orchestrator": _orchestrator_block()} if language == "python" else {}))
     written, kept = [], []
     by_phase: dict[str, dict[str, object]] = {}
     for key, body in prof.commands.items():
@@ -693,6 +694,16 @@ def scaffold(language: str, version: str = "") -> int:
     for name in kept:
         log.info(f"kept your own '{name}' - scaffolding never overwrites an edited command")
     return 0
+
+
+def _orchestrator_block() -> str:
+    """The product's orchestrator block as its launcher names it; the template's place, said, when none can be read."""
+    ctx = context.current()
+    try:
+        return launchers.launcher_orch_dir(ctx.name, ctx.root, None, who="support toolchain python")
+    except ValueError as unread:
+        log.warn(f"the type check excludes {launchers.TEMPLATE_ORCH_DIR}, where a new product's block is: {unread}")
+        return launchers.TEMPLATE_ORCH_DIR
 
 
 def _refuse_a_model(language: str, path: Path, listed: str, by_phase: Mapping[str, Mapping[str, object]]) -> NoReturn:

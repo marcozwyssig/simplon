@@ -196,7 +196,7 @@ Three commands instead of two, and `deps` is the only one that needs a network:
 deps     python -m pip install --user --no-cache-dir --disable-pip-version-check
                                --no-warn-script-location pytest==9.1.1 mypy==2.3.1
 unit     python -m pytest -q
-analyse  python -m mypy --exclude ^deploy/provision/orchestrator/ .
+analyse  python -m mypy --exclude ^src/python/orchestrator/ .
 ```
 
 (the argv of each, not the manifest block - what `support toolchain` splices in is the ordinary
@@ -231,11 +231,11 @@ $ ./pydemo.sh build analyse   pydemo/broken.py:6: error: Incompatible return val
 **`analyse` excludes the orchestrator, and only a real product could have shown why.** Over a
 hand-made tree `mypy .` is clean. Over a tree `simplon init` produced it is **rc 1 with five errors,
 every one of them `Cannot find implementation or library stub for module named "simplon"` inside
-`deploy/provision/orchestrator/`, and not one of them about the product.** That directory is host-venv
+the orchestrator block, and not one of them about the product.** That directory is host-venv
 Python by construction - its own `requirements.txt` installs the kernel into `.venv` - so a container
 that has neither the kernel nor typer can only produce import noise about it, and
 `test:typecheck-python` is the command that checks it properly. The exclude is what states that the two
-commands have disjoint jobs.
+commands have disjoint jobs. `support toolchain python` writes the folder the product's launcher names (si#1366).
 {{< /callout >}}
 
 ## release

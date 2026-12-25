@@ -293,20 +293,17 @@ def test_the_python_analyse_excludes_the_directory_the_scaffolder_writes():
     kernel into `.venv`, and `test:typecheck-python` is the command that checks it, in the environment
     where its imports exist. A container that has neither can only produce import noise about it.
 
-    THE PATH IS DECLARED TWICE ON PURPOSE. `profiles` is a table with no behaviour and no imports beyond
-    `log`, so it carries the literal rather than importing `bootstrap`; this assertion is what keeps the
-    two from drifting, exactly the way the releases page's FLOOR is held to the page's own prose. That
-    constraint is on the TABLE and not on this file, which is why `bootstrap` is imported at module
-    scope here like every other name.
+    THE FOLDER IS THE PRODUCT'S (si#1366). It was the old default for everybody, so a product with its block at the
+    template's place had the noise back. The caller names it, and without one it is where a fresh `init` writes.
     """
-    # arrange / act
-    argv = profiles.profile("python", version="3.12").commands["analyse"]["argv"]
-    excluded = argv[argv.index("--exclude") + 1] if "--exclude" in argv else ""
+    # arrange
+    def excluded(**named):
+        argv = profiles.profile("python", version="3.12", **named).commands["analyse"]["argv"]
+        return argv[argv.index("--exclude") + 1]
 
-    # assert
-    assert bootstrap.DEFAULT_ORCH_DIR in excluded, (
-        f"the scaffolded orchestrator lives at {bootstrap.DEFAULT_ORCH_DIR!r} and this excludes "
-        f"{excluded!r}; mypy in a container cannot resolve its host-venv imports")
+    # act / assert
+    assert excluded() == f"^{bootstrap.TEMPLATE_ORCH_DIR}/"
+    assert excluded(orchestrator="deploy/orch.v2") == r"^deploy/orch\.v2/"
 
 
 def test_the_python_bodies_survive_the_toolchain_gate():

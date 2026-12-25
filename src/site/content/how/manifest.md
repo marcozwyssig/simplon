@@ -559,7 +559,7 @@ website:
   output: "build/website"
   base_url: "https://example.github.io/myctl/"
   theme: "github.com/imfing/hextra@v0.12.3"
-  # source: "docs/site"   # omitted: that is the default
+  # source: "src/site"   # omitted: that is the default
 ```
 
 `image` and `output` are **required to be declared** rather than defaulted. A kernel that named the image
@@ -567,9 +567,10 @@ would be choosing a documentation generator on every product's behalf, and one t
 would hand a recursive delete a directory nobody typed. A missing section fails at load, naming the key,
 instead of as a container run against a directory that is not there.
 
-**`source` defaults to `docs/site`** (si#183). `docs/` is the documentation root - architecture, specs,
-plans and the site all belong in it - so a product that says nothing lands on the convention, and one
-that names a path still gets exactly what it named. Omitting the key is the recommended way to write it.
+**`source` defaults to `src/site`** (si#1366), the [directory template](../../with-what/layout/)'s place for a
+website, so a product that says nothing lands on the convention, and one that names a path still gets exactly what it
+named. Until 0.85.0 the default was `docs/site` (si#183), and a tree that has a `docs/site` folder keeps it. Omitting
+the key is the recommended way to write it.
 Note the line the default does not cross: `source` is only ever read, `output` is handed to
 `shutil.rmtree` before every build, and that is the whole reason one of them has a default and the other
 never will.
@@ -582,7 +583,7 @@ under the product root, for a blunter reason: `output` is handed to a recursive 
 `output: /var/tmp/x` would delete `/var/tmp/x`.
 
 **It is a default and not a rule, and that was measured rather than preferred.** A `source:` outside
-`docs/` REFUSED would turn away a product that has done nothing wrong. Measured over the same population
+one place REFUSED would turn away a product that has done nothing wrong. Measured over the same population
 si#159 and si#172 used - every manifest this kernel can reach: its own, the five then in
 `simplon.cli.surface.CONSUMERS`, and secure-windows-images - three of those seven declare a `site:` section
 and the three do not agree: cleon at `site`, biz-cockpit at `docs/website`, simplon at `docs/site` (until si#344 B1; it names `src/site` now, and the argument below was made at `docs/site`). Two of those three would
@@ -591,9 +592,7 @@ this platform declines to write ([the rules chapter](../../with-what/rules/) say
 
 By that same count the default serves none of the three, because all three name the key. It is for the
 **fourth**: the day your product gets a website, it writes four keys instead of five and lands on the
-convention without having had to read this page. Simplon itself is the first consumer - its own manifest
-leaves `source:` out, so the default is exercised by every `build docs` in the kernel's own repository
-rather than only by a test.
+convention without having had to read this page.
 
 **Deploying the site to GitHub Pages is a switch, not a consequence of the section** (si#862). A product
 whose release workflow the kernel derives says when and with which command:
