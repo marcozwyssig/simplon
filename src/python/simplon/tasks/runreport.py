@@ -50,7 +50,7 @@ import re
 import shutil
 import time
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -178,8 +178,9 @@ def _tally(path: Path) -> tuple[int | None, int]:
     return cases, red
 
 
-def _stamp(path: Path) -> list[object]:
-    return [str(path), path.stat().st_mtime_ns]
+def _stamp(path: Path) -> tuple[str, int]:
+    """A result file as a hand-in claims it, so a lookup and never a search: a suite leaves over 100000 of them."""
+    return str(path), path.stat().st_mtime_ns
 
 
 def _named_dirs(cfg: "Suites | None", root: Path) -> list[Path]:
@@ -267,9 +268,8 @@ class HandIn:
                         self.directory.parent.parent, outputs.root() / outputs.HOME, outputs.root() / "cache"])
                         if _stamp(path) not in claimed]
         self._take(mine)
-        names = {path.name for path in mine}
-        self.record["claims"] = [_stamp(path) for path in dict.fromkeys((*mine, *declared))
-                                 if path in mine or path.name in names]
+        names = {path.name for path in mine}  # every one of `mine` is in it, and a declared copy of one
+        self.record["claims"] = [_stamp(path) for path in dict.fromkeys((*mine, *declared)) if path.name in names]
         for path in _files(self.directory):
             if path.name.endswith("-result.json") or path.suffix.lower() in (".xml", ".trx"):
                 cases, red = _tally(path)
@@ -279,9 +279,15 @@ class HandIn:
         self._write()
 
 
-def _claims(handins: Path) -> list[object]:
+def _claims(handins: Path) -> frozenset[tuple[str, int]]:
     """The files hand-ins already took, as (path, mtime): a file is one level's result and no other's."""
-    return [claim for _, record in _read(handins) for claim in _list(record.get("claims"))]
+    return _claimed(record for _, record in _read(handins))
+
+
+def _claimed(records: Iterable[Mapping[str, object]]) -> frozenset[tuple[str, int]]:
+    """What `records` claim, as `_stamp` spells it; JSON gives a pair back as a list."""
+    return frozenset((str(claim[0]), int(claim[1])) for record in records for claim in _list(record.get("claims"))
+                     if isinstance(claim, (list, tuple)) and len(claim) == 2)
 
 
 def _list(value: object) -> list[object]:
@@ -574,8 +580,8 @@ def render(cfg: "Suites | None", *, run: str = "", since: "float | None" = None)
     lines = assemble(dst, handins=handins, expected=expected, run=run, since=since)
     shared = reports / "allure-results"
     # After a merge a file lies in the shared directory AND in the hand-in that took it from the same source.
-    claimed = [claim for _, record in handins if _belongs(record, run, since) for claim in _list(record.get("claims"))]
-    names = {Path(str(claim[0])).name for claim in claimed if isinstance(claim, list)}
+    claimed = _claimed(record for _, record in handins if _belongs(record, run, since))
+    names = {Path(path).name for path, _ in claimed}
     unclaimed = {path.name for directory in _named_dirs(cfg, root) if directory.is_dir() for path in _files(directory)
                  if _stamp(path) not in claimed and (since is None or path.stat().st_mtime >= since)}
     if shared.is_dir():
