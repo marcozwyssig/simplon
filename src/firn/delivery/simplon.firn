@@ -1005,6 +1005,10 @@ The release check refuses a commit without a green ci.yml run. Typed in a checko
       text = "ghr-8"
     }
   }
+  // si#1366: the directory template, so the test reports and the suites' venvs are below `build/` too.
+  layout typeOf simplon.manifest.Layout {
+    template = 1
+  }
   // The container image simplon builds of itself (si#200), read by `build:image` / `release:image`.
   //
   // THE REGISTRY IS GHCR, AND IT USED TO BE DOCKER HUB (si#313). The change is a credential rather than a
@@ -1055,7 +1059,7 @@ The release check refuses a commit without a green ci.yml run. Typed in a checko
       // this is the line that tells the report step to merge them. `orchestrator.cli:ALLURE_RESULTS` is
       // the same path spelled absolutely, and a directory that is not there is NAMED by the report step
       // rather than quietly contributing nothing.
-      results_from = "tests/allure-results"
+      results_from = "build/allure-results"
       announce = "unit gate: the pytest suite under src/python/tests/, run from inside it so its conftest applies"
     }
     // WHAT THE REPORT STEP MERGES, and the gate's `results_from:` above is NOT it - measured on
@@ -1066,7 +1070,7 @@ The release check refuses a commit without a green ci.yml run. Typed in a checko
     // routes to the archive are real and a product may take either.
     report typeOf simplon.manifest.SuitesReport {
       entry merge typeOf simplon.pipeline.Value {
-        texts = "tests/allure-results"
+        texts = "build/allure-results"
       }
     }
   }

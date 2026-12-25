@@ -55,6 +55,14 @@ def test_a_key_the_m2_knows_is_a_property_and_any_other_an_entry():
     assert 'gates unit {\nsuite = "tests/unit"\nentry made_up {\nnumber = 3\n}\n}' in body
 
 
+def test_the_layout_version_is_a_number_in_the_model():
+    # arrange / act: as a text it reached the kernel as `"1"`, which is no version it knows (si#1366)
+    body = _body("layout: { template: 1 }\n")
+
+    # assert
+    assert "layout {\ntemplate = 1\n}" in body
+
+
 def test_a_value_of_another_shape_than_its_property_is_an_entry():
     # arrange: `args` is a flag in the M2, and the loader is who judges what a manifest may say
     body = _body('suites:\n  gates: [{ name: unit, args: "yes" }]\n')

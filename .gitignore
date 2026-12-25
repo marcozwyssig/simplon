@@ -37,14 +37,6 @@ src/site/resources/
 src/site/public/
 src/site/.hugo_build.lock
 
-# The test report and the raw results behind it (si#248). Both are OUTPUTS of a run: `test suite` writes
-# the raw allure results and `test report` merges them into a timestamped single-file archive. They sit
-# beside the suite rather than under build/ because that is where `suites:` declares them, and they are
-# ignored for the same reason build/ is - committing a report would put a run's verdict in the tree,
-# where the next reader cannot tell which run it belongs to.
-tests/allure-results/
-tests/reports/
-
 # firn's build cache in simplon's firn project (si#371). firn v0.1.0 writes one (build.bin, inputs.hash) with
 # one target and none with two (measured 2026-10-12 by si#344 B1's final review; Task 5's "still written"
 # was a leftover). The line stays for a one-target run and a test's copy; what `firn gen` writes is committed

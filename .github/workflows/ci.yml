@@ -455,7 +455,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-results-ci-ci-${{ github.run_attempt }}
-          path: tests/reports/levels/
+          path: build/reports/levels/
           if-no-files-found: warn
           retention-days: 30
       - if: always()
@@ -793,7 +793,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-results-ci-test-suite-python-${{ matrix.python }}-${{ github.run_attempt }}
-          path: tests/reports/levels/
+          path: build/reports/levels/
           if-no-files-found: warn
           retention-days: 30
 
@@ -1749,13 +1749,13 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           pattern: test-results-ci-*
-          path: tests/reports/jobs
+          path: build/reports/jobs
       - if: always()
         run: exec ./simplon.sh test report
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: allure-report
-          path: tests/reports/*.html
+          path: build/reports/*.html
           if-no-files-found: error
           retention-days: 90

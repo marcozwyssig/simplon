@@ -73,6 +73,8 @@ only named Gradle's or Maven's result folders.
   product's manifest, so one written before is corrected there: the folder after `--exclude` in `build analyse`.
 - **The generated `CLAUDE.md` names `src/markdown/superpowers/`** (si#1366) as the place for plans and specs the agent
   skills write.
+- **`template = 1` works in a firn model** (si#1366). Under `layout` it was typed as a text, so a model that said it was
+  refused as a version the kernel does not know. A migrated model had it as an untyped entry and was not affected.
 - **For people who work on simplon itself** (si#1366): the repository follows the directory template. The code and its
   tests are in `src/python/`, `firn.toml` is in the root, and `docs/`, `deploy/orchestrator` and `deploy/ci-hosts` are
   gone; the README says what stands where. The first command makes a new venv in `src/python/orchestrator/`, and the

@@ -86,7 +86,7 @@ def build_wheel() -> int:
 #: spellings of one path, which is a second source; what keeps them together is that `test report` says
 #: out loud when a declared source directory is not there, rather than merging nothing and reporting
 #: green.
-ALLURE_RESULTS = ROOT / "tests" / "allure-results"
+ALLURE_RESULTS = ROOT / "build" / "allure-results"
 
 def test_suite() -> int:
     """Run the pytest suite. Runs from src/python/tests/, so conftest applies.

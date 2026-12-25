@@ -112,6 +112,9 @@ texts:
   - |
     three
     lines
+# a number the kernel reads as one
+layout:
+  template: 1
 number: 42
 off_switch: off
 nothing: ~
