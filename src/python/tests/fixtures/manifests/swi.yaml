@@ -408,7 +408,7 @@ build:
     # That way they cannot drift apart - which was the most common cause of failures in the previous
     # version.
     administrator_user: "Administrator"
-    administrator_password: "Template2019!"
+    administrator_password: "placeholder"
 
     # --- Locale and region -------------------------------------------------------------------------
     ui_language: "en-US"
@@ -491,7 +491,7 @@ build:
     # it from a secret is #49, which deliberately carries the history rewrite with it - a build that
     # demands an environment variable to protect a password still sitting in `git log` costs every user a
     # setup step and buys nobody anything.
-    emergency_admin_password: "c0p!K2aQXcL$4aORHT"
+    emergency_admin_password: "placeholder"
 
   # --- WHAT TELLS THE THREE RELEASES APART ----------------------------------------------------------
   #
