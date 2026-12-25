@@ -32,6 +32,9 @@ delivery/model src/firn/delivery`, then a `delivery/firn.pin` to `src/firn/deliv
 `delivery/` is deleted. For the editor it adds the
 [`firn.toml` of simplon's own model](https://github.com/marcozwyssig/simplon/blob/main/src/firn/delivery/firn.toml)
 beside it. Only simplon was on a model (measured 2026-12-25). The launchers stay as they are.
+Nobody has to move a directory: the template is reported, not enforced ([the steps](../../how/manifest/#moving-an-existing-product-to-the-template)
+for a product that wants to). A product with the `claude` toolchain runs `./<product>.sh support claude md` and commits
+the result.
 
 **What changed in every release:**
 
@@ -43,6 +46,21 @@ beside it. Only simplon was on a model (measured 2026-12-25). The launchers stay
 - **Another firn model in the same product keeps working** (si#1365), as long as a `firn.toml` at the repository root
   names its own folders and not all of `src/firn`
   ([beside another firn model](../../how/manifest/#the-manifest-as-a-firn-model)).
+- **`support layout` covers the whole repository** (si#1366). It reads git's files, finds a component by its build file at
+  any depth, and reports each folder outside `src`, the tests directory and the root list with its number of files. The
+  last line is the number of files left to move. It still exits 0 on every tree it could read, so expect a longer report
+  and no red step; a git that does not answer is red now instead of "0 undeclared".
+- **`layout:` takes more** (si#1366): fourteen technology names instead of six, nested keys such as `java/shop/orders`, and
+  a single file as a project. The names, the root list and the kernel's places are the firn package `simplon.layout`, which
+  ships in the metamodel, so a blueprint can read them ([the tables](../../with-what/layout/)).
+- **An orchestrator block can move** (si#1366): `git mv` the folder, then `simplon init --dir . --launchers-only --orch-dir
+  <new>`. Before, that refused and named `init --force`, which refused as well and named `--launchers-only`.
+- **`website: source:` defaults to `src/site`** (si#1366). A tree with a `docs/site` folder keeps that default.
+- **`support toolchain python` excludes the product's own orchestrator block from the type check** (si#1366). It excluded
+  the folder of older products, so a new product's check was red over the kernel's imports. The line is in the
+  product's manifest, so one written before is corrected there: the folder after `--exclude` in `build analyse`.
+- **The generated `CLAUDE.md` names `src/markdown/superpowers/`** (si#1366) as the place for plans and specs the agent
+  skills write.
 
 ## 0.84.0
 

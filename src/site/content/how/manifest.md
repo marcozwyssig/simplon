@@ -3790,14 +3790,22 @@ layout:
   tests: tests            # default: tests
 ```
 
-**The directory template (si#936)** is four more keys, all optional. `template: 1` is the marker (the int
-`1`, nothing else: `"1"`, `true` and `2` are refused). The three maps are keyed `<technology>/<project>`,
-the technology one of `cpp`, `dotnet`, `java`, `python`, `site`, `firn` (a project can be declared under `firn`, but `firn` is not an output kind), and each value is a plain relative path:
+**The directory template (si#936, for the whole repository since si#1366)**: what you author stands in
+`src/<technology>/<component>`, your suites in `tests/`, and at the root only what a tool looks for there. The
+technology names, the root list and the kernel's own places are tables on [the template's page](../../with-what/layout/).
+
+It is four more keys, all optional. `template: 1` is the marker (the int
+`1`, nothing else: `"1"`, `true` and `2` are refused). The three maps say where something stands instead. A key is
+`<technology>/<project>`, the technology one of the template's names and the project at any depth, and a value is a plain
+relative path:
 
 ```yaml
 layout:
   template: 1
-  projects:      {java/netctl: src/netctl/src/java}       # where a project's sources sit
+  projects:                                               # where a project's sources sit
+    java/netctl: src/netctl/src/java
+    java/shop/orders: services/orders                     # stands for src/java/shop/orders
+    markdown/changelog: CHANGELOG.md                      # one file is a project too
   project_tests: {java/netctl: src/netctl/test}           # where its tests sit
   outputs:       {java/netctl: build/netctl}              # where its build output lands
 ```
@@ -3813,6 +3821,43 @@ On its own the marker changes nothing `layout` answers. With `template: 1` three
 The output root itself does not move.
 
 Nothing here refuses a tree, only a value that cannot be read.
+
+**`support layout` counts what is left.** It reads the files git tracks or would track:
+
+```text
+  conformant  src/java/shop/orders  (src/<technology>/<project>)
+  declared    docs/website  (src/site/shop, 8 files)
+  undeclared  docs/adr  (outside src, tests and the root list, 22 files)
+1 conformant, 1 declared, 1 undeclared (22 files)
+```
+
+A component is found by its build file, at any depth. The orchestrator block needs no line in `layout:`, because the
+launcher names it. The command exits 0 on every tree it could read; where git does not answer it is red, and in a tree
+without a checkout the last line says that only `src` and the tests directory were read.
+
+#### Moving an existing product to the template
+
+Nothing forces a move: declared is a final state too. Each step below is one commit, green on its own, and lowers the
+last number of `support layout`.
+
+1. **Declare everything that deviates**, in `projects`, `project_tests` and `tests`, until the report says
+   `0 undeclared`. From here each step moves one folder and removes its line.
+2. **Documents:** `docs/adr` and the like to `src/markdown/` or `src/adoc/`, plans and specs of the agent skills to
+   `src/markdown/superpowers/`. Check the links between pages and to code.
+3. **The website** to `src/site`, and `website: source:` with it. Check that the site builds with the same pages.
+4. **Dockerfiles** to `src/docker/<image>/` and **compose files** to `src/compose/<stack>/`, with `dockerfile:` and
+   `compose:` in the manifest. The build context stays the root, so `COPY` lines stay; check the relative paths inside a
+   compose file. A running stack that reads its compose file from git asks for the old path until it is deployed again.
+5. **The orchestrator block:** `mkdir -p src/python`, `git mv <old> src/python/orchestrator`, then
+   `simplon init --dir . --launchers-only --orch-dir src/python/orchestrator`. Check for the old path in the manifest,
+   `mypy.ini` and `.dockerignore`, then run `./<product>.sh help`.
+6. **One firn project:** `firn.toml` at the root. Its `model` names folders such as `src/firn/model` and not `src/firn`,
+   which would load the [delivery model](#the-manifest-as-a-firn-model) too. With several projects each keeps its own.
+7. **`template: 1`.** It moves reports, suite venvs and rendered documents below the output root, so check each CI step
+   that uploads `tests/reports`, and `outputPath` in the docToolchain configuration.
+8. **Code**, component by component, only where you want it.
+
+`deploy/completions`, `deploy/image/image.pin` and `deploy/carriers` are the kernel's own and stay where they are.
 
 **`build_root:` is the question `workdir:` looks like it answers and does not.** `workdir:` is the path
 your tree is *mounted* at inside the container - `toolchain:run` writes

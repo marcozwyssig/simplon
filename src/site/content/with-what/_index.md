@@ -20,6 +20,7 @@ what was intended.
   {{< card link="surface/" title="What you may import" subtitle="The kernel has two public surfaces - tasks by coordinate and modules by import. Which modules are promised, which are its own, and what happens when one moves." >}}
   {{< card link="test-levels/" title="Test levels" subtitle="The `suites:` section: gates in order, clear versus append, attaching a non-pytest runner, and the hook contract." >}}
   {{< card link="environments/" title="Environments" subtitle="Env-first groups, the environment matrix, and why `build` refuses a target." >}}
+  {{< card link="layout/" title="Directory template" subtitle="Generated from the template's model: the technology names, what may stand at the root and for which tool, and the kernel's own places." >}}
   {{< card link="rules/" title="The rules" subtitle="Six rules the kernel is built on, each with the mechanism that forces it." >}}
   {{< card link="commands/" title="Command reference" subtitle="Generated from the assembled application on every build." >}}
   {{< card link="acceptance/" title="Acceptance scenarios" subtitle="Generated from the product's own .feature files on every build: every scenario, every step, and the address a verdict is recorded against." >}}
