@@ -11,8 +11,10 @@ from simplon.manifest.context import ProductContext
 from simplon.tasks import dockerdisk
 
 LOW, ROOMY = "overlay 100 92 8 92% /var/lib/docker", "overlay 100 40 60 40% /var/lib/docker"
-NEXUS = {"compose_file": "nexus.yml", "container": "shop-nexus", "volume": "shop-nexus-data",
+NEXUS = {"compose_file": "nexus.yml", "container": "shop-nexus", "cli": "./shop.sh", "repositories_script": "repos.sh",
+         "probe_image": "busybox", "volume": "shop-nexus-data",
          "group_command": "support nexus", "base_url_env": "SHOP_NEXUS", "mirrors_config": "mirrors.env",
+         "content_probe_path": "/repository/docker-hub/v2/",
          "proxy_repositories": [{"name": "docker-hub", "format": "docker", "api": "docker/proxy"}]}
 PINS = {"enabled_env": "SHOP_DISK_GUARD", "min_free_env": "SHOP_DISK_MIN_FREE_PCT"}
 
