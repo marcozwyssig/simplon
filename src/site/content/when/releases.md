@@ -66,6 +66,8 @@ the result.
   gone; the README says what stands where. The first command makes a new venv in `src/python/orchestrator/`, and the
   old `deploy/orchestrator/.venv` can be deleted. The wheel holds the same files as before.
 
+**Also in this release:** the kernel pins its own 0.84.0 image (#1369).
+
 ## 0.84.0
 
 This release continues M2.3 (what the products asked for).
