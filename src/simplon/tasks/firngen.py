@@ -464,8 +464,9 @@ def _moved(where: str, result: Result | None, old: str, new: str, *, check: bool
     if not codes and result.out.strip():
         print(result.out, file=sys.stderr, end="" if result.out.endswith("\n") else "\n")
     meaning = None
-    if codes and all(_REGIONS_REFUSED.fullmatch(code) for code in codes):
-        meaning = f"REFUSED - nothing was moved from {old} to {new}; {', '.join(sorted(set(codes)))} above says why"
+    errors = [code for code in codes if code.startswith("E")]      # si#1362: a warning refuses nothing
+    if errors and all(_REGIONS_REFUSED.fullmatch(code) for code in errors):
+        meaning = f"REFUSED - nothing was moved from {old} to {new}; {', '.join(sorted(set(errors)))} above says why"
     elif result.rc == 2 and "Unmatched argument" in (said := result.out + result.err) and "'regions'" in said:
         meaning = _NO_REGIONS
     name_rc(result.rc, who=where, meanings={result.rc: meaning} if meaning else None)

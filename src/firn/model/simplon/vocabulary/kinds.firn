@@ -131,6 +131,12 @@ File typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {
     range = firn.core.StringLiteral
     subjectCardinality = 0..N
   }
+  // si#1057 (netctl, firn, 2026-12-25): the NAME of the secret `build:fetch` reads `url:` with, a release asset of
+  // another repository on github.com. Never the token itself, and for no mirror. The word is `open_vsx:`'s.
+  property token_from typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
   property sha256 typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1

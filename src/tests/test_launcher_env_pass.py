@@ -27,6 +27,7 @@ from simplon.cli import bootstrap
 from simplon.manifest import launcherenv, load as manifest
 from simplon.tasks import toolchain
 from test_launch_container import _product, _run
+from test_launcher_venv_interpreter import _product as venv_product
 
 SECRET = "s3cret-value-that-must-not-appear"
 
@@ -99,6 +100,48 @@ def test_a_declared_name_never_reaches_the_install_or_the_check_container(tmp_pa
     assert " -e VSCE_PAT " in f" {kernel} "
 
 
+@pytest.mark.parametrize("name", ["DEMOCTL_TOKEN", "DELIVERY_TOKEN", "GH_TOKEN"])
+def test_a_declared_name_the_launcher_forwards_anyway_is_on_the_kernels_line_alone(tmp_path, name):
+    """si#757, completed: the declaration decides where a name goes, whichever namespace it is written in."""
+    # arrange
+    root = _product(tmp_path)
+    _declare(root, build=name)
+    assert bootstrap.main(["init", "democtl", "--dir", str(root), "--launchers-only"]) == 0
+
+    # act
+    done = _run(root, "support", "doctor", env={name: SECRET, "DEMOCTL_OTHER": "x"})
+
+    # assert: once, on the third line; an undeclared name of the product's own is on all three, as before
+    assert done.returncode == 0, done.stderr
+    assert [f" {line} ".count(f" -e {name} ") for line in done.docker] == [0, 0, 1], done.docker
+    assert [f" {line} ".count(" -e DEMOCTL_OTHER ") for line in done.docker] == [1, 1, 1], done.docker
+
+
+def test_the_venv_routes_install_runs_without_the_declared_names_and_the_kernel_with_them(tmp_path):
+    """The same rule where there is no container, for a name bash cannot hold as a variable too (si#824)."""
+    # arrange: a whole venv whose pip records the names it was started with, and a kernel that does the same
+    venv = venv_product(tmp_path)
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True, timeout=300)
+    record = "import os, pathlib\npathlib.Path({!r}).write_text(' '.join(os.environ))\n"
+    (venv / "bin" / "pip").write_text(f"#!{venv}/bin/python\n" + record.format(str(tmp_path / "pip.names")))
+    (venv / "bin" / "pip").chmod(0o755)
+    (venv.parent / "orchestrator" / "__main__.py").write_text(record.format(str(tmp_path / "kernel.names")))
+    (tmp_path / "demo.sh").write_text(bootstrap._render_launcher(
+        "demo", "launch.sh.j2", "deploy/orchestrator", ("DEMO_TOKEN", "my-haus_PASSWORD"), module="orchestrator"))
+    declared = {"DEMO_TOKEN", "my-haus_PASSWORD"}
+    env = {**_env_without("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"), "DELIVERY_ROUTE": "venv", "DEMO_OTHER": "x",
+           **dict.fromkeys(declared, SECRET)}
+
+    # act
+    done = subprocess.run(["bash", str(tmp_path / "demo.sh")], capture_output=True, text=True, env=env, timeout=300)
+
+    # assert
+    assert done.returncode == 0, done.stderr
+    install, kernel = (set((tmp_path / f"{who}.names").read_text().split()) for who in ("pip", "kernel"))
+    assert "DEMO_OTHER" in install and not declared & install
+    assert declared <= kernel
+
+
 def test_a_declared_name_the_host_does_not_set_is_not_forwarded_at_all(tmp_path):
     # arrange
     root = _declaring(tmp_path)
@@ -163,6 +206,21 @@ def test_the_batch_launcher_forwards_the_list_by_name_and_exports_it(tmp_path):
     assert "python -u -m" in runs[-1]
     assert '-e "DELIVERY_ENV_PASS=%LAUNCH_ENV_PASS%"' in cmd
     assert 'if /i "%~1"=="DELIVERY_ENV_PASS" goto :eof' in cmd
+    # a declared name in one of the namespaces is left to `:pass`, before `:forward` puts it on every line
+    forward = cmd.split("\n:forward\n")[1].split("\n:pass\n")[0]
+    left = 'for %%P in (%LAUNCH_ENV_PASS%) do if /i "%~1"=="%%P" goto :eof'
+    assert left in forward and forward.index(left) < forward.index('set "DOCKER_ENV=')
+
+
+def test_the_batch_launchers_venv_install_runs_without_the_declared_names():
+    """Text only, as the rest of the `.cmd`: there is no Windows here to run it on."""
+    cmd = bootstrap._render_launcher("democtl", "launch.cmd.j2", "deploy/provision/orchestrator", ("VSCE_PAT",))
+
+    lines = [line.strip() for line in cmd.split("\n:venv_ready\n")[1].splitlines()]
+    at = next(i for i, line in enumerate(lines) if "-m pip install" in line)
+
+    assert lines[at - 2:at] == ["setlocal", 'for %%N in (%LAUNCH_ENV_PASS%) do set "%%N="']
+    assert lines[at + 1] == "endlocal"
 
 
 def test_a_broken_section_stops_launchers_only_with_the_loaders_sentence(tmp_path, capsys):

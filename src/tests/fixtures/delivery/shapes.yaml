@@ -71,6 +71,11 @@ artifacts:
     build_args: { VERSION: "3", "a.b": 1 }   # behind a table
     name: { any: [thing] }
   library: { kind: maven, modules: [one, two], group: org.example }
+  tool:
+    kind: file
+    path: "build/tool.bin"
+    url: "https://github.com/o/n/releases/download/v1/tool.bin"
+    token_from: TOOLS_TOKEN
 
 output: build            # a section that is a scalar
 suites:

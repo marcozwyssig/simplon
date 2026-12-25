@@ -1931,7 +1931,8 @@ def passed_secrets(leaf: TaskCommand, words: str, where: str) -> dict[str, str]:
             continue
         if name.upper().startswith("GITHUB_"):
             raise ValueError(
-                f"{where}: '{words}' passes {name} in `env: pass:`, and a derived workflow fills such a name "
+                f"{where}: '{words}' passes {name} in `env: pass:`, or fetches an entry "
+                f"whose `token_from:` names it, and a derived workflow fills such a name "
                 f"from the Actions secret of the same name - but GitHub refuses a secret named GITHUB_*, so "
                 f"there is nothing to set. The run's own GITHUB_TOKEN reaches a leaf whose task declares "
                 f"`token: github`; take {name} out of `env: pass:`, or declare `token: github` for that")

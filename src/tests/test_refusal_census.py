@@ -1786,6 +1786,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # the file the build wrote, at run time; it stands in a module the walk covers, and each answer is its own.
     ("artifactsection", "tag_from", "and an entry has one tag"): DIAGNOSIS,
     ("artifactsection", "tag_from", "`tag_from:` is exactly"): DIAGNOSIS,
+    # si#1057: `token_from:`. A token in the name's place reads an unset variable, and a url that is no release asset of
+    # github.com is sent no token, so the key would do nothing.
+    ("artifactsection", "token_from", "is not the name of a variable"): DIAGNOSIS,
+    ("artifactsection", "token_from", "is for a release asset on github.com"): DIAGNOSIS,
     ("artifactsection", "read_tag", "there is no such file"): DIAGNOSIS,
     ("artifactsection", "read_tag", "it could not be read"): DIAGNOSIS,
     ("artifactsection", "read_tag", "no line of it is"): DIAGNOSIS,

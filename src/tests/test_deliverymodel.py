@@ -79,12 +79,13 @@ def test_the_trigger_of_a_workflow_is_on_whether_it_is_quoted_or_not():
 def test_an_artifact_is_of_the_class_of_its_kind_and_its_keys_are_properties():
     # arrange: the four shapes a kind's key has - text, texts, table, untyped (si#647)
     body = _body("artifacts:\n  checked: { kind: test-result }\n  app: { kind: image, tag: v1, platforms: [a, b], "
-                 "build_args: { X: 1 }, name: n }\n")
+                 "build_args: { X: 1 }, name: n }\n  tool: { kind: file, token_from: TOOLS_TOKEN }\n")
 
     # assert
     assert "artifacts checked typeOf simplon.vocabulary.TestResult {\n}" in body
     assert ('artifacts app typeOf simplon.vocabulary.Image {\ntag = "v1"\nplatforms = "a", "b"\n'
             'build_args X {\nnumber = 1\n}\nname {\ntext = "n"\n}\n}') in body
+    assert 'artifacts tool typeOf simplon.vocabulary.File {\ntoken_from = "TOOLS_TOKEN"\n}' in body    # si#1057
     assert "kind" not in body
 
 

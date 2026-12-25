@@ -69,7 +69,8 @@ THE NAMES THE LAUNCHER SETS ITSELF ARE REFUSED, and they are read off the launch
 typed a second time here: every `-e NAME=...` the container line writes, plus the `LAUNCH_` namespace the
 launcher's own parameters live in. Forwarding the host's `HOME` or `PYTHONPATH` over the launcher's would
 break the container, so that is a diagnosis. A name the launcher already forwards (`GH_TOKEN`,
-`<PRODUCT>_*`, a `DELIVERY_*` it does not set) is accepted quietly: declaring it changes nothing.
+`<PRODUCT>_*`, a `DELIVERY_*` it does not set) is accepted quietly, and is then on the kernel's line alone like
+every declared name (si#757).
 
 LIBRARY BY INTENT, pure apart from reading the two templates the kernel ships, and it names no product.
 """

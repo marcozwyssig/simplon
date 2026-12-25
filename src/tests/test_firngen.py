@@ -1434,6 +1434,22 @@ def test_a_failure_after_the_first_pair_says_what_was_moved(monkeypatch, capsys)
     assert "1 of 2 pair(s) had been moved" in got.err
 
 
+@pytest.mark.parametrize("codes,refused_by", [
+    (["E191"], "E191"), (["W102", "E191", "W102"], "E191"), (["E192", "W030"], "E192"),
+    (["E191", "E181"], ""), (["W303"], "")])
+def test_a_warning_beside_a_refusal_does_not_hide_it(monkeypatch, capsys, codes, refused_by):
+    # si#1362: any warning firn reported turned the reason into rc 4's general one, which named codes nobody reported.
+    diagnostics = [{"code": code, "message": "m"} for code in codes]
+    _answers(monkeypatch, Result(rc=4, out=json.dumps({"diagnostics": diagnostics}), err=""))
+
+    assert firngen.regions_move(_Move(), pairs=["a=b"]) == 4
+
+    err = capsys.readouterr().err
+    assert all(f"firn {code}:" in err for code in codes)
+    assert ("REFUSED" in err) is bool(refused_by)
+    assert f"from a to b; {refused_by} above says why" in err if refused_by else "OUTPUT_NOT_CURRENT" in err
+
+
 def test_a_move_stopped_at_its_limit_is_not_said_to_have_changed_nothing(monkeypatch, capsys):
     _answers(monkeypatch, Result(rc=-9, out="", err="", timed_out=True))
 
