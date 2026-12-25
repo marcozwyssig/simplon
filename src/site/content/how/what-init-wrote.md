@@ -80,8 +80,9 @@ simplon init --dir . --launchers-only
 
 It rewrites `<product>.sh` and `<product>.cmd` and touches nothing else (si#407). The block dir is read
 off the `LAUNCH_ORCH_DIR=` line of the existing `<product>.sh`, so a product on a layout other than the
-default needs no `--orch-dir`. Passing one that contradicts the line is refused, and so is a launcher
-that carries no such line. Each file is reported as `unchanged`, `replaced` or `written`. A hand edit to
+default needs no `--orch-dir`. To move the block, move the folder with `git mv` and pass `--orch-dir <new>` once
+(si#1366): the launchers follow a block whose `requirements.txt` is at the new place and gone from the old one.
+Otherwise an `--orch-dir` that contradicts the line is refused, and so is a launcher that carries no such line. Each file is reported as `unchanged`, `replaced` or `written`. A hand edit to
 a launcher is lost. A last line says what both launchers run: `simplon.cli.product`, or the product's own
 package (next section).
 

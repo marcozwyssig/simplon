@@ -8,6 +8,8 @@ whether it was `unchanged`, `replaced` or `written`.
 AAA; the name states the behaviour under test.
 """
 
+import pytest
+
 import scaffolds
 from simplon.cli import bootstrap
 
@@ -88,6 +90,54 @@ def test_an_orch_dir_that_contradicts_the_launcher_is_refused(tmp_path, capsys):
     assert "--orch-dir says 'deploy/provision/orchestrator' and fooctl.sh launches 'deploy/orchestrator'" \
         in capsys.readouterr().err
     assert (target / "fooctl.sh").read_text() == before
+
+
+@pytest.mark.parametrize("left, says", [
+    (("deploy/orchestrator",), "`mkdir -p src/python && git mv deploy/orchestrator src/python/orchestrator`"),
+    (("deploy/orchestrator", "src/python/orchestrator"), "both hold a requirements.txt"),
+    ((), "neither holds a requirements.txt"),
+])
+def test_a_block_that_did_not_move_is_refused_with_the_way_out(tmp_path, capsys, left, says):
+    """Two refusals named each other as the way out (si#1366)."""
+    # arrange
+    target = _scaffold(tmp_path, "--orch-dir", "deploy/orchestrator")
+    (target / "deploy/orchestrator/requirements.txt").unlink()
+    for block in left:
+        (target / block).mkdir(parents=True, exist_ok=True)
+        (target / block / "requirements.txt").write_text("simplon\n", encoding="utf-8")
+    before = (target / "fooctl.sh").read_bytes()
+
+    # act
+    rc = bootstrap.main(["init", "fooctl", "--dir", str(target), "--launchers-only",
+                         "--orch-dir", "src/python/orchestrator"])
+
+    # assert
+    said = capsys.readouterr().err
+    assert rc == 2 and says in said and "--force" not in said
+    assert (target / "fooctl.sh").read_bytes() == before
+
+
+@pytest.mark.parametrize("templated", [True, False])
+def test_a_block_that_moved_gets_its_launchers(tmp_path, templated):
+    """`git mv`, then this command: both launchers name the new folder, whatever the shape inside. A venv git ignores
+    and a move left behind does not stop it."""
+    # arrange
+    target = _scaffold(tmp_path, "--orch-dir", "deploy/orchestrator")
+    scaffolds.own_package(target, "fooctl", "deploy/orchestrator", templated=templated)
+    (target / "src/python").mkdir(parents=True, exist_ok=True)
+    (target / "deploy/orchestrator").rename(target / "src/python/orchestrator")
+    (target / "deploy/orchestrator/.venv").mkdir(parents=True)
+
+    # act
+    rc = bootstrap.main(["init", "fooctl", "--dir", str(target), "--launchers-only",
+                         "--orch-dir", "src/python/orchestrator"])
+
+    # assert
+    assert rc == 0
+    sh = (target / "fooctl.sh").read_text()
+    assert 'LAUNCH_ORCH_DIR="$ROOT/src/python/orchestrator"' in sh
+    assert ('export PYTHONPATH="$LAUNCH_ORCH_DIR/src/python$' in sh) is not templated
+    assert "src\\python\\orchestrator" in (target / "fooctl.cmd").read_text()
 
 
 def test_without_a_launcher_to_read_it_is_refused_and_writes_nothing(tmp_path, capsys):

@@ -855,7 +855,8 @@ def main(argv: list[str] | None = None) -> int:
                               "requirements.txt and the python project (a fresh init without it uses "
                               f"{TEMPLATE_ORCH_DIR}, the directory template). A product that owns its repository root passes "
                               "'orchestrator'. Pass it again on a later --force re-run; --launchers-only "
-                              "reads it from the existing launcher."))
+                              "reads it from the existing launcher, and with --orch-dir follows a block that "
+                              "`git mv` moved there."))
     parser.add_argument("--force", action="store_true",
                         help=("write the missing files next to existing ones instead of refusing; an existing "
                               "file that differs from the scaffold is still refused and named (si#506) - "

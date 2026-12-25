@@ -18,6 +18,7 @@ A KERNEL MECHANISM: the root and the product name arrive through `simplon.manife
 from __future__ import annotations
 
 import difflib
+import posixpath
 import re
 from collections.abc import Callable
 from importlib.resources import files
@@ -361,8 +362,8 @@ def launcher_orch_dir(name: str, target: Path, asked: str | None, *, who: str = 
     simplon) sit on `deploy/orchestrator` rather than the default, and a re-render that forgot `--orch-dir`
     would write a launcher pointing at a block that is not there - and say it had succeeded. So the line
     the last render wrote is the source. `asked` is an `--orch-dir` on the same command line: equal to the
-    line it changes nothing, different from it is a contradiction and refused, because which of the two
-    was meant is a guess. A launcher without the line - absent, or hand-written - is refused too: there is
+    line it changes nothing, and a different one is the block's new place once the block is there and gone from the old
+    one (`_moved_to`, si#1366). A launcher without the line - absent, or hand-written - is refused too: there is
     nothing to read, and a default would be the guess this function exists not to make. `who` is the
     command a refusal speaks for (si#690): `support launchers` reaches this too."""
     shim = target / shim_relpath(name)
@@ -372,14 +373,28 @@ def launcher_orch_dir(name: str, target: Path, asked: str | None, *, who: str = 
     found = _ORCH_LINE.search(shim.read_text(encoding="utf-8"))
     if found is None:
         raise ValueError(f"{who}: {shim.name} carries no `LAUNCH_ORCH_DIR=\"$ROOT/...\"` "
-                         f"line, so the block it launches cannot be read off it; re-scaffold with "
-                         f"`simplon init --force --orch-dir <dir>` instead")
+                         f"line, so the block it launches cannot be read off it; add that line with the "
+                         f"block's folder and run this again")
     current = validate_orch_dir(found.group("dir"))
-    if asked is not None and validate_orch_dir(asked) != current:
-        raise ValueError(f"{who}: --orch-dir says {asked!r} and {shim.name} launches "
-                         f"{current!r}; drop --orch-dir to keep the block where it is, or move the block with "
-                         f"`simplon init --force --orch-dir {asked}`")
-    return current
+    wanted = current if asked is None else validate_orch_dir(asked)
+    return current if wanted == current else _moved_to(wanted, current, target, f"{who}: --orch-dir says {asked!r} and "
+                                                       f"{shim.name} launches {current!r}")
+
+
+def _moved_to(wanted: str, current: str, target: Path, contradiction: str) -> str:
+    """`wanted`, when the block was moved there from `current`; ValueError with the way out otherwise (si#1366).
+
+    THE PRODUCT MOVES THE FOLDER, with `git mv`, and this only follows: the block is the product's. Its
+    `requirements.txt` says where it is, since every block has one and a `.venv` git ignores stays behind. In both
+    places, or in neither, which one was meant is a guess."""
+    there, here = ((target / block / "requirements.txt").is_file() for block in (wanted, current))
+    if there and not here:
+        return wanted
+    if here and not there:
+        raise ValueError(f"{contradiction}, where the block still is; drop --orch-dir to keep it there, or move it with "
+                         f"`mkdir -p {posixpath.dirname(wanted) or '.'} && git mv {current} {wanted}` and run this again")
+    raise ValueError(f"{contradiction}, and {'both hold' if there else 'neither holds'} a requirements.txt, so which one "
+                     f"is the block is a guess; leave it in one of them and run this again")
 
 
 def _document(name: str, target: Path, who: str) -> tuple[object, Path]:
