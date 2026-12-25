@@ -2,6 +2,7 @@
 
 Each case drifts one committed tree one way, and holds firn's own code for it, since `VERIFY_CODES` names them.
 """
+import shutil
 from pathlib import Path
 
 import pytest
@@ -71,6 +72,43 @@ def test_a_clean_tree_is_green_and_says_how_much_it_compared(project, capsys):
     got = capsys.readouterr()
     assert rc == 0 and "firn exited" not in got.err
     assert "2 output files: 0 differ" in got.out + got.err
+
+
+def test_a_project_declared_to_generate_is_green_with_its_output(project, capsys):
+    """si#1375: the kernel reads the count line the pinned firn really writes."""
+    assert firngen.verify(_Verify(), **PINS, expect_output=True) == 0
+    assert "simplon's verdict" not in capsys.readouterr().err
+
+
+def _lose_the_target(app: Path) -> None:
+    (app / "firn.toml").write_text(TOML.partition("\n[target.out]")[0])
+
+
+def _match_nothing(app: Path) -> None:
+    shutil.rmtree(app / "out")
+    model = app / "model" / "app.firn"
+    model.write_text(model.read_text().partition("\none typeOf")[0])
+
+
+@pytest.mark.parametrize("lose,warned", [(_lose_the_target, False), (_match_nothing, True)])
+def test_a_project_that_lost_its_output_is_red_only_when_it_is_declared_to_generate(project, capsys, lose, warned):
+    """si#1375: firn exits 0 for both, and names only the second (W302). The first still has its files committed."""
+    # arrange
+    lose(project)
+
+    # act
+    undeclared = firngen.verify(_Verify(), **PINS)
+    before = capsys.readouterr()
+    declared = firngen.verify(_Verify(), **PINS, expect_output=True)
+    after = capsys.readouterr()
+
+    # assert: firn's own words are the same in both runs; the verdict is added
+    assert (undeclared, declared) == (0, 1)
+    assert before.err == ("0 output files: 0 differ, 0 missing, 0 superfluous, 0 with a broken region marker; "
+                          "0 files not in canonical form\n")
+    assert ("W302" in before.out) is warned
+    assert after.out == before.out and after.err.startswith(before.err)
+    assert "compared 0 output files" in after.err and "simplon's verdict" in after.err
 
 
 def _edit_output(app: Path) -> None:

@@ -272,6 +272,17 @@ firn does not write, and a generated file git does not track. A product with a f
 section places both, `test:model-verify` first: `test:generated` regenerates, and what it repaired is no longer
 drift.
 
+firn exits 0 for a project that generates nothing, and such a project is legitimate. So one that loses its targets, or
+whose templates stop matching, stays green with "0 output files". A product whose project does generate says so
+(si#1375):
+
+```yaml
+model-verify: { task: "test:model-verify", with: { image: "ghcr.io/marcozwyssig/firn:v0.27.1", expect_output: true } }
+```
+
+Then a run that compared 0 output files is red, and so is one whose count the kernel cannot read. It rules on the whole
+project: one target of several that produces nothing is still firn's warning W302 only.
+
 **And one of them is answered by a person.** `test:walk` puts somebody through the product's own
 `.feature` files a step at a time and records what they said - the manual half of an acceptance test, so
 a customer can verify for themselves that the functionality they asked for is there. It is in `test`

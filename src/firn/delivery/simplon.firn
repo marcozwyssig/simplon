@@ -337,6 +337,10 @@ Writes the catalogue (kinds, groups, tasks), the artifact schema, one class per 
       with network typeOf simplon.pipeline.Value {
         text = "none"
       }
+      // This project generates, so a run that compared nothing is red (si#1375).
+      with expect_output typeOf simplon.pipeline.Value {
+        flag = true
+      }
     }
     // THE KERNEL RULES ON ITSELF (si#240). This gate was built because a committed generated file had
     // drifted - and the file was THIS repository's own shell completion, in 0794e24, which left `main`

@@ -25,7 +25,7 @@ it is the one section held only to existing.
 
 ## 0.86.0
 
-This release opens M2.4 (every product on its model).
+This is M2.3.5 (green means it was checked): three places that said nothing when something was missing.
 
 **What a product has to do:** a product with `ci: prepare:` regenerates the workflows with
 `./<product>.sh support github workflows` and commits them. They change only where a prepared command names a variable
@@ -43,6 +43,10 @@ gate lists to the section it names, sections of past releases included, or raise
   of the command, or of every leaf of an aggregate, in every derived workflow. The run's own `GITHUB_TOKEN` still
   reaches no preparation. A name no workflow can fill, or one name with two values in a prepared aggregate, is refused
   with `ci: prepare:` and the command named ([the rules](../../how/manifest/#a-product-with-no-workflows-ci)).
+- **`test:model-verify` can be told that a project generates** (si#1375). firn exits 0 when it compared 0 output files,
+  so a project that lost its targets stayed green. With `expect_output: true` under the command's `with:` that run is
+  red, and so is one whose count the kernel cannot read. Without it nothing changes
+  ([the task](../../with-what/phases/#test)).
 
 - **`test release-notes` sees squash-merged pull requests** (si#1374). It read merge commits only, so a range of squash
   merges had "0 merges" and counted as complete. A squash is now held like a merge: the section names its `(#N)`, or the
