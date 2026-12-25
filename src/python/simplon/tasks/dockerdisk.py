@@ -18,7 +18,6 @@ import shutil
 from simplon.adapters import disk, diskguard, nexusproxy
 from simplon.adapters.host import Host
 from simplon.kernel import log
-from simplon.manifest import context
 
 DOCKER_DATA_DIR = "/var/lib/docker"
 #: What is reclaimed: both are rebuilt by the next build. Never a volume.
@@ -30,7 +29,7 @@ def guard(enabled_env: str = "", min_free_env: str = "") -> int:
     try:
         enabled = _enabled(enabled_env)
         bar = _min_free(min_free_env)
-        nexus = nexusproxy.config() if nexusproxy.SECTION in context.current().manifest_data() else None
+        nexus = nexusproxy.config_if_declared()
     except ValueError as unreadable:
         log.error(str(unreadable))
         return 1

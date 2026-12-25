@@ -415,6 +415,10 @@ PLAIN: dict[str, str] = {
 #: Reads whose name the walk cannot resolve, by (module, function), with what the name is and why its
 #: value cannot reach a sink unregistered.
 READS_DYNAMIC: dict[tuple[str, str], str] = {
+    ("simplon.tasks.dockerdisk", "_enabled"):
+        "the product's own switch for the disk guard (`enabled_env`), 0 or 1; a wrong value is quoted (si#1055)",
+    ("simplon.tasks.dockerdisk", "_min_free"):
+        "the product's own percentage for the disk guard (`min_free_env`); a wrong value is quoted (si#1055)",
     ("simplon.adapters.estates", "named"):
         "si#1224: the keys of `estates.RETIRED`, the retired SIMPLON_ESTATE and SIMPLON_ESTATE_FILE: each is only "
         "tested for being set, to refuse it, and its value is never kept",
