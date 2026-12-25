@@ -121,6 +121,7 @@ def check(document: Mapping[str, object], kinds: Mapping[str, str], source: str)
                              f"kinds are: {', '.join(kinds)}")
         entry_of = _validated(kind, body, where)
         tag_from(getattr(entry_of, "tag", None), getattr(entry_of, "tag_from", None), where)
+        token_from(getattr(entry_of, "token_from", None), getattr(entry_of, "url", None), where)
 
 
 def check_assets_tag_from(document: Mapping[str, object], source: str) -> None:
@@ -208,6 +209,36 @@ def mirrored_on_github(document: Mapping[str, object]) -> frozenset[str]:
     by the checkout that renders it. The body asks (`fetchfile._not_ours`), before it reads the token."""
     return frozenset(name for name, entry in declared(document).items()
                      if any(release_asset(mirror) for mirror in entry.mirrors))
+
+
+#: A secret's name, as GitHub and a POSIX shell both take one - and no token of GitHub's own, which is spelled like one.
+_SECRET_NAME = re.compile(r"(?!gh[pousr]_|github_pat_)[A-Za-z_][A-Za-z0-9_]*")
+
+
+def token_from(name: str | None, url: str | None, where: str) -> str:
+    """The name of the secret a `kind: file` entry's `url:` is read with (si#1057), "" for none. Each refusal is a
+    DIAGNOSIS: a token written in the name's place, which is not repeated here, and a url no token is ever sent to,
+    where the key would do nothing. A GITHUB_* name works by hand and is refused where a workflow would have to fill it
+    (`cipipeline.passed_secrets`)."""
+    if name is None:
+        return ""
+    said = name.strip()
+    if not _SECRET_NAME.fullmatch(said):
+        raise ValueError(f"{where}: what `token_from:` holds is not the name of a variable (letters, digits and `_`, not "
+                         f"starting with a digit). It names the secret, never the token itself: a token written into "
+                         f"this file has to be revoked")
+    if release_asset(url or "") is None:
+        raise ValueError(f"{where}: `token_from:` is for a release asset on github.com, and `url:` is "
+                         f"{url or 'not written'} - write it as {RELEASE_ASSET_FORM}, or delete `token_from:`")
+    return said
+
+
+def fetch_secrets(document: Mapping[str, object]) -> dict[str, str]:
+    """si#1057: each entry with a `token_from:` -> the secret it names. `check` has ruled on each before this is asked."""
+    section = document.get(SECTION)
+    return {str(name): str(body["token_from"]).strip()
+            for name, body in (section.items() if isinstance(section, Mapping) else ())
+            if isinstance(body, Mapping) and body.get("token_from")}
 
 
 # The hosts that ARE GitHub Packages, and therefore the only ones GitHub's credential may be sent

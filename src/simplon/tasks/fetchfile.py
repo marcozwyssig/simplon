@@ -82,7 +82,7 @@ not deliver; `url` is asked first, then the mirrors in the order written, each o
   - A MIRROR STEPPING IN IS A WARNING, on the run that downloads. A later hit asks nobody, so it only names the source.
 
 THE PRODUCT'S OWN RELEASE MAY BE A MIRROR, AND ONLY `build:fetch` MAY READ IT (si#1299, Marco 2026-12-23). A mirror
-that is a release asset of the product's own repository is read with the run's token; no other source gets one, `url`
+that is a release asset of the product's own repository is read with the run's token; no other source gets it, `url`
 included.
   - THE MANIFEST WRITES THE BROWSER URL, THE BODY ASKS THE API. Measured 2026-12-23 on netctl's private release
     `vyos-2026.12.22-0014`: the browser url answers 404 with a valid token too, and the asset's API url answers 302 to
@@ -97,6 +97,22 @@ included.
     github.com url that is not quite an asset's (`www.`, a query, `latest`), with the form that is.
 The step's token is derived by the loader for an entry with such a mirror (`artifactsection.mirrored_on_github`), not
 declared in the catalogue. REJECTED: `token: github` on the task, which would hand it to every fetch of a public file.
+
+THE RELEASE OF ANOTHER REPOSITORY IS READ WITH A SECRET THE ENTRY NAMES (si#1057, asked for by netctl and firn).
+`token_from: TOOLS_TOKEN` is the name of an environment variable, never the token, and it is for `url:` alone.
+  - IT GOES THE WAY A COMMAND'S `env: pass:` NAME GOES: the loader adds it to the command that fetches the entry
+    (`load._reads_its_secret`) and to no other, so the derived step gets it from the secret of the same name, the release
+    job checks it before the cut, and the launcher carries it. By hand it is in the environment.
+  - THE TOKEN GOES TO api.github.com, WHATEVER `GITHUB_API_URL` SAYS, for the repository `url:` names, and to that API's
+    asset url unredirected. No mirror gets it, one in the same repository included: a mirror keeps the rule above.
+  - THE READERS ABOVE THAT GET NO TOKEN GET NONE HERE EITHER (`without_token`).
+  - NOT SET IS NOT "GONE": the url is then asked without a token, which serves a public repository, and a 404 names the
+    variable and what the token must be allowed to read. With a token, the repository is asked first, so "the token
+    does not see it" and "no such release" or "no such asset" are two answers. Between "it does not exist" and "it
+    may not be seen" GitHub does not tell, and the message says both.
+NOT MEASURED: a private asset of another repository on github.com. The tests read one from a local HTTP stand-in.
+STILL OPEN FROM THE TICKET: a `SHA256SUMS` file as the source of the checksum. A list fetched beside the asset is served by
+whoever serves the asset, so an asset replaced together with its list would pass, where the pinned `sha256:` is red.
 """
 from __future__ import annotations
 
@@ -115,7 +131,7 @@ from simplon.adapters import fetch as transfer
 from simplon.manifest import artifactsection, context
 from simplon.model import artifactschema
 from simplon.manifest.layout import validate_relative_dir
-from simplon.kernel import log
+from simplon.kernel import log, secrets
 from simplon.tasks import gitops
 
 #: The manifest section this task reads.
@@ -153,6 +169,8 @@ class File:
     version_key: str = ""
     #: si#1299: the urls asked, in order, when `url` does not deliver.
     mirrors: tuple[str, ...] = ()
+    #: si#1057: the name of the secret `url` is read with, "" for none.
+    token_from: str = ""
 
     def sources(self, version: str = "") -> tuple[str, ...]:
         """Every url the file is fetched from, in the order they are asked, with `version` where they write it."""
@@ -217,6 +235,7 @@ def declared(section: Mapping[str, object], name: str, source: str) -> File:
     url = (entry.url or "").strip()
     _refuse_malformed(url, where)
     mirrors = _mirrors(section, name, url, where)
+    token_from = artifactsection.token_from(entry.token_from, entry.url, where)
     version_from = entry.version_from
     if version_from is None:
         versioned = [each for each in (url, *mirrors) if VERSION in each]
@@ -224,7 +243,7 @@ def declared(section: Mapping[str, object], name: str, source: str) -> File:
             raise ValueError(f"{where}: the url {versioned[0]} writes {VERSION} and the entry declares no "
                              f"`version_from:` - name the TOML file and key the version is read from, or write the "
                              f"version into the url")
-        return File(path, url, sha256, mirrors=mirrors)
+        return File(path, url, sha256, mirrors=mirrors, token_from=token_from)
     unknown = sorted(set(version_from) - set(VERSION_FROM_KEYS))
     missing = [key for key in VERSION_FROM_KEYS if not str(version_from.get(key, "")).strip()]
     if unknown or missing:
@@ -242,7 +261,7 @@ def declared(section: Mapping[str, object], name: str, source: str) -> File:
     version_file = validate_relative_dir(version_from["file"], f"{where}: 'version_from.file'",
                                          "give the TOML file's path under the product root",
                                          inside="the product root")
-    return File(path, url, sha256, version_file, version_from["key"].strip(), mirrors)
+    return File(path, url, sha256, version_file, version_from["key"].strip(), mirrors, token_from)
 
 
 def _from_document(document: Mapping[str, object], name: str, source: str) -> File:
@@ -373,14 +392,28 @@ def _store(dest: Path, cached: Path, url: str) -> str:
     return ""
 
 
-#: Asked only for a mirror in the product's own repository: (the token, ""), or ("", why there is none).
-Credential = Callable[[], tuple[str, str]]
+#: Asked for a release asset a token is for: (the token, ""), or ("", why there is none). It is handed the name of the
+#: secret and the repository it is for (si#1057); no name asks for the run's token, for the product's own repository.
+Credential = Callable[[str, str], tuple[str, str]]
 
 GITHUB_API = "https://api.github.com"
 
 
-def _run_token() -> tuple[str, str]:
-    """The run's token, or `gh`'s by hand - `githubpackages.token`, the kernel's one token story."""
+def _may_read(repository: str) -> str:
+    """What a named token must be allowed to do, said the same whether it is missing or refused."""
+    return (f"which must be allowed to read the contents of {repository} (fine-grained: `Contents: read-only` on it; "
+            f"classic: `repo`)")
+
+
+def _credential(variable: str, repository: str) -> tuple[str, str]:
+    """The token in `variable`, or, without one, the run's token, or `gh`'s by hand (`githubpackages.token`)."""
+    if variable:
+        token = secrets.read(variable).strip()
+        actions = os.environ.get(secrets.ACTIONS_ENV) == "true"
+        return token, "" if token else (
+            f"{variable} is not set. `token_from:` names it for the token, {_may_read(repository)}"
+            + (f". Store it as this repository's Actions secret {variable}; a pull request from a fork or by Dependabot "
+               f"is handed none" if actions else ""))
     try:
         return githubpackages.token(), ""
     except githubpackages.PackageError as missing:
@@ -392,7 +425,7 @@ def fetch(name: str = "") -> int:
 
     `name` is normally pinned per command with `with: { name: ... }`, the shape `build:image` uses.
     """
-    return _fetch(name, _run_token)
+    return _fetch(name, _credential)
 
 
 def without_token(name: str, reader: str) -> int:
@@ -400,7 +433,7 @@ def without_token(name: str, reader: str) -> int:
     even one the host has (si#1309)."""
     why = (f"`{reader}` runs the product's build in the same step, so it reads no token. Run `build:fetch` for "
            f"'{name}' before it in the same job, or have the download cache hold the file")
-    return _fetch(name, lambda: ("", why))
+    return _fetch(name, lambda variable, repository: ("", why))
 
 
 def _fetch(name: str, credential: Credential) -> int:
@@ -458,17 +491,18 @@ def _not_ours(asset: artifactsection.ReleaseAsset) -> str:
     return ""
 
 
-def _from_mirror(url: str, staged: Path, label: str, credential: Credential) -> None:
-    """Download the mirror `url`, with the run's token where it is a release asset of the product's own repository.
-    `DownloadError` and nothing else, as `fetch.download`."""
+def _with_its_token(url: str, staged: Path, label: str, credential: Credential, variable: str = "") -> None:
+    """Download `url`: the entry's own with the token in `variable` (si#1057), or a mirror, with the run's token where it
+    is a release asset of the product's own repository. `DownloadError` and nothing else, as `fetch.download`."""
     asset = artifactsection.release_asset(url)
     token, why = "", ""
     if asset is not None:
-        why = _not_ours(asset)
+        why = "" if variable else _not_ours(asset)
         if not why:
-            token, why = credential()
+            token, why = credential(variable, asset.repository)
         if token:
-            _asset_with(token, asset, url, staged, label)
+            _asset_with(token, asset, url, staged, label, f"\n  asked with the token in {variable}, "
+                        f"{_may_read(asset.repository)}" if variable else "")
             return
     elif _on_github(url):
         why = (f"only a release asset is read with one, and its url is {artifactsection.RELEASE_ASSET_FORM}, with that "
@@ -490,25 +524,27 @@ def _on_github(url: str) -> bool:
     return host == "github.com" or host.endswith(".github.com")
 
 
-def _asset_with(token: str, asset: artifactsection.ReleaseAsset, url: str, staged: Path, label: str) -> None:
-    """Download `asset`, which `url` names, through its API url, reading only."""
+def _asset_with(token: str, asset: artifactsection.ReleaseAsset, url: str, staged: Path, label: str,
+                asked: str = "") -> None:
+    """Download `asset`, which `url` names, through its API url, reading only. `asked` ends each answer of the API's."""
     from simplon.adapters import github  # lazy, as in `_not_ours`
     try:
-        release = github.published(github.other(asset.repository, token), asset.tag)
+        release = github.published(github.other(asset.repository, token, GITHUB_API), asset.tag)
         held = github.assets(release) if release is not None else []
     except github.Unanswered as unanswered:
-        raise transfer.DownloadError(f"could not download {url}: {unanswered}") from unanswered
+        raise transfer.DownloadError(f"could not download {url}: {unanswered}{asked}") from unanswered
     if release is None:
         raise transfer.DownloadError(f"could not download {url}: the token sees {asset.repository}, and it has no "
-                                     f"published release {asset.tag}")
+                                     f"published release {asset.tag}{asked}")
     found = next((each for each in held if each.name == asset.name), None)
     if found is None:
         carried = ", ".join(sorted(each.name for each in held)) or "nothing"
         raise transfer.DownloadError(f"could not download {url}: release {asset.tag} of {asset.repository} carries no "
-                                     f"{asset.name} (it carries {carried})")
-    if not found.url.startswith(f"{GITHUB_API}/"):
-        raise transfer.DownloadError(f"could not download {url}: GitHub names {found.url} for it, which is not its "
-                                     f"API, so no token is sent there")
+                                     f"{asset.name} (it carries {carried}){asked}")
+    # The token is for this repository on this API: one that was renamed or moved is written anew, not followed.
+    if not found.url.lower().startswith(f"{GITHUB_API}/repos/{asset.repository}/".lower()):
+        raise transfer.DownloadError(f"could not download {url}: GitHub names {found.url} for it, which is not "
+                                     f"{asset.repository} on its API, so no token is sent there")
     try:
         transfer.download(found.url, staged, label=label,
                           headers={"Accept": "application/octet-stream", "Authorization": f"token {token}"})
@@ -526,10 +562,10 @@ def _verified(name: str, spec: File, sources: tuple[str, ...], version: str, des
     for at, url in enumerate(sources):
         started = time.monotonic()
         try:
-            if at == 0:
+            if at == 0 and not spec.token_from:
                 transfer.download(url, staged, label=dest.name)
             else:
-                _from_mirror(url, staged, dest.name, credential)
+                _with_its_token(url, staged, dest.name, credential, "" if at else spec.token_from)
             break
         except (transfer.LocalFault, OSError) as fault:
             # A plain OSError is this machine's too: `download` creates its file before it asks anybody.

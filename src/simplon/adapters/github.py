@@ -99,14 +99,15 @@ def repository(origin: str = "") -> Repository:
     return _asked(name, api, token, "(GITHUB_TOKEN, else `gh auth token`)", "so no release question can be answered")
 
 
-def other(name: str, token: str) -> Repository:
+def other(name: str, token: str, api: str = "") -> Repository:
     """Another repository, `owner/name`, ASKED for with the token given (si#535): the same client, the same
-    three answers. The API is `GITHUB_API_URL`, else github.com's. A token of whitespace is no token."""
+    three answers. The API is `api` where the caller knows whose the token is (si#1057), else `GITHUB_API_URL`, else
+    github.com's. A token of whitespace is no token."""
     token = token.strip()
     if not token:
         raise Unanswered(f"no token for {name}: none was given, so GitHub was not asked. Export the token "
                          f"that can see {name}")
-    api = os.environ.get("GITHUB_API_URL", "").strip().rstrip("/") or "https://api.github.com"
+    api = api or os.environ.get("GITHUB_API_URL", "").strip().rstrip("/") or "https://api.github.com"
     return _asked(name, api, token, "(the one given)", "so nothing in it can be read or written")
 
 

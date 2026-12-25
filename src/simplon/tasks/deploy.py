@@ -36,7 +36,8 @@ from pathlib import Path
 import typer
 
 from simplon.adapters import backend, devcontainer, estates, githubpackages, portainer
-from simplon.manifest import context, deployment, environments, launcherenv, treeform, vsixregistry
+from simplon.manifest import artifactsection, context, deployment, environments, launcherenv, treeform, vsixregistry
+from simplon.manifest import load as manifest_load
 from simplon.kernel import log, secrets
 from simplon.model import artifactschema, carrierspec
 from simplon.tasks import artifact, carrier, devservers, dockercontainer, image, release
@@ -382,6 +383,11 @@ def variables_read(data: Mapping[str, object], task: str) -> tuple[str, ...]:
 def variable_roles(data: Mapping[str, object], task: str) -> dict[str, str]:
     """`variables_read`, each name with its role (si#833): what the reader that spells the name says about
     whether its value is secret. A reader cannot hand the launcher a name without saying which it is."""
+    if task == manifest_load.FETCH:
+        # si#1057: for the launcher's list alone. What the command keeps is on it already, as its own entry's name
+        # (`load._reads_its_secret`). A name every launcher forwards stays off: listed, other commands would lose it.
+        return {name: secrets.SECRET for name in artifactsection.fetch_secrets(data).values()
+                if name not in launcherenv.FORWARDED}
     body = READS.get(task)
     if body == _CARRIER:
         return carrier.variable_roles(dict(data))

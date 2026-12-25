@@ -12,19 +12,24 @@ import io
 import os
 import re
 import stat
+import threading
 from email.message import Message
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError
 
 import pytest
+import yaml
 
+import githubstandin
 from simplon.adapters import fetch as transfer
 from simplon.adapters import github
-from simplon.manifest import artifactsection, catalogue, context
+from simplon.kernel import secrets
+from simplon.manifest import artifactsection, catalogue, context, launcherenv
 from simplon.manifest import load as manifest_mod
 from simplon.manifest.context import ProductContext
-from simplon.tasks import fetchfile
+from simplon.tasks import deploy, fetchfile, taskgen
 
 ARCHIVE = b"gradle 9.7.1, as served"
 SHA = hashlib.sha256(ARCHIVE).hexdigest()
@@ -472,7 +477,7 @@ def released(product, monkeypatch):
         return dest
 
     monkeypatch.setattr(transfer, "download", download)
-    monkeypatch.setattr(github, "other", lambda name, token: state.asked.append((name, token)) or name)
+    monkeypatch.setattr(github, "other", lambda name, token, api="": state.asked.append((name, token)) or name)
     monkeypatch.setattr(github, "published", lambda repo, tag: tag if tag == state.tag else None)
     monkeypatch.setattr(github, "assets", lambda release: state.held)
     return state
@@ -663,7 +668,7 @@ def test_a_fault_of_this_machine_while_the_asset_is_read_with_the_token_stays_on
 
 
 def test_github_not_answering_is_a_source_that_does_not_deliver(released, monkeypatch, capsys):
-    def unanswered(name, token):
+    def unanswered(name, token, api=""):
         raise github.Unanswered("could not reach https://api.github.com")
     monkeypatch.setattr(github, "other", unanswered)
 
@@ -689,6 +694,259 @@ def test_github_not_answering_is_a_source_that_does_not_deliver(released, monkey
 ])
 def test_only_a_release_asset_of_github_com_is_read_as_one(url, expected):
     assert artifactsection.release_asset(url) == expected
+
+
+# --- the release of another repository, read with a named secret (si#1057) --------------------------------
+
+OTHER = "https://github.com/o/n/releases/download/v1/plain.bin"
+OTHER_API = "https://api.github.com/repos/o/n/releases/assets/9"
+NAMED = "TOOLS_TOKEN"
+NAMED_VALUE = "named-t0k"
+
+
+@pytest.fixture
+def foreign(product, released, monkeypatch):
+    """`plain` in the release `v1` of the private `o/n`, which this product is not, read with `TOOLS_TOKEN`."""
+    manifest = product / "demo.yaml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+        f"    url: {PRIMARY}\n    mirrors: ['{ASSET}']\n", f"    url: {OTHER}\n    token_from: {NAMED}\n"),
+        encoding="utf-8")
+    monkeypatch.setattr(fetchfile.githubpackages, "token", lambda: pytest.fail("the run's token was read"))
+    monkeypatch.setenv(NAMED, f"{NAMED_VALUE}\n")
+    monkeypatch.delenv(secrets.ACTIONS_ENV, raising=False)
+    released.tag, released.held = "v1", [SimpleNamespace(name="plain.bin", url=OTHER_API)]
+
+    def download(url, dest, *, headers=None, **kwargs):
+        released.sent.append((url, headers))
+        if url != OTHER_API:
+            _refused(url, HTTPError(url, 404, "Not Found", Message(), None))
+        dest.write_bytes(ARCHIVE)
+        return dest
+
+    monkeypatch.setattr(transfer, "download", download)
+    yield released
+    secrets.reset()
+
+
+def _with_mirror(product, mirror):
+    manifest = product / "demo.yaml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+        f"    token_from: {NAMED}\n", f"    token_from: {NAMED}\n    mirrors: ['{mirror}']\n"), encoding="utf-8")
+
+
+def test_an_asset_of_another_repository_is_read_through_the_api_with_the_named_token(foreign, cache, capsys):
+    assert fetchfile.fetch(name="plain") == 0
+
+    # assert: the token goes with the asset's API url and with nothing else, and no line shows it
+    assert foreign.asked == [("o/n", NAMED_VALUE)]
+    assert foreign.sent == [(OTHER_API, {"Accept": "application/octet-stream",
+                                         "Authorization": f"token {NAMED_VALUE}"})]
+    assert (cache / SHA / "plain.bin.url").read_text(encoding="utf-8") == f"{OTHER}\n"
+    assert secrets.role(NAMED) == secrets.SECRET and secrets.redact(NAMED_VALUE) == secrets.MASK
+    out = capsys.readouterr()
+    assert NAMED_VALUE not in out.out + out.err
+
+
+def test_the_named_token_goes_to_github_com_whatever_api_the_run_names(foreign, monkeypatch):
+    asked = []
+    monkeypatch.setenv("GITHUB_API_URL", "https://ghe.example.org/api/v3")
+    monkeypatch.setattr(github, "other", lambda name, token, api="": asked.append(api) or name)
+
+    assert fetchfile.fetch(name="plain") == 0
+
+    assert asked == ["https://api.github.com"]
+
+
+@pytest.mark.parametrize("mirror", ["https://github.com/o/n/releases/download/v1/second.bin",
+                                    "https://github.com/o/third/releases/download/v1/plain.bin",
+                                    "https://mirror.example.org/plain.bin"])
+def test_no_mirror_of_the_entry_gets_the_named_token(product, foreign, mirror):
+    _with_mirror(product, mirror)
+    foreign.held = []
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert foreign.asked == [("o/n", NAMED_VALUE)] and foreign.sent == [(mirror, None)]
+
+
+def test_a_mirror_in_the_products_own_release_gets_the_runs_token_and_not_the_named_one(product, foreign, monkeypatch):
+    _with_mirror(product, ASSET)
+    monkeypatch.setattr(fetchfile.githubpackages, "token", lambda: "t0k")
+    foreign.held = []
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert foreign.asked == [("o/n", NAMED_VALUE), ("o/own", "t0k")]
+
+
+@pytest.mark.parametrize("actions", [False, True])
+def test_a_named_token_that_is_not_set_is_named_with_what_it_must_be_allowed_to_read(foreign, monkeypatch, capsys,
+                                                                                     actions):
+    monkeypatch.delenv(NAMED)
+    monkeypatch.setenv(secrets.ACTIONS_ENV, str(actions).lower())
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert foreign.asked == [] and foreign.sent == [(OTHER, None)]
+    err = capsys.readouterr().err
+    assert "asked without a token" in err and f"{NAMED} is not set" in err and "read the contents of o/n" in err
+    assert ("Dependabot" in err) is actions
+
+
+def test_an_asset_that_is_public_is_delivered_without_the_named_token(foreign, monkeypatch):
+    monkeypatch.delenv(NAMED)
+    monkeypatch.setattr(transfer, "download", lambda url, dest, **kwargs: dest.write_bytes(ARCHIVE))
+
+    assert fetchfile.fetch(name="plain") == 0
+
+
+def test_a_toolchain_reader_does_not_read_the_named_token(foreign, capsys):
+    assert fetchfile.without_token("plain", "build:compile") == 1
+
+    assert foreign.asked == [] and foreign.sent == [(OTHER, None)]
+    assert secrets.role(NAMED) == secrets.PLAIN    # nobody read it
+    assert "Run `build:fetch` for 'plain' before it" in capsys.readouterr().err
+
+
+def test_an_asset_github_names_in_another_repository_gets_no_token(foreign, capsys):
+    """A repository that was renamed or moved: the manifest says which one the token is for."""
+    foreign.held = [SimpleNamespace(name="plain.bin", url="https://api.github.com/repos/p/n/releases/assets/9")]
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert foreign.sent == [] and "no token is sent there" in capsys.readouterr().err
+
+
+@pytest.fixture
+def github_over_http(product, monkeypatch):
+    """The same product against real HTTP on this machine: `githubstandin` as the API, which redirects an asset to a
+    storage of its own, with the real client and the real download. THE LIMIT: no private asset of another repository
+    on github.com was read, for want of one; the redirect is what si#900 and si#1299 measured there."""
+    stored = []
+
+    class Storage(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            stored.append(self.headers.get("Authorization"))
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(ARCHIVE)))
+            self.end_headers()
+            self.wfile.write(ARCHIVE)
+
+    storage = ThreadingHTTPServer(("127.0.0.1", 0), Storage)
+    threading.Thread(target=storage.serve_forever, daemon=True).start()
+    shared = githubstandin.state(releases=[githubstandin.release(1, "v1", draft=False)],
+                                 storage=f"http://127.0.0.1:{storage.server_address[1]}/signed",
+                                 assets=[{"id": 9, "release_id": 1, "name": "plain.bin"}])
+    base, stop = githubstandin.serve(shared)
+    manifest = product / "demo.yaml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+        "    url: https://example.org/plain.bin\n", f"    url: {OTHER}\n    token_from: {NAMED}\n"), encoding="utf-8")
+    monkeypatch.setenv(NAMED, NAMED_VALUE)
+    monkeypatch.setattr(fetchfile, "GITHUB_API", base)
+    monkeypatch.setattr(transfer, "ALLOWED_SCHEMES", frozenset({"https", "http"}))
+    yield SimpleNamespace(stored=stored, shared=shared)
+    stop()
+    storage.shutdown()
+    storage.server_close()
+    secrets.reset()
+
+
+def test_over_real_http_the_token_reaches_the_api_and_not_the_storage_it_redirects_to(product, github_over_http,
+                                                                                      capsys):
+    assert fetchfile.fetch(name="plain") == 0
+
+    assert (product / "build/dist/plain.bin").read_bytes() == ARCHIVE
+    assert github_over_http.stored == [None]
+    assert set(github_over_http.shared["auth"]) == {f"token {NAMED_VALUE}"}
+    assert NAMED_VALUE not in "".join(capsys.readouterr())
+
+
+@pytest.mark.parametrize("change,said", [
+    ({"repo": None}, "answers 404 for the repository o/n: it does not exist there, or the token"),
+    ({"releases": []}, "the token sees o/n, and it has no published release v1"),
+    ({"assets": []}, "release v1 of o/n carries no plain.bin (it carries nothing)"),
+    ({"fail": {("GET", "/repos/o/n"): 401}}, "refused the repository o/n"),
+])
+def test_over_real_http_a_missing_asset_and_an_unseen_repository_are_two_answers(github_over_http, capsys, change, said):
+    github_over_http.shared.update(change)
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    err = capsys.readouterr().err
+    assert said in err and f"the token in {NAMED}" in err and "Contents" in err
+    assert github_over_http.stored == [] and NAMED_VALUE not in err
+
+
+@pytest.mark.parametrize("body,fragment", [
+    ({"url": "https://example.org/f.zip"}, "`token_from:` is for a release asset on github.com"),
+    ({"url": "https://ghe.example.org/o/n/releases/download/v1/f.zip"}, "is for a release asset on github.com"),
+    ({"url": "https://github.com/o/n/releases/latest/download/f.zip"}, "is for a release asset on github.com"),
+    ({"url": None}, "is for a release asset on github.com"),
+    ({"token_from": "no name"}, "is not the name of a variable"),
+    ({"token_from": "${{ secrets.X }}"}, "is not the name of a variable"),
+    ({"token_from": "ghp_0123456789abcdef"}, "is not the name of a variable"),
+    ({"token_from": "github_pat_0123456789abcdef"}, "is not the name of a variable"),
+])
+def test_a_token_from_that_could_reach_nothing_is_refused_at_load(body, fragment):
+    entry = {"kind": "file", "path": "build/f.zip", "url": OTHER, "sha256": SHA, "token_from": NAMED, **body}
+    text = yaml.safe_dump({"product": "demo", "artifacts": {"f": {k: v for k, v in entry.items() if v is not None}}})
+
+    with pytest.raises(ValueError, match=re.escape(fragment)) as refused:
+        manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
+
+    assert "demo.yaml: 'artifacts.f'" in str(refused.value)
+    assert "0123456789abcdef" not in str(refused.value)    # a value written in the name's place is not repeated
+
+
+# --- the named secret's way to the step (si#1057) ---------------------------------------------------------
+
+_TWO = f"""\
+product: demo
+artifacts:
+  tool: {{ kind: file, path: build/t, url: "{OTHER}", sha256: {SHA}, token_from: {NAMED} }}
+  more: {{ kind: file, path: build/m, url: "{OTHER}2", sha256: {SHA}, token_from: DEMO_TOKEN }}
+  open: {{ kind: file, path: build/o, url: "https://e.org/o", sha256: {SHA} }}
+ci:
+  build:
+    commands:
+      tool: {{ task: "build:fetch", with: {{ name: tool }} }}
+      more: {{ task: "build:fetch", produces: {{ file: more }} }}
+      open: {{ task: "build:fetch", with: {{ name: open }} }}
+      any: {{ task: "build:fetch", ci: {{ skip: by hand }} }}
+"""
+
+
+def test_a_fetch_command_is_handed_the_secret_its_own_entry_names():
+    commands = manifest_mod.load(_TWO, catalogue=catalogue.load(), manifest_path="demo.yaml").commands["build"]
+
+    assert {name: spec.env_pass for name, spec in commands.items() if spec.task == "build:fetch"} == {
+        "tool": (NAMED,), "more": ("DEMO_TOKEN",), "open": (),
+        # which file is said when it is typed, so any of them may be the one
+        "any": (NAMED, "DEMO_TOKEN")}
+
+
+@pytest.mark.parametrize("commands,expected", [
+    (_TWO, (NAMED, "DEMO_TOKEN")),
+    (_TWO.split("ci:")[0], ()),
+    (_TWO.replace("DEMO_TOKEN", "GH_TOKEN"), (NAMED,)),    # every launcher forwards it, and other commands read it
+])
+def test_the_launchers_list_carries_the_named_secrets_where_a_command_fetches(commands, expected):
+    document = yaml.safe_load(commands)
+
+    assert launcherenv.declared(document, derive=lambda task: deploy.variables_read(document, task)) == expected
+    assert set(deploy.variable_roles(document, "build:fetch").values()) == {secrets.SECRET}
+
+
+def test_a_command_that_fetches_a_public_file_adds_nothing_to_the_generated_module():
+    text = _TWO.replace(f", token_from: {NAMED}", "").replace(", token_from: DEMO_TOKEN", "")
+
+    rendered = taskgen.render(manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml"),
+                              source="demo.yaml", product="demo")
+
+    assert "_launcherenv" not in rendered
 
 
 # --- the download cache (si#600) ----------------------------------------------------------------------

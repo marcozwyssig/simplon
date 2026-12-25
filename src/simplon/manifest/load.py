@@ -1089,9 +1089,10 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # counted towards ambiguity. A typo in a nested path has to fail at load, not disable a gate.
     taxonomy = CommandTaxonomy.from_tree(tree)
     mirrored = artifactsection.mirrored_on_github(data)
+    named = artifactsection.fetch_secrets(data)
     included = artifactsection.included_from_github(data)
-    commands = {group: {name: _reads_its_includes(_reads_its_mirror(
-                            _command(spec, group, name, taxonomy, areas, product_tasks), mirrored), included)
+    commands = {group: {name: _reads_its_includes(_reads_its_secret(_reads_its_mirror(
+                            _command(spec, group, name, taxonomy, areas, product_tasks), mirrored), named), included)
                         for name, spec in members.items()}
                 for group, members in model.groups.items()}
     for name in groups:
@@ -1804,6 +1805,18 @@ def _reads_its_mirror(command: Command, mirrored: frozenset[str]) -> Command:
                     for name in (command.with_.get("name"), command.ci.params.get("name")))):
         return replace(command, token="github")
     return command
+
+
+def _reads_its_secret(command: Command, named: Mapping[str, str]) -> Command:
+    """`command`, with the secret its entry's `token_from:` names among its `env: pass:` names where it fetches one
+    (si#1057), so the name goes the one way they go: into the derived step's `env:` from the secret of its name, past
+    `launcherenv.confine`, and registered before the body runs. A command that pins no entry may be asked for any, by
+    hand alone (a derived step without one is refused), and keeps every name."""
+    if not isinstance(command, TaskCommand) or command.task != FETCH:
+        return command
+    pinned = [name for name in (command.with_.get("name"), command.ci.params.get("name")) if name]
+    wanted = [named[name] for name in pinned if isinstance(name, str) and name in named] if pinned else named.values()
+    return replace(command, env_pass=tuple(dict.fromkeys((*command.env_pass, *wanted))))
 
 
 def _reads_its_includes(command: Command, included: bool) -> Command:

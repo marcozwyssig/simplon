@@ -421,6 +421,35 @@ def test_an_aggregate_with_the_fetch_and_the_compile_runs_both_in_each_platforms
     assert set(ours) == {("sdk", True), ("app", False)}
 
 
+@pytest.mark.parametrize("kind", JOB_KINDS)
+def test_a_fetch_that_names_a_secret_is_handed_it_in_its_own_step_and_the_runs_token_is_not(kind, tmp_path):
+    """si#1057: the way every `env: pass:` secret goes, from the secret of its own name; the job's scopes stay."""
+    # arrange
+    commands, file, key = JOB_KINDS[kind]
+    text = MIRRORED.replace("%s", OWN_ASSET).replace("url: \"https://e.org/a.iso\"", "token_from: TOOLS_TOKEN, "
+                                                     "url: \"https://github.com/o/n/releases/download/v1/a.iso\"")
+    text = text.replace(f', mirrors: ["https://{OWN_ASSET}"]', "") + commands % ("build:fetch", _FETCH)
+
+    # act
+    workflow = _rendered(text, tmp_path)[file]
+
+    # assert
+    steps = [step for job in workflow["jobs"].values() for step in job.get("steps", ())
+             if "TOOLS_TOKEN" in step.get("env", {})]
+    assert steps and all(" build leaf" in step["run"] and "GITHUB_TOKEN" not in step["env"]
+                         and step["env"]["TOOLS_TOKEN"] == "${{ secrets.TOOLS_TOKEN }}" for step in steps)
+    assert [step for step in steps if step in workflow["jobs"][key]["steps"]]
+
+
+def test_a_secret_no_workflow_could_fill_is_refused_where_one_is_derived(tmp_path):
+    commands, _, _ = JOB_KINDS["the main job"]
+    text = MIRRORED.replace("%s", OWN_ASSET).replace("url: \"https://e.org/a.iso\"", "token_from: GITHUB_PAT, "
+                                                     "url: \"https://github.com/o/n/releases/download/v1/a.iso\"")
+
+    with pytest.raises(ValueError, match="passes GITHUB_PAT .* whose `token_from:` names it"):
+        _rendered(text + commands % ("build:fetch", _FETCH), tmp_path)
+
+
 @pytest.mark.parametrize("mirror", ["mirror.example.org/a.iso", "github.com/o/r/raw/main/a.iso",
                                     "github.com.example.org/o/r/releases/download/a-1/a.iso"])
 def test_a_fetch_whose_mirrors_are_no_release_asset_is_handed_no_token(mirror, tmp_path):

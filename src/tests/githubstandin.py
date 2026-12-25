@@ -16,7 +16,9 @@ not its behaviour. One repository, `o/n`, and only the routes the adapters call:
                                              2026-10-28), and a taken name is 422 with `errors: [{resource:
                                              ReleaseAsset, code: already_exists, field: name}]`
     GET   /repos/o/n/releases/assets/<id>    one asset (si#685): PyGithub asks it to complete a listed asset
-                                             whose answer lacked an attribute, `digest` among them
+                                             whose answer lacked an attribute, `digest` among them; asked for
+                                             `application/octet-stream` with `state["storage"]` set, 302 to that
+                                             url (si#1057), as GitHub was measured to answer (si#900)
     DELETE /repos/o/n/releases/assets/<id>   delete an asset
     POST  /repos/o/n/branches/<b>/rename     rename `b` to the body's `new_name` (si#1020): 201, 404, 422;
                                              see `_rename`
@@ -196,6 +198,12 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
             elif method == "GET" and rest.startswith("/releases/assets/"):
                 aid = int(rest[len("/releases/assets/"):])
                 stored = next((a for a in shared["assets"] if a["id"] == aid), None)
+                if stored and shared.get("storage") and self.headers.get("Accept") == "application/octet-stream":
+                    self.send_response(302)
+                    self.send_header("Location", shared["storage"])
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 self._send(200 if stored else 404, self._asset(stored) if stored else {"message": "Not Found"})
             elif method == "DELETE" and rest.startswith("/releases/assets/"):
                 aid = int(rest[len("/releases/assets/"):])

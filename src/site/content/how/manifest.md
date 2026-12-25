@@ -1362,8 +1362,8 @@ ci:
   **A mirror may be an asset of the product's own release**, a private repository's too. Write the url the
   browser shows, `https://github.com/<owner>/<repo>/releases/download/<tag>/<name>`: `build:fetch` reads it
   through GitHub's API with the run's token, or with `gh`'s by hand. The product's own repository is
-  `GITHUB_REPOSITORY`, else origin's; no other source gets a token, not `url:` either, and none follows a
-  redirect. A derived step gets `GITHUB_TOKEN` only where the entry names such a mirror, and its job needs no
+  `GITHUB_REPOSITORY`, else origin's; no other mirror gets a token, `url:` gets one only through `token_from:`
+  (below), and none follows a redirect. A derived step gets `GITHUB_TOKEN` only where the entry names such a mirror, and its job needs no
   more than `contents: read`. Without a token the mirror is asked anonymously, which is enough for a public
   repository, and a 404 is reported with why no token was sent. Any other spelling (`www.`, a query,
   `releases/latest/download/`) is no asset to the kernel and gets none; its 404 says so.
@@ -1386,6 +1386,29 @@ ci:
 
   **Not covered**, so such a mirror is asked without a token there: a `ci: prepare:` command, and a `build:fetch`
   inside the aggregate `website: by:` names, which the `docs` job runs as one step.
+- **`token_from:`** is optional (si#1057): the name of the secret `url:` is read with, for a release asset of
+  **another** repository on github.com, a private one's.
+
+  ```yaml
+    tool:
+      kind: file
+      path: build/dist/tool.bin
+      url: https://github.com/acme/tools/releases/download/v1.4.0/tool.bin
+      token_from: TOOLS_TOKEN      # the name of the variable, never the token
+      sha256: acd53f1edaf02f1a8ff99879f8a34b302661a057d9b063ae9e35b552f804d20a
+  ```
+
+  The token must be allowed to read that repository's contents: fine-grained with `Contents: read-only` on it, or a
+  classic one with `repo`. By hand, export it as `TOOLS_TOKEN`. In a derived workflow the step that fetches the entry,
+  and no other, gets it from the Actions secret of the same name; do not repeat it under `env: pass:`. The launcher
+  carries the name, so re-render the launchers after adding or changing one.
+
+  `build:fetch` sends the token to GitHub's API for that repository only, never to the storage GitHub redirects to and
+  never to a mirror. Without the variable the url is asked without a token, which is enough for a public repository, and
+  a 404 names the variable. With it, the run tells "the token does not see the repository" from "the release or the asset
+  is not there"; a repository that does not exist and one the token may not see are one answer from GitHub. A url that is
+  no release asset on github.com refuses the key. What "Only `build:fetch` holds that token" and "Not covered" say above
+  holds for this token too.
 - **The sha256 belongs to one file.** When the version moves, the download arrives with another
   checksum. Nothing is stored, and the run is red and names both the checksum and where the version was
   read from.
@@ -2421,7 +2444,8 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   promotion job and a host job (si#1301). A cell and a host job are given the reads the catalogue names for their tasks and
   never a write, because they publish nothing. A `ci: prepare:` command gets no token at all (below).
   `build:fetch` gets the token only for an entry with a mirror in a GitHub release (si#1299), and no scope beyond
-  `contents: read`.
+  `contents: read`. The secret an entry's `token_from:` names (si#1057) is no token of the run's: it comes as an
+  `env: pass:` name does.
   **`build:maven-pack` gets none either** (si#1309): its container runs your Gradle build, where every plugin and
   dependency could read it, and in a release job that token may write. A `GITHUB_TOKEN` or a `gh` login on the host
   does not reach the container. What that container may write is a second question, answered by
@@ -3919,6 +3943,9 @@ derived, and neither is a name no manifest writes (`PORTAINER_STACK`, `PORTAINER
 `portainer:`, the registration token `<token_from>_RUNNER_TOKEN` when it declares `runner:`, and the
 kernel's own `SIMPLON_STATE_PASSPHRASE` and, when there is something to install, `SIMPLON_CARRIER_SSH_PRIVATE_KEY`.
 They reach the carrier command and no other.
+
+**A `build:fetch` command needs none either** (si#1057): the secret its entry's `token_from:` names joins the
+launcher's list and that command's own.
 
 **`support sources` needs none either** (si#873). The kernel places it, so no command of yours could carry
 its names; they are derived from the [`sources:` section](#sources---submodules-every-job-checks-out-at-their-pins) itself:

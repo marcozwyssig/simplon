@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 657 | nothing - the declaration had no working meaning |
+| diagnosis | 659 | nothing - the declaration had no working meaning |
 | expression rule | 92 | something it could otherwise have said |
-| **all load-time refusals** | **749** | |
+| **all load-time refusals** | **751** | |
 
 si#1324 added two diagnoses around `suites: logs_command:`, the command that collects the logs between a lab's test
 phases: one that names no command of the manifest, and one without `suites: logs:`, the directory it leaves them in.
@@ -81,6 +81,10 @@ phases: one that names no command of the manifest, and one without `suites: logs
 si#1334 added one diagnosis: a product with a firn model and a job that starts its launcher on GitHub's macOS or
 Windows. Every start runs a Linux container to read the model, which such a machine cannot. It goes when these cells
 are handed the manifest of their run (si#456, M2.4).
+
+si#1057 added two diagnoses around a `kind: file` entry's `token_from:`: a value that is no variable's name, a token
+written there included (the message does not repeat it), and a `url:` that is no release asset on github.com, which no
+token is ever sent to.
 
 si#1299 added four diagnoses and two expression rules around a `kind: file` entry's `mirrors:`. The diagnoses: an empty
 list, a mirror written twice, a mirror that is not https and so could never be fetched, and a malformed url, `url:`
