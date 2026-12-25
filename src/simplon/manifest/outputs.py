@@ -101,7 +101,8 @@ def for_kind(kind: str, project: str | None = None) -> Path:
     With `project`, `kind` must be a technology of the directory template (`layout.TECHNOLOGIES`): a
     project is a `src/<technology>/<project>` thing, and `docs/x` or `logs/x` names nothing. The result is
     the `outputs: {"<kind>/<project>": ...}` entry the manifest declares (relative to the product root, so
-    a tool that writes into its own tree keeps doing so), else `<output>/<kind>/<project>`.
+    a tool that writes into its own tree keeps doing so), else `<output>/<kind>/<project>`. A project may be
+    nested, `shop/orders` (si#1366).
 
     An unknown kind is refused rather than taken: the argument comes from a kernel task body, so a typo
     would otherwise write into `<output>/dokcer/` and report success - a build whose output nobody finds,

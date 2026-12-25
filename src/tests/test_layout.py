@@ -147,7 +147,30 @@ def test_a_project_map_is_read_key_by_key(key) -> None:
     assert dict(getattr(declared, key)) == {"java/netctl": "src/netctl/src/java"}
 
 
-@pytest.mark.parametrize("key", ["netctl", "docs/netctl", "java/", "java/a/b"])
+def test_a_project_key_may_be_nested_and_its_value_a_file() -> None:
+    """A component stands at any depth below its technology (si#1366), and a changelog is one file."""
+    # act
+    declared = layout.declared({"layout": {
+        "projects": {"java/shop/orders/domain": "services/orders/domain", "markdown/changelog": "CHANGELOG.md"},
+        "project_tests": {"java/shop/orders": "test/orders"}, "outputs": {"java/shop/orders": "out/orders"}}})
+
+    # assert
+    assert dict(declared.projects) == {"java/shop/orders/domain": "services/orders/domain",
+                                       "markdown/changelog": "CHANGELOG.md"}
+    assert (dict(declared.project_tests), dict(declared.outputs)) == ({"java/shop/orders": "test/orders"},
+                                                                      {"java/shop/orders": "out/orders"})
+
+
+@pytest.mark.parametrize("technology", layout.TECHNOLOGIES)
+def test_every_technology_of_the_template_can_be_declared(technology) -> None:
+    # act
+    declared = layout.declared({"layout": {"projects": {f"{technology}/x": "elsewhere/x"}}})
+
+    # assert
+    assert dict(declared.projects) == {f"{technology}/x": "elsewhere/x"}
+
+
+@pytest.mark.parametrize("key", ["netctl", "docs/netctl", "java/", "hugo/shop"])
 def test_a_project_key_must_name_a_language_and_a_project(key) -> None:
     """A key that is not `<technology>/<project>` names nothing a reader could look up."""
     # act / assert
@@ -160,7 +183,7 @@ def test_a_project_key_with_a_bad_project_name_also_says_why() -> None:
     """The generic key message stays, and the specific reason of `validate_project_name` follows it."""
     # act / assert
     with pytest.raises(ValueError) as refused:
-        layout.declared({"layout": {"projects": {"java/a/b": "src/x"}}})
+        layout.declared({"layout": {"projects": {"java/a//b": "src/x"}}})
     assert "<technology>/<project>" in str(refused.value)
     assert "is not a project name" in str(refused.value)
 
@@ -193,17 +216,17 @@ def test_a_map_value_that_is_not_a_plain_directory_is_refused(key, value) -> Non
     assert "plain relative path" in str(refused.value), f"{value!r}: {refused.value}"
 
 
-@pytest.mark.parametrize("key", ["java/..", "java/.", "java/a\\b", "java/  "])
+@pytest.mark.parametrize("key", ["java/..", "java/.", "java/a\\b", "java/  ", "java/a/../b", "java/a/./b", "java//b", "java/a/"])
 def test_a_project_name_that_climbs_or_doubles_back_is_refused(key) -> None:
-    """The project half of a key is one directory name: never empty, `.`, `..` or a path."""
+    """Each part of a key after the technology is one directory name: never empty, `.` or `..`."""
     # act / assert
     with pytest.raises(ValueError) as refused:
         layout.declared({"layout": {"outputs": {key: "build/x"}}})
     assert "<technology>/<project>" in str(refused.value)
 
 
-@pytest.mark.parametrize("project", ["", "  ", "\t", ".", "..", "/etc", "a/b", "a\\b"])
-def test_a_project_name_helper_refuses_what_is_not_one_directory_name(project) -> None:
+@pytest.mark.parametrize("project", ["", "  ", "\t", ".", "..", "/etc", "a/", "a//b", "a/../b", "a\\b"])
+def test_a_project_name_helper_refuses_what_is_not_directory_names(project) -> None:
     """The one helper both the key check and `outputs.for_kind` use."""
     # act / assert
     with pytest.raises(ValueError):

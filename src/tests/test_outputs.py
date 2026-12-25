@@ -118,8 +118,8 @@ def test_firn_is_a_technology_but_not_yet_an_output_kind(monkeypatch, tmp_path):
     assert "not a kind of build output" in str(excinfo.value)
 
 
-@pytest.mark.parametrize("project", ["..", "/etc", ".", "a/b"])
-def test_a_project_name_that_is_not_one_directory_name_is_refused(monkeypatch, tmp_path, project):
+@pytest.mark.parametrize("project", ["..", "/etc", ".", "a/../b"])
+def test_a_project_name_that_is_not_directory_names_is_refused(monkeypatch, tmp_path, project):
     """`for_kind` never joins a project that could leave its kind directory."""
     # arrange
     _register(monkeypatch, tmp_path, {})
@@ -197,3 +197,13 @@ def test_the_home_is_expressed_in_container_coordinates(monkeypatch, tmp_path):
     # act / assert
     assert outputs.home_in_container("/work") == "/work/build-out/home"
     assert outputs.home_in_container("/src/") == "/src/build-out/home"
+
+
+def test_a_nested_project_is_joined_or_declared(monkeypatch, tmp_path):
+    """A component stands at any depth below its technology (si#1366), and so does its output."""
+    # arrange
+    _register(monkeypatch, tmp_path, {"layout": {"outputs": {"java/shop/orders": "services/orders/build"}}})
+
+    # act / assert
+    assert outputs.for_kind("java", "shop/orders") == tmp_path / "services/orders/build"
+    assert outputs.for_kind("java", "shop/stock") == tmp_path / "build/java/shop/stock"

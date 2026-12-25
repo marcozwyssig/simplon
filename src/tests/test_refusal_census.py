@@ -824,8 +824,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     #   - what would the fix cost? One value corrected, before anything has run.
     ("layout", "_project_map", "must be a mapping of <technology>/<project>"): DIAGNOSIS,
     ("layout", "_project_map", "has to be <technology>/<project>"): EXPRESSION,
-    # si#936: a project NAME that is empty, `.`, `..` or a path (the shared helper behind the map key check
-    # and `outputs.for_kind`): joined onto a directory it would leave it, so no working product wrote it
+    # si#936: a project NAME with an empty, `.` or `..` part (the shared helper behind the map key check and
+    # `outputs.for_kind`; a nested name is one since si#1366, so the rule forbids less): joined onto a directory it would leave it, so no working product wrote it
     ("layout", "validate_project_name", "is not a project name"): DIAGNOSIS,
     ("layout", "declared", "is not a version this kernel knows"): EXPRESSION,
     # si#888: `validate_relative_dir`, reached from `outputs.declared` through a bare imported name, which the

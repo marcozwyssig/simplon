@@ -145,18 +145,19 @@ def _relative(value: object, key: str, where: str) -> str:
 
 
 def validate_project_name(project: str) -> str:
-    """One project name: a single directory name, never empty or blank, `.`, `..`, or a path (si#936). The one
-    check both the `<technology>/<project>` key of a map and `outputs.for_kind` apply, because a project
-    is joined onto a directory and a `..` or an absolute name would leave it."""
-    if not project.strip() or project in (".", "..") or "/" in project or "\\" in project:
-        raise ValueError(f"{project!r} is not a project name: it has to be one directory name")
+    """One project name: directory names joined with `/`, none empty or blank, `.` or `..` (si#936, nested since
+    si#1366). The one check both the `<technology>/<project>` key of a map and `outputs.for_kind` apply,
+    because a project is joined onto a directory and a `..` or an absolute name would leave it."""
+    if any(not part.strip() or part in (".", "..") or "\\" in part for part in project.split("/")):
+        raise ValueError(f"{project!r} is not a project name: it has to be directory names joined with '/'")
     return project
 
 
 def _project_map(value: object, key: str, where: str) -> Mapping[str, str]:
-    """One `<technology>/<project>: path` map, each path a plain relative one (si#936)."""
+    """One `<technology>/<project>: path` map, each path a plain relative one (si#936). The path may name a file: a
+    changelog is one (si#1366). Whether it is there is the report's to say, not the loader's."""
     if not isinstance(value, Mapping):
-        raise ValueError(f"{where}: `{key}:` must be a mapping of <technology>/<project> to a directory, "
+        raise ValueError(f"{where}: `{key}:` must be a mapping of <technology>/<project> to a path, "
                          f"not {type(value).__name__}")
     out: dict[str, str] = {}
     for name, path in value.items():
