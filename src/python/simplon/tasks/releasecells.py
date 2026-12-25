@@ -432,7 +432,7 @@ def _refresh_waits(model: workflowschema.Workflow, later: Sequence[Planned]) -> 
 def _secrets_check(model: workflowschema.Workflow) -> tuple[workflowgen.Step, ...]:
     """si#836's check of every secret an `env: pass:` step is handed, in `plan`: red before a cell costs a minute."""
     needed: dict[str, list[str]] = {}
-    for step in (step for job in model.job for step in job.step if step.command is not None):
+    for step in (step for job in model.job for step in job.step if releasepipeline._runs_the_product(step)):
         for env in step.env:
             if releasepipeline._is_passed_secret(env):
                 needed.setdefault(env.env_name, []).append(step.command_words)

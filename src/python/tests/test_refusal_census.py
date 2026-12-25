@@ -1823,6 +1823,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("releasepipeline", "derive", "and a dispatch carries only the version"): DIAGNOSIS,
     ("releasepipeline", "derive", "cannot run in the release job unattended"): DIAGNOSIS,
     ("cipipeline", "passed_secrets", "GitHub refuses a secret named GITHUB_*"): DIAGNOSIS,
+    # si#1370: a prepared aggregate runs as one step, so two leaves that set one name differently cannot both be right.
+    ("cipipeline", "prepare_env", "it runs as one step, which holds one"): DIAGNOSIS,
     # si#862: what `workflows: release:` may not say beside the derived release, moved here from si#490's
     # `workflowgen._release_key` because only the manifest knows whether a ReleaseCommand derives one. Two cost a
     # statement a product could have made and that would have run - a second trigger, its own concurrency - and

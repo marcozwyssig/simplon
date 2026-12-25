@@ -1015,3 +1015,180 @@ def test_an_older_lines_patch_on_main_without_its_branch_is_refused_and_says_so(
     said = capsys.readouterr().err
     assert rc == 1
     assert "v0.5.1 is a patch of release/v0.5, which this checkout does not carry as origin/release/v0.5" in said
+
+
+# --- squash merges (si#1374) -------------------------------------------------------------------------------
+
+def _push(root: Path, subject: str) -> str:
+    """One ordinary commit on `main`: what a squash merge leaves, and what a direct push leaves."""
+    with (root / "line.txt").open("a", encoding="utf-8") as line:
+        line.write(subject + "\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", subject)
+    return _git(root, "rev-parse", "HEAD").strip()
+
+
+def _after_a_release(tmp_path: Path) -> Path:
+    """0.5.0 released and complete, and nothing since: each test puts its own commits into 0.6.0's range."""
+    root = _repo(tmp_path)
+    _git(root, "tag", "v0.4.0")
+    _merge(root, "si40-workflows", ["feat(#40): the workflows"], "merge: si40-workflows")
+    _merge(root, "si41-thing", ["feat(#41): the thing"], "merge: the thing (si#41)")
+    _git(root, "tag", "v0.5.0")
+    return root
+
+
+def _verdict(monkeypatch, capsys, root: Path, says: str) -> tuple[int, str]:
+    """The gate's rc and everything it said, with `says` as the 0.6.0 section."""
+    _product(monkeypatch, root, COMPLETE_PAGE.replace("The release being prepared, and it carries si#61.", says))
+    capsys.readouterr()
+    rc = releasenotes.check()
+    said = capsys.readouterr()
+    return rc, said.out + said.err
+
+
+def test_a_squash_the_section_leaves_out_is_refused_and_named_it_is_green(tmp_path, capsys, monkeypatch):
+    """The ticket's own case: a range of squash merges read as "0 merges, 0 tickets" and was complete."""
+    # arrange
+    root = _after_a_release(tmp_path)
+    _push(root, "chore: the pin (#204)")
+    _push(root, "fix: the check (#207)")
+
+    # act
+    short, refused = _verdict(monkeypatch, capsys, root, "The pin (#204).")
+    full, accepted = _verdict(monkeypatch, capsys, root, "The pin (#204) and the check (#207).")
+
+    # assert
+    assert short == 1, refused
+    assert "missing: #207 (at the end of 'fix: the check (#207)')" in refused
+    assert full == 0, accepted
+    assert "0 merges, 2 squashed pull requests, 2 tickets, 2 named" in accepted
+
+
+def test_a_mixed_range_holds_the_merge_and_the_squash(tmp_path, capsys, monkeypatch):
+    # arrange
+    root = _after_a_release(tmp_path)
+    _merge(root, "si61-census", ["feat(#61): the census"], "merge: si61-census")
+    _push(root, "fix: the check (#207)")
+
+    # act
+    without_the_squash, one = _verdict(monkeypatch, capsys, root, "si#61.")
+    without_the_merge, other = _verdict(monkeypatch, capsys, root, "#207.")
+    both, accepted = _verdict(monkeypatch, capsys, root, "si#61 and #207.")
+
+    # assert
+    assert without_the_squash == 1 and "missing: #207" in one, one
+    assert without_the_merge == 1 and "missing: si#61" in other, other
+    assert both == 0, accepted
+    assert "1 merge, 1 squashed pull request, 2 tickets, 2 named" in accepted
+
+
+def test_a_range_of_merge_commits_only_answers_as_before(tmp_path, capsys, monkeypatch):
+    # arrange
+    root = _complete_release(tmp_path)
+
+    # act
+    rc, said = _verdict(monkeypatch, capsys, root, "si#61.")
+
+    # assert
+    assert rc == 0, said
+    assert "v0.4.0..v0.5.0  2 merges, 2 tickets, 2 named" in said
+    assert "v0.5.0..HEAD  1 merge, 1 ticket, 1 named" in said
+    assert "squashed" not in said and "names no pull request" not in said
+    assert said.rstrip().endswith("names every change its range carries")
+
+
+@pytest.mark.parametrize("subject, section, rc", [
+    ("fix: the check (#12) (#34)", "#34", 0),  # the last number is the pull request
+    ("fix: the check (#12) (#34)", "#12", 0),  # and 12 is the ticket its title carries
+    ("fix: the check (#12) (#34)", "#99", 1),
+    ("fix: the check (#12, #13) (#34)", "#12", 1),  # every ticket, as for a merge
+    ('Revert "fix: the check (#12)" (#34)', "#34", 0),
+    ('Revert "fix: the check (#12)" (#34)', "#12", 1),  # 12 is the change that was taken back
+    ("chore: bump othertool#12 (#34)", "#12", 1),  # another repository's ticket
+    ("chore: bump othertool#12 (#34)", "#34", 0),
+])
+def test_which_number_of_a_squash_subject_names_it(tmp_path, capsys, monkeypatch, subject, section, rc):
+    # arrange
+    root = _after_a_release(tmp_path)
+    _push(root, subject)
+
+    # act
+    found, said = _verdict(monkeypatch, capsys, root, f"The change ({section}).")
+
+    # assert
+    assert found == rc, said
+
+
+def test_a_direct_push_beside_a_change_is_said_and_green(tmp_path, capsys, monkeypatch):
+    # arrange
+    root = _after_a_release(tmp_path)
+    _push(root, "fix: the check (#207)")
+    sha = _push(root, "docs: a typo")
+
+    # act
+    rc, said = _verdict(monkeypatch, capsys, root, "#207.")
+
+    # assert
+    assert rc == 0, said
+    assert f"{sha[:8]} 'docs: a typo' names no pull request" in said
+    assert "not ruled on: 1 commit without a pull request" in said
+
+
+def test_a_range_the_check_can_read_nothing_in_is_refused_with_the_way_out(tmp_path, capsys, monkeypatch):
+    # arrange
+    root = _after_a_release(tmp_path)
+    _push(root, "docs: a typo")
+
+    # act
+    prepared, open_range = _verdict(monkeypatch, capsys, root, "A typo.")
+    _git(root, "tag", "v0.6.0")
+    released, closed_range = _verdict(monkeypatch, capsys, root, "A typo.")
+
+    # assert
+    assert prepared == 1
+    assert "v0.5.0..HEAD: this range holds 1 commit and no change this check can read" in open_range
+    assert "through a pull request" in open_range
+    assert released == 1
+    assert "raise `releases: complete_from:` above 0.6.0" in closed_range
+
+
+def test_an_empty_range_is_green(tmp_path, capsys, monkeypatch):
+    # arrange
+    root = _after_a_release(tmp_path)
+
+    # act
+    rc, said = _verdict(monkeypatch, capsys, root, "Nothing yet.")
+
+    # assert
+    assert rc == 0, said
+    assert "v0.5.0..HEAD  0 merges, 0 tickets, 0 named" in said
+
+
+@pytest.mark.parametrize("base", [None, "docs: a typo", "fix: the check (#207)"])
+def test_the_branch_behind_githubs_own_merge_is_no_finding(tmp_path, capsys, monkeypatch, base):
+    """A `pull_request` checkout: the branch is the ephemeral merge's SECOND parent, so its commits are neither
+    squashes nor direct pushes. What stands on the base is read as ever."""
+    # arrange
+    root = _after_a_release(tmp_path)
+    _git(root, "checkout", "-q", "-b", "work")
+    (root / "work.txt").write_text("work", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "feat(#62): the work")
+    (root / "work.txt").write_text("more", encoding="utf-8")
+    _git(root, "commit", "-q", "-a", "-m", "wip")
+    tip = _git(root, "rev-parse", "HEAD").strip()
+    _git(root, "checkout", "-q", "main")
+    if base:
+        _push(root, base)
+    onto = _git(root, "rev-parse", "HEAD").strip()
+    _git(root, "merge", "-q", "--no-ff", "-m", f"Merge {tip} into {onto}", "work")
+
+    # act
+    rc, said = _verdict(monkeypatch, capsys, root, "#62 and #207.")
+
+    # assert
+    assert rc == 0, said
+    assert "'wip'" not in said and "'feat(#62): the work'" not in said
+    assert ("1 squashed pull request" in said) == (base == "fix: the check (#207)")
+    assert ("'docs: a typo' names no pull request" in said) == (base == "docs: a typo")

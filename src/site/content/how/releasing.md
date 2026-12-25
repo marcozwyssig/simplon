@@ -352,7 +352,9 @@ place the command under `test`, and run it in CI beside the suite.
 
 It reads nothing of your prose. What it holds you to is that each release at or above your floor has a
 section, that the page promises no version nobody can install, and that from your completeness floor on
-each section names the number of every ticket merged into its range.
+each section names the number of every ticket merged into its range. A squash-merged pull request counts too:
+name it by the `(#N)` at the end of its subject, or by the tickets its title carries
+([what counts as a change](../manifest/#releases---where-the-notes-live-and-from-when-they-are-complete)).
 
 What stands before the `#` says whose ticket it is, in a commit and in the notes alike (si#1352):
 

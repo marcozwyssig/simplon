@@ -1053,6 +1053,9 @@ out**, and a `pull_request` run checks out `refs/pull/N/merge` - your branch as 
 a branch green on its own tip goes red the moment the base moves. Both readings are correct and neither
 used to be said out loud, which is the only reason it read as a flaky gate.
 
+A range with squash merges counts them beside the merges (`2 merges, 8 squashed pull requests, ...`), and a
+commit that names no pull request is listed under its range (si#1374).
+
 **It fails on the branch, and it asks for the spelling that is true (si#270).** Both halves were wrong
 until 0.16.0, and both were measured on this repository: of the last 40 pushes to `main`, 6 were red and
 5 of the 6 were this gate — always after the merge, never before it. A branch's own commits are not
@@ -1063,7 +1066,7 @@ house's spelling for an *issue*, and a section headed with it sends its reader t
 the reason for it. It asks for `#N` and says why.
 
 **A run that ruled on nothing is red.** A floor above every release, a page whose headings stopped being
-`## X.Y.Z`, a checkout with no tags - each leaves the gate with nothing to measure, and a green there is
+`## X.Y.Z`, a checkout with no tags, a range that holds commits and no change the gate can read - each leaves the gate with nothing to measure, and a green there is
 a report that nobody looked. The tag-less checkout is diagnosed as the *checkout*: `actions/checkout`
 fetches no tags unless you ask, so the message names `fetch-depth: 0` rather than blaming the page.
 

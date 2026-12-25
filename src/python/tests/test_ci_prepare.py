@@ -457,3 +457,109 @@ def _load_as(text: str, product: str) -> manifest_mod.Manifest:
 def test_without_the_key_no_release_job_prepares(text, product):
     rendered = _release_jobs(text(), product)
     assert all("support install" not in _launcher_runs(job, product) for job in rendered.values())
+
+
+# --- si#1370: the preparation step carries the `env:` of the leaves it runs -----------------------------------
+
+_A, _B = "${{ secrets.A_TOKEN }}", "${{ secrets.B_TOKEN }}"
+
+
+def _passing(text: str, *, warm: str = "env: { pass: [A_TOKEN] }", more: str = "") -> str:
+    """`text` with `support warm` declaring `warm`, and the commands `more` beside it."""
+    line = "    warm: { task: ship }\n"
+    assert line in text
+    return text.replace(line, f"    warm: {{ task: ship, {warm} }}\n{more}")
+
+
+def _prepare_envs(jobs: dict, words: str) -> dict[str, object]:
+    """The `env:` of the step that runs `words`, by job, for each job that has one."""
+    return {key: step.get("env") for key, job in jobs.items() for step in job.get("steps", ())
+            if str(step.get("run", "")).endswith(f" {words}")}
+
+
+@pytest.mark.parametrize("runner", ["{ kind: self-hosted-debian, labels: box }", "github-ubuntu"])
+def test_the_step_carries_the_commands_secrets_in_the_main_job_and_a_cell(runner):
+    text = _passing(_text("prepare: [support warm, support install]")) + f"runner: {runner}\n"
+    jobs, _ = _jobs(text)
+    assert _prepare_envs(jobs, "support warm") == {"ci": {"A_TOKEN": _A}, "test-two-python": {"A_TOKEN": _A}}
+    assert _prepare_envs(jobs, "support install") == {"ci": None, "test-two-python": None}
+
+
+def test_the_step_carries_them_in_a_cadence_file_and_a_gates_file():
+    text = _passing(_text("prepare: [support warm]")).replace(
+        'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }',
+        "x: { task: ship, unattended: true }\n      y: { task: ship, unattended: true, ci: { cadence: nightly } }\n"
+        '      lab: { depends_on: [x], help: "Lab.", ci: { gate: { label: lab } } }')
+    for name in ("ci-nightly.yml", "ci-test-lab.yml"):
+        envs = _prepare_envs(_file(text, name)["jobs"], "support warm")
+        assert list(envs.values()) == [{"A_TOKEN": _A}], name
+
+
+def test_a_prepared_aggregate_carries_the_secrets_of_every_leaf():
+    text = _passing(_text("prepare: [support both]"), more=(
+        "    cool: { task: ship, env: { pass: [B_TOKEN, A_TOKEN] } }\n"
+        '    both: { depends_on: [warm, cool], help: "Both." }\n'))
+    assert _prepare_envs(_jobs(text)[0], "support both")["ci"] == {"A_TOKEN": _A, "B_TOKEN": _B}
+
+
+def test_a_prepared_leaf_that_plans_runs_its_whole_plan_with_the_secrets_of_all_of_it():
+    """No `DELIVERY_PLANNED` (si#1126): nothing ran its dependencies before it, so it is no step of a plan."""
+    text = _passing(_text("prepare: [support cool]"),
+                    more="    cool: { task: ship, depends_on: [warm], env: { pass: [B_TOKEN] } }\n")
+    assert _prepare_envs(_jobs(text)[0], "support cool")["ci"] == {"A_TOKEN": _A, "B_TOKEN": _B}
+
+
+def test_the_step_carries_the_leafs_ci_env_literals_as_its_derived_step_does():
+    text = _text("prepare: [build one]").replace(
+        "one: { task: ship, unattended: true }", "one: { task: ship, unattended: true, ci: { env: { MODE: fast } } }")
+    steps = [step for step in _jobs(text)[0]["ci"]["steps"] if str(step.get("run", "")).endswith(" build one")]
+    assert [step["env"] for step in steps] == [{"MODE": "fast"}] * 2
+
+
+def test_two_leaves_that_want_one_name_with_two_values_are_refused_naming_the_key():
+    text = _text("prepare: [build both]").replace(
+        "one: { task: ship, unattended: true }",
+        "one: { task: ship, unattended: true, ci: { env: { MODE: fast } } }\n"
+        "      also: { task: ship, unattended: true, ci: { env: { MODE: slow } } }\n"
+        '      both: { depends_on: [one, also], help: "Both." }')
+    with pytest.raises(ValueError, match=r"`ci: prepare:` names `build both`.* MODE .*one step"):
+        _jobs(text)
+
+
+def test_a_secret_no_workflow_could_fill_is_refused_naming_the_key():
+    text = _passing(_text("prepare: [support warm]"), warm="env: { pass: [GITHUB_PAT] }")
+    with pytest.raises(ValueError, match=r"`ci: prepare:` names `support warm`.*'support warm' passes GITHUB_PAT"):
+        _jobs(text)
+
+
+def _promotion_passing(name: str = "A_TOKEN") -> str:
+    data = yaml.safe_load(_promotion_text())
+    data["tasks"] = {**data.get("tasks", {}), "warmer": {"impl": "simplon.test_impls:nullary", "help": "Warm."}}
+    data.setdefault("support", {}).setdefault("commands", {})["warm"] = {"task": "warmer", "env": {"pass": [name]}}
+    data["ci"]["prepare"] = ["support warm"]
+    return yaml.safe_dump(data, sort_keys=False)
+
+
+def test_every_release_job_that_prepares_carries_them_and_the_release_job_checks_them_first():
+    jobs = _release_jobs(_promotion_passing(), "app")
+    envs = _prepare_envs(jobs, "support warm")
+    assert {"release", "open-vsx"} <= set(envs) and all(env == {"A_TOKEN": _A} for env in envs.values())
+    names = [step.get("name") for step in jobs["release"]["steps"]]
+    check = jobs["release"]["steps"][names.index("Check the secrets every `env: pass:` step needs")]
+    assert check["env"]["SET_A_TOKEN"] == "${{ secrets.A_TOKEN != '' }}" and "support warm" in check["run"]
+
+
+def test_a_secret_no_release_could_fill_is_refused_naming_the_key():
+    with pytest.raises(ValueError, match=r"`ci: prepare:` names `support warm`.*passes GITHUB_PAT"):
+        _release_jobs(_promotion_passing("GITHUB_PAT"), "app")
+
+
+def test_a_release_per_platform_carries_and_checks_them_too():
+    """`releasecells`: the job after the cells prepares; the check stands in `plan`, before a cell costs a minute."""
+    import test_release_cells
+    text = test_release_cells._text().replace("\nci:\n", (
+        "\nsupport:\n  commands:\n    warm: { task: make, env: { pass: [A_TOKEN] } }\nci:\n  prepare: [support warm]\n"), 1)
+    jobs = test_release_cells._release(text)["jobs"]
+    envs = _prepare_envs(jobs, "support warm")
+    assert envs and all(env == {"A_TOKEN": _A} for env in envs.values())
+    assert any("SET_A_TOKEN" in step.get("env", {}) for step in jobs["plan"]["steps"])

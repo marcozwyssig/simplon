@@ -23,6 +23,39 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.86.0
+
+This is M2.3.5 (green means it was checked): three places that said nothing when something was missing.
+
+**What a product has to do:** a product with `ci: prepare:` regenerates the workflows with
+`./<product>.sh support github workflows` and commits them. They change only where a prepared command names a variable
+under `env: pass:`, `token_from:` or `ci: env:`. Such a secret must be set in the repository's Actions secrets: the
+release now checks it before the cut.
+
+A product that squash-merges pull requests and runs `test release-notes` can go red on the bump. Add each number the
+gate lists to the section it names, sections of past releases included, or raise `releases: complete_from:` above them
+(si#1374).
+
+**What changed in every release:**
+
+- **A `ci: prepare:` command gets its variables** (si#1370). Its step was written without `env:` and nothing said so, so
+  a command that reads a secret through `env: pass:` or `token_from:` ran without it. The step now carries the variables
+  of the command, or of every leaf of an aggregate, in every derived workflow. The run's own `GITHUB_TOKEN` still
+  reaches no preparation. A name no workflow can fill, or one name with two values in a prepared aggregate, is refused
+  with `ci: prepare:` and the command named ([the rules](../../how/manifest/#a-product-with-no-workflows-ci)).
+- **`test:model-verify` can be told that a project generates** (si#1375). firn exits 0 when it compared 0 output files,
+  so a project that lost its targets stayed green. With `expect_output: true` under the command's `with:` that run is
+  red, and so is one whose count the kernel cannot read. Without it nothing changes
+  ([the task](../../with-what/phases/#test)).
+- **`test release-notes` sees squash-merged pull requests** (si#1374). It read merge commits only, so a range of squash
+  merges had "0 merges" and counted as complete. A squash is now held like a merge: the section names its `(#N)`, or the
+  tickets in its title. A commit without a pull request is listed and stays green; a range that holds only such commits
+  is red. `release notes` lists squash merges too. Ranges with merge commits only answer as before
+  ([what counts](../../how/manifest/#releases---where-the-notes-live-and-from-when-they-are-complete)).
+
+**Also in this release:** the kernel pins its own 0.85.0 image (#1376). The 0.85.0 notes say which pin is not in it
+(#1369), and the 0.5.0 and 0.6.0 sections name one change each that they had left out (si#1374).
+
 ## 0.85.0
 
 This release opens M2.3.4 (one directory template for the whole repository).
@@ -80,7 +113,7 @@ only named Gradle's or Maven's result folders.
   gone; the README says what stands where. The first command makes a new venv in `src/python/orchestrator/`, and the
   old `deploy/orchestrator/.venv` can be deleted. The wheel holds the same files as before.
 
-**Also in this release:** the kernel pins its own 0.84.0 image (#1369).
+**Not in this release:** the pin of the kernel's own 0.84.0 image (#1369). It was replaced by the pin of 0.85.0 (#1376).
 
 ## 0.84.0
 
@@ -9265,6 +9298,11 @@ its own range: every ticket number merged into a release has to appear in that
 release's section. Not the wording, which no tool can derive; the completeness,
 which it can.
 
+### Added later
+
+**The clock a test step is measured with can be set by the test** (si#68), so a busy machine no longer turns the
+suite red. This commit was pushed without a merge, and the check did not see it until si#1374.
+
 ## 0.5.0
 
 Fourteen changes went into this tag. This section named two of them for the first
@@ -9471,6 +9509,9 @@ chapter is held against the product by `tests/test_case_python_chapter.py`: the
 commands against the assembled command tree, the coordinates against the
 catalogue, the five outcomes against `simplon.verdict.Verdict`, and every version
 it names against `git tag`.
+
+**`CLAUDE.md` no longer types how many catalogue tasks one rule would reject** (si#48); it points at the assertion
+that computes it. This commit was pushed without a merge, and the check did not see it until si#1374.
 
 ## 0.4.0
 

@@ -1291,13 +1291,14 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     leaves = tuple(pair for pair in workflowgen._leaves(manifest, workflowgen.Step(command=words), where)
                    if pair[0] not in elsewhere)
     lifted = 1 if leaves and leaves[0][1].task == workflowgen.RELEASE_CHECK else 0
+    prepares = _prepare(manifest, runner.platform)
     steps: list[workflowschema.Step] = []
     notes = ""
     # si#916 (Marco, 2026-12-08): a promotion's secrets are checked here, before the cut, so a missing one stops
     # the release before the tag rather than in the promotion job after it.
     passes_secrets = any(cipipeline.passed_secrets(leaf.spec, leaf.words, f"release job '{_job_key(leaf)}'")
                          or registry_of(leaf.spec, data) != vsix.OPEN_VSX
-                         for leaf in _promotions(manifest, (words, spec), entry))
+                         for leaf in _promotions(manifest, (words, spec), entry)) or any(map(_passes_secrets, prepares))
     for index, (line, leaf) in enumerate(leaves):
         if leaf.unattended is not True:
             raise ValueError(
@@ -1327,7 +1328,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
                       *((workflowschema.StepParam(param_name=TAG_TOKEN_PARAM, param_value=APP_ID),) if tags else ()),
                       *((workflowschema.StepParam(param_name=COMMIT_FROM_JOB, param_value=COMMIT_JOB),) if hosts
                         else ()))),
-                  workflowschema.Step(kernel_step=PROVISION), *_prepare(manifest, runner.platform)]
+                  workflowschema.Step(kernel_step=PROVISION), *prepares]
     if spec.ci.emulates:
         steps.insert(0, workflowschema.Step(kernel_step=EMULATION))
     if passes_secrets:
@@ -1477,12 +1478,15 @@ def _prepare(manifest: Manifest, platform: str) -> list[workflowschema.Step]:
     """F5 (si#992, Marco, 2026-12-08): the preparation steps of a derived release job that runs a command, one per
     command `ci: prepare:` names, in that order; none without the key, and none on a machine that is a platform cell
     (`platform`, the job's runner kind's: si#1247, `cipipeline.UNPREPARED_NOTE`), as ci.yml's jobs there get none.
-    Kernel steps, not command steps, so nothing that reads a job's commands (its secrets, a promotion's note) takes
-    one for the job's own."""
+    Kernel steps, not command steps, so nothing that reads a job's commands (a promotion's note) takes one for the
+    job's own. Each carries its leaves' `env:` (si#1370, `cipipeline.prepare_env`), without `ci: env:`, which no
+    step of release.yml takes (`_leaf_step`); the secrets check reads it there (`_runs_the_product`)."""
     if platform:
         return []
-    return [workflowschema.Step(kernel_step=PREPARE, params=(
-        workflowschema.StepParam(param_name=PREPARE_PARAM, param_value=words),)) for words in manifest.prepare]
+    return [workflowschema.Step(kernel_step=PREPARE, command_words=words, params=(
+        workflowschema.StepParam(param_name=PREPARE_PARAM, param_value=words),),
+        env=cipipeline.prepare_env(manifest, words, f"workflow '{workflowgen.RELEASE_KEY}'", literals=False))
+        for words in manifest.prepare]
 
 
 def _rollout_dispatch(entry: workflowgen.Workflow | None, release: workflowschema.Job,
@@ -2786,7 +2790,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
     waits: dict[str, set[str]] = {}
     for owner, step in (*((job.key, step) for step in job.step),
                         *((other.key, step) for other in checked for step in other.step)):
-        if step.command is not None:
+        if _runs_the_product(step):
             for env in step.env:
                 if env.env_name != _GITHUB_TOKEN and env.env_value == _SECRET.format(name=env.env_name):
                     needed.setdefault(env.env_name, []).append(step.command_words)
@@ -2874,6 +2878,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
             first = not any(other.kernel_step == PREPARE for other in job.step[:at])
             steps.append(workflowgen.Step(command=next(p.param_value for p in step.params
                                                        if p.param_name == PREPARE_PARAM),
+                                          modifiers={"env": {env.env_name: env.env_value for env in step.env}}
+                                          if step.env else {},
                                           note=PREPARE_NOTE if first else ""))
         elif step.kernel_step == cipipeline.REGISTRY_PULL:
             steps.append(cipipeline._registry_pull_step(cipipeline.job_pins(manifest, data, job, _prepared(job), named=True)))

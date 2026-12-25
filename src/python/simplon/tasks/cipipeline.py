@@ -510,13 +510,42 @@ def _refuse_writing_preparation(manifest: Manifest, words: str, path: str) -> No
     """si#1167 re-review: every `ci: prepare:` command runs as a step of the scheduled aggregate's job (`_install`),
     so its leaves are held to `_refuse_publishing_member` as the members are."""
     for prepare in manifest.prepare:
-        found = next(((group, name) for group, specs in manifest.commands.items() for name in specs
-                      if _words(group, name) == prepare), None)
-        if found is None:
-            continue  # `load._ci_prepare` has refused a word the tree does not hold
-        for node in manifest.plan_tree_for(found[1], group=found[0]).leaves():
-            assert isinstance(node.spec, TaskCommand)  # a plan leaf carries a task (`PlanNode.is_leaf`)
-            _refuse_publishing_member(Leaf(node.path.replace(".", " "), node.spec), words, path, prepare)
+        for leaf in _prepared_leaves(manifest, prepare):
+            _refuse_publishing_member(leaf, words, path, prepare)
+
+
+def _prepared_leaves(manifest: Manifest, prepare: str) -> list[Leaf]:
+    """The leaves the `ci: prepare:` command `prepare` (its words) runs, itself for a leaf."""
+    found = next(((group, name) for group, specs in manifest.commands.items() for name in specs
+                  if _words(group, name) == prepare), None)
+    if found is None:
+        return []  # `load._ci_prepare` has refused a word the tree does not hold
+    leaves: list[Leaf] = []
+    for node in manifest.plan_tree_for(found[1], group=found[0]).leaves():
+        assert isinstance(node.spec, TaskCommand)  # a plan leaf carries a task (`PlanNode.is_leaf`)
+        leaves.append(Leaf(node.path.replace(".", " "), node.spec))
+    return leaves
+
+
+def prepare_env(manifest: Manifest, prepare: str, where: str, *,
+                literals: bool = True) -> tuple[workflowschema.RunnerEnv, ...]:
+    """si#1370: the `env:` of the step that runs the `ci: prepare:` command `prepare`: `leaf_env` of every leaf it
+    runs and, with `literals`, their `ci: env:`, as `_leaf_step` gives a derived step (release.yml's takes none).
+    Two of `leaf_env`'s names never reach it. GITHUB_TOKEN (si#1301): a preparation runs in every derived job, so the
+    run's token would reach it with the write scopes of the publishing ones. `PLANNED` (si#1126): nothing ran a
+    prepared command's dependencies before it, so the mark would skip them without a word."""
+    said = f"{where}: `ci: prepare:` names `{prepare}`, whose step gets no GITHUB_TOKEN of the run (si#1301)"
+    env: dict[str, str] = {}
+    for leaf in _prepared_leaves(manifest, prepare):
+        own = {each.env_name: each.env_value for each in leaf_env(leaf.spec, leaf.words, said)
+               if each.env_name not in (_GITHUB_TOKEN, PLANNED)}
+        for name, value in {**own, **(leaf.spec.ci.env if literals else {})}.items():
+            if env.setdefault(name, value) != value:
+                raise ValueError(
+                    f"{where}: `ci: prepare:` names `{prepare}`, and its leaves want {name} with two values, "
+                    f"{env[name]!r} and, for '{leaf.words}', {value!r} - it runs as one step, which holds one. Name "
+                    f"its members in `ci: prepare:` one by one, or give {name} one value")
+    return tuple(workflowschema.RunnerEnv(env_name=name, env_value=value) for name, value in env.items())
 
 
 def _gated(runs: Sequence[GateRun]) -> dict[str, GateRun]:
@@ -1001,11 +1030,13 @@ def _install(manifest: Manifest, runner: runners.Runner) -> "tuple[workflowgen.S
     """The install steps: one per command `ci: prepare:` names (si#992), in that order, whatever body each runs;
     none on a runner kind that is a platform cell (si#1247, `UNPREPARED_NOTE`). Nothing else derives one: si#1003
     deleted the step `toolchains:` with a placed `support:install` derived (si#858), so a product that writes no
-    `ci: prepare:` gets no preparation and no note about one."""
+    `ci: prepare:` gets no preparation and no note about one. Each carries its leaves' `env:` (`prepare_env`)."""
     if runner.platform:
         return ()
-    return tuple(workflowgen.Step(command=words, note=PREPARE_NOTE if at == 0 else "")
-                 for at, words in enumerate(manifest.prepare))
+    envs = [prepare_env(manifest, words, "derived CI") for words in manifest.prepare]
+    return tuple(workflowgen.Step(command=words, note=PREPARE_NOTE if at == 0 else "", modifiers=(
+        {"env": {each.env_name: each.env_value for each in env}} if env else {}))
+                 for at, (words, env) in enumerate(zip(manifest.prepare, envs)))
 
 
 def _kernel_steps(manifest: Manifest, data: Mapping[str, object],
