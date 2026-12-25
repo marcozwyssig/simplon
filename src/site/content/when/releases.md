@@ -47,7 +47,6 @@ gate lists to the section it names, sections of past releases included, or raise
   so a project that lost its targets stayed green. With `expect_output: true` under the command's `with:` that run is
   red, and so is one whose count the kernel cannot read. Without it nothing changes
   ([the task](../../with-what/phases/#test)).
-
 - **`test release-notes` sees squash-merged pull requests** (si#1374). It read merge commits only, so a range of squash
   merges had "0 merges" and counted as complete. A squash is now held like a merge: the section names its `(#N)`, or the
   tickets in its title. A commit without a pull request is listed and stays green; a range that holds only such commits
