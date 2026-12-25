@@ -750,6 +750,21 @@ started from the Dock inherits no shell export), and names the ways in (si#689):
 extension reads as `default`. It runs no `sudo` and writes no editor setting.
 It is offered, not placed: only a product with an editor path or a docker it cannot assume needs it.
 
+`support:disk-guard` (si#1055) makes room before a deploy: when the filesystem docker writes to has less than 15% free,
+it prunes dangling images and the build cache, and says how much is free afterwards. It never touches a volume. With a
+`nexus:` section in the manifest it names the proxy's cache volume on a disk that stays low, because that one is yours
+to clean. The product names its own variables:
+
+```yaml
+disk-guard:
+  task: "support:disk-guard"
+  with: { enabled_env: SHOP_DISK_GUARD, min_free_env: SHOP_DISK_MIN_FREE_PCT }
+```
+
+`SHOP_DISK_GUARD=0` switches it off, `SHOP_DISK_MIN_FREE_PCT=25` prunes earlier; a value it cannot read is red. A disk
+it could not measure and a prune docker refused are warnings with rc 0, because the work behind it may still succeed;
+the task that says no to a full disk is `runner:disk-preflight`. It is offered, not placed.
+
 ### `runner`
 
 Its tasks: [`runner`](../coordinates/#runner).
