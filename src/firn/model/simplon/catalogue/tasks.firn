@@ -1,5 +1,5 @@
 // simplon.catalogue (si#344 C.1, si#400 4a): every catalogue task, with its ports where it takes or gives an artifact.
-// Measured from the bodies on 2026-10-14 (docs/superpowers/plans/2026-10-14-si344-c1-ports-on-catalogue-tasks.md):
+// Measured from the bodies on 2026-10-14 (src/markdown/superpowers/plans/2026-10-14-si344-c1-ports-on-catalogue-tasks.md):
 // all ten readers by name take `name`; the direction is what the body does with the entry. A port is named
 // after the kind it accepts, so a product can guess it; `toolchain:run`'s two are the spec's `source`/`out`.
 // si#344 C.3 (decided 2026-10-14): release:nuget and release:maven are split into a pack task (output) and a push task (input), so a test can sit between them.

@@ -1,7 +1,7 @@
 """What the derived CI workflow of a product contains, decided from its manifest (si#858).
 
 THIS MODULE DECIDES which leaves the workflow runs, in which order, and the model instances that
-describe it (spec docs/superpowers/specs/2026-11-22-derived-workflows-design.md, sections 4 and 5).
+describe it (spec src/markdown/superpowers/specs/2026-11-22-derived-workflows-design.md, sections 4 and 5).
 It LEAVES TO `workflowgen` the text: how an instance is written out as a GitHub workflow file. The
 split keeps the decision testable without parsing YAML and the rendering free of manifest knowledge.
 
