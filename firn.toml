@@ -1,6 +1,6 @@
 # simplon's own firn project (si#371): the delivery pipeline as a model firn can check and generate from
 # (si#344, si#346). It stands in the repository root, where the directory template has it (si#1366): firn
-# writes only below its root, and the generated kinds land in src/simplon/ and src/site/. `model` names its
+# writes only below its root, and the generated kinds land in src/python/simplon/ and src/site/. `model` names its
 # folder and not all of src/firn, because src/firn/delivery is a firn project of its own. `./simplon.sh test model`
 # runs `firn validate` here and `./simplon.sh build model` runs `firn gen`, both in the pinned firn image.
 name = "simplon"
@@ -12,15 +12,15 @@ templates = ["src/firn/templates"]
 # (si#400 4b), and simplon/model/command.py, whose Ci* classes firn writes around two protected regions
 # (si#1021).
 [target.simplon]
-path = "src/simplon"
+path = "src/python/simplon"
 templates = ["Catalogue", "ArtifactSchema", "Tasks", "TaskKeys", "WorkflowSchema", "AutoMerge", "Command", "Writer"]
 
-# The architecture's data (si#390 part 1): test code, read by src/tests/test_architecture.py, never shipped.
+# The architecture's data (si#390 part 1): test code, read by src/python/tests/test_architecture.py, never shipped.
 # Its own directory, which firn owns whole: firn v0.1.0 deletes, with rc 0, any file in a target that holds a
 # line shaped like its id line - with `path = "src/tests"` that was src/tests/test_own_whole_files.py, whose test
 # cases spell id lines (measured twice, 2026-10-13; firn#968).
 [target.tests]
-path = "src/tests/generated"
+path = "src/python/tests/generated"
 templates = ["ArchitectureData"]
 
 # The kinds reference page and the architecture page (si#390) of the website.

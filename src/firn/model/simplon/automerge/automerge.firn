@@ -1,5 +1,5 @@
 // simplon.automerge (si#874): the merge policy a product switches on with `merge: auto`, as a model and its one
-// instance. src/firn/templates/automerge.firnt generates src/simplon/model/automerge.py from it: the label, the
+// instance. src/firn/templates/automerge.firnt generates src/python/simplon/model/automerge.py from it: the label, the
 // method and the rules as data, and the merge script, whose comment for each rule is the rule's reason and source.
 //
 // A fixed policy (Marco, #874 body, 2026-11-23): the label and the method become parameters only when a second

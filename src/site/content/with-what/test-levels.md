@@ -78,7 +78,7 @@ directory owns them.
 
 {{< callout type="warning" >}}
 **The placement is stated and not mechanically checked**, and this kernel keeps it: si#283 moved
-simplon's own unit suite out of `tests/` and into `src/tests/`, so the page no longer asks of a product
+simplon's own unit suite out of `tests/` and into `src/python/tests/`, so the page no longer asks of a product
 what its author declines to do. That is the [rules page](../rules/)'s standing claim applied to a
 placement rather than to a refusal - *none exempts the kernel* - and it was paid for rather than
 asserted. `tests/` at the root still holds the acceptance level and the run's
@@ -444,7 +444,7 @@ red, whatever its runner's exit code says:
 The commonest way to meet it is not a broken runner. The kernel's own C++ profile runs
 `ctest --test-dir build --output-on-failure`, which prints `100% tests passed, 0 tests failed out of 3`
 and writes **no results file**: declare `results_from:` without adding `--output-junit` to the command and
-you get exactly the line above. That pair is driven in `src/tests/test_suites_results_from_e2e.py`, with the
+you get exactly the line above. That pair is driven in `src/python/tests/test_suites_results_from_e2e.py`, with the
 archive read back out of its own embedded data.
 
 **And a file arriving is not the same as a level having run.** `ctest -L <a label nothing carries>`

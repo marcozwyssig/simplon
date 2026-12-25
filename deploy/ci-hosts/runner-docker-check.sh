@@ -29,7 +29,7 @@
 #
 # GREEN ONLY FROM A CONTAINER THAT RAN. `docker version` answering proves a daemon, not that this user
 # may start a container through it. The image is the kernel's own pinned busybox (`test:file`'s, and
-# si#623's in-job probe's), and src/tests/test_ci_hosts.py holds the two equal.
+# si#623's in-job probe's), and src/python/tests/test_ci_hosts.py holds the two equal.
 #
 # WHY IT IS NOT A SIMPLON COMMAND, for runner-disk-alert.sh's reason: the in-job half is the kernel's
 # (si#623, `support runner docker-preflight`), and the host half belongs to whoever operates the machine.

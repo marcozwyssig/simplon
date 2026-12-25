@@ -1,5 +1,5 @@
 // simplon's components (si#390 part 1), as M1 instances of simplon.architecture. Every module below
-// src/simplon/ is in exactly one component or excluded with a reason; src/tests/test_architecture.py holds
+// src/python/simplon/ is in exactly one component or excluded with a reason; src/python/tests/test_architecture.py holds
 // the model to the files and to every import. A module's firn name is `m_` and its path with `_` for `.`,
 // because a firn name has no `.`; its spelling is `path`.
 package simplon.components

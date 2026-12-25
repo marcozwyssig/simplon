@@ -91,7 +91,7 @@ names, resolved on `PYTHONPATH`, which the launcher points at
 
 ## Layout
 
-`src/simplon/` is the kernel: the import package, the thing that gets
+`src/python/simplon/` is the kernel: the import package, the thing that gets
 published. `deploy/orchestrator/` is Simplon's own product surface -- its
 manifest, its commands -- because Simplon is a product of itself and builds and
 tests itself with itself. The two layouts differ on purpose: the kernel uses
