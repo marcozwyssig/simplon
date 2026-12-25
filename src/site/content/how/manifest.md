@@ -3897,8 +3897,10 @@ What a command's `env:` refuses at load, on either route:
 `toolchain:run` container; a manifest that still writes it is refused at load, naming the command-level
 form and the re-render above as the way out.
 
-A name the launcher already forwards (`GH_TOKEN`, `<PRODUCT>_*`, a `DELIVERY_*` it does not set itself) is
-accepted, and changes nothing.
+**A declared name reaches the kernel's process only** (si#757): the launcher's own dependency install runs without it,
+on the container route and on the venv route. That holds for a declared name the launcher forwards anyway too
+(`GH_TOKEN`, `<PRODUCT>_*`, a `DELIVERY_*` it does not set itself). A `requirements.txt` that reads such a name reads
+nothing: give the install a name no command declares.
 
 **A `deploy:up` or `deploy:down` command needs no `env: pass:` for what this file already names** (si#810).
 The kernel derives those names from every `backend: portainer` environment: a deploy reads the carrier's

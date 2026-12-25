@@ -246,6 +246,8 @@ if /i "%~1"=="DELIVERY_REGISTRY_CONFIG" goto :eof
 if /i "%~1"=="PYTHONPATH" goto :eof
 if /i "%~1"=="PYTHONUSERBASE" goto :eof
 if /i "%~1"=="HOME" goto :eof
+rem A declared name is `:pass`'s, whichever namespace it is in: it reaches the kernel's process only (si#757).
+for %%P in (%LAUNCH_ENV_PASS%) do if /i "%~1"=="%%P" goto :eof
 if not defined %~1 goto :eof
 set "DOCKER_ENV=%DOCKER_ENV% -e %~1"
 goto :eof
@@ -321,7 +323,11 @@ rem reads, and a venv copied with its checkout keeps naming the original's - who
 rem install would then go into.
 python -c "import os,sys; s,r=sys.argv[1],sys.argv[2]; sys.exit(0 if os.path.exists(s) and os.path.getmtime(s)>=os.path.getmtime(r) else 1)" "%STAMP%" "%REQ%"
 if errorlevel 1 (
+    rem si#757: without the declared names, which reach the kernel's process only, as in the container.
+    setlocal
+    for %%N in (%LAUNCH_ENV_PASS%) do set "%%N="
     "%VPY%" -m pip install -q --disable-pip-version-check -r "%REQ%" || exit /b 1
+    endlocal
     python -c "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()" "%STAMP%"
 )
 

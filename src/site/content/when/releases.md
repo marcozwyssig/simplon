@@ -23,6 +23,22 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.84.0
+
+This release continues M2.3 (what the products asked for).
+
+**What a product has to do:** regenerate the launchers with `./<product>.sh support launchers` and commit both files.
+A product whose `requirements.txt` reads a variable that a command declares under `env: pass:` gives the install a name
+no command declares. No reachable product does that (measured 2026-12-25).
+
+**What changed in every release:**
+
+- **A declared name reaches the kernel's process only** (completes si#757). A name a command declares under
+  `env: pass:` is on the kernel's own line and not on the dependency install's, now also when it starts with the
+  product's prefix or is one the launcher forwards anyway. The venv route's install runs without the declared names
+  too ([what crosses](../../how/manifest/#a-commands-env-pass---the-variables-that-cross-to-its-toolchain)). The
+  `.cmd` launcher does the same; it was checked as text, not run on Windows.
+
 ## 0.83.0
 
 This release opens M2.3.2 (phases in the TUI).

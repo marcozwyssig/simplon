@@ -56,6 +56,10 @@ REQ="$LAUNCH_ORCH_DIR/requirements.txt"
 STAMP="$VENV/.deps-stamp"
 PY="$VENV/bin/python"
 PIP="$VENV/bin/pip"
+# A DECLARED NAME REACHES THE KERNEL'S PROCESS ONLY (si#757), on the venv route as in the container: pip is
+# started without them. Through `env -u`, because bash cannot unset a name like `my-haus_PASSWORD` (si#824).
+PIP_ENV=(env)
+for _name in $LAUNCH_ENV_PASS; do PIP_ENV+=(-u "$_name"); done
 
 # WHERE THE ORCHESTRATOR IS EXPECTED, checked before anything is provisioned. LAUNCH_ORCH_DIR is a
 # PARAMETER (#4), so pointing it at nothing is an ordinary mistake and not a hypothetical: a
@@ -345,16 +349,20 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     #
     # A COMMAND'S PASSED NAMES GO ON THE KERNEL'S LINE ALONE (si#757), collected apart in DOCKER_PASS. The
     # install and the check below start from DOCKER_RUN too, and the install resolves third-party packages
-    # and may build an sdist: a token one command declares has no business there.
+    # and may build an sdist: a token one command declares has no business there. The declaration is asked
+    # first, so a declared name reaches the kernel's process only, one in a namespace below included.
     ENV_PREFIX="$(printf '%s' "$LAUNCH_PRODUCT" | tr '[:lower:]-' '[:upper:]_')"
     DOCKER_PASS=()
     while read -r _name; do
         case "$_name" in
             DELIVERY_ROUTE|DELIVERY_HOST_ROOT|DELIVERY_MOUNT_ROOT|DELIVERY_ENV_PASS|DELIVERY_FORWARDED|DELIVERY_DIST_CACHE|DELIVERY_DIR_CACHE|DELIVERY_DIR_CACHE_HOST|DELIVERY_ESTATES_MOUNT|DELIVERY_ESTATES_HOST|DELIVERY_REGISTRY_CONFIG|PYTHONPATH|PYTHONUSERBASE|HOME) ;;
             "$LAUNCH_ESTATES_VAR") ;;   # set above, mounted or as it was said
-            DELIVERY_*|{{ forwarded_sh }}) DOCKER_RUN+=(-e "$_name") ;;
-            "$ENV_PREFIX"_*) DOCKER_RUN+=(-e "$_name") ;;
-            *) case " $LAUNCH_ENV_PASS " in *" $_name "*) DOCKER_PASS+=(-e "$_name") ;; esac ;;
+            *)
+                case " $LAUNCH_ENV_PASS " in *" $_name "*) DOCKER_PASS+=(-e "$_name"); continue ;; esac
+                case "$_name" in
+                    DELIVERY_*|{{ forwarded_sh }}) DOCKER_RUN+=(-e "$_name") ;;
+                    "$ENV_PREFIX"_*) DOCKER_RUN+=(-e "$_name") ;;
+                esac ;;
         esac
     done < <(compgen -e)
     # A PASSED NAME BASH CANNOT HOLD AS A VARIABLE (si#824): a carrier's `url_from: my-haus` derives
@@ -555,7 +563,7 @@ if ! _venv_is_whole; then
         # Create the venv shell without pip, then fetch pip straight into it.
         # Unprivileged, and works on any host with network access.
         python3 -m venv --without-pip "$VENV"
-        curl -fsSL https://bootstrap.pypa.io/get-pip.py | "$PY" - -q || true
+        curl -fsSL https://bootstrap.pypa.io/get-pip.py | "${PIP_ENV[@]}" "$PY" - -q || true
     else
         python3 -m venv "$VENV"
     fi
@@ -585,7 +593,7 @@ fi
 # Reinstall only when requirements.txt is newer than the last successful
 # install. Without the stamp every invocation pays a pip resolve.
 if [ ! -f "$STAMP" ] || [ "$REQ" -nt "$STAMP" ]; then
-    "$PIP" install -q --disable-pip-version-check -r "$REQ"
+    "${PIP_ENV[@]}" "$PIP" install -q --disable-pip-version-check -r "$REQ"
     touch "$STAMP"
     # The environment was just set up, so the kernel installs the Claude Code plugins of the
     # `claude` toolchain before it runs the command (si#525), unless the manifest says
