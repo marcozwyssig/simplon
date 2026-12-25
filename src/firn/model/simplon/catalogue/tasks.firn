@@ -218,6 +218,27 @@ support_docker_preflight typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// --- support: prune docker's disk before it is full (si#1055) ----------------------------------------
+// DECLARED, NOT PLACED: only a product that deploys to its own docker needs it. `runner:disk-preflight` refuses a
+// job on a full CI host; this one makes room and carries on. The product names its own two variables.
+support_disk_guard typeOf simplon.pipeline.CatalogueTask {
+  key = "support:disk-guard"
+  body = "simplon.tasks.dockerdisk:guard"
+  help = "Make room on docker's disk when it runs low"
+  details = "Prunes dangling images and the build cache below the bar, never a volume. Warns and carries on when it could not."
+  unattended = true
+  params p_enabled_env typeOf simplon.pipeline.TaskParam {
+    key = "enabled_env"
+    help = "the environment variable that switches the guard off with 0 (normally pinned with `with:`)"
+    metavar = "NAME"
+  }
+  params p_min_free_env typeOf simplon.pipeline.TaskParam {
+    key = "min_free_env"
+    help = "the environment variable with the free percentage below which it prunes (default 15)"
+    metavar = "NAME"
+  }
+}
+
 // --- test: the suite runner ------------------------------------------------------------------------
 // `gate` backs EVERY declared suite level: one body, several commands, each pinning its own level with
 // `with: { name: ... }` (netctl#1469 plan 2, replacing the old invocation-name trick of netctl#1406). A

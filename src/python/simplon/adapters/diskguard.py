@@ -40,7 +40,7 @@ CLEANUP_UNTIL = "24h"
 FALLBACK_DIR = "/"
 
 
-def _probe(host: Host, path: str, min_free: int) -> "tuple[str, int | None, str]":
+def probe(host: Host, path: str, min_free: int) -> "tuple[str, int | None, str]":
     """`(state, free-%, the line we read)` for one filesystem - the honest probe described in the head.
 
     No pipe, so the exit status is `df`'s own; `2>&1` so a refusal is readable in the message instead of
@@ -72,10 +72,10 @@ def preflight(host: Host | None = None, *, min_free_pct: int = disk.DEFAULT_MIN_
     guards. It warns instead, and the warning is the part that was missing - see the head.
     """
     host = host or Host()
-    state, free, line = _probe(host, docker_data_dir, min_free_pct)
+    state, free, line = probe(host, docker_data_dir, min_free_pct)
     where = docker_data_dir
     if state == disk.UNKNOWN and docker_data_dir != FALLBACK_DIR:
-        state, free, line = _probe(host, FALLBACK_DIR, min_free_pct)
+        state, free, line = probe(host, FALLBACK_DIR, min_free_pct)
         where = FALLBACK_DIR
     if state == disk.UNKNOWN:
         log.warn(f"could not measure the disk at {where}; this job may still die of a full one. "
