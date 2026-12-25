@@ -99,6 +99,8 @@ only named Gradle's or Maven's result folders.
   gone; the README says what stands where. The first command makes a new venv in `src/python/orchestrator/`, and the
   old `deploy/orchestrator/.venv` can be deleted. The wheel holds the same files as before.
 
+**Not in this release:** the pin of the kernel's own 0.84.0 image (#1369). It was replaced by the pin of 0.85.0 (#1376).
+
 ## 0.84.0
 
 This release continues M2.3 (what the products asked for).
