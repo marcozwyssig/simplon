@@ -1,6 +1,6 @@
 template LayoutTemplate {
 
-  // src/simplon/model/layouttemplate.py (si#1366): the directory template of simplon.layout as Python data. A WHOLE
+  // src/python/simplon/model/layouttemplate.py (si#1366): the directory template of simplon.layout as Python data. A WHOLE
   // module with no protected region; `simplon.manifest.layout` and `support layout` read it.
   file "model/layouttemplate.py" language python {
     |# GENERATED from src/firn/model/simplon/layout/layout.firn by `./simplon.sh build model`. Do not edit:

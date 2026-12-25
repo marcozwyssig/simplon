@@ -61,6 +61,10 @@ the result.
   product's manifest, so one written before is corrected there: the folder after `--exclude` in `build analyse`.
 - **The generated `CLAUDE.md` names `src/markdown/superpowers/`** (si#1366) as the place for plans and specs the agent
   skills write.
+- **For people who work on simplon itself** (si#1366): the repository follows the directory template. The code and its
+  tests are in `src/python/`, `firn.toml` is in the root, and `docs/`, `deploy/orchestrator` and `deploy/ci-hosts` are
+  gone; the README says what stands where. The first command makes a new venv in `src/python/orchestrator/`, and the
+  old `deploy/orchestrator/.venv` can be deleted. The wheel holds the same files as before.
 
 ## 0.84.0
 

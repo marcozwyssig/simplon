@@ -1,12 +1,12 @@
 template ArchitectureData {
 
-  // src/tests/generated/architecture.py (si#390 part 1): the components, every module's component, the exclusions
-  // and the exceptions, as Python data for src/tests/test_architecture.py. A WHOLE file with no protected
+  // src/python/tests/generated/architecture.py (si#390 part 1): the components, every module's component, the exclusions
+  // and the exceptions, as Python data for src/python/tests/test_architecture.py. A WHOLE file with no protected
   // region. The `file` block stands outside every `for`, so a selector that answers nothing leaves a file
   // with empty collections rather than no file - and `build:model` refuses a file firn deleted (si#400 4b).
   file "architecture.py" language python {
     |# GENERATED from src/firn/model/simplon/components/components.firn by `./simplon.sh build model`. Do not
-    |# edit: firn rewrites the whole file on every run. Read by src/tests/test_architecture.py (si#390).
+    |# edit: firn rewrites the whole file on every run. Read by src/python/tests/test_architecture.py (si#390).
     |"""simplon's components, the module each one holds, and the named exceptions to the layers (si#390)."""
     |from __future__ import annotations
     |
@@ -17,7 +17,7 @@ template ArchitectureData {
     }
     |}
     |
-    |#: (path, component) for every module below src/simplon/ that belongs to a component, in model order. Pairs,
+    |#: (path, component) for every module below src/python/simplon/ that belongs to a component, in model order. Pairs,
     |#: not a dict: a module the model names twice must reach the test twice, not as one key keeping the last.
     |MODULES: tuple[tuple[str, str], ...] = (
     for c : `simplon.architecture.Component` {
@@ -61,9 +61,9 @@ template ArchitecturePage {
     |
     |GENERATED from `src/firn/model/simplon/components/components.firn` by `./simplon.sh build model` (si#390).
     |
-    |Every module of `src/simplon/` belongs to one component. An import may stay inside its component or go
+    |Every module of `src/python/simplon/` belongs to one component. An import may stay inside its component or go
     |to a component on a lower layer; two components on the same layer do not import each other. Any other
-    |import is a named exception below, with the ticket that resolves it. `src/tests/test_architecture.py`
+    |import is a named exception below, with the ticket that resolves it. `src/python/tests/test_architecture.py`
     |holds the code to this page.
     |
     |The test reads Python imports only. A body named by text - a product's `impl: "module:function"`, or the

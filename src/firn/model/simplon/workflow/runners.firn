@@ -1,6 +1,6 @@
 // The runner kinds the kernel knows (si#267, si#857), as M1 instances of simplon.workflow.RunnerKind. A firn name
 // has no `-`: `self_hosted_debian` is the kernel's `self-hosted-debian`. These were the hand-typed table in
-// src/simplon/manifest/runners.py until si#857; the measurements behind them moved here with them.
+// src/python/simplon/manifest/runners.py until si#857; the measurements behind them moved here with them.
 //
 // Every kind the kernel knows, and no more than were measured.
 //

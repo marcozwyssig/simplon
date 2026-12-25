@@ -6,7 +6,7 @@ package simplon.manifest
 
 // A section the kernel reads (si#346). Since si#1021 every section has a class of its own, named as the bridge
 // names it (`manifestmodel.section_class`: the key in PascalCase), and that class has a property for every key a
-// kernel reader reads inside it: `test_firn_manifest_coverage` walks the readers (src/tests/nestedreads.py) and is
+// kernel reader reads inside it: `test_firn_manifest_coverage` walks the readers (src/python/tests/nestedreads.py) and is
 // red on a key with no property. A section a reader reads whole (`assets:`) or as a scalar (`merge: auto`) has a
 // class with no property of its own.
 //

@@ -11,7 +11,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "simplon"
 # NO `version = "..."` here, and that absence is the point of #3. The number used to be typed into three
-# files - this one, `src/simplon/__init__.py`, and the `simplon==` pin in `bootstrap.py` - while the git
+# files - this one, `src/python/simplon/__init__.py`, and the `simplon==` pin in `bootstrap.py` - while the git
 # tag was a fourth spelling that nothing local paired with any of them. In one day that cost three
 # collisions with concurrent sessions (0.1.4, 0.1.8, 0.1.9), and the 0.1.9 one could not have been
 # prevented by looking first: the number a stranger had reserved for themselves was in no tag and in no
@@ -110,22 +110,22 @@ Homepage = "https://github.com/marcozwyssig/simplon"
 Documentation = "https://marcozwyssig.github.io/simplon/"
 
 [tool.setuptools.packages.find]
-where = ["src"]
+where = ["src/python"]
 # si#283 moved the unit suite to `src/tests`, beside the code it judges - and in a src-layout project
-# `src/` is the PACKAGE ROOT, so setuptools found `tests` and shipped it. Measured on the first build
+# the package root is where the code stands, so setuptools found `tests` and shipped it. Measured on the first build
 # after the move: the wheel carried `tests/test_workflowgen.py` and every other file in it, as a
 # TOP-LEVEL package called `tests`. Installing simplon would then put that name on a consumer's import
 # path and shadow their own.
 #
 # This is the price of the placement rule for any Python product laid out this way, so it is written down
-# rather than fixed quietly: tests live under `src/` and ship from nowhere.
+# rather than fixed quietly: tests live in the package root (`src/python` since si#1366) and ship from nowhere.
 #
 # si#378: the same thing again, with si#371's `src/firn/` - simplon's own firn project, which is data
 # with no `__init__.py`, shipped as a top-level `firn/` directory by namespace discovery. Excluding by
 # name only guards a directory once it has leaked, so `test_wheel.py` now pins the property: the wheel
-# installs `simplon` and nothing beside it.
-# The website moved under src/ in si#344 B1; test_wheel.py holds the property that it does not ship.
-exclude = ["tests*", "firn*", "site*"]
+# installs `simplon` and nothing beside it. Since si#1366 `src/firn` and `src/site` stand beside the package root, and
+# simplon's own orchestrator block stands in it.
+exclude = ["tests*", "orchestrator*"]
 
 [tool.setuptools.package-data]
 simplon = ["catalogue.yaml", "py.typed", "templates/*.j2", "templates/firn-editor/*", "templates/delivery/*"]
@@ -154,6 +154,6 @@ simplon = ["catalogue.yaml", "py.typed", "templates/*.j2", "templates/firn-edito
 [tool.setuptools_scm]
 version_scheme = "no-guess-dev"
 # Written into the package at build time, and it is what a tree with no `.git` reads - an installed wheel,
-# an unpacked sdist. It is a build OUTPUT and therefore gitignored; `src/simplon/__init__.py` falls back to
+# an unpacked sdist. It is a build OUTPUT and therefore gitignored; `src/python/simplon/__init__.py` falls back to
 # the installed distribution metadata when it is absent, which is the case in a fresh clone.
-version_file = "src/simplon/_version.py"
+version_file = "src/python/simplon/_version.py"

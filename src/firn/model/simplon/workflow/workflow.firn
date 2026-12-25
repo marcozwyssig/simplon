@@ -1,7 +1,7 @@
 // simplon.workflow (si#857, the si#788 spec section 4, decision D5): the vocabulary of a derived GitHub workflow,
 // written as a firn metamodel before the kernel derives anything from it. Marco chose "model first"
 // (2026-11-22): the kernel's workflow classes are generated from here (src/firn/templates/workflowschema.firnt
-// writes src/simplon/model/workflowschema.py), never typed by hand.
+// writes src/python/simplon/model/workflowschema.py), never typed by hand.
 //
 // THE PROPERTIES ARE READ, in this order: the template writes one frozen dataclass per class below and one field
 // per property, so a property added here is a field there. Which leaves, which jobs and which order is decided in

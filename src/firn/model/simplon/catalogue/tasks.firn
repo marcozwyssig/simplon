@@ -1,10 +1,10 @@
 // simplon.catalogue (si#344 C.1, si#400 4a): every catalogue task, with its ports where it takes or gives an artifact.
-// Measured from the bodies on 2026-10-14 (docs/superpowers/plans/2026-10-14-si344-c1-ports-on-catalogue-tasks.md):
+// Measured from the bodies on 2026-10-14 (src/markdown/superpowers/plans/2026-10-14-si344-c1-ports-on-catalogue-tasks.md):
 // all ten readers by name take `name`; the direction is what the body does with the entry. A port is named
 // after the kind it accepts, so a product can guess it; `toolchain:run`'s two are the spec's `source`/`out`.
 // si#344 C.3 (decided 2026-10-14): release:nuget and release:maven are split into a pack task (output) and a push task (input), so a test can sit between them.
 // `key` repeats catalogue.yaml's coordinate; `body` is the one place a task's body is named (since si#400 4c
-// the catalogue names none). src/tests/test_catalogue_ports.py holds the keys to the catalogue's coordinates
+// the catalogue names none). src/python/tests/test_catalogue_ports.py holds the keys to the catalogue's coordinates
 // and each body to the wrapper its generated class imports.
 // si#400 4a: the catalogue's tasks that take or give no artifact have no port. They are here because the
 // generated task classes (plan 4b) and every command's `task` need all of them.
@@ -19,7 +19,7 @@
 // task: at most about 60 characters, starting with a verb, no trailing period; no jargon, ticket reference,
 // rationale, CAPITALS or internal term (M2, verdict). Options belong in a parameter's `help`, and every other
 // detail in `details`, which catalogue.yaml writes as `help`'s second paragraph and only the command's own
-// `--help` prints. src/tests/test_catalogue_help_wording.py holds the first two rules over this file and
+// `--help` prints. src/python/tests/test_catalogue_help_wording.py holds the first two rules over this file and
 // groups.firn; how/tasks.md says the same to whoever adds a task.
 //
 // `unattended:` (si#267) on every task below: can a pipeline run this with nobody at the keyboard?
@@ -930,7 +930,7 @@ support_layout typeOf simplon.pipeline.CatalogueTask {
 // Why generated at all rather than Typer's own `--install-completion`: that hook runs the program on
 // every TAB, measured here at 340-360 ms per start. This writes the tree out once as shell, so the TAB
 // costs a `case` statement in the shell the user is already in. The price is a second source for the
-// command tree, and `--check` plus `src/tests/test_own_completion.py` is what pays it.
+// command tree, and `--check` plus `src/python/tests/test_own_completion.py` is what pays it.
 support_completion typeOf simplon.pipeline.CatalogueTask {
   key = "support:completion"
   body = "simplon.tasks.completion:generate"
@@ -2420,7 +2420,7 @@ release_artifact typeOf simplon.pipeline.CatalogueTask {
 //
 // On the kernel's GitHub client (`adapters.github`) since si#685, like the release:github-* coordinates: one
 // token reader, one timeout. It used to run `gh release create` / `gh release upload --clobber`; the
-// mechanics (create if absent, replace if present) are kept - see src/simplon/tasks/asset.py.
+// mechanics (create if absent, replace if present) are kept - see src/python/simplon/tasks/asset.py.
 release_asset typeOf simplon.pipeline.CatalogueTask {
   key = "release:asset"
   body = "simplon.tasks.asset:publish"
@@ -2450,7 +2450,7 @@ release_asset typeOf simplon.pipeline.CatalogueTask {
 // line in a product that publishes nothing.
 //
 // THE TOKEN NEVER REACHES A COMMAND LINE: a pack and a restore read it from an env file, and the kernel sends the
-// package itself (si#1340). See src/simplon/tasks/nuget.py for the measurements.
+// package itself (si#1340). See src/python/simplon/tasks/nuget.py for the measurements.
 // si#344 C.3: PACK AND PUSH ARE TWO TASKS, so the package exists between them and a test can consume it.
 // The release rule (spec C.3) asks for a test result about what a release publishes, and a package that
 // first existed inside its own push could not have one. `build:nuget-pack` writes it to the entry's
@@ -2611,7 +2611,7 @@ release_conan typeOf simplon.pipeline.CatalogueTask {
 
 // The image's other half: log in, push, and READ BACK that the registry has the tag. That last step is
 // the reason this is a kernel task at all - a push nobody verifies is the same defect as a report
-// nobody reads, and this project has shipped it twice (see src/simplon/tasks/image.py).
+// nobody reads, and this project has shipped it twice (see src/python/simplon/tasks/image.py).
 // si#329, a publish coordinate for Java. DECLARED, NOT PLACED, for `runner:privileges`' reason
 // one namespace along: a product without a jar would get a command that refuses on its first line. The
 // gap it closes was measured - `tasks/profiles.py` built a Java toolchain and this catalogue published

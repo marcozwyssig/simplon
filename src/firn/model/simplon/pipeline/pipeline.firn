@@ -10,7 +10,7 @@
 // What the sketch got wrong, measured by `firn check` on firn v0.1.0: every Association needs an
 // `objectCardinality`, which the sketch left out. `firn check` did not compile a selector; since v0.2.0
 // `firn validate` refuses a step no type declares (E012, si#410), but a well-spelt wrong relation still
-// answers empty: src/tests/test_firn_pipeline_e2e.py asks every SelectorRelation for its value.
+// answers empty: src/python/tests/test_firn_pipeline_e2e.py asks every SelectorRelation for its value.
 package simplon.pipeline
 
 // ci | cd | support (spec D.1). Transparency is a property of the area, so it is not a key a group
@@ -421,7 +421,7 @@ CatalogueCommand typeOf firn.core.Class extends firn.core.NamedResource {
 
 // A command of the tree (si#400 4d). THE PROPERTIES ARE THE MANIFEST'S KEYS (si#1021): every key the loader reads on
 // a command (`_CommandSpecModel`) is a property of this class or of one of its kinds, spelt as the manifest writes
-// it, and src/tests/test_firn_manifest_coverage.py is red on a key with none. `help`, `hidden`, `unattended` and
+// it, and src/python/tests/test_firn_manifest_coverage.py is red on a key with none. `help`, `hidden`, `unattended` and
 // `ci` are every kind's; a key only one kind may carry is that kind's.
 Command typeOf firn.core.Class extends simplon.pipeline.Keyed {
   modifier = firn.core.InheritanceModifier.Abstract

@@ -15,17 +15,17 @@ template ArtifactSchema {
     |${k.word.replace("-", "_").toFirstUpper()}Entry
   }
 
-  // src/simplon/model/artifactschema.py (si#344 B2): one pydantic model per artifact kind of simplon.vocabulary,
+  // src/python/simplon/model/artifactschema.py (si#344 B2): one pydantic model per artifact kind of simplon.vocabulary,
   // the coordinates that read one entry by name, and the keys each of them needs. A WHOLE module with no
   // protected region: firn rewrites every line on every run. The `file` block stands outside every `for`,
   // so a selector that answers nothing leaves a module without classes rather than no module - and
-  // `build:model` (si#400 4b) and src/tests/test_generated_schema.py refuse that module too. A field's type is
+  // `build:model` (si#400 4b) and src/python/tests/test_generated_schema.py refuse that module too. A field's type is
   // `_<shape>`, an alias the module defines, so the template needs no conditional per shape.
   file "model/artifactschema.py" language python {
     |# GENERATED from src/firn/model/simplon/vocabulary/kinds.firn (the kinds) and
     |# src/firn/model/simplon/catalogue/tasks.firn (the ports) by `./simplon.sh build model`. Do not edit:
     |# firn rewrites the whole file on every run, and this file has no protected region. If it is missing or
-    |# empty, every `./simplon.sh` command stops at import: `git checkout -- src/simplon/model/artifactschema.py`.
+    |# empty, every `./simplon.sh` command stops at import: `git checkout -- src/python/simplon/model/artifactschema.py`.
     |"""The `artifacts:` entry of each kind, as a pydantic model (si#344 B2, spec B.1-B.3).
     |
     |One class per kind of the catalogue's vocabulary. A kind that refines another is a subclass of it, so

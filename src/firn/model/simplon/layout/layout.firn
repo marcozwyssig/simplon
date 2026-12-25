@@ -1,7 +1,7 @@
 // simplon.layout (si#1366): the directory template of a product's repository. What a product authors stands in
 // `src/<technology>/<component>`, its suites in `tests/`, and at the root only what a tool looks for there.
 //
-// firn writes src/simplon/model/layouttemplate.py from it, which `simplon.manifest.layout` and `support layout` read,
+// firn writes src/python/simplon/model/layouttemplate.py from it, which `simplon.manifest.layout` and `support layout` read,
 // and the manual's page with-what/layout.md. It ships in the metamodel, so a blueprint reads the same data.
 //
 // A NEW TECHNOLOGY is a new instance here and needs a kernel release. Until then its folder is reported and nothing

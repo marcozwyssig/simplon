@@ -729,7 +729,7 @@ that carries `commands:` or `environments:` at any depth is refused as a misspel
 
 What was missing is the other half: **which names are already taken**. The product si#159 was reported
 from builds three Windows Server *releases*, and it learned that `releases:` already means
-`{page, from, complete_from}` to `test:release-notes` by reading `src/simplon/tasks/releasenotes.py`. A
+`{page, from, complete_from}` to `test:release-notes` by reading `src/python/simplon/tasks/releasenotes.py`. A
 reserved name that can only be found in the source is a trap with a delay on it, so every one is
 published here: the sections a kernel reader reads, and `ci:` and `support:`, which only the
 loader reads. `cd:` is both - the loader reads its commands, and the environment readers the matrix beside

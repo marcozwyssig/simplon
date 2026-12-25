@@ -22,7 +22,7 @@ names. This chapter is the one that says what they are.
 
 ## The five, and the one beside them
 
-The wording below is the catalogue's own - `src/simplon/catalogue.yaml` declares each group with the
+The wording below is the catalogue's own - `src/python/simplon/catalogue.yaml` declares each group with the
 `help:` a product inherits, so this table is a reading of the file every product merges onto:
 
 | group | what it means | takes an environment |
