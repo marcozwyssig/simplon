@@ -152,6 +152,7 @@ def test_a_name_leads_to_its_environment_and_any_other_to_none(lab) -> None:
     # assert
     status, body, _ = _ask(ports["http"], "plain.lan")
     assert status == 200 and "Name: plain" in body
+    assert "X-Forwarded-For: 127.0.0.1" in body  # the caller; the product's own peer is the proxy
     assert _ask(ports["http"], "nobody.lan")[0] == 404 and _ask(ports["http"], "127.0.0.1")[0] == 404
     assert carrierproxy.state(proxy, route) == route.said()
 
