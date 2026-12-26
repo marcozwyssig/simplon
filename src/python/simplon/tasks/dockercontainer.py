@@ -40,7 +40,7 @@ import math
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from simplon.adapters import docker, healthgate, hostpath, portainer
+from simplon.adapters import docker, healthgate, hostpath, instancerecord, portainer
 from simplon.kernel import limits, log
 from simplon.kernel.run import run
 from simplon.kernel.steps import Phase, run_phases
@@ -76,6 +76,7 @@ class DockerContainerBackend:
     def deploy(self, env: "Environment", version: "Version") -> int:
         spec = _container(env)
         ref = _reference(version)
+        record = instancerecord.current(env, version)
         docker.ensure_docker()
         budget = 0
 
@@ -106,7 +107,8 @@ class DockerContainerBackend:
                     f"could only give up while the container is still starting, and nothing was started. "
                     f"Declare at least {floor}, or leave it out and the floor is the budget")
             values = portainer.stack_values(env)
-            argv = ["docker", "run", "-d", "--pull", "never", "--name", spec.name]
+            argv = ["docker", "run", "-d", "--pull", "never", "--name", spec.name,
+                    *instancerecord.label_args(record)]
             for port in spec.ports:
                 argv += ["-p", port]
             for volume in spec.volumes:
@@ -166,6 +168,11 @@ class DockerContainerBackend:
         if not inspected.timed_out and not inspected.not_started and healthgate.no_such(said):
             return f"{env.name}: container {spec.name} absent"
         return f"{env.name}: container {spec.name} unknown (docker could not be asked: {said or inspected.rc})"
+
+    def instance(self, env: "Environment") -> instancerecord.Found:
+        """The one container by its declared name, with the record it carries (si#1015)."""
+        containers = instancerecord.inspected([_container(env).name], env.secret)
+        return instancerecord.Found(containers, instancerecord.newest(containers))
 
 
 def _container(env: "Environment") -> "Container":

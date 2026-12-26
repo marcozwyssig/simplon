@@ -26,6 +26,13 @@ from simplon.tasks import carrier
 
 from conftest import Recorder, git_config
 
+
+@pytest.fixture(autouse=True)
+def _a_product_to_record(tmp_path, monkeypatch):
+    """`up` writes the record of what runs (si#1015), so there is a product with a manifest it can read."""
+    (tmp_path / "p.yaml").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr(context, "_current", context.ProductContext("p", tmp_path, tmp_path / "p.yaml"))
+
 REPOSITORY = environments.Repository(url="github.com/acme/app", compose="docker-compose.yml")
 TARGET = portainer.PortainerTarget("https://portainer.local", "t", 3, "app-prod")
 

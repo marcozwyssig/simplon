@@ -334,22 +334,16 @@ def test_the_two_ways_of_grouping_are_genuinely_different_groupings():
     assert "`test` is a phase, and testing is a kind of work" in "\n".join(_section(KINDS_HEADING))
 
 
-def test_the_kind_of_work_with_no_catalogue_task_is_still_the_empty_one():
-    """The section named RUNNING THINGS as the kind of work the catalogue carried nothing for, and its
-    own docstring said: the day a `deploy:` or `monitor:` task lands, that paragraph is wrong.
-
-    si#235 landed two. The paragraph was rewritten rather than the assertion loosened: running things is
-    now a row of the table, and what carries nothing is WATCHING - `monitor:` - plus the provider half of
-    running, which is the expensive half and still open as si#5."""
-    # arrange
-    coordinates = set(_catalogue_helps())
-
+def test_the_half_the_catalogue_still_leaves_to_the_product_is_named():
+    """The section named watching as the kind of work the catalogue carried nothing for, until si#1015 landed
+    `monitor:status` and `monitor:collect-logs`. What is left is the provider half of running, open as si#5."""
     # act
-    watching = {c for c in coordinates if c.split(":", 1)[0] == "monitor"}
+    section = " ".join("\n".join(_section(KINDS_HEADING)).split())
 
     # assert
-    assert watching == set()
-    assert "../../with-what/phases/#the-empty-rib" in "\n".join(_section(KINDS_HEADING))
+    assert {c for c in _catalogue_helps() if c.split(":", 1)[0] == "monitor"}
+    assert "the provider half of running things" in section
+    assert "../../with-what/phases/#the-empty-rib" in section
 
 
 def test_the_bodies_the_page_says_reach_no_external_tool_really_do_not():

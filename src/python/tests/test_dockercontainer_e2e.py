@@ -10,6 +10,7 @@ AAA; the name states the behaviour under test.
 """
 from __future__ import annotations
 
+import gzip
 import uuid
 
 import pytest
@@ -19,14 +20,14 @@ from simplon.adapters import backend
 from simplon.kernel import secrets
 from simplon.kernel.run import run
 from simplon.manifest import context
-from simplon.tasks import deploy
+from simplon.tasks import deploy, monitor
 
 needs_docker = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run a container in")
 
 #: Interval 1 s, retries 3, no start period: a floor of 3 s, and healthy within a few seconds.
 DOCKERFILE = """FROM alpine:3.20
 HEALTHCHECK --interval=1s --timeout=2s --retries=3 CMD test -n "$SECRET_KEY" && test -f /data/ok
-CMD ["sh", "-c", "touch /data/ok && exec sleep 300"]
+CMD ["sh", "-c", "echo key=$SECRET_KEY && touch /data/ok && exec sleep 300"]
 """
 
 
@@ -65,11 +66,13 @@ def _status() -> str:
 
 
 @needs_docker
-def test_up_down_on_the_kernels_docker_backend_against_a_real_container(product):
+def test_up_down_on_the_kernels_docker_backend_against_a_real_container(product, capfd, tmp_path):
     # act: up, a second up, status, down twice, status
     first = deploy.up("local")
     running = _status()
     second = deploy.up("local")
+    what_runs, logs = monitor.status(), monitor.collect_logs()
+    said = capfd.readouterr().out
     down = deploy.down()
     again = deploy.down()
     gone = _status()
@@ -78,6 +81,11 @@ def test_up_down_on_the_kernels_docker_backend_against_a_real_container(product)
     assert first == 0
     assert "running healthy" in running
     assert second == 125
+    # si#1015, si#684: the record came back from the container, and its log was written
+    assert (what_runs, logs) == (0, 0)
+    assert "local: local since 20" in said and f"{product['name']}  running healthy" in said
+    written = gzip.decompress((tmp_path / "build" / "logs" / f"{product['name']}.log.gz").read_bytes()).decode()
+    assert "key=" in written and "k-880-" not in written  # the secret the container printed is masked
     assert (down, again) == (0, 0)
     assert gone.endswith("absent")
 

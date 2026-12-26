@@ -39,7 +39,7 @@ import realmanifests
 from simplon import cli
 from simplon.adapters import portainer
 from simplon.kernel import log, run, secrets, steplog, steps
-from simplon.manifest import deployment, environments, launcherenv
+from simplon.manifest import context, deployment, environments, launcherenv
 from simplon.manifest.context import TaskRefused
 from simplon.tasks import deploy
 
@@ -311,6 +311,14 @@ def test_a_refusal_rendered_at_the_top_is_redacted(registered, capsys, monkeypat
     assert CANARY not in said.err and f"/srv/{secrets.MASK} is not a directory" in said.err
 
 
+@pytest.fixture
+def a_product_to_record(tmp_path, monkeypatch):
+    """`up` writes the record of what runs (si#1015), so there is a product with a manifest it can read."""
+    (tmp_path / "p.yaml").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr(context, "_current", context.ProductContext("p", tmp_path, tmp_path / "p.yaml"))
+
+
+@pytest.mark.usefixtures("a_product_to_record")
 def test_a_directory_templated_from_a_secret_never_reaches_the_carrier_or_the_output(monkeypatch, capsys):
     """The design note's 2a: a `directories:` path resolved from a secret. Logged lines read `***`, and the
     helper's `install -d` - the command line `docker inspect` shows on the carrier - is refused."""
@@ -349,6 +357,7 @@ def test_a_directory_templated_from_a_secret_never_reaches_the_carrier_or_the_ou
     assert daemon.written == []
 
 
+@pytest.mark.usefixtures("a_product_to_record")
 def test_an_existing_directory_templated_from_a_secret_is_checked_and_deployed_on_accepted_terms(
         monkeypatch, capsys):
     """si#840 1a: an EXISTING directory is only bound - by the probe and then by the stack's own mount -

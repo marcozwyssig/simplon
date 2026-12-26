@@ -326,6 +326,8 @@ RETURNS_THE_DOCUMENT: dict[tuple[str, str], str] = {
 #: What this cannot see, said rather than discovered: a manifest value passed in as an ARGUMENT by a
 #: caller that read it, rather than fetched through a borrowed function.
 BORROWS_A_READER = {
+    "tasks.monitor": "asks `deploy._environment` which environment and `instancerecord.find` what runs there; it rules on "
+                     "what docker or Portainer answered, never on the manifest (si#1015)",
     "tasks.dockerdisk": "asks `nexusproxy.config_if_declared` for the cache volume's name; every refusal on the "
                         "`nexus:` section is `nexusproxy.declared`'s, and this task prints it (si#1055)",
     "tasks.plantuml": "`check` asks `outputs` where to stage the diagrams and `toolchain.invocation` for the docker line "

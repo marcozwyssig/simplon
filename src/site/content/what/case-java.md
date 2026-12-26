@@ -459,5 +459,5 @@ Each of these is told once, elsewhere, and told properly:
 - the five outcomes a gate can report, and which two of them are statements about the product -
   [the Python chapter's `test` section](../case-python/#test)
 - why the tag is the version and what the release guard refuses - [Cutting a release](../../how/releasing/)
-- why `deploy` and `monitor` are empty - [The five phases](../../with-what/phases/)
+- what `deploy` and `monitor` leave to the product - [The five phases](../../with-what/phases/)
 - getting a product to exist in the first place - [Getting started](../../how/getting-started/)

@@ -203,36 +203,21 @@ def test_no_page_counts_the_worked_examples_a_second_time_and_differently():
     assert len({page for page, _found in spelled}) == 3, f"only {sorted(spelled)} state this count"
 
 
-# --- the empty ribs, counted a second time on a card -----------------------------------------------------
+# --- the empty ribs, claimed a second time on a card -----------------------------------------------------
 
 
-def test_the_card_for_the_phases_chapter_counts_the_empty_ribs_off_the_catalogue():
-    """The count `phases.md` has had checked since si#35, restated on the card that offers the page and
-    read by nothing until now.
-
-    A group the catalogue declares and carries no coordinate for is the thing being counted, exactly as
-    `test_the_empty_phases_are_shown_as_empty` computes it - a task landing in `deploy` moves this number
-    and would otherwise leave the card saying two forever.
-    """
+def test_the_card_for_the_phases_chapter_claims_no_empty_rib():
+    """Every group carries a task since si#1015, so the card counts none. A group emptied again turns this red."""
     # arrange
     cat = catalogue_mod.load()
-    groups = treeform.platform_groups(cat.groups)  # the ribs, not the transparent areas (si#344)
-    empty = {group for group in groups
-             if not any(coordinate.startswith(f"{group}:") for coordinate in cat.tasks)}
 
     # act
-    word = number_word(len(empty))
+    empty = {group for group in treeform.platform_groups(cat.groups)
+             if not any(coordinate.startswith(f"{group}:") for coordinate in cat.tasks)}
 
     # assert
-    # Singular since si#235: one empty rib reads "the one rib that is still empty", not "the one ribs".
-    phrase = (f"the {word} rib that is still empty" if len(empty) == 1
-              else f"the {word} ribs that are still empty")
-    assert phrase in _text(WITH_WHAT_INDEX), (
-        f"the phases card must say 'the {word} ribs that are still empty'; the catalogue draws "
-        f"{sorted(empty)} empty")
-
-    # assert: and the catalogue really has both kinds, so the count is a distinction and not a constant
-    assert empty and len(empty) < len(groups)
+    assert empty == set()
+    assert "still empty" not in _text(WITH_WHAT_INDEX)
 
 
 # --- the six rules, counted six times --------------------------------------------------------------------

@@ -19,6 +19,14 @@ from simplon.tasks import carrier, deploy, dockercontainer  # noqa: E402
 from test_dockercontainer import _BUILT, _env, docker_host  # noqa: E402,F401
 from test_orchestrator_phases import _log, _states, product, terminal  # noqa: E402,F401
 from test_tasks_carrier import CARRIER, KEY, MACHINE  # noqa: E402
+from simplon.manifest import context
+
+
+@pytest.fixture(autouse=True)
+def _a_product_to_record(tmp_path, monkeypatch):
+    """`up` writes the record of what runs (si#1015), so there is a product with a manifest it can read."""
+    (tmp_path / "demo.yaml").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr(context, "_current", context.ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
 
 TOKEN = "ptr_notarealtoken="
 

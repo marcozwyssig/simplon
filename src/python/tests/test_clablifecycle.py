@@ -5,8 +5,9 @@ the product's finish phase reads. No real VM/docker: a fake Host records every c
 from pathlib import Path
 
 import pytest
+import yaml
 
-from simplon.adapters import clablifecycle
+from simplon.adapters import clablifecycle, instancerecord
 from simplon.kernel import degraded
 from simplon.adapters.clablifecycle import BringUpSpec
 from simplon.kernel.run import Result
@@ -409,3 +410,34 @@ def test_up_verdict_dies_on_degraded_when_strict(monkeypatch):
     # act / assert
     with pytest.raises(SystemExit):
         clablifecycle.up_verdict(strict=True)
+
+
+# --- the record of what runs (si#1015) ---------------------------------------------------------------
+# Measured 2026-12-26 with containerlab 0.83.0 on docker 29: two nodes, one of a kind with a label of its own; both
+# containers carried the whole record, and the kind's label stayed.
+
+_RECORD = instancerecord.Record("netctl", "dev", "local", "local", "2026-12-26T10:00:00Z", estate="lab")
+
+
+def test_deploy_puts_the_record_into_the_rendered_topology(tmp_path):
+    # arrange
+    path = tmp_path / "lab.clab.yml"
+    path.write_text("topology:\n  nodes:\n    r1: {kind: linux}\n")
+
+    # act
+    clablifecycle.deploy(_DeployHost(fail_attempts=0), _spec(topology_path=path, record=_RECORD))
+
+    # assert
+    assert yaml.safe_load(path.read_text())["topology"]["defaults"]["labels"] == _RECORD.labels()
+
+
+def test_a_topology_with_no_place_for_the_record_still_comes_up_and_says_so(tmp_path, capfd):
+    # arrange
+    path = tmp_path / "lab.clab.yml"
+    path.write_text("topology: {nodes: {}}\n")
+
+    # act
+    rc = clablifecycle.deploy(_DeployHost(fail_attempts=0), _spec(topology_path=path, record=_RECORD))
+
+    # assert
+    assert rc == 0 and "without a record" in "".join(capfd.readouterr())

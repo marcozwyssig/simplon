@@ -11,12 +11,19 @@ AAA; the name states the behaviour under test.
 """
 import pytest
 
-from simplon.adapters import backend, hostpath
+from simplon.adapters import backend, hostpath, instancerecord
 from simplon.kernel import secrets
 from simplon.kernel.run import Result
 from simplon.manifest import context, deployment, environments
 from simplon.manifest.deployment import Version
 from simplon.tasks import deploy, devservers, dockercontainer
+
+
+@pytest.fixture(autouse=True)
+def _a_product_to_record(tmp_path, monkeypatch):
+    """`up` writes the record of what runs (si#1015), so there is a product with a manifest it can read."""
+    (tmp_path / "p.yaml").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr(context, "_current", context.ProductContext("p", tmp_path, tmp_path / "p.yaml"))
 
 #: The environment the ticket writes for agile-cockpit, on the kernel's backend.
 _DOCKER_ENV = {"backend": "docker", "required": ["SECRET_KEY"], "secret": ["SECRET_KEY"],
@@ -195,7 +202,11 @@ def test_up_runs_the_declared_container_and_passes_the_value_by_name(docker_host
     # assert: the argv names the variable, the child's environment carries the value
     assert rc == 0
     argv, env = docker_host.calls[-1]
-    assert argv == ["docker", "run", "-d", "--pull", "never", "--name", "agile-cockpit", "-p", "5000:5000",
+    labels = dict(word.split("=", 1) for flag, word in zip(argv, argv[1:]) if flag == "--label")
+    record = instancerecord.from_labels(labels)
+    assert record is not None and (record.key, record.backend, record.version) == ("p/local", "docker", "local")
+    assert argv == ["docker", "run", "-d", "--pull", "never", "--name", "agile-cockpit",
+                    *instancerecord.label_args(record), "-p", "5000:5000",
                     "-v", "cockpit-data:/data", "-e", "SECRET_KEY", _REF]
     assert env == {"SECRET_KEY": "k-880-canary"}
     assert "k-880-canary" not in " ".join(argv)

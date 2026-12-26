@@ -2405,6 +2405,30 @@ deploy_compose typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// --- monitor: what runs in an environment -----------------------------------------------------------
+// si#1015: the record `deploy:up` leaves at the target, read back. DECLARED, NOT PLACED: a product with an
+// environment of its own places them. Nothing running is named and green; not being able to ask is red.
+monitor_status typeOf simplon.pipeline.CatalogueTask {
+  key = "monitor:status"
+  body = "simplon.tasks.monitor:status"
+  help = "Show what runs in the environment"
+  details = "The version, since when, and every container with its state."
+  unattended = true
+}
+
+// si#684: selects through the record, never by a name prefix. Containers with not one readable log are red.
+monitor_collect_logs typeOf simplon.pipeline.CatalogueTask {
+  key = "monitor:collect-logs"
+  body = "simplon.tasks.monitor:collect_logs"
+  help = "Write the logs of what runs into a directory"
+  details = "One gzipped file per container of the environment's instance."
+  unattended = true
+  params p_into typeOf simplon.pipeline.TaskParam {
+    key = "into"
+    help = "the directory to write to, relative to the product root (default build/logs)"
+  }
+}
+
 release_artifact typeOf simplon.pipeline.CatalogueTask {
   key = "release:artifact"
   body = "simplon.tasks.artifact:publish"

@@ -608,5 +608,5 @@ Each of these is told once, elsewhere, and told properly:
 - what a gate is, how a level is declared, and how a foreign runner attaches -
   [Test levels](../../with-what/test-levels/)
 - why the tag is the version and what the release guard refuses - [Cutting a release](../../how/releasing/)
-- why `deploy` and `monitor` are empty - [The five phases](../../with-what/phases/)
+- what `deploy` and `monitor` leave to the product - [The five phases](../../with-what/phases/)
 - getting a product to exist in the first place - [Getting started](../../how/getting-started/)

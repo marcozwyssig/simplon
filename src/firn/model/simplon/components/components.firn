@@ -259,6 +259,9 @@ adapters typeOf simplon.architecture.Component {
   module m_adapters_labhost typeOf simplon.architecture.Module {
     path = "adapters.labhost"
   }
+  module m_adapters_instancerecord typeOf simplon.architecture.Module {
+    path = "adapters.instancerecord"
+  }
   module m_adapters_labinstance typeOf simplon.architecture.Module {
     path = "adapters.labinstance"
   }
@@ -393,6 +396,9 @@ tasks typeOf simplon.architecture.Component {
   }
   module m_tasks_deploy typeOf simplon.architecture.Module {
     path = "tasks.deploy"
+  }
+  module m_tasks_monitor typeOf simplon.architecture.Module {
+    path = "tasks.monitor"
   }
   module m_tasks_composestack typeOf simplon.architecture.Module {
     path = "tasks.composestack"

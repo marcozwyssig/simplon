@@ -9,7 +9,7 @@ aliases:
 of this page is why. If you came to look something up: [what the catalogue offers
 today](#what-the-catalogue-offers-today) lists every coordinate by group, [the families](#the-families-and-where-they-land)
 say which half of a coordinate decides its placement, and [the empty rib](#the-empty-rib) is
-the honest answer to "why is there nothing under `deploy`".
+the honest answer to "why does the product still write the provider".
 
 Every Simplon product hangs its commands off the same six top-level groups, and it cannot invent a
 seventh. Five of them are the **phases of the delivery loop** - `build`, `test`, `release`, `deploy`,
@@ -60,7 +60,7 @@ flowchart LR
     test["test"]
     release["release"]
     deploy["deploy<br/>env-first"]
-    monitor["monitor<br/>env-first<br/>no catalogue task yet"]
+    monitor["monitor<br/>env-first"]
 
     build -- "artefacts" --> test
     test -- "a verdict" --> release
@@ -614,7 +614,48 @@ environment.
 
 Its tasks: [`monitor`](../coordinates/#monitor).
 
-**What a product brings itself.** All of it, again.
+`deploy:up` leaves a **record of what runs** at the target: product, environment, backend, version, when it was started,
+and where the product has them the instance and the estate (its name, never its content). It stands as labels on the
+containers (`simplon.deployment...`), and for a Portainer stack as the stack's variables (`SIMPLON_DEPLOYMENT_...`), so
+every machine reads the same and it goes with the instance.
+
+**`monitor:status`** (si#1015) shows it, with every container and its state. **`monitor:collect-logs`** (si#684) writes
+each container's log, both streams in order, to `<container>.log.gz` in `build/logs` or the directory `into:` names. It
+first removes the `*.log.gz` files an earlier run left in that directory. The values the instance holds for the
+environment's `secret:` names are masked in the logs; a secret the product hands its containers in another way is
+not, and after a failed Portainer deployment the command warns where an older value may show.
+
+```yaml
+monitor:
+  commands:
+    status: { task: "monitor:status" }
+    logs:   { task: "monitor:collect-logs", with: { into: build/lab-logs } }
+```
+
+| what is there | the answer |
+|---|---|
+| containers with a record | the record and the containers; rc 0 |
+| containers without one: a devcontainer, or a `docker` or Portainer deployment of an older kernel | "running, not recorded"; rc 0 |
+| no containers | said by name; rc 0 |
+| a backend of the product's own, and no container with the record | a warning: what it started without the record is not seen; rc 0 |
+| docker or Portainer did not answer, or a record is damaged | red |
+| logs: some could not be read | each named as a warning; rc 0 |
+| logs: containers, and not one could be read | red |
+
+**`deploy:down` reads the record too:** in a product with `cd: estates:`, a run that names no estate takes the one the
+instance runs.
+
+**What a product brings itself.** Everything else that watches: probes, dashboards, alerts. A product with a backend of
+its own puts the record on what it starts, and is then found like the kernel's own backends:
+
+```python
+record = instancerecord.current(env, version)            # simplon.adapters.instancerecord
+run(["docker", "run", "-d", *instancerecord.label_args(record), image])
+clablifecycle.BringUpSpec(..., record=record)            # a containerlab: put into the rendered topology
+```
+
+A backend whose containers this machine's docker does not hold offers `instance(env)`, which returns an
+`instancerecord.Found`.
 
 ### `support`
 
@@ -810,31 +851,17 @@ bootstrap the kind asks for runs in the job's first docker step instead of after
 
 ## The empty rib
 
-`monitor` has **no catalogue tasks**. Not few: none. A product that watches an environment writes every
-line of it itself, and the kernel contributes the group name, the env-first gate and nothing else.
+**No rib is empty any more.** `deploy` was until it got `deploy:up` and `deploy:down` (si#235), and `monitor` until it
+got `monitor:status` and `monitor:collect-logs` (si#1015). The two that stayed empty longest were the env-first ones,
+and that was no accident: a phase about the product's own material never sat empty, a phase about a shared environment
+did.
 
-**This section used to be called "the two empty ribs", and the half that changed is worth keeping.** The
-claim was that the empty ribs were *exactly* the env-first pair - the two phases about the shared
-environment rather than about the product's own material - and that this made them the most expensive
-two to leave empty. Three products pointing at the same Portainer, the same Proxmox, the same Exoscale
-account are three products writing the same provider three times, and repetition of that exact shape is
-what the kernel was extracted to remove.
+**What is still missing is the expensive half: the provider.** Three products pointing at the same Proxmox or the same
+Exoscale account are three products writing the same provider three times, and repetition of that shape is what the
+kernel was extracted to remove. `deploy` says *which version* goes out, `monitor` reads back *what runs*; how a machine
+or a cloud account is driven is each product's own, except for a Portainer.
 
-That equality stopped being true when `deploy` grew two tasks, and it is **withdrawn rather than
-repaired**. What survives is the implication that was carrying the argument: an empty rib is always an
-env-first one, because a phase about the product's own material never sits empty. `test_phases_chapter`
-holds that direction and no longer the equality.
-
-**And what `deploy` gained is not the expensive half.** `deploy:up` and `deploy:down` answer *which
-version* is going out and prove it exists; the provider - the thing three products would otherwise write
-three times - is still each product's own. The rib is less empty and the argument is unchanged.
-
-A documentation page that showed a filled `monitor` because a filled `monitor` is what the picture wants
-would be worse than no page: the reader would go looking for a command that does not exist and conclude
-they had misread the site.
-
-What has to be decided before those ribs can be filled - provider in the kernel behind an extra,
-provider as a separate package, or provider in the product - is open as
+Where that half belongs - in the kernel behind an extra, in a separate package, or in the product - is open as
 [simplon#5](https://github.com/marcozwyssig/simplon/issues/5).
 
 ## The families, and where they land
