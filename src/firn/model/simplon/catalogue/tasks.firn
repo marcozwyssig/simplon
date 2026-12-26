@@ -2404,6 +2404,7 @@ deploy_compose typeOf simplon.pipeline.CatalogueTask {
     help = "seconds `up` waits for the stack to be running and healthy (default 900); past it the run is red"
   }
 }
+
 // --- monitor: what runs in an environment -----------------------------------------------------------
 // si#1015: the record `deploy:up` leaves at the target, read back. DECLARED, NOT PLACED: a product with an
 // environment of its own places them. Nothing running is named and green; not being able to ask is red.

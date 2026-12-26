@@ -155,6 +155,8 @@ MODULES: dict[str, tuple[str, ...]] = {
     "adapters.labinstance": ("instance",),
     # si#883: `cd: estates:`, and an environment's `estate:` through `matrix_section`, both under `cd`
     "adapters.estates": ("cd",),
+    # si#1015: hands the document to `estates.declared` and `estates.named`
+    "adapters.instancerecord": (),
     "adapters.nexusproxy": ("nexus",),
     # the backend the kernel ships (si#5): it reaches the document to look up the carrier an environment
     # names, and hands it to `carrierspec.declared`. `carriers:` is not declared here for the reason the
