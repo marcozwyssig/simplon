@@ -407,3 +407,73 @@ def test_the_duplicate_refusal_stops_rather_than_falling_through(tmp_path, monke
     # act / assert
     with pytest.raises(SystemExit):
         buildfiles.read_tree(root, {})
+
+
+# --- the directory template: `layout: template: 1` (si#1367) ----------------------------------------
+
+
+def _dies(monkeypatch):
+    monkeypatch.setattr(buildfiles.log, "die",
+                        lambda m, *a, **k: (_ for _ in ()).throw(RuntimeError(m)))
+
+
+def test_the_template_makes_each_project_below_the_technology_a_target(tmp_path):
+    # arrange: before si#1367 this tree was ONE target named `cpp`, or a refusal over the buried main
+    root = _tree(tmp_path, "src/cpp/net/net.cpp", "src/cpp/net/tcp/socket.cpp", "src/cpp/net/net_test.cpp",
+                 "src/cpp/app/main.cpp", "tests/system/smoke_test.cpp")
+
+    # act
+    targets = buildfiles.read_tree(root, {}, technology="cpp")
+
+    # assert: the rules below a target are the ones the untemplated tree has
+    assert [(t.name, t.kind, t.directory.as_posix(), t.level) for t in targets] == [
+        ("app", "executable", "src/cpp/app", None), ("net", "static", "src/cpp/net", None),
+        ("net_test", "test", "src/cpp/net", "unit"), ("smoke_test", "test", "tests/system", "system")]
+    assert targets[2].depends == ["net"]
+
+
+def test_the_template_keeps_reading_a_target_that_stands_directly_in_src(tmp_path):
+    # arrange: a product halfway through its move
+    root = _tree(tmp_path, "src/core/a.cpp", "src/cpp/net/net.cpp")
+
+    # act / assert
+    assert [(t.name, t.directory.as_posix()) for t in buildfiles.read_tree(root, {}, technology="cpp")] == [
+        ("core", "src/core"), ("net", "src/cpp/net")]
+
+
+def test_the_template_leaves_another_technologys_sources_alone(tmp_path):
+    # arrange
+    root = _tree(tmp_path, "src/cpp/net/net.cpp", "src/dotnet/Shop/Shop.cs", "src/python/ext/fast.cpp")
+
+    # act / assert: each generator reads its own technology, and a Python project's extension is nobody's target
+    assert [t.name for t in buildfiles.read_tree(root, {}, technology="cpp")] == ["net"]
+    assert [t.name for t in buildfiles.read_tree(root, {}, technology="dotnet")] == ["Shop"]
+
+
+def test_a_source_directly_in_the_technology_folder_is_refused_and_not_left_out(tmp_path, monkeypatch):
+    # arrange: it belongs to no project, so reading on would write a build without it
+    _dies(monkeypatch)
+    root = _tree(tmp_path, "src/cpp/stray.cpp", "src/cpp/net/net.cpp")
+
+    # act / assert
+    with pytest.raises(RuntimeError) as refused:
+        buildfiles.read_tree(root, {}, technology="cpp")
+    assert "src/cpp/stray.cpp" in str(refused.value)
+    assert "src/cpp/<name>/" in str(refused.value)
+
+
+def test_a_buried_main_below_the_template_names_the_file_and_the_move_inside_the_template(tmp_path, monkeypatch):
+    # arrange
+    _dies(monkeypatch)
+    root = _tree(tmp_path, "src/cpp/net/net.cpp", "src/cpp/net/tools/main.cpp")
+
+    # act / assert
+    with pytest.raises(RuntimeError) as refused:
+        buildfiles.read_tree(root, {}, technology="cpp")
+    assert "src/cpp/net/tools/main.cpp" in str(refused.value)
+    assert "`src/cpp/tools/`" in str(refused.value)
+
+
+def test_without_the_template_a_folder_named_like_a_technology_is_a_target_as_before(tmp_path):
+    root = _tree(tmp_path, "src/cpp/a.cpp")
+    assert [t.name for t in buildfiles.read_tree(root, {})] == ["cpp"]

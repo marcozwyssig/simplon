@@ -225,3 +225,34 @@ def test_the_dotnet_half_refuses_the_same_tree(monkeypatch, tmp_path):
     with pytest.raises(SystemExit):
         buildfiles.dotnet()
     assert not (root / "demo.sln").exists()
+
+
+# --- the directory template (si#1367) ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("write, sources, written", [
+    (buildfiles.cmake, ("src/cpp/net/net.cpp", "src/cpp/app/main.cpp"),
+     {"CMakeLists.txt", "src/cpp/net/CMakeLists.txt", "src/cpp/app/CMakeLists.txt"}),
+    (buildfiles.dotnet, ("src/dotnet/Core/Thing.cs", "src/dotnet/App/Program.cs"),
+     {"demo.sln", "src/dotnet/Core/Core.csproj", "src/dotnet/App/App.csproj"})])
+def test_a_product_on_the_template_gets_one_build_file_per_project(monkeypatch, tmp_path, write, sources, written):
+    # arrange: `simplon init` writes `template: 1`, so this is every new product's tree
+    root = _product(monkeypatch, tmp_path, {"layout": {"template": 1}}, *sources)
+
+    # act
+    rc = write()
+
+    # assert
+    assert rc == 0
+    assert {p.relative_to(root).as_posix() for p in root.rglob("*")
+            if p.name == "CMakeLists.txt" or p.suffix in (".sln", ".csproj")} == written
+
+
+def test_a_template_product_with_no_source_is_told_the_templates_own_path(monkeypatch, tmp_path):
+    # arrange
+    _product(monkeypatch, tmp_path, {"layout": {"template": 1}})
+    monkeypatch.setattr(buildfiles.log, "die", lambda m, *a, **k: (_ for _ in ()).throw(RuntimeError(m)))
+
+    # act / assert
+    with pytest.raises(RuntimeError, match=r"src/cpp/<name>/"):
+        buildfiles.cmake()

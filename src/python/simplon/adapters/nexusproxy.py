@@ -289,6 +289,17 @@ def config() -> NexusConfig:
     return declared(ctx.manifest_data(), ctx.root, source=str(ctx.manifest_path))
 
 
+def config_if_declared() -> NexusConfig | None:
+    """`config`, or None for a product that declares no `nexus:` at all; a section of the wrong shape still raises."""
+    return config() if _is_declared(context.current().manifest_data()) else None
+
+
+def _is_declared(data: Mapping[str, object]) -> bool:
+    """Whether the document says anything under `nexus:`; of the wrong shape counts, and `declared` refuses it."""
+    _, blame, got = context.section(data, SECTION)
+    return not blame or got is not None
+
+
 # --- pure decisions (unit-tested; no docker, no network) ---------------------------------------------
 
 def api_base(cfg: NexusConfig, env: dict[str, str] | None = None) -> str:

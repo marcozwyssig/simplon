@@ -3829,13 +3829,16 @@ layout:
   outputs:       {java/netctl: build/netctl}              # where its build output lands
 ```
 
-On its own the marker changes nothing `layout` answers. With `template: 1` three defaults move, and nothing else:
+On its own the marker changes nothing `layout` answers. With `template: 1` three defaults move, and two generators read one folder deeper:
 
 - the reports sit in `<output>/reports` (unless `suites.reports` is set);
 - each test-gate suite's venv sits in `<output>/venvs/suites/<suite>`, the suite path's parts joined with `--` (the orchestrator
   venv does not move);
 - the docs render into `<output>/docs`, which requires `outputPath = '<output>/docs'` in the product's
-  `docToolchainConfig.groovy`.
+  `docToolchainConfig.groovy`;
+- `build:cmake-files` reads its targets from `src/cpp/<name>/` and `build:dotnet-solution` from `src/dotnet/<name>/`
+  (si#1367). A `src/<name>/` beside the technology folders is still a target. A project that `projects:` places
+  elsewhere is not read.
 
 The output root itself does not move.
 

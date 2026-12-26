@@ -23,6 +23,25 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.87.0
+
+This is M3.1 (small gaps), the first part of M3.
+
+**What a product has to do:** nothing. A C++ or .NET product with `layout: template: 1` that writes its build files with
+the kernel runs the command again and commits what changed.
+
+**What changed in every release:**
+
+- **`support:disk-guard` makes room on docker's disk** (si#1055). A product places it, names its own two environment
+  variables, and needs no guard of its own. It prunes dangling images and the build cache below the bar, never a
+  volume, and says what it found and what it could not do ([the task](../../with-what/phases/#support)).
+- **`build:cmake-files` and `build:dotnet-solution` read the directory template** (si#1367). With `template: 1`, which
+  `init` writes, `src/cpp/net` and `src/cpp/app` were read as one target named `cpp`, or refused. Each folder below
+  `src/cpp/` or `src/dotnet/` is a target now. Without the marker nothing changes
+  ([the rules](../../how/manifest/#layout---where-your-tree-sits)).
+
+**Also in this release:** the kernel pins its own 0.86.0 image (#1380).
+
 ## 0.86.0
 
 This is M2.3.5 (green means it was checked): three places that said nothing when something was missing.
