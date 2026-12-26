@@ -622,7 +622,8 @@ every machine reads the same and it goes with the instance.
 **`monitor:status`** (si#1015) shows it, with every container and its state. **`monitor:collect-logs`** (si#684) writes
 each container's log, both streams in order, to `<container>.log.gz` in `build/logs` or the directory `into:` names. It
 first removes the `*.log.gz` files an earlier run left in that directory. The values the instance holds for the
-environment's `secret:` names are masked in the logs; a secret the product hands its containers in another way is not.
+environment's `secret:` names are masked in the logs; a secret the product hands its containers in another way is
+not, and after a failed Portainer deployment the command warns where an older value may show.
 
 ```yaml
 monitor:

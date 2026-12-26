@@ -110,6 +110,7 @@ class Found(NamedTuple):
     note: str = ""
     log: "Callable[[Container], str] | None" = None
     sure: bool = True  # False: only the record was searched for, so an instance without one is not seen
+    settled: bool = True  # False: the containers may run with other values than the target holds
 
     def read(self, container: Container) -> str:
         """One container's log, from where the container is."""

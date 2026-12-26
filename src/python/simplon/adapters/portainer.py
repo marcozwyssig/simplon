@@ -1163,15 +1163,16 @@ def stack_instance(target: PortainerTarget, secret: "Iterable[str]" = ()) -> ins
         instancerecord.Container(id=str(one["Id"]), name=str((one.get("Names") or [one["Id"]])[0]).lstrip("/"),
                                  state=str(one.get("Status") or one.get("State") or ""))
         for one in listed if (one.get("Labels") or {}).get(_ONEOFF_LABEL, "False") != "True")
-    record, note = None, ""
+    record, note, settled = None, "", True
     try:
         _refuse_unsettled(stack, target.stack_name)
         record = instancerecord.from_variables(stack_env(stack))
     except PortainerError as unsettled:
-        note = str(unsettled)
+        note, settled = str(unsettled), False
     if stack.get("Status") == STATUS_INACTIVE:
         note = f"stack {target.stack_name} is stopped"
-    return instancerecord.Found(containers, record, note, lambda container: _container_log(target, container.id, secret))
+    return instancerecord.Found(containers, record, note, lambda container: _container_log(target, container.id, secret),
+                                settled=settled)
 
 
 def _container_log(target: PortainerTarget, container: str, secret: "Iterable[str]" = ()) -> str:

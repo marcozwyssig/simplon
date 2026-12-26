@@ -379,3 +379,16 @@ def test_a_log_masks_the_value_the_container_runs_with_and_not_only_the_stacks(m
         assert "canary" in text and "canary" not in secrets.redact(text)
     finally:
         secrets.reset()
+
+
+def test_a_failed_deployment_is_reported_as_unsettled_and_without_a_record(monkeypatch):
+    # arrange
+    target = portainer.PortainerTarget("https://portainer.local", "t", 1, "app")
+    monkeypatch.setattr(portainer, "find_stack", lambda _: {"Status": portainer.STATUS_FAILED, "Env": []})
+    monkeypatch.setattr(portainer, "_docker_json", lambda *_: [{"Id": "c1", "Names": ["/app-db-1"], "State": "running"}])
+
+    # act
+    found = portainer.stack_instance(target)
+
+    # assert
+    assert (found.record, found.settled, len(found.containers)) == (None, False, 1) and "failed" in found.note

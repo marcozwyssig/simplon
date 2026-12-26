@@ -72,18 +72,22 @@ def collect_logs(into: str = "") -> int:
         log.info("no log was collected")
         return 0
     directory.mkdir(parents=True, exist_ok=True)
-    written = 0
+    if env.secret and not found.settled:
+        log.warn(f"a secret one container is given under another name than {', '.join(env.secret)} may stand in these logs "
+                 f"in clear, because the containers may run with values the stack no longer holds: {found.note}")
+    # all are read before the first is written: reading one registers the values its container holds, and another
+    # container's log may print them
+    texts: dict[str, str] = {}
     for container in found.containers:
         try:
-            text = found.read(container)
+            texts[container.name] = found.read(container)
         except (instancerecord.Unreadable, portainer.PortainerError) as error:
             log.warn(f"the log of {container.name} could not be read: {error}")
-            continue
-        name = re.sub(r"[^a-zA-Z0-9_.-]", "-", container.name)
-        (directory / f"{name}{_SUFFIX}").write_bytes(gzip.compress(secrets.redact(text).encode("utf-8")))
-        written += 1
-    said = f"{written} of {len(found.containers)} container log(s) of '{env.name}' written to {directory}"
-    if not written:
+    for name, text in texts.items():
+        file = directory / f"{re.sub(r'[^a-zA-Z0-9_.-]', '-', name)}{_SUFFIX}"
+        file.write_bytes(gzip.compress(secrets.redact(text).encode("utf-8")))
+    said = f"{len(texts)} of {len(found.containers)} container log(s) of '{env.name}' written to {directory}"
+    if not texts:
         log.error(said)
         return 1
     log.ok(said)

@@ -5,6 +5,7 @@ import pytest
 
 from simplon.adapters import instancerecord
 from simplon.adapters.instancerecord import Container, Found, Record, Unreadable
+from simplon.kernel import secrets
 from simplon.manifest import context, environments
 from simplon.tasks import deploy, monitor
 
@@ -180,3 +181,33 @@ def test_both_tasks_keep_what_a_teardown_reads_to_find_the_stack(task):
     # act / assert
     kept = deploy.variable_roles(data, task)
     assert {"HAUS_URL", "HAUS_TOKEN"} <= set(kept) and kept == deploy.variable_roles(data, "deploy:down")
+
+
+def test_a_value_only_the_second_container_holds_is_masked_in_the_first_ones_log(running):
+    # arrange: reading a log registers what its container holds
+    def text(container):
+        if container is _DB:
+            secrets.register("DB_PASSWORD", "canary-old")
+        return "canary-old\n"
+    logs = running(Found((_WEB, _DB), _RECORD, log=text))
+
+    # act / assert
+    try:
+        assert monitor.collect_logs() == 0
+        written = [gzip.decompress(one.read_bytes()) for one in logs.iterdir()]
+        assert len(written) == 2 and all(b"canary" not in one for one in written)
+    finally:
+        secrets.reset()
+
+
+@pytest.mark.parametrize("settled", [True, False])
+def test_logs_of_an_unsettled_deployment_warn_that_a_secret_may_show(running, monkeypatch, capfd, settled):
+    # arrange
+    running(Found((_WEB,), None, "the last deployment failed", _text, settled=settled))
+    env = environments.parse_data({"cd": {"default": "dev", "environments": {"dev": {
+        "backend": "own", "required": ["DB_PASSWORD"], "secret": ["DB_PASSWORD"]}}}}).environments["dev"]
+    monkeypatch.setattr(deploy, "_environment", lambda: env)
+
+    # act / assert
+    assert monitor.collect_logs() == 0
+    assert ("may stand in these logs in clear" in "".join(capfd.readouterr())) != settled
