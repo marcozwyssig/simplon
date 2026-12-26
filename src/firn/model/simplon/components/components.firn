@@ -145,6 +145,9 @@ manifest typeOf simplon.architecture.Component {
   module m_manifest_runners typeOf simplon.architecture.Module {
     path = "manifest.runners"
   }
+  module m_manifest_handoffs typeOf simplon.architecture.Module {
+    path = "manifest.handoffs"
+  }
   module m_manifest_merge typeOf simplon.architecture.Module {
     path = "manifest.merge"
   }
@@ -453,6 +456,9 @@ tasks typeOf simplon.architecture.Component {
   }
   module m_tasks_buildcopy typeOf simplon.architecture.Module {
     path = "tasks.buildcopy"
+  }
+  module m_tasks_cachehandoff typeOf simplon.architecture.Module {
+    path = "tasks.cachehandoff"
   }
   module m_tasks_handoff typeOf simplon.architecture.Module {
     path = "tasks.handoff"

@@ -23,6 +23,26 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.90.0
+
+This is M3.4 (hand-offs without GitHub's artifact storage), the fourth part of M3.
+
+**What a product has to do:** a product with a workflow the kernel writes runs `./<product>.sh support github workflows`
+and commits the result. A product whose hand-offs fill GitHub's artifact storage writes `handoffs: cache` first.
+
+**What changed in every release:**
+
+- **`handoffs: cache` hands files on through the Actions cache** (si#1389) instead of GitHub's artifact storage, which
+  refuses every upload once it is used up. The consuming job is red when the file is missing or is not the one that was handed
+  on, and a green run removes its own files. Without the key nothing changes
+  ([how](../../how/manifest/#handoffs---files-between-jobs-through-the-actions-cache)).
+- **The job that builds what is published starts from an empty workspace** (si#1384) on a self-hosted machine, as the
+  publishing job does. It fetches the repository anew each time
+  ([which jobs](../../how/manifest/#a-job-that-can-publish)).
+
+**Also in this release:** the kernel pins its own 0.89.0 image (TODO-PIN-PR: the number of the pin pull request that
+follows v0.89.0).
+
 ## 0.89.0
 
 This is M3.3 (one proxy per carrier), the third part of M3.

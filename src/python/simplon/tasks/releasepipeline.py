@@ -48,12 +48,12 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from simplon.adapters import githubpackages
 from simplon.adapters.github import CI_EVENTS, CI_WORKFLOW
-from simplon.manifest import artifactsection, runners, signatures, sources, vsixregistry
+from simplon.manifest import artifactsection, handoffs, runners, signatures, sources, vsixregistry
 from simplon.manifest import load as manifest_load
 from simplon.manifest.load import Manifest
 from simplon.model import artifactschema, task, workflowschema
 from simplon.model.command import AggregateCommand, CiMatrix, CiRelease, EnvValue, ReleaseCommand, TaskCommand
-from simplon.tasks import cipipeline, homebrewbinary, hostnative, site, taskgen, vsix, workflowgen
+from simplon.tasks import cachehandoff, cipipeline, homebrewbinary, hostnative, site, taskgen, vsix, workflowgen
 from simplon.tasks import release as release_task
 from simplon.tasks.docs_site import DocsSite
 
@@ -2802,6 +2802,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
     cell = workflowgen.host_cell(runners.TABLE[kind])
     bash: dict[str, object] = {"shell": "bash"} if cell is not None else {}
     steps: list[workflowgen.Step] = []
+    advised: dict[str, str] = {}  # si#1389: what an advisory leaf handed on through the cache
     # si#1248: the ids of the advisory leaves' steps, unique in the job (`cipipeline._leaf_ids`), by step index; two
     # steps of one leaf (a rehearsal and the real run) each get one.
     advisory_at = [at for at, step in enumerate(job.step) if step.advisory and not step.step_id]
@@ -2929,6 +2930,13 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                 "name": f"Say what the rehearsal of {step.command_words} did not check", "if": step.condition, **bash,
                 "env": {"WORDS": step.command_words, "NOT_CHECKED": ", ".join(homebrewbinary.NOT_CHECKED)},
                 "run": FORMULA_NOT_CHECKED_SCRIPT}))
+        elif step.kernel_step == ADVISORY_UPLOAD and handoffs.declared(data):
+            handed = _advisory_name(job.key, step.artifact)
+            record = next(p.param_value for p in step.params if p.param_name == RECORD_PARAM)
+            steps += workflowgen._steps_of(cachehandoff.send(
+                handed, record, workflow=workflowgen.RELEASE_KEY, condition=step.condition, tolerant=True,
+                note=ADVISORY_UPLOAD_NOTE.format(words=step.command_words, job=ACROSS_CELLS_JOB)))
+            advised.update(cachehandoff.outputs(handed))
         elif step.kernel_step == ADVISORY_UPLOAD:
             steps.append(workflowgen.Step(verbatim={
                 "name": f"Hand on what {step.command_words} recorded (advisory)", "if": step.condition,
@@ -2939,7 +2947,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                          "overwrite": True}},
                 note=ADVISORY_UPLOAD_NOTE.format(words=step.command_words, job=ACROSS_CELLS_JOB)))
         elif step.kernel_step == ADVISORY_COMPARE:
-            steps.extend(_across_cells_steps(job))
+            steps.extend(_across_cells_steps(job, cached=handoffs.declared(data)))
         elif step.kernel_step == RELEASE_COMMIT:
             steps.append(workflowgen.Step(verbatim={
                 "name": "Fix the commit the release is cut from, and check it out", "id": step.step_id,
@@ -2981,9 +2989,9 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         extras["needs"] = needs[0] if len(needs) == 1 else needs
     if job.condition:
         extras["if"] = job.condition
-    outputs: dict[str, str] = {}
+    outputs: dict[str, str] = dict(advised)
     if any(step.kernel_step == PASS_SECRETS_CHECK for step in job.step) and skips:
-        outputs = {variable: f"${{{{ steps.{PASS_SECRETS_CHECK}.outputs.{variable} }}}}"
+        outputs |= {variable: f"${{{{ steps.{PASS_SECRETS_CHECK}.outputs.{variable} }}}}"
                    for variable in dict.fromkeys(gate[0] for gate in skips.values())}
     # si#1170: the commit the release is cut from, for every later job's checkout (`COMMIT_REF`).
     for step in job.step:
@@ -3035,7 +3043,7 @@ def _advisory_name(job: str, artifact: str) -> str:
     return f"{ADVISORY_PREFIX}{job}-{artifact}"
 
 
-def _across_cells_steps(job: workflowschema.Job) -> list[workflowgen.Step]:
+def _across_cells_steps(job: workflowschema.Job, *, cached: bool = False) -> list[workflowgen.Step]:
     """si#1261: the comparison job's steps, read off the host jobs it needs: each record downloaded where its host job
     handed one on (`continue-on-error`: a cancelled job handed on nothing, and the script says so), then
     `hostnative.ACROSS_CELLS_SCRIPT` over them, grouped by the `target:` each upload carries, with each host job's
@@ -3047,12 +3055,20 @@ def _across_cells_steps(job: workflowschema.Job) -> list[workflowgen.Step]:
             if step.kernel_step != ADVISORY_UPLOAD:
                 continue
             where = f"{ADVISORY_DIR}/{host.key}/{step.artifact}"
-            steps.append(workflowgen.Step(verbatim={
-                "name": f"Fetch what {step.command_words} recorded, if {host.key} handed it on",
-                "continue-on-error": True, "uses": workflowgen.DOWNLOAD_ACTION,
-                "with": {"name": _advisory_name(host.key, step.artifact), "path": where}}))
+            path = PurePosixPath(next(p.param_value for p in step.params if p.param_name == RECORD_PARAM))
+            if cached:
+                # si#1389: through the Actions cache the record keeps its path, below the directory it is taken into.
+                steps += workflowgen._steps_of(cachehandoff.receive(
+                    _advisory_name(host.key, step.artifact), str(path), job=host.key,
+                    unpack=workflowgen.UNPACK_SCRIPT, into=where, tolerant=True))
+                where = str(PurePosixPath(where) / path.parent)
+            else:
+                steps.append(workflowgen.Step(verbatim={
+                    "name": f"Fetch what {step.command_words} recorded, if {host.key} handed it on",
+                    "continue-on-error": True, "uses": workflowgen.DOWNLOAD_ACTION,
+                    "with": {"name": _advisory_name(host.key, step.artifact), "path": where}}))
             target = next(p.param_value for p in step.params if p.param_name == TARGET_PARAM)
-            record = PurePosixPath(next(p.param_value for p in step.params if p.param_name == RECORD_PARAM)).name
+            record = path.name
             groups.setdefault(target, []).append({"cell": host.key, "words": step.command_words,
                                                   "result": f"${{{{ needs.{host.key}.result }}}}", "dir": where,
                                                   "record": record})

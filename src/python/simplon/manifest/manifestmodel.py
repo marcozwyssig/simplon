@@ -77,7 +77,7 @@ from simplon.model.task import mangle
 #: is the Product resource's own key, and no reader of the kernel's reads it as a section.
 KERNEL_SECTIONS: tuple[str, ...] = (
     "artifacts", "assets", "build", "carriers", "cd", "ci", "claude", "deploy", "doctoolchain_version",
-    "env_var", "generate", "generated", "gh", "instance", "lab_egress", "layout", "merge", "nexus", "node",
+    "env_var", "generate", "generated", "gh", "handoffs", "instance", "lab_egress", "layout", "merge", "nexus", "node",
     "output", "releases", "runner", "sources", "suites", "support", "system_packages", "tasks", "taxonomy",
     "toolchains", "tracker", "website", "workflows",
 )

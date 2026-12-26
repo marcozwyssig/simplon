@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 671 | nothing - the declaration had no working meaning |
+| diagnosis | 673 | nothing - the declaration had no working meaning |
 | expression rule | 93 | something it could otherwise have said |
-| **all load-time refusals** | **764** | |
+| **all load-time refusals** | **766** | |
 
 si#1338 added eleven diagnoses and one expression rule around `proxy:`, the name an environment is reached under. The
 diagnoses: a name, a port or a network the proxy could not serve, a name nothing would register, and one name for two
@@ -431,6 +431,10 @@ could have worked. **Not counted, by ruling:** the refusals of a hand-written tr
 file (no file, a file outside the root, not a workflow, no `name:`) are decided by a file on disk, like
 `--check`'s foreign-file refusal. **Expression rule:** none; the policy is fixed, so there is no parameter to
 refuse.
+
+si#1389 added the top-level `handoffs: cache`. **Diagnoses:** any other value (a bare `handoffs:` too), and a job named
+`handoff-cleanup` in a workflow whose files cross through the cache, since the kernel adds a job of that name and one of
+the two would be lost. **Expression rule:** none.
 
 Since `support github workflows` derives ci.yml for a product with no `workflows: ci:`, the derivation's own
 refusals are reached from the manifest and counted, all of them diagnoses: a consumer whose producer the CI
