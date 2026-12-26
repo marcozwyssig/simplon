@@ -259,6 +259,9 @@ adapters typeOf simplon.architecture.Component {
   module m_adapters_labhost typeOf simplon.architecture.Module {
     path = "adapters.labhost"
   }
+  module m_adapters_carrierproxy typeOf simplon.architecture.Module {
+    path = "adapters.carrierproxy"
+  }
   module m_adapters_instancerecord typeOf simplon.architecture.Module {
     path = "adapters.instancerecord"
   }

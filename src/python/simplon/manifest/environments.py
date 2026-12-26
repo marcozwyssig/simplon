@@ -8,6 +8,7 @@ active-environment gate on top of these types.
 from __future__ import annotations
 
 import functools
+import ipaddress
 import os
 import re
 from typing import Iterable, Mapping, NamedTuple, TypeVar
@@ -79,6 +80,26 @@ class Directory(NamedTuple):
     def owner(self) -> str:
         """The owner as the manifest wrote it, `uid` or `uid:gid`."""
         return "" if self.uid is None else str(self.uid) + ("" if self.gid is None else f":{self.gid}")
+
+
+#: What an environment's `proxy:` accepts (si#1338).
+PROXY_KEYS = ("host", "port", "https_port", "networks")
+
+_HOST_LABEL = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
+_HOST = re.compile(rf"{_HOST_LABEL}(\.{_HOST_LABEL})*")
+
+
+class Proxy(NamedTuple):
+    """The name an environment is reached under on its carrier (si#1338), instead of a port of its own.
+
+    `port` is where the stack listens on the carrier's 127.0.0.1. `https` says that the product speaks HTTPS there with a
+    certificate of its own: the proxy passes it through by the name and does not open it. `networks` empty means every
+    client."""
+
+    host: str
+    port: int
+    https: bool = False
+    networks: tuple[str, ...] = ()
 
 
 class Environment(NamedTuple):
@@ -157,6 +178,8 @@ class Environment(NamedTuple):
     #: `simplon.tasks.devservers.parse_servers` is its one reader, and it sits above this layer and refuses a
     #: malformed one. None when the environment declares none.
     servers: object = None
+    #: THE NAME THIS ENVIRONMENT IS REACHED UNDER on a carrier with a shared proxy (si#1338), or None.
+    proxy: "Proxy | None" = None
 
 
 class Registry(NamedTuple):
@@ -296,6 +319,72 @@ def _container(raw: object, where: str) -> "Container | None":
             f"and the floor is the budget")
     return Container(name=name, ports=_docker_words(raw, "ports", where),
                      volumes=_docker_words(raw, "volumes", where), health_budget_s=budget)
+
+
+def _proxy(spec: Mapping, where: str) -> "Proxy | None":
+    """The `proxy:` block of one environment (si#1338), or None when it declares none. An empty one is refused: it reads
+    as a name somebody meant to write."""
+    raw = spec.get("proxy")
+    if "proxy" not in spec:
+        return None
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"{where}: `proxy:` must be a mapping with a `host:`, not {type(raw).__name__}")
+    unknown = sorted(str(k) for k in raw if str(k) not in PROXY_KEYS)
+    if unknown:
+        raise ValueError(f"{where}: `proxy:` does not take {', '.join(unknown)} - it takes {', '.join(PROXY_KEYS)}")
+    host = str(raw.get("host") or "").strip().lower()
+    if not _HOST.fullmatch(host) or len(host) > 253 or host.replace(".", "").isdigit():
+        raise ValueError(
+            f"{where}: `proxy: host:` is {host or '(nothing)'!r}; it is the name the environment is reached under, as "
+            f"DNS knows it: letters, digits, `-` and `.`, with no `http://`, no port and no address")
+    ports = {key: raw[key] for key in ("port", "https_port") if raw.get(key) is not None}
+    if len(ports) != 1:
+        raise ValueError(
+            f"{where}: `proxy:` takes exactly one of `port:` (the stack speaks HTTP there) and `https_port:` (it speaks "
+            f"HTTPS with its own certificate), and it names {'both' if ports else 'neither'}. Port 80 of an "
+            f"`https_port:` name is sent on to HTTPS by the proxy")
+    (key, port), = ports.items()
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise ValueError(f"{where}: `proxy: {key}:` is {port!r}; it is the port the stack publishes on the carrier's "
+                         f"127.0.0.1, a number from 1 to 65535")
+    return Proxy(host=host, port=port, https=key == "https_port",
+                 networks=_networks(raw["networks"], where) if "networks" in raw else ())
+
+
+def _networks(raw: object, where: str) -> tuple[str, ...]:
+    """`proxy: networks:`: the networks a name may be reached from. Empty is refused: it could mean nobody or everybody."""
+    if not isinstance(raw, (list, tuple)) or not raw:
+        raise ValueError(
+            f"{where}: `proxy: networks:` must be a list of networks such as `[10.0.0.0/24]`, not {raw!r}. Leave it out "
+            f"to let every client in")
+    for entry in raw:
+        try:
+            ipaddress.ip_network(str(entry))
+        except ValueError as error:
+            raise ValueError(f"{where}: `proxy: networks:` entry {entry!r} is no network ({error}); write it as "
+                             f"`10.0.0.0/24`, or `10.0.0.7` for one machine") from None
+    return tuple(str(ipaddress.ip_network(str(entry))) for entry in raw)
+
+
+def _check_proxied(name: str, env: Environment, carrier: "carrierspec.Carrier | None",
+                   others: "Iterable[Environment]") -> None:
+    """Refuse a `proxy:` that nothing would register, and a name two environments of this manifest claim."""
+    if env.proxy is None:
+        return
+    if env.backend in KERNEL_BACKENDS and env.backend != PORTAINER:
+        raise ValueError(
+            f"environment '{name}': declares `proxy:` and backend `{env.backend}`, and only the kernel's `{PORTAINER}` "
+            f"backend registers a name, so nothing would. Strike `proxy:`")
+    if carrier is None or not carrier.proxy:
+        raise ValueError(
+            f"environment '{name}': declares `proxy: host: {env.proxy.host}`, and "
+            + (f"its carrier '{carrier.name}' has no proxy. Add `proxy: {{}}` to that carrier and run `deploy:carrier`"
+               if carrier else "no `carrier:`, so there is no proxy to register it with"))
+    for other in others:
+        if other.proxy is not None and other.carrier == env.carrier and other.proxy.host == env.proxy.host:
+            raise ValueError(
+                f"environments '{other.name}' and '{name}' both claim the name {env.proxy.host} on carrier "
+                f"'{env.carrier}'. A name leads to one environment")
 
 
 def _names(raw: object, key: str, where: str) -> tuple[str, ...]:
@@ -533,7 +622,8 @@ def parse_data(data: Mapping[str, object],
     # The carriers are read FIRST so an environment pointing at one that is not declared is refused by
     # name rather than failing later with an empty lookup. `declared` returns nothing for an absent
     # section, which is why a product that names no carrier is unaffected by any of this.
-    carrier_names = set(carrierspec.declared(data))
+    carriers = carrierspec.declared(data)
+    carrier_names = set(carriers)
     envs: dict[str, Environment] = {}
     matrix = matrix_section(data)
     declared = matrix["environments"] or {}
@@ -629,7 +719,9 @@ def parse_data(data: Mapping[str, object],
                                       estate=str(spec.get("estate") or "").strip(),
                                       directories=directories, secret=secret,
                                       container=_container(spec.get("container"), f"environment '{name}'"),
-                                      servers=servers)
+                                      servers=servers, proxy=_proxy(spec, f"environment '{name}'"))
+        _check_proxied(str(name), envs[str(name)], carriers.get(carrier),
+                       [other for key, other in envs.items() if key != str(name)])
     if not envs:
         raise ValueError("'cd: environments' defines no environments")
     default = str(matrix["default"] or "").strip()

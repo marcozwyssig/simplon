@@ -47,7 +47,7 @@ from typing import Callable, Iterator, Mapping
 
 from simplon.model import carrierspec
 from simplon.manifest import context, environments
-from simplon.adapters import docker, hostpath, portainer
+from simplon.adapters import carrierproxy, docker, hostpath, portainer
 from simplon.kernel import log, run, secrets, steps
 from simplon.tasks import proxmoxapi
 
@@ -139,10 +139,11 @@ VARS_FILE = "manifest_vars.yml"
 
 
 def _carrier_of(document: dict, env_name: str = "") -> ("tuple[environments.Environment, carrierspec.Carrier, "
-                                                        "carrierspec.Proxmox]"):
+                                                        "carrierspec.Proxmox | None]"):
     """The environment being targeted and the carrier it points at, or a refusal that says which is
     missing. Both halves are read from the ONE manifest, so nothing here can disagree with `support
-    environments`. Handed the DOCUMENT, so the refusal census walks it (si#928)."""
+    environments`. Handed the DOCUMENT, so the refusal census walks it (si#928). The machine is None on a carrier
+    somebody else built that declares a `proxy:` (si#1338), which is then all there is to set up."""
     where = context.current().manifest_path.name
     declared = carrierspec.declared(document, where)
 
@@ -158,7 +159,7 @@ def _carrier_of(document: dict, env_name: str = "") -> ("tuple[environments.Envi
                 f"carrier is declared once under `{carrierspec.SECTION}:` and pointed at from here")
         raise SystemExit(1)
     carrier = declared[environment.carrier]
-    if carrier.proxmox is None:
+    if carrier.proxmox is None and not carrier.proxy:
         # si#280: a carrier may now be a Portainer somebody else built. Every other command reaching a
         # carrier goes through `carrier.portainer`; this one is the machine-maker, so it is the one
         # place the absence has to be a refusal - and it names the alternative, because the reader is
@@ -166,7 +167,7 @@ def _carrier_of(document: dict, env_name: str = "") -> ("tuple[environments.Envi
         log.die(f"carrier '{carrier.name}' declares no `proxmox:`, so there is no machine for this "
                 f"command to make - it names a Portainer that already exists. Deploy to it with "
                 f"`deploy up` and leave the machine to whoever built it; add `proxmox:` only if you "
-                f"want the kernel to create one")
+                f"want the kernel to create one, or `proxy: {{}}` to have the shared proxy set up there")
         raise SystemExit(1)
     # The machine travels with the carrier rather than being read off it again downstream. That is
     # what makes the refusal above a NARROWING and not an assertion nobody can ever see fail: every
@@ -201,8 +202,8 @@ def variable_roles(document: dict) -> dict[str, str]:
     retired `RETIRED_SSH_KEY_ENV` is not forwarded: a launcher rendered before si#819 still forwards it, and
     that is exactly the launcher whose operator needs to hear it is gone. Every environment's
     carrier counts, whatever backend drives the environment, because the launcher is rendered once for all
-    of them; a carrier with no `proxmox:` reads nothing, since
-    `_carrier_of` refuses it. A carrier this document does not declare is left to `_carrier_of` to refuse.
+    of them; a carrier with no `proxmox:` reads its Portainer's address and token when it declares a `proxy:`
+    (si#1338), and nothing otherwise, since `_carrier_of` refuses it. A carrier this document does not declare is left to `_carrier_of` to refuse.
     """
     if environments.matrix_section(document)["environments"] is None:
         return {}
@@ -211,6 +212,8 @@ def variable_roles(document: dict) -> dict[str, str]:
     roles: dict[str, str] = {}
     for environment in registry.environments.values():
         carrier = declared.get(environment.carrier) if environment.carrier else None
+        if carrier is not None and carrier.proxy and carrier.portainer is not None:
+            roles.update(portainer.target_roles(carrier.portainer.url_from))
         if carrier is None or carrier.proxmox is None:
             continue
         if carrier.portainer is not None:
@@ -1277,6 +1280,8 @@ def up(environment: str = "") -> int:
     implementation that named the machine after the environment would have quietly ruled that out.
     """
     environment_, carrier, machine = _carrier_of(context.current().manifest_data(), environment)
+    if machine is None:
+        return steps.run_phases("deploy:carrier", [_proxy_phase(carrier)])
     check_no_password(machine)
     # Called for its REFUSALS, not for its value: the password now reaches Ansible through the
     # environment, and what this returns is thrown away. Reading it here all the same is what stops a
@@ -1348,6 +1353,8 @@ def up(environment: str = "") -> int:
     if halves:
         phases += [steps.Phase("address", reached, "The address Proxmox reports for it"),
                    steps.Phase("docker", installed, f"Ansible installs docker, {', '.join(halves)}")]
+    if carrier.proxy:
+        phases.append(_proxy_phase(carrier))
     try:
         rc = steps.run_phases("deploy:carrier", phases)
     finally:
@@ -1363,6 +1370,26 @@ def up(environment: str = "") -> int:
                f"it - it declares no `portainer:` and no `runner:`, so what runs on it is this product's own to "
                f"deploy")
     return rc
+
+
+def _proxy_phase(carrier: carrierspec.Carrier) -> steps.Phase:
+    """The shared proxy as a stack in the carrier's Portainer (si#1338). Through Portainer's API and not by a play,
+    so a Portainer somebody else built gets it too."""
+    def proxied() -> int:
+        try:
+            target = portainer.PortainerTarget.from_carrier(carrier, carrierproxy.STACK)
+        except portainer.PortainerError as error:
+            log.error(f"the proxy is not set up yet: {error} On a carrier made just now the token is the one shown at the "
+                      f"end of this run; set it and run this command again")
+            return 1
+        try:
+            log.ok(carrierproxy.install(target))
+        except portainer.PortainerError as error:
+            log.error(f"carrier '{carrier.name}': {error}")
+            return 1
+        return 0
+
+    return steps.Phase("proxy", proxied, "The shared proxy answers on the carrier")
 
 
 def _address(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token: str) -> str:

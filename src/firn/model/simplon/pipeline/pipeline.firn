@@ -925,6 +925,33 @@ Environment typeOf firn.core.Class extends simplon.pipeline.Keyed {
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }
+  // si#1338: the name the environment is reached under, through its carrier's shared proxy.
+  property proxy typeOf firn.core.Composition {
+    range = simplon.pipeline.EnvironmentProxy
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
+}
+
+// `proxy:` of an environment (si#1338, `environments._proxy`): the name, the port the stack publishes on the carrier's
+// 127.0.0.1 (`https_port` when it speaks HTTPS there itself) and the networks the name may be reached from.
+EnvironmentProxy typeOf firn.core.Class extends simplon.pipeline.Keyed {
+  property host typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property port typeOf firn.core.Attribute {
+    range = firn.core.IntegerLiteral
+    subjectCardinality = 0..1
+  }
+  property https_port typeOf firn.core.Attribute {
+    range = firn.core.IntegerLiteral
+    subjectCardinality = 0..1
+  }
+  property networks typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
 }
 
 // One `servers:` entry of an environment (si#881, si#934), by the server's name: every key

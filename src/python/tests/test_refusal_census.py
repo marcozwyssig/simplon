@@ -326,6 +326,9 @@ RETURNS_THE_DOCUMENT: dict[tuple[str, str], str] = {
 #: What this cannot see, said rather than discovered: a manifest value passed in as an ARGUMENT by a
 #: caller that read it, rather than fetched through a borrowed function.
 BORROWS_A_READER = {
+    "adapters.carrierproxy": "hands the proxy's own compose document to `portainer.deploy`; its refusals are decided on "
+                             "the carrier's containers and route files, and the manifest's `proxy:` is ruled on in "
+                             "`environments._proxy` (si#1338)",
     "tasks.monitor": "asks `deploy._environment` which environment and `instancerecord.find` what runs there; it rules on "
                      "what docker or Portainer answered, never on the manifest (si#1015)",
     "tasks.dockerdisk": "asks `nexusproxy.config_if_declared` for the cache volume's name; every refusal on the "
@@ -453,6 +456,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("carrierspec", "_carrier", "so nothing says where the URL and the token are read from"): DIAGNOSIS,
     ("carrierspec", "_carrier", "must be a number, got"): DIAGNOSIS,
     ("carrierspec", "_block", "so nothing says"): DIAGNOSIS,
+    # si#1338: the proxy is a stack in the carrier's Portainer, so without one nothing could set it up.
+    ("carrierspec", "_carrier", "declares a `proxy:` and no `portainer:`"): DIAGNOSIS,
     ("carrierspec", "_block", "must be a mapping, not"): DIAGNOSIS,
     ("carrierspec", "_block", "does not take"): EXPRESSION,
 
@@ -728,6 +733,19 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("environments", "_container", "`container:` does not take"): EXPRESSION,
     ("environments", "_container", "it names the container `deploy up` starts"): DIAGNOSIS,
     ("environments", "_container", "it is the seconds the health gate waits"): DIAGNOSIS,
+    # si#1338. The unknown key is `_container`'s rule for its reason: a misspelt `network:` would open the name to
+    # every client. The rest is diagnosis: a name, a port or a network the proxy could not serve, a name no command
+    # would register, and one name for two environments, of which the proxy could serve one.
+    ("environments", "_proxy", "must be a mapping with a `host:`"): DIAGNOSIS,
+    ("environments", "_proxy", "`proxy:` does not take"): EXPRESSION,
+    ("environments", "_proxy", "it is the name the environment is reached under"): DIAGNOSIS,
+    ("environments", "_proxy", "takes exactly one of"): DIAGNOSIS,
+    ("environments", "_proxy", "a number from 1 to 65535"): DIAGNOSIS,
+    ("environments", "_networks", "must be a list of networks"): DIAGNOSIS,
+    ("environments", "_networks", "is no network"): DIAGNOSIS,
+    ("environments", "_check_proxied", "backend registers a name, so nothing would"): DIAGNOSIS,
+    ("environments", "_check_proxied", "there is no proxy to register it with"): DIAGNOSIS,
+    ("environments", "_check_proxied", "both claim the name"): DIAGNOSIS,
     ("environments", "_docker_words", "must be a list of strings"): DIAGNOSIS,
     ("environments", "_docker_words", "must be quoted"): EXPRESSION,
     ("environments", "_docker_words", "has an empty entry"): DIAGNOSIS,
@@ -2448,6 +2466,7 @@ REACH: dict[tuple[str, str, str], str] = {
     # si#880, the same claim about the same parser: simplon's own `cd:` goes through `parse_data` too.
     ("environments", "parse_data", "an environment takes"): REACH_MERGED,
     ("environments", "_container", "`container:` does not take"): REACH_MERGED,
+    ("environments", "_proxy", "`proxy:` does not take"): REACH_MERGED,
     # si#1313: the servers of any environment, simplon's own `cd:` too if it declared some.
     ("devservers", "_server", "unknown key"): REACH_MERGED,
     ("devservers", "_cwd", "must be a plain relative path under the product root"): REACH_MERGED,

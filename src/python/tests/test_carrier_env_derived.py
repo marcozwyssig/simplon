@@ -123,6 +123,14 @@ def test_a_carrier_somebody_else_built_derives_nothing():
     assert deploy.variables_read(document, "deploy:carrier") == ()
 
 
+def test_a_carrier_somebody_else_built_with_a_proxy_reads_its_portainer():
+    # arrange: si#1338 - `deploy carrier` sets the proxy up there, through Portainer's API
+    document = _document(carriers="carriers:\n  haus:\n    portainer: { url_from: HAUS }\n    proxy: {}\n")
+
+    # act / assert
+    assert deploy.variables_read(document, "deploy:carrier") == ("HAUS_URL", "HAUS_TOKEN")
+
+
 def test_any_backend_standing_on_a_carrier_counts():
     # arrange: `deploy carrier` makes the machine whatever drives the environment on it
     document = _document(environments=_PROD.replace("backend: portainer", "backend: theirs"))

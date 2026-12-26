@@ -212,7 +212,7 @@ no product manifest, command or import is affected either way.
 
 Short enough to state, and the half you most need, because everything else is yours:
 
-`adapters.brew` · `adapters.diskguard` · `adapters.firnrelease` · `adapters.gh` · `adapters.github` · `adapters.hostinstall` · `adapters.modelstart` · `adapters.nodetool` · `adapters.openvsx` · `adapters.oras` · `adapters.pypi` · `adapters.repofile` · `adapters.systempackages` · `adapters.treearchive` · `adapters.uvtool` · `cli.bootstrap` · `cli.placeholder` · `cli.product` ·
+`adapters.brew` · `adapters.carrierproxy` · `adapters.diskguard` · `adapters.firnrelease` · `adapters.gh` · `adapters.github` · `adapters.hostinstall` · `adapters.modelstart` · `adapters.nodetool` · `adapters.openvsx` · `adapters.oras` · `adapters.pypi` · `adapters.repofile` · `adapters.systempackages` · `adapters.treearchive` · `adapters.uvtool` · `cli.bootstrap` · `cli.placeholder` · `cli.product` ·
 `manifest.catalogue` · `manifest.clitaxonomy` · `manifest.deliverymodel` · `manifest.launcherenv` · `manifest.manifestmodel` · `manifest.merge` · `manifest.modelfiles` · `manifest.modelschema` · `manifest.ports` · `manifest.runners` · `manifest.signatures` · `manifest.sources` · `manifest.starter` · `manifest.taskkeys` · `manifest.vsixregistry` · `manifest.yamlkeys` · `manifest.yamllines` ·
 `model.automerge` · `model.layouttemplate` · `model.workflowschema` · `kernel.limits` · `kernel.moved` · `kernel.provenance` ·
 `kernel.runhost` · `kernel.secrets` · `kernel.steplog` · `test_impls` · `ui.clipboard`

@@ -26,8 +26,9 @@
 | Restart of the proxy | routes are kept (they lie in a volume) |
 | One broken route file | every later change is ignored until it is repaired; the old routes go on |
 
-Not measured: a client on another machine, a proxy inside an unprivileged LXC, and the way through Portainer's API.
-The first two need a real carrier, the last belongs to the end-to-end test.
+| The way through Portainer's API | works: the stack, reading, writing and removing a route, asking the proxy what it loaded |
+
+Not measured: a client on another machine, and a proxy inside an unprivileged LXC. Both need a real carrier.
 
 ## The manifest
 
@@ -60,7 +61,8 @@ cd:
 - **`deploy:up`** first reads the routes: no proxy, or a name held by another product or environment, is refused before
   the stack is touched. Then the stack comes up. Then the kernel reads the port bindings of the stack's containers. A
   `port:` that is published on anything but loopback is red, and no route is written. Then it writes the route and asks
-  the proxy whether it has loaded it.
+  the proxy whether it has loaded it. The router's name carries a digest of the route, so an older route of the same
+  environment cannot pass for the new one. An environment that no longer declares a name has its old one removed.
 - **`deploy:down`** removes the environment's own route after the stack is gone.
 - **`monitor:status`** shows the name.
 
@@ -69,6 +71,9 @@ no manifest value is spliced into text. That matters because one broken file sto
 
 The port binding stands in the product's compose document (`127.0.0.1:8081:80`). The kernel checks it and does not
 rewrite it.
+
+The kernel asks the proxy through Traefik's read-only API, which listens on `127.0.0.1:18079` of the carrier only, from
+inside the proxy's container. The dashboard is off.
 
 ## Limits, to be said on the site
 
