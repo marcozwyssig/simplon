@@ -34,7 +34,7 @@ again. What an older kernel started shows as "running, not recorded" until the n
 
 **What changed in every release:**
 
-- **`deploy:up` on the kernel's `docker` and `portainer` backends records what it starts, at the target** (si#1015): product, environment, backend, version, start time,
+- **`deploy:up` on the kernel's `docker` and `portainer` backends records what it starts, at the target** (si#1015, #1386): product, environment, backend, version, start time,
   and the instance and estate where the product has them. It stands as labels on the containers; for a Portainer stack
   as variables of the stack, `SIMPLON_DEPLOYMENT_...`, beside `SIMPLON_VERSION`. **`monitor:status`** shows
   it, and `deploy:down` takes the estate from it when the run names none.
