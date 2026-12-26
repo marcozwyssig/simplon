@@ -233,8 +233,11 @@ def archive_name(artifact: str) -> str:
     return HANDOFF_ARCHIVE.format(artifact=urllib.parse.quote(artifact, safe=""))
 
 #: si#944: how long a hand-off archive is kept, one kernel value for every hand-off. Long enough that a red job
-#: (a publish, a promotion) can be rerun alone days later instead of the whole run rebuilding.
-HANDOFF_RETENTION_DAYS = 30
+#: (a publish, a promotion) can be rerun alone after a weekend instead of the whole run rebuilding, and no longer:
+#: an archive counts against the account's Actions quota, and at 30 days seven of them filled firn's (si#1382).
+HANDOFF_RETENTION_DAYS = 7
+#: A rehearsal publishes nothing, so nobody finishes one days later.
+REHEARSAL_RETENTION_DAYS = 1
 
 HANDOFF_NOTE = """si#344 C.4: '{artifact}' is produced in one job of this workflow and consumed in another, and every
 job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
@@ -244,8 +247,8 @@ An archive and not the bare path: upload-artifact drops file permissions (its RE
 tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
 path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
 
-The archive is kept {days} days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-upload it again (one producer is guaranteed, so nothing else writes that name)."""
+The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name)."""
 
 #: The `if:` of a step that runs on a dry run of the release alone, and of one that runs on a real run alone.
 DRY_RUN_IF = "${{ inputs.dry_run }}"
@@ -2256,7 +2259,8 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
                              workflow_env=_names(workflow.extras.get("env")), workflow_extras=workflow.extras,
                              declared_sources=workflow.sources, estate=estate,
                              pull_request=pull_request_starts(workflow.on), toolchains=toolchained[job.name],
-                             conditions=conditions, start_image=workflow.start_image)
+                             conditions=conditions, start_image=workflow.start_image,
+                             rehearsing=rehearses(workflow.on))
     text = "\n".join(lines).rstrip("\n") + "\n"
 
     validate(text, where=f"workflow '{workflow.key}'")
@@ -2449,8 +2453,24 @@ def _crossing_conditions(runs: "Sequence[handoff.Run]", expanded: Mapping[str, S
             if len(conditions) == 1 and conditions <= {DRY_RUN_IF, REAL_RUN_IF}}
 
 
+def rehearses(on: object) -> bool:
+    """Whether the workflow can be dispatched as a dry run: it declares the boolean input `dry_run`. Only a boolean,
+    because the text `false` is true to GitHub."""
+    dispatch = on.get("workflow_dispatch") if isinstance(on, Mapping) else None
+    inputs = dispatch.get("inputs") if isinstance(dispatch, Mapping) else None
+    declared = inputs.get("dry_run") if isinstance(inputs, Mapping) else None
+    return isinstance(declared, Mapping) and declared.get("type") == "boolean"
+
+
+def retention(rehearsing: bool) -> "int | str":
+    """A hand-off's `retention-days`: the kernel's value, and in a workflow that rehearses less for a dry run (si#1382)."""
+    if not rehearsing:
+        return HANDOFF_RETENTION_DAYS
+    return f"${{{{ inputs.dry_run && {REHEARSAL_RETENTION_DAYS} || {HANDOFF_RETENTION_DAYS} }}}}"
+
+
 def _handoff_note(artifact: str, condition: str) -> str:
-    return (HANDOFF_NOTE.format(artifact=artifact, days=HANDOFF_RETENTION_DAYS)
+    return (HANDOFF_NOTE.format(artifact=artifact)
             + (HANDOFF_CONDITION_NOTE.format(condition=condition) if condition else ""))
 
 
@@ -2471,12 +2491,14 @@ def _of_cell(artifact: str, cell: str) -> str:
     return f"{artifact}@{cell}"
 
 
-def _send(artifact: str, path: str, condition: str = "", cells: Sequence[str] = ()) -> tuple[Step, Step]:
+def _send(artifact: str, path: str, condition: str = "", cells: Sequence[str] = (), *,
+          rehearsing: bool = False) -> tuple[Step, Step]:
     if cells:
         # si#1286: every cell runs these steps, and only the cells some job takes the file from upload it.
         chosen = f"contains(fromJSON('{json.dumps(list(cells))}'), matrix.cell)"
         inner = condition.removeprefix("${{").removesuffix("}}").strip()
-        pack, upload = _send(artifact, path, f"${{{{ {chosen}{f' && {inner}' if inner else ''} }}}}")
+        pack, upload = _send(artifact, path, f"${{{{ {chosen}{f' && {inner}' if inner else ''} }}}}",
+                             rehearsing=rehearsing)
         body = dict(upload.verbatim or {})
         body["with"] = {**cast("Mapping[str, object]", body["with"]), "name": _of_cell(artifact, "${{ matrix.cell }}")}
         return (pack._replace(note=_handoff_note(artifact, condition) + CELLS_SENT_NOTE.format(
@@ -2487,7 +2509,7 @@ def _send(artifact: str, path: str, condition: str = "", cells: Sequence[str] = 
                  note=_handoff_note(artifact, condition)),
             Step(verbatim={**when, "uses": UPLOAD_ACTION,
                            "with": {"name": artifact, "path": archive, "if-no-files-found": "error",
-                                    "retention-days": HANDOFF_RETENTION_DAYS, "overwrite": True}}))
+                                    "retention-days": retention(rehearsing), "overwrite": True}}))
 
 
 def _receive_cells(artifact: str, path: str, condition: str, cells: Sequence[str], *, first: bool) -> list[Step]:
@@ -2635,7 +2657,7 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
                 declared_sources: "Sequence[sources.Source]" = (),
                 estate: "_CiEstate | None" = None, pull_request: bool = False,
                 toolchains: "Sequence[str]" = (),
-                conditions: "Mapping[str, str]", start_image: str = "") -> list[str]:
+                conditions: "Mapping[str, str]", start_image: str = "", rehearsing: bool = False) -> list[str]:
     where = f"workflow '{workflow}', job '{job.name}'"
     if job.calls:
         # si#1167: a job that runs another workflow file has no machine and no step of its own.
@@ -2674,7 +2696,7 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
             continue
         for artifact in pending:
             steps.extend(_send(artifact, artifacts[artifact].path, conditions.get(artifact, ""),
-                               crossing.cells.get(artifact, ())))
+                               crossing.cells.get(artifact, ()), rehearsing=rehearsing))
         pending = []
     # si#1265: the download cache restored right after the arch check (`on_host` puts it first), saved last of all.
     restores, saves = dist_cache_steps(toolchains, artifacts)

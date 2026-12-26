@@ -2935,7 +2935,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                 "continue-on-error": True, "uses": workflowgen.UPLOAD_ACTION,
                 "with": {"name": _advisory_name(job.key, step.artifact),
                          "path": next(p.param_value for p in step.params if p.param_name == RECORD_PARAM),
-                         "if-no-files-found": "ignore", "retention-days": workflowgen.HANDOFF_RETENTION_DAYS,
+                         "if-no-files-found": "ignore", "retention-days": workflowgen.retention(True),
                          "overwrite": True}},
                 note=ADVISORY_UPLOAD_NOTE.format(words=step.command_words, job=ACROSS_CELLS_JOB)))
         elif step.kernel_step == ADVISORY_COMPARE:
