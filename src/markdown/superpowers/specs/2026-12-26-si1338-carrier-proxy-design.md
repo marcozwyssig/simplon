@@ -7,6 +7,7 @@
 - Allowed networks per name; the proxy turns every other client away.
 - A second claim on a name is refused before anything changes, and the message names the holder. `deploy:down` frees it.
 - An environment with a name is reachable through the name only. Its own port is closed from outside.
+- Traefik, as a stack of its own in Portainer, and HTTPS passed through by name: the product keeps its certificate.
 
 ## Measured (Traefik 3.8.3 on this machine, 2026-12-26)
 
@@ -18,6 +19,9 @@
 | Proxy on the host's network, the app's port on `127.0.0.1` | works; the port is closed from the machine's LAN address |
 | Allowed networks, proxy on the host's network | 200 from an allowed address, 403 from any other |
 | A forged `X-Forwarded-For` | still 403 |
+| HTTPS passed through by name, two names on one port | works, each client sees the product's own certificate |
+| Allowed networks on a passed-through name | the connection of any other client is closed |
+| Port 80 of a name with HTTPS | redirected to `https://<name>/`, path and query kept |
 | Port taken | the proxy exits 1; the bind error stands in its log |
 | Restart of the proxy | routes are kept (they lie in a volume) |
 | One broken route file | every later change is ignored until it is repaired; the old routes go on |
@@ -40,13 +44,14 @@ cd:
       carrier: haus
       proxy:
         host: cockpit.lan
-        port: 8081                  # where the stack listens on the carrier's 127.0.0.1
+        port: 8081                  # HTTP: where the stack listens on the carrier's 127.0.0.1
+        # https_port: 8443          # instead of `port:`: HTTPS, passed through; port 80 redirects to it
         networks: [10.0.0.0/24]     # left out: every client, and `deploy:up` says so
 ```
 
 ## What the commands do
 
-- **`deploy:carrier`** starts the proxy through Portainer's Docker API, as a phase of its own after Portainer. The same
+- **`deploy:carrier`** deploys the proxy as the stack `simplon-proxy` through Portainer, as a phase of its own after Portainer. The same
   way serves a carrier the kernel made and a Portainer somebody else built, which has no SSH way in. The proxy runs on
   the host's network, restarts by itself, and keeps its routes in a volume. A free port is proved by the proxy
   answering, not by looking first; when it is taken, the message names the container that publishes it, or says that
@@ -70,15 +75,18 @@ rewrite it.
 - The proxy is a single point of failure for the names on a carrier. Environments run on while it is down.
 - Two `deploy:up` runs at the same moment can both find a name free. The route is read back after writing, and the
   later one is red.
-- Names are resolved by DNS entries made by hand. HTTPS is not part of this; port 443 stays free.
+- Names are resolved by DNS entries made by hand. The proxy holds no certificate: a product that wants HTTPS brings its own.
+- Behind a passed-through name the product sees the proxy as the client, not the caller's address.
+- A second claim is found per Docker host only. One Portainer with several endpoints has one proxy per endpoint, each a
+  carrier of its own; the same name on two of them is decided by DNS.
 - The allowed networks see the client's address. Behind another proxy or NAT that is the other machine's address.
 
 ## Rejected, with what reopens it
 
 - **Labels on the product's containers** (Traefik's Docker provider): every product would write proxy configuration into
   its compose document, and the proxy would need the Docker socket. Reopen if a stack needs several names per service.
-- **Caddy**: its routes change through one shared document or an admin API without files per environment. Reopen when
-  HTTPS with certificates of its own becomes a wish.
+- **Caddy**: passing HTTPS through by name needs a module the official image does not carry, so an image of our own.
+  Reopen when the proxy shall hold the certificates of all products.
 - **A shared Docker network instead of loopback ports**: each compose document would have to join it. Reopen for a
   product that cannot publish on loopback.
 - **Setting the proxy up inside `deploy:up`**: products with different kernel versions would replace each other's proxy.
