@@ -169,6 +169,8 @@ LIBRARY = frozenset({
     "adapters.estates", "adapters.imagenames", "adapters.interact", "adapters.labegress", "adapters.labhost",
     "adapters.labinstance", "adapters.labnet", "adapters.linux", "adapters.nexusproxy", "adapters.portainer",
     "adapters.ports", "adapters.pyvenv", "adapters.topology", "adapters.tracker", "cli", "cli.surface",
+    # si#1015: a product's own backend puts `current(env, version).labels()` on the containers it starts.
+    "adapters.instancerecord",
     # si#1089 (Marco, 2026-12-11): biz-cockpit's cli imports it, measured 2026-12-11, to put `build/tools/bin`
     # first on PATH before `uv run`. Promised rather than restated there: a second copy of the path would drift.
     "adapters.tools",

@@ -35,7 +35,7 @@ from pathlib import Path
 
 import typer
 
-from simplon.adapters import backend, devcontainer, estates, githubpackages, portainer
+from simplon.adapters import backend, devcontainer, estates, githubpackages, instancerecord, portainer
 from simplon.manifest import artifactsection, context, deployment, environments, launcherenv, treeform, vsixregistry
 from simplon.manifest import load as manifest_load
 from simplon.kernel import log, secrets
@@ -203,8 +203,33 @@ def down(version: str = "") -> int:
         log.ok(f"{resolved.tag} is removed from {target}")
         return 0
     env = _environment()
+    driver = backend.resolve(env, drivable_backends())
+    _take_the_running_estate(env, driver)
     log.info(f"destroying {env.name} ({env.backend})")
-    return backend.resolve(env, drivable_backends()).destroy(env)
+    return driver.destroy(env)
+
+
+def _take_the_running_estate(env: environments.Environment, driver: backend.Backend) -> None:
+    """Hand the backend the estate the instance runs, off its record, when this run names none (si#1015).
+
+    Never a refusal: a teardown worked without the record before there was one. What could not be read is said, and a
+    backend that needs the estate still refuses by name."""
+    ctx = context.current()
+    document = ctx.manifest_data()
+    spec = estates.declared(document)
+    if spec is None or estates.named(document, spec, env.name, os.environ)[0]:
+        return
+    try:
+        record = instancerecord.find(env, driver).record
+        if record is None or not record.estate:
+            return
+        path = estates.resolve(record.estate, spec, Path(ctx.root), os.environ)
+    except (instancerecord.Unreadable, portainer.PortainerError, context.TaskRefused) as error:
+        log.warn(f"which estate '{env.name}' runs could not be read: {error}")
+        return
+    os.environ[estates.ESTATE_ENV] = record.estate
+    os.environ[estates.ESTATE_FILE_ENV] = str(path)
+    log.info(f"estate {record.estate}, from the record of what runs")
 
 
 # --- operating a deployed Portainer stack (si#922) --------------------------------------------------

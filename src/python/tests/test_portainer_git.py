@@ -16,12 +16,20 @@ import ssl
 
 import pytest
 
-from simplon.adapters import backend, portainer
+from simplon.adapters import instancerecord, backend, portainer
 from simplon.model import carrierspec
 from simplon.manifest import deployment, environments
 from simplon.tasks import deploy as deploy_task
 
 from conftest import Recorder, git_config
+from simplon.manifest import context
+
+
+@pytest.fixture(autouse=True)
+def _a_product_to_record(tmp_path, monkeypatch):
+    """`up` writes the record of what runs (si#1015), so there is a product with a manifest it can read."""
+    (tmp_path / "p.yaml").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr(context, "_current", context.ProductContext("p", tmp_path, tmp_path / "p.yaml"))
 
 CARRIER = carrierspec.Carrier(
     name="hausportainer",
@@ -495,7 +503,9 @@ def test_the_resolved_version_reaches_the_stack(monkeypatch) -> None:
 
     # assert
     assert code == 0
-    assert sent == {portainer.VERSION_VAR: "1.4.0"}
+    record = instancerecord.from_variables(sent)
+    assert record is not None and (record.product, record.environment, record.version) == ("p", "prod", "1.4.0")
+    assert sent == record.variables() and sent[portainer.VERSION_VAR] == "1.4.0"
 
 
 def test_a_named_credential_that_is_not_exported_is_refused_rather_than_dropped(monkeypatch) -> None:
@@ -690,7 +700,9 @@ def test_the_values_and_the_version_travel_together(monkeypatch) -> None:
         deployment.Version(selector="1.4.0", tag="1.4.0", builds=False))
 
     # assert
-    assert sent == {"HTTP_BIND": "127.0.0.1", portainer.VERSION_VAR: "1.4.0"}
+    record = instancerecord.from_variables(sent)
+    assert record is not None and sent == {"HTTP_BIND": "127.0.0.1", **record.variables()}
+    assert sent[portainer.VERSION_VAR] == "1.4.0"
 
 
 # --- what the manifest may and may not say about those values ---------------------------------------

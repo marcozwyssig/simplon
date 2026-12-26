@@ -168,7 +168,7 @@ def test_the_shipped_catalogue_parses_and_offers_the_namespaces_netctl_imports()
     # five products each said which version they were rolling out by not saying it. What the two tasks
     # add is that half - resolve a version, prove it exists, hand it on - while the rollout itself stays
     # the product's, through the backend it registers.
-    assert cat.namespaces() == ["build", "deploy", "docs", "release", "runner", "support", "tasks", "test",
+    assert cat.namespaces() == ["build", "deploy", "docs", "monitor", "release", "runner", "support", "tasks", "test",
                                 "toolchain", "vcs"]
     assert sorted(cat.namespace("vcs")) == ["auth-scopes", "clean", "commit", "prune-branches", "push",
                                             "submodules"]

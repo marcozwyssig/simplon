@@ -603,6 +603,8 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.adapters.gh", "_apt_install"): _HOST,
     ("simplon.adapters.githubpackages", "scoped_credentials"):
         "a scoped docker config: the caller's settings with every credential key (`_CREDENTIAL_KEYS`) removed",
+    ("simplon.adapters.instancerecord", "label_topology"):
+        "the product's rendered topology with the record's names, versions and time added; no value is read (si#1015)",
     ("simplon.adapters.labhost", "_fix_docker_credstore"): _HOST,
     ("simplon.adapters.modelstart", "hand_over"):
         "the manifest of this run, which its children compare with a sha256: the committed model as firn renders it "

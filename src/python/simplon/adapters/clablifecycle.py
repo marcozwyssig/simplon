@@ -36,7 +36,7 @@ from pathlib import Path
 import yaml
 
 from simplon.kernel import degraded, log
-from simplon.adapters import labhost, labnet
+from simplon.adapters import instancerecord, labhost, labnet
 from simplon.adapters.host import Host
 from simplon.kernel.run import Result
 
@@ -57,6 +57,7 @@ class BringUpSpec:
     mgmt_network: str                # the mgmt docker network to sweep on teardown
     bridges: tuple[str, ...] = ()    # the OOB management bridge names (product derives them per site)
     deploy_retries: int = 3          # clab deploy attempts (the x86 binfmt-flush race self-heals on retry)
+    record: "instancerecord.Record | None" = None  # si#1015: what `up` starts, put on every container as labels
     amd64_emulation: bool = False    # register amd64 binfmt + the watchdog (the lab carries an x86 kind)
 
 
@@ -157,6 +158,11 @@ def deploy(host: Host, spec: BringUpSpec) -> int:
     substrate never names a specific x86 kind. A failed deploy is RETRIED, each attempt re-running
     `--reconfigure` under the watchdog, so a lost binfmt-flush race self-heals."""
     reconcile_mgmt_network(host, spec)
+    if spec.record is not None:
+        try:
+            instancerecord.label_topology(spec.topology_path, spec.record)
+        except (OSError, ValueError, yaml.YAMLError) as error:
+            log.warn(f"the lab comes up without a record of what runs: {error}")
     log.info("creating the OOB management bridges")
     oob_up(host, spec.bridges)
 

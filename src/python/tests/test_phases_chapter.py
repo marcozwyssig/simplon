@@ -307,9 +307,9 @@ def test_the_generated_page_is_the_loaded_catalogue():
     assert listed == {name: {task: placed.get(task) for task in tasks} for name, tasks in expected.items()}
     assert f"\nTasks in the catalogue: {len(cat.tasks)}.\n" in COORDINATES.read_text(encoding="utf-8")
 
-    # assert: and it ruled on every kind there is, on placed and on offered tasks, and on an empty group
+    # assert: and it ruled on every kind there is and on placed and on offered tasks
     assert {kind for kind, _ in kinds.values()} == {AGNOSTIC_PHASE, ENV_FIRST_PHASE, NOT_A_PHASE, SHELF, FAMILY}
-    assert 0 < len(placed) < len(cat.tasks) and 0 in {count for _, count in kinds.values()}
+    assert 0 < len(placed) < len(cat.tasks)
 
 
 # --- the chapter points there and copies nothing ---------------------------------------------------------
@@ -352,54 +352,18 @@ def test_the_page_sends_the_reader_to_the_one_place_the_sentences_live():
 # --- the empty rib --------------------------------------------------------------------------------
 
 
-def test_the_empty_phases_are_shown_as_empty():
-    """Acceptance 4. A phase that carries nothing has to SAY so, rather than leaving the reader to infer
-    it from a section with no list in it.
-
-    This read `{"deploy", "monitor"}` with a comment calling itself the reminder if the catalogue ever
-    filled one. si#235 filled `deploy`, the reminder fired, and the set moved with the page - the diagram
-    node, the section and the rib chapter all in one commit."""
+def test_no_phase_is_empty_and_the_page_says_so():
+    """A phase that carries nothing has to SAY so. si#235 filled `deploy` and si#1015 `monitor`, the last one; the
+    provider half is still each product's, and the page names the ticket that is open on it."""
     # arrange
     expected = _catalogue_coordinates()
-    empty = {name for name in PHASES if not expected[name]}
 
-    # assert: still the reminder, now for the one that is left
-    assert empty == {"monitor"}
+    # assert: still the reminder, should a phase ever be emptied
+    assert {name for name in PHASES if not expected[name]} == set()
 
     # assert: and the chapter says so
-    assert "`monitor` has **no catalogue tasks**" in _text()
-
-
-def test_every_empty_rib_is_an_env_first_phase():
-    """The surviving half of the ticket's point, and the equality it replaces is worth recording.
-
-    This assertion used to read `empty == env_first` - the two phases with no reusable task were exactly
-    the two about the shared environment - and its own docstring said it was "stated where it can stop
-    being true". si#235 is when it did: `deploy` grew `deploy:up` and `deploy:down`, so the two sets are
-    no longer equal and THE EQUALITY IS WITHDRAWN rather than repaired.
-
-    What is left is the implication that was carrying the argument: an empty rib is always an env-first
-    one. Reuse is worth most where the environment is shared, so a phase about the product's own material
-    never sits empty - only a phase about the environment can. That is still falsifiable: fill `monitor`
-    and it stays green, empty `build` and it goes red.
-
-    What si#235 filled is the VERSION half - which version is going out, and does it exist. What it did
-    not fill is the provider half, which is why si#5 is still named on the page below."""
-    # arrange
-    cat = catalogue_mod.load()
-    expected = _catalogue_coordinates()
-
-    # act
-    empty = {name for name in PHASES if not expected[name]}
-    env_first = {name for name in PHASES if _visible_groups(cat)[name].get("env_first")}
-
-    # assert
-    assert empty, "no rib is empty at all - the claim below has nothing left to describe"
-    assert empty <= env_first
-
-    # assert: and the page names the open question rather than leaving the gap unexplained
-    body = _text()
-    assert "https://github.com/marcozwyssig/simplon/issues/5" in body
+    assert "**No rib is empty any more.**" in _text()
+    assert "https://github.com/marcozwyssig/simplon/issues/5" in _text()
 
 
 # --- the diagram -----------------------------------------------------------------------------------

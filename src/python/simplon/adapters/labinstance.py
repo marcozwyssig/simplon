@@ -167,6 +167,13 @@ def resolve(flag: str | None = None, *, worktree: object = _PROBE) -> str:
     return product.default
 
 
+def declared() -> str:
+    """The instance id for the record of what runs (si#1015): `resolve`'s, or "" for a product that declares no
+    `instance:` section and so has no instances to tell apart. A section that is there and wrong is refused."""
+    found = context.section(context.current().manifest_data(), MANIFEST_SECTION)
+    return "" if found.blame and found.got is None else resolve()
+
+
 def declared_id() -> str:
     """The lab instance a run acted on, or `not declared`, for the run transcript's header.
 

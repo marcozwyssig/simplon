@@ -63,7 +63,7 @@ from types import FrameType
 import click
 import typer
 
-from simplon.adapters import hostinstall, ports, pyvenv, tools
+from simplon.adapters import hostinstall, instancerecord, ports, pyvenv, tools
 from simplon.kernel import log, waits
 from simplon.kernel.run import run, stream
 from simplon.manifest import context, environments
@@ -808,6 +808,10 @@ class DevServersBackend:
     def status(self, env: Environment) -> str:
         return (f"{env.name}: dev servers from the source tree; they run only while `up` runs in the "
                 f"foreground, so nothing stays deployed")
+
+    def instance(self, env: Environment) -> instancerecord.Found:
+        """Nothing: the servers are processes of the `up` that runs them (si#1015)."""
+        return instancerecord.Found((), note="dev servers are processes, not containers")
 
 
 def _where(env: Environment) -> str:

@@ -23,6 +23,25 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.88.0
+
+This is M3.2 (one record of what runs), the second part of M3.
+
+**What a product has to do:** nothing. To see and collect what runs, place the two new tasks. A product with a backend of
+its own puts the record on the containers it starts ([how](../../with-what/phases/#monitor)). What an older kernel
+started shows as "running, not recorded" until the next `up`.
+
+**What changed in every release:**
+
+- **`deploy:up` records what it starts, at the target** (si#1015): product, environment, backend, version, start time,
+  and the instance and estate where the product has them. It stands as labels on the containers; for a Portainer stack
+  as variables of the stack, `SIMPLON_DEPLOYMENT_...`, beside `SIMPLON_VERSION`. **`monitor:status`** shows
+  it, and `deploy:down` takes the estate from it when the run names none.
+- **`monitor:collect-logs` writes the log of every container of an instance** (si#684), selected by the record and not by
+  a name prefix. Containers with not one readable log are red; no containers is said by name.
+
+**Also in this release:** the kernel pins its own 0.87.0 image (#1385).
+
 ## 0.87.0
 
 This is M3.1 (small gaps), the first part of M3.

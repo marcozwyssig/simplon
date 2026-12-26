@@ -50,7 +50,7 @@ from typing import IO, TYPE_CHECKING, Callable, Mapping
 
 import yaml
 
-from simplon.adapters import docker
+from simplon.adapters import docker, instancerecord
 from simplon.manifest import environments
 
 if TYPE_CHECKING:  # local: keeps the module head free of the manifest layer, the way `backend` does
@@ -1144,6 +1144,48 @@ def _demuxed(raw: bytes) -> str:
     return out.decode(errors="replace")
 
 
+def stack_instance(target: PortainerTarget) -> instancerecord.Found:
+    """What the stack runs: its record, and its containers, stopped ones too and one-offs not (si#1015).
+
+    A stack that is still deploying, or whose last deployment failed, holds the variables of a deployment its
+    containers are not, so its record is left out and the note says why."""
+    stack = find_stack(target)
+    if stack is None:
+        return instancerecord.Found((), note=f"no stack named {target.stack_name}")
+    filters = json.dumps({"label": [f"{_PROJECT_LABEL}={target.stack_name}"]})
+    listed = _docker_json(target, "GET", "/containers/json?all=1&filters=" + urllib.parse.quote(filters))
+    if not isinstance(listed, list):
+        raise PortainerError(f"Docker on endpoint {target.endpoint_id} did not list the containers of "
+                             f"stack {target.stack_name}")
+    containers = tuple(
+        instancerecord.Container(id=str(one["Id"]), name=str((one.get("Names") or [one["Id"]])[0]).lstrip("/"),
+                                 state=str(one.get("Status") or one.get("State") or ""))
+        for one in listed if (one.get("Labels") or {}).get(_ONEOFF_LABEL, "False") != "True")
+    record, note = None, ""
+    try:
+        _refuse_unsettled(stack, target.stack_name)
+        record = instancerecord.from_variables(stack_env(stack))
+    except PortainerError as unsettled:
+        note = str(unsettled)
+    if stack.get("Status") == STATUS_INACTIVE:
+        note = f"stack {target.stack_name} is stopped"
+    return instancerecord.Found(containers, record, note, lambda container: _container_log(target, container.id))
+
+
+def _container_log(target: PortainerTarget, container: str) -> str:
+    """A container's whole log through Portainer. Docker frames the stream only where there is no terminal."""
+    seen = _docker_json(target, "GET", f"/containers/{container}/json")
+    config = seen.get("Config") if isinstance(seen, dict) else None
+    if not isinstance(config, dict):
+        raise PortainerError(f"Docker did not describe container {container[:12]}")
+    try:
+        with _docker(target, "GET", f"/containers/{container}/logs?stdout=1&stderr=1&timestamps=1") as answer:
+            raw = answer.read()
+    except (urllib.error.HTTPError, OSError) as error:
+        raise PortainerError(_said(error)) from error
+    return raw.decode(errors="replace") if config.get("Tty") else _demuxed(raw)
+
+
 def run_once(target: PortainerTarget, service: str, argv: "list[str]", *, cwd: str = "",
              timeout: float = RUN_TIMEOUT_S, write: "Callable[[str], object]" = print,
              now: "Callable[[], float]" = time.monotonic,
@@ -1240,7 +1282,7 @@ class PortainerBackend:
                 f"environment '{env.name}' is deployed by Portainer, which clones {_shown(repository.url)} "
                 f"itself - so there is nothing on this machine for it to deploy. Publish the version and "
                 f"deploy that")
-        values = {**stack_values(env), VERSION_VAR: version.tag}
+        values = {**stack_values(env), **instancerecord.current(env, version).variables()}
         credential = _clone_credential(repository, env)
 
         def directories() -> None:
@@ -1271,6 +1313,11 @@ class PortainerBackend:
     def status(self, env: "Environment") -> str:
         target, _ = _target_for(env)
         return describe(target)
+
+    def instance(self, env: "Environment") -> instancerecord.Found:
+        """The stack's containers, and the record its variables hold (si#1015)."""
+        target, _ = _target_for(env)
+        return stack_instance(target)
 
 
 def check_stack_access(target: PortainerTarget, env: "Environment") -> None:

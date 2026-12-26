@@ -29,10 +29,12 @@ As labels: `simplon.deployment=<product>/<environment>[/<instance>]`, which is w
 ## Where it is written
 
 - **One container:** `--label` on `docker run`.
-- **devcontainer:** measured first whether the CLI takes labels without changing how it finds the container again. If
-  not, the version is always the working tree, and the environment is what the workspace folder says.
-- **containerlab:** through the topology's own labels. To measure: whether `topology: defaults: labels:` reaches every
-  container, and whether the kernel adds it to the rendered file or hands it to the template.
+- **devcontainer:** no record. Read in the CLI's source: it looks a container up again by every label it was given, so a
+  label with the start time would make each `up` build a new container. Shown as "running, not recorded".
+- **containerlab:** `topology: defaults: labels:` in the rendered file, added after rendering and as text, because a
+  YAML load and dump turns an unquoted `8080:22` into a number. Measured with containerlab 0.83.0: every container
+  carried the record, and a kind's own label stayed. netctl's template sets no labels, and its golden test compares the
+  rendered text, so the template stays as it is.
 - **Portainer:** the containers come from the product's compose document, and the kernel does not rewrite a document
   Portainer clones itself. So the record is the stack's variables, where `SIMPLON_VERSION` already is, and the
   containers are found by compose's project label. It is still at the target and still goes with the stack.
@@ -41,7 +43,8 @@ As labels: `simplon.deployment=<product>/<environment>[/<instance>]`, which is w
 
 ## Who reads it
 
-- `status` prints the record beside what the backend says.
+- `monitor:status` prints the record beside what the backend says. It is new: every backend had a `status`, and no command
+  of the kernel asked for it.
 - `down` needs no `--estate`: it reads it. Without a record it works as today.
 - `monitor:collect-logs` (si#684) selects through it.
 

@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from simplon.manifest import context, environments
-from simplon.adapters import docker
+from simplon.adapters import docker, instancerecord
 from simplon.kernel import log
 from simplon.kernel.run import Result, run, stream
 
@@ -111,6 +111,12 @@ class DevcontainerBackend:
             ["docker", "ps", "--filter", f"label={LABEL}={root}",
              "--format", "{{.ID}}  {{.Image}}  {{.Status}}"])
         return f"{env.name}: {described.out.strip() or 'running'}"
+
+    def instance(self, env: "Environment") -> instancerecord.Found:
+        """The workspace's containers, without a record (si#1015): the CLI looks a container up again by every label
+        it was given, so one that says when it started would make each `up` build a new container."""
+        return instancerecord.Found(instancerecord.local(f"label={LABEL}={_root()}"),
+                                    note="a devcontainer runs the working tree, and its CLI takes no record")
 
 
 def _root() -> Path:
