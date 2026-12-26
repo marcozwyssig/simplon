@@ -2595,8 +2595,8 @@ command in another job of the same workflow `consumes:`, the generated file says
 
 The archive keeps the path and the file modes, which `upload-artifact` alone does not. Producer and consumer
 in one job hand nothing over, and a workflow with no such edge is written exactly as before. The archive is
-kept for one kernel value, the upload step's `retention-days`, long enough that a red job can be rerun
-alone days later (si#944). A producer written as a verbatim `run:` line is not seen: write it as a `command:`. On 2026-12-23 the
+kept for one kernel value, the upload step's `retention-days`: 7 days, so a red job can be rerun alone after a
+weekend (si#944), and 1 day for a dry run, because archives count against the account's Actions quota (si#1382). A producer written as a verbatim `run:` line is not seen: write it as a `command:`. On 2026-12-23 the
 hand-off ran on GitHub's Windows and macOS runners (si#1311): a plain artifact crossed with its mode, and an archive
 with a link out of its path was red on both. On macOS the kernel's check refused it; on Windows `tar` failed on the
 link before that check. Links inside the path are not measured on Windows.

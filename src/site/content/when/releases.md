@@ -27,7 +27,9 @@ it is the one section held only to existing.
 
 This is M3.1 (small gaps), the first part of M3.
 
-**What a product has to do:** nothing. A C++ or .NET product with `layout: template: 1` that writes its build files with
+**What a product has to do:** a product with a workflow the kernel writes runs
+`./<product>.sh support github workflows` and commits the result. Archives of earlier runs keep their 30 days; if they
+fill the account's Actions storage, delete them on the runs' pages. A C++ or .NET product with `layout: template: 1` that writes its build files with
 the kernel runs the command again and commits what changed.
 
 **What changed in every release:**
@@ -39,6 +41,10 @@ the kernel runs the command again and commits what changed.
   `init` writes, `src/cpp/net` and `src/cpp/app` were read as one target named `cpp`, or refused. Each folder below
   `src/cpp/` or `src/dotnet/` is a target now. Without the marker nothing changes
   ([the rules](../../how/manifest/#layout---where-your-tree-sits)).
+- **Hand-off archives are kept 7 days, and 1 day for a dry run** (si#1382). It was 30 days for both. An archive counts
+  against the account's Actions quota, and seven runs of a product with a large image filled it, so its release stopped
+  at the upload. A failed publish can be rerun alone for a week
+  ([the hand-off](../../how/releasing/)).
 
 **Also in this release:** the kernel pins its own 0.86.0 image (#1380).
 

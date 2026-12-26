@@ -390,15 +390,15 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-dist.tar" dist
       - uses: actions/upload-artifact@v4
         with:
           name: dist
           path: ${{ runner.temp }}/simplon-handoff-dist.tar
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
           overwrite: true
       - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
           == 'success' && steps.prepare_disk.outcome == 'success' }}
@@ -457,7 +457,7 @@ jobs:
           name: test-results-ci-ci-${{ github.run_attempt }}
           path: build/reports/levels/
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 7
       - if: always()
         continue-on-error: true
         run: exec ./simplon.sh support runner disk-cleanup
@@ -795,7 +795,7 @@ jobs:
           name: test-results-ci-test-suite-python-${{ matrix.python }}-${{ github.run_attempt }}
           path: build/reports/levels/
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 7
 
   # si#860: `test typecheck-python` runs here once per Python version its `ci: python:` names, on
   # GitHub-hosted Ubuntu, and once more in the main job. A cell carries no report: its result is
@@ -1300,8 +1300,8 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - uses: actions/download-artifact@v8
         with:
           name: dist
@@ -1500,7 +1500,7 @@ jobs:
   #
   # A report that cannot be made shows this job red and leaves the run's verdict to the tests
   # (`continue-on-error`). Re-running one failed job runs this one again: it takes that job's new
-  # results and the other jobs' old ones, which are kept 30 days.
+  # results and the other jobs' old ones, which are kept 7 days.
   test-report:
     runs-on: ubuntu-latest
     needs:

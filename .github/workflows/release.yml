@@ -958,15 +958,15 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-dist.tar" dist
       - uses: actions/upload-artifact@v4
         with:
           name: dist
           path: ${{ runner.temp }}/simplon-handoff-dist.tar
           if-no-files-found: error
-          retention-days: 30
+          retention-days: ${{ inputs.dry_run && 1 || 7 }}
           overwrite: true
       - env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -979,15 +979,15 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-kernel-oci.tar" build/image
       - uses: actions/upload-artifact@v4
         with:
           name: kernel-oci
           path: ${{ runner.temp }}/simplon-handoff-kernel-oci.tar
           if-no-files-found: error
-          retention-days: 30
+          retention-days: ${{ inputs.dry_run && 1 || 7 }}
           overwrite: true
       - run: exec ./simplon.sh test image --tag "$RELEASE_VERSION"
       # si#344 C.4: 'kernel-checked' is produced in one job of this workflow and consumed in another, and every
@@ -998,15 +998,15 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-kernel-checked.tar" build/test/kernel-image.json
       - uses: actions/upload-artifact@v4
         with:
           name: kernel-checked
           path: ${{ runner.temp }}/simplon-handoff-kernel-checked.tar
           if-no-files-found: error
-          retention-days: 30
+          retention-days: ${{ inputs.dry_run && 1 || 7 }}
           overwrite: true
       - run: exec ./simplon.sh test wheel
       # si#344 C.4: 'wheel-checked' is produced in one job of this workflow and consumed in another, and every
@@ -1017,15 +1017,15 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-wheel-checked.tar" build/test/wheel.json
       - uses: actions/upload-artifact@v4
         with:
           name: wheel-checked
           path: ${{ runner.temp }}/simplon-handoff-wheel-checked.tar
           if-no-files-found: error
-          retention-days: 30
+          retention-days: ${{ inputs.dry_run && 1 || 7 }}
           overwrite: true
 
   # si#916: `release pypi` promotes what this run built, in a job of its own: a publishing command of the
@@ -1331,8 +1331,8 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - uses: actions/download-artifact@v8
         with:
           name: dist
@@ -1403,8 +1403,8 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - uses: actions/download-artifact@v8
         with:
           name: wheel-checked
@@ -1515,15 +1515,15 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-pypi-published.tar" build/release/pypi.json
       - uses: actions/upload-artifact@v4
         with:
           name: pypi-published
           path: ${{ runner.temp }}/simplon-handoff-pypi-published.tar
           if-no-files-found: error
-          retention-days: 30
+          retention-days: ${{ inputs.dry_run && 1 || 7 }}
           overwrite: true
 
   # si#916: `release push-image` promotes what this run built, in a job of its own: a publishing command of
@@ -1828,8 +1828,8 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - uses: actions/download-artifact@v8
         with:
           name: kernel-oci
@@ -1900,8 +1900,8 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - uses: actions/download-artifact@v8
         with:
           name: kernel-checked
@@ -1966,8 +1966,8 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - uses: actions/download-artifact@v8
         with:
           name: pypi-published
@@ -2067,15 +2067,15 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-kernel-pushed.tar" build/release/kernel-image.json
       - uses: actions/upload-artifact@v4
         with:
           name: kernel-pushed
           path: ${{ runner.temp }}/simplon-handoff-kernel-pushed.tar
           if-no-files-found: error
-          retention-days: 30
+          retention-days: ${{ inputs.dry_run && 1 || 7 }}
           overwrite: true
 
   # si#916: `release pin-pr` promotes what this run built, in a job of its own: a publishing command of the
@@ -2382,8 +2382,8 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - uses: actions/download-artifact@v8
         with:
           name: kernel-pushed
@@ -2833,8 +2833,8 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - uses: actions/download-artifact@v8
         with:
           name: dist
@@ -2905,8 +2905,8 @@ jobs:
       # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
       # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
       #
-      # The archive is kept 30 days (si#944), so a red job rerun alone still finds it; `overwrite` lets a re-run
-      # upload it again (one producer is guaranteed, so nothing else writes that name).
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - uses: actions/download-artifact@v8
         with:
           name: pypi-published

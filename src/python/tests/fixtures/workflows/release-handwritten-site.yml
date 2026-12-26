@@ -369,7 +369,7 @@ jobs:
           name: simplon-formula
           path: ${{ runner.temp }}/simplon-handoff-simplon-formula.tar
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
           overwrite: true
       - if: ${{ inputs.dry_run }}
         run: exec ./simplon.sh test homebrew-formula --online false
@@ -391,7 +391,7 @@ jobs:
           name: simplon-formula-checked
           path: ${{ runner.temp }}/simplon-handoff-simplon-formula-checked.tar
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
           overwrite: true
 
   # The tap commit, in a job of its own after `publish` (si#638). It needs the formula and its

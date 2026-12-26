@@ -116,7 +116,28 @@ def test_a_handoff_outlives_a_single_job_rerun():
 
     # assert
     (upload,) = [step for step in _steps(doc, "test") if step.get("uses") == "actions/upload-artifact@v4"]
-    assert upload["with"]["retention-days"] == 30
+    assert upload["with"]["retention-days"] == 7
+
+
+@pytest.mark.parametrize("dry_run, kept", [
+    ({"type": "boolean"}, "${{ inputs.dry_run && 1 || 7 }}"),
+    ({"type": "string"}, 7),        # the text `false` is true to GitHub, so a real run would lose its archives
+    (None, 7)])
+def test_a_dry_runs_handoff_is_kept_one_day(dry_run, kept):
+    """si#1382: nothing of a rehearsal is finished later, and its archives fill the account's quota like a release's."""
+    # arrange
+    body = yaml.safe_load(SPLIT)
+    body["workflows"]["ci"].pop(True)  # YAML 1.1 reads the bare `on:` as a boolean
+    body["workflows"]["ci"]["on"] = {"workflow_dispatch": {"inputs": {"dry_run": dry_run} if dry_run else {}}}
+    picked = next(w for w in workflowgen.parse(body) if w.key == "ci")
+
+    # act
+    doc = yaml.safe_load(workflowgen.render(picked, manifest=LOADED, product="demo", source="demo.yaml",
+                                            artifacts=ARTIFACTS))
+
+    # assert
+    (upload,) = [step for step in _steps(doc, "test") if step.get("uses") == "actions/upload-artifact@v4"]
+    assert upload["with"]["retention-days"] == kept
 
 
 def test_the_consuming_job_needs_the_producer_and_downloads_before_its_first_step():
