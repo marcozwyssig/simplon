@@ -27,13 +27,14 @@ it is the one section held only to existing.
 
 This is M3.2 (one record of what runs), the second part of M3.
 
-**What a product has to do:** nothing. To see and collect what runs, place the two new tasks. A product with a backend of
-its own puts the record on the containers it starts ([how](../../with-what/phases/#monitor)). What an older kernel
-started shows as "running, not recorded" until the next `up`.
+**What a product has to do:** nothing, if its backend is `docker` or `portainer`. A product with a backend of its own, a
+containerlab among them, puts the record on what it starts ([how](../../with-what/phases/#monitor)); until then the new
+tasks do not see its containers, and say so. To see and collect what runs, place the two tasks and render the launchers
+again. What an older kernel started shows as "running, not recorded" until the next `up`.
 
 **What changed in every release:**
 
-- **`deploy:up` records what it starts, at the target** (si#1015): product, environment, backend, version, start time,
+- **`deploy:up` on the kernel's `docker` and `portainer` backends records what it starts, at the target** (si#1015): product, environment, backend, version, start time,
   and the instance and estate where the product has them. It stands as labels on the containers; for a Portainer stack
   as variables of the stack, `SIMPLON_DEPLOYMENT_...`, beside `SIMPLON_VERSION`. **`monitor:status`** shows
   it, and `deploy:down` takes the estate from it when the run names none.

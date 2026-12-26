@@ -10,6 +10,7 @@ AAA; the name states the behaviour under test.
 """
 from __future__ import annotations
 
+import gzip
 import uuid
 
 import pytest
@@ -26,7 +27,7 @@ needs_docker = pytest.mark.skipif(not docker_is_usable(), reason="no docker daem
 #: Interval 1 s, retries 3, no start period: a floor of 3 s, and healthy within a few seconds.
 DOCKERFILE = """FROM alpine:3.20
 HEALTHCHECK --interval=1s --timeout=2s --retries=3 CMD test -n "$SECRET_KEY" && test -f /data/ok
-CMD ["sh", "-c", "touch /data/ok && exec sleep 300"]
+CMD ["sh", "-c", "echo key=$SECRET_KEY && touch /data/ok && exec sleep 300"]
 """
 
 
@@ -83,7 +84,8 @@ def test_up_down_on_the_kernels_docker_backend_against_a_real_container(product,
     # si#1015, si#684: the record came back from the container, and its log was written
     assert (what_runs, logs) == (0, 0)
     assert "local: local since 20" in said and f"{product['name']}  running healthy" in said
-    assert (tmp_path / "build" / "logs" / f"{product['name']}.log.gz").is_file()
+    written = gzip.decompress((tmp_path / "build" / "logs" / f"{product['name']}.log.gz").read_bytes()).decode()
+    assert "key=" in written and "k-880-" not in written  # the secret the container printed is masked
     assert (down, again) == (0, 0)
     assert gone.endswith("absent")
 

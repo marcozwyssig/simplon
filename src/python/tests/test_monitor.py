@@ -145,3 +145,38 @@ def test_down_goes_on_where_the_record_cannot_be_read(running, monkeypatch, capf
 
     # assert
     assert "docker is away" in "".join(capfd.readouterr())
+
+
+def test_a_run_that_finds_nothing_leaves_no_older_logs(running):
+    # arrange
+    logs = running(Found(()))
+    logs.mkdir(parents=True)
+    (logs / "web.log.gz").write_bytes(b"old")
+
+    # act / assert
+    assert monitor.collect_logs() == 0
+    assert list(logs.iterdir()) == []
+
+
+@pytest.mark.parametrize("task", [monitor.status, monitor.collect_logs])
+def test_an_instance_only_the_record_could_find_is_a_warning(running, capfd, task):
+    # arrange
+    running(Found((), note="not seen", sure=False))
+
+    # act / assert
+    assert task() == 0
+    assert "! dev: no containers with the record of this environment (not seen)" in "".join(capfd.readouterr())
+
+
+@pytest.mark.parametrize("task", ["monitor:status", "monitor:collect-logs"])
+def test_both_tasks_keep_what_a_teardown_reads_to_find_the_stack(task):
+    """Without it the container route unsets the carrier's address and token before the body runs (si#810)."""
+    # arrange
+    data = {"cd": {"default": "prod", "environments": {"prod": {
+                "backend": "portainer", "carrier": "haus", "stack": "app", "required": ["DB_PASSWORD"],
+                "secret": ["DB_PASSWORD"], "repository": {"url": "github.com/a/b", "compose": "c.yml"}}}},
+            "carriers": {"haus": {"portainer": {"url_from": "HAUS", "endpoint": 1}}}}
+
+    # act / assert
+    kept = deploy.variable_roles(data, task)
+    assert {"HAUS_URL", "HAUS_TOKEN"} <= set(kept) and kept == deploy.variable_roles(data, "deploy:down")

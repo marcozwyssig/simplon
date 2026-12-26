@@ -46,7 +46,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, replace
-from typing import IO, TYPE_CHECKING, Callable, Mapping
+from typing import IO, TYPE_CHECKING, Callable, Iterable, Mapping
 
 import yaml
 
@@ -1144,14 +1144,16 @@ def _demuxed(raw: bytes) -> str:
     return out.decode(errors="replace")
 
 
-def stack_instance(target: PortainerTarget) -> instancerecord.Found:
+def stack_instance(target: PortainerTarget, secret: "Iterable[str]" = ()) -> instancerecord.Found:
     """What the stack runs: its record, and its containers, stopped ones too and one-offs not (si#1015).
 
     A stack that is still deploying, or whose last deployment failed, holds the variables of a deployment its
-    containers are not, so its record is left out and the note says why."""
+    containers are not, so its record is left out and the note says why. The values the stack holds for the `secret`
+    names are registered, so a log that prints one is masked."""
     stack = find_stack(target)
     if stack is None:
         return instancerecord.Found((), note=f"no stack named {target.stack_name}")
+    instancerecord.hide(stack_env(stack), secret)
     filters = json.dumps({"label": [f"{_PROJECT_LABEL}={target.stack_name}"]})
     listed = _docker_json(target, "GET", "/containers/json?all=1&filters=" + urllib.parse.quote(filters))
     if not isinstance(listed, list):
@@ -1317,7 +1319,7 @@ class PortainerBackend:
     def instance(self, env: "Environment") -> instancerecord.Found:
         """The stack's containers, and the record its variables hold (si#1015)."""
         target, _ = _target_for(env)
-        return stack_instance(target)
+        return stack_instance(target, env.secret)
 
 
 def check_stack_access(target: PortainerTarget, env: "Environment") -> None:

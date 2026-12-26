@@ -171,7 +171,7 @@ class DockerContainerBackend:
 
     def instance(self, env: "Environment") -> instancerecord.Found:
         """The one container by its declared name, with the record it carries (si#1015)."""
-        containers = instancerecord.inspected([_container(env).name])
+        containers = instancerecord.inspected([_container(env).name], env.secret)
         return instancerecord.Found(containers, instancerecord.newest(containers))
 
 

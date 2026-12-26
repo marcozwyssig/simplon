@@ -224,7 +224,7 @@ def _take_the_running_estate(env: environments.Environment, driver: backend.Back
         if record is None or not record.estate:
             return
         path = estates.resolve(record.estate, spec, Path(ctx.root), os.environ)
-    except (instancerecord.Unreadable, portainer.PortainerError, context.TaskRefused) as error:
+    except (instancerecord.Unreadable, portainer.PortainerError, ValueError) as error:
         log.warn(f"which estate '{env.name}' runs could not be read: {error}")
         return
     os.environ[estates.ESTATE_ENV] = record.estate
@@ -378,8 +378,10 @@ _RELEASE_TAG = f"{release.__name__}:{release.tag.__name__}"
 #: si#1193: the tasks that read the decision the release job hands them (`releasepipeline.HANDS_NEWEST`).
 _HANDED_NEWEST = (f"{image.__name__}:{image.release.__name__}", "simplon.tasks.githubrelease:publish",
                   f"{artifact.__name__}:{artifact.publish.__name__}")
+#: si#1015: they ask the target what runs, so they read what a destroy reads to find it.
+_STATUS, _LOGS = "simplon.tasks.monitor:status", "simplon.tasks.monitor:collect_logs"
 READS: dict[str, str] = {coordinate: ref for coordinate, ref in artifactschema.BODIES.items()
-                         if ref in (_UP, _DOWN, _CARRIER, *_OPERATIONS, _VSIX_PUBLISH, _RELEASE_TAG, *_HANDED_NEWEST)}
+                         if ref in (_UP, _DOWN, _STATUS, _LOGS, _CARRIER, *_OPERATIONS, _VSIX_PUBLISH, _RELEASE_TAG, *_HANDED_NEWEST)}
 
 
 def variables_read(data: Mapping[str, object], task: str) -> tuple[str, ...]:

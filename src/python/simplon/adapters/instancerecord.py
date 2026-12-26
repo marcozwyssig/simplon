@@ -8,8 +8,9 @@ So every machine reads the same record, and it goes when the instance goes. Reje
 `up` writes it, `monitor:status`, `deploy:down` and `monitor:collect-logs` read it. A product with a backend of its own
 puts `current(env, version).labels()` on its containers, or hands the record to `clablifecycle.BringUpSpec`.
 
-A SEARCH HAS FOUR ANSWERS, and each has its own value: containers with a record, containers without one (started before
-this existed, or by a backend that writes none), no containers, and `Unreadable` when docker or Portainer did not
+A SEARCH HAS FIVE ANSWERS, and each has its own value: containers with a record, containers without one (started before
+this existed, or by a backend that writes none), no containers, none that carries the record where only the record can
+find them (`Found.sure` is false: an unrecorded instance may be running), and `Unreadable` when docker or Portainer did not
 answer or a record is damaged. The last is never "nothing runs".
 
 The estate is its NAME, never its path or content: everybody who may ask docker reads a label.
@@ -28,6 +29,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import yaml
 
 from simplon.adapters import estates, healthgate, labinstance
+from simplon.kernel import secrets
 from simplon.kernel.run import run
 from simplon.manifest import context, environments
 
@@ -47,6 +49,7 @@ _OPTIONAL = ("instance", "estate")
 #: How long docker may take to list containers, and to hand out one container's log.
 _ASK_S = 60.0
 _LOG_S = 300.0
+_STAMP = re.compile(r"\d{4}-\d\d-\d\dT[0-9:.]+Z")
 
 
 class Unreadable(RuntimeError):
@@ -106,6 +109,7 @@ class Found(NamedTuple):
     record: "Record | None" = None
     note: str = ""
     log: "Callable[[Container], str] | None" = None
+    sure: bool = True  # False: only the record was searched for, so an instance without one is not seen
 
     def read(self, container: Container) -> str:
         """One container's log, from where the container is."""
@@ -225,33 +229,46 @@ def find(env: "Environment", driver: object) -> Found:
     if callable(own):
         return own(env)
     wanted = key(env.name)
-    containers = local(f"label={LABEL}={wanted}")
-    return Found(containers, newest(containers),
-                 note="" if containers else f"this machine's docker holds no container labelled {LABEL}={wanted}. "
-                                            f"Backend '{env.backend}' is the product's own: it is found once it puts "
-                                            f"the record on its containers")
+    containers = local(f"label={LABEL}={wanted}", secret=env.secret)
+    return Found(containers, newest(containers), sure=bool(containers),
+                 note="" if containers else f"this machine's docker holds no container labelled {LABEL}={wanted}; "
+                                            f"what backend '{env.backend}' started without the record is not seen")
 
 
-def local(*filters: str) -> tuple[Container, ...]:
+def local(*filters: str, secret: Iterable[str] = ()) -> tuple[Container, ...]:
     """The containers this machine's docker holds for `filters`, running or not."""
     listed = run(["docker", "ps", "--all", "--no-trunc", "--quiet",
                   *(word for one in filters for word in ("--filter", one))], timeout=_ASK_S)
     if not listed.ok:
         raise Unreadable(f"docker could not list containers: {(listed.err or listed.out).strip() or listed.rc}")
-    return inspected(listed.out.split())
+    return inspected(listed.out.split(), secret)
 
 
-def inspected(names: "list[str]") -> tuple[Container, ...]:
-    """The named containers on this machine's docker. One that is gone is left out; any other failure raises."""
+def inspected(names: "list[str]", secret: Iterable[str] = ()) -> tuple[Container, ...]:
+    """The named containers on this machine's docker. One that is gone is left out; any other failure raises.
+
+    `secret` names the environment's secret variables: the values the containers hold for them are registered, so a log
+    that prints one is masked, whether or not this command was given the value."""
     if not names:
         return ()
     asked = run(["docker", "container", "inspect", *names], timeout=_ASK_S)
     if not asked.ok and (asked.timed_out or asked.not_started or not healthgate.no_such(asked.err)):
         raise Unreadable(f"docker could not inspect containers: {(asked.err or asked.out).strip() or asked.rc}")
     try:
-        return tuple(_container(one) for one in json.loads(asked.out or "[]"))
+        seen = json.loads(asked.out or "[]")
+        for one in seen:
+            hide(dict(entry.partition("=")[::2] for entry in one["Config"].get("Env") or ()), secret)
+        return tuple(_container(one) for one in seen)
     except (ValueError, KeyError, TypeError) as error:
         raise Unreadable(f"docker's answer about the containers is not readable: {error}") from error
+
+
+def hide(values: Mapping[str, str], secret: Iterable[str]) -> None:
+    """Register the values an instance holds for the environment's `secret:` names, so every sink masks them."""
+    for name in secret:
+        if values.get(name):
+            secrets.declare({name: secrets.SECRET})
+            secrets.register(name, values[name])
 
 
 def _container(one: Mapping[str, object]) -> Container:
@@ -269,5 +286,19 @@ def local_log(container: Container) -> str:
     if not asked.ok:
         raise Unreadable((asked.err or asked.out).strip()[-300:] or f"docker logs ended with rc {asked.rc}")
     # docker hands the two streams out apart; the timestamps are of one width, so they sort as text
-    lines = [*asked.out.splitlines(), *asked.err.splitlines()]
-    return "".join(f"{line}\n" for line in sorted(lines, key=lambda line: line.split(" ", 1)[0]))
+    return "".join(text for _, text in sorted([*_stamped(asked.out), *_stamped(asked.err)], key=lambda one: one[0]))
+
+
+def _stamped(stream: str) -> list[tuple[str, str]]:
+    """(timestamp, text) per log line. A carriage return inside a line reaches here as a line break, so a piece without
+    a timestamp belongs to the line before it."""
+    lines: list[tuple[str, str]] = []
+    for line in stream.split("\n"):
+        stamp = _STAMP.match(line)
+        if stamp:
+            lines.append((stamp[0], f"{line}\n"))
+        elif line and lines:
+            lines[-1] = (lines[-1][0], f"{lines[-1][1]}{line}\n")
+        elif line:
+            lines.append(("", f"{line}\n"))
+    return lines

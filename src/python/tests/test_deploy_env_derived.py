@@ -93,6 +93,9 @@ def test_the_coordinates_are_read_off_the_catalogues_body_table():
                             deploy_start.DeployStart.KEY: "simplon.tasks.deploy:start",
                             deploy_version.DeployVersion.KEY: "simplon.tasks.deploy:version",
                             deploy_run.DeployRun.KEY: "simplon.tasks.deploy:run_once",
+                            # si#1015: they find the target the way a teardown does
+                            "monitor:status": "simplon.tasks.monitor:status",
+                            "monitor:collect-logs": "simplon.tasks.monitor:collect_logs",
                             # si#1122: the vsix publish's `open_vsx:` names
                             "release:open-vsx": "simplon.tasks.vsix:publish",
                             # si#1170 decision 8: the App token and the release job's decision

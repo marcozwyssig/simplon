@@ -621,7 +621,8 @@ every machine reads the same and it goes with the instance.
 
 **`monitor:status`** (si#1015) shows it, with every container and its state. **`monitor:collect-logs`** (si#684) writes
 each container's log, both streams in order, to `<container>.log.gz` in `build/logs` or the directory `into:` names. It
-first removes the `*.log.gz` files an earlier run left in that directory.
+first removes the `*.log.gz` files an earlier run left in that directory. The values the instance holds for the
+environment's `secret:` names are masked in the logs; a secret the product hands its containers in another way is not.
 
 ```yaml
 monitor:
@@ -633,8 +634,9 @@ monitor:
 | what is there | the answer |
 |---|---|
 | containers with a record | the record and the containers; rc 0 |
-| containers without one (started by an older kernel, or a devcontainer) | "running, not recorded"; rc 0 |
+| containers without one: a devcontainer, or a `docker` or Portainer deployment of an older kernel | "running, not recorded"; rc 0 |
 | no containers | said by name; rc 0 |
+| a backend of the product's own, and no container with the record | a warning: what it started without the record is not seen; rc 0 |
 | docker or Portainer did not answer, or a record is damaged | red |
 | logs: some could not be read | each named as a warning; rc 0 |
 | logs: containers, and not one could be read | red |

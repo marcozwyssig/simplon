@@ -9,6 +9,7 @@ import yaml
 
 from simplon.adapters import instancerecord
 from simplon.adapters.instancerecord import LABEL, Container, Record, Unreadable
+from simplon.kernel import secrets
 from simplon.kernel.run import Result
 from simplon.manifest import context, environments
 from simplon.manifest.deployment import Version
@@ -162,7 +163,7 @@ def test_nothing_found_says_where_it_looked(product, monkeypatch):
     found = instancerecord.find(product(), object())
 
     # assert
-    assert found.containers == () and "this machine's docker" in found.note
+    assert found.containers == () and not found.sure and "this machine's docker" in found.note
 
 
 @pytest.mark.parametrize("answers", [
@@ -196,3 +197,32 @@ def test_a_log_keeps_the_order_of_its_two_streams(monkeypatch):
 
     # assert
     assert [line.split()[1] for line in text.splitlines()] == ["one", "two", "three"]
+
+
+def test_a_carriage_return_inside_a_line_stays_with_its_line(monkeypatch):
+    # arrange: `run` hands a progress line's carriage return on as a line break
+    _docker(monkeypatch, Result(0, "2026-12-26T10:00:01.0Z pull 10%\npull 90%\n2026-12-26T10:00:03.0Z done\n",
+                                "2026-12-26T10:00:02.0Z warning\n"))
+
+    # act
+    text = instancerecord.local_log(Container("c1", "web", "running"))
+
+    # assert
+    assert [line.rsplit("Z ", 1)[-1] for line in text.splitlines()] == ["pull 10%", "pull 90%", "warning", "done"]
+
+
+def test_a_secret_the_container_holds_is_masked_from_then_on(monkeypatch):
+    # arrange
+    one = _inspect(_RECORD)
+    one["Config"]["Env"] = ["DB_PASSWORD=si1015-canary=x", "PLAIN=si1015-plain"]
+    _docker(monkeypatch, Result(0, json.dumps([one]), ""))
+
+    # act
+    instancerecord.inspected(["web"], ("DB_PASSWORD",))
+
+    # assert
+    try:
+        assert secrets.redact("si1015-canary=x si1015-plain").endswith(" si1015-plain")
+        assert "canary" not in secrets.redact("si1015-canary=x")
+    finally:
+        secrets.reset()

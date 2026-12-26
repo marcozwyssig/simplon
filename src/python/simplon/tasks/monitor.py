@@ -39,14 +39,23 @@ def status() -> int:
     for container in found.containers:
         print(f"  {container.name}  {container.state}")
     if not found.containers:
-        log.info(f"{env.name}: no containers{f' ({found.note})' if found.note else ''}")
+        _none(env.name, found)
     return 0
+
+
+def _none(name: str, found: instancerecord.Found) -> None:
+    """Say that there are no containers, or that none was found where an unrecorded one may be running."""
+    if found.sure:
+        log.info(f"{name}: no containers{f' ({found.note})' if found.note else ''}")
+    else:
+        log.warn(f"{name}: no containers with the record of this environment ({found.note})")
 
 
 def collect_logs(into: str = "") -> int:
     """Write the log of every container of the environment's instance, gzipped, into one directory.
 
-    Red when containers are there and not one log could be read; a single unreadable one is a warning by name.
+    Red when containers are there and not one log could be read; a single unreadable one is a warning by name. The
+    values of the environment's `secret:` names are masked: `instancerecord` registers what the instance holds.
     """
     env = deploy._environment()
     driver = backend.resolve(env, deploy.drivable_backends())
@@ -55,14 +64,14 @@ def collect_logs(into: str = "") -> int:
     except (instancerecord.Unreadable, portainer.PortainerError) as error:
         log.error(f"what runs in '{env.name}' could not be read, so no log was collected: {error}")
         return 1
-    if not found.containers:
-        log.ok(f"{env.name}: no containers, so there are no logs to collect{f' ({found.note})' if found.note else ''}")
-        return 0
-    root = Path(context.current().root)
-    directory = root / (into or LOG_DIR)
-    directory.mkdir(parents=True, exist_ok=True)
+    directory = Path(context.current().root) / (into or LOG_DIR)
     for old in directory.glob(f"*{_SUFFIX}"):  # an earlier run's log would read as this one's
         old.unlink()
+    if not found.containers:
+        _none(env.name, found)
+        log.info("no log was collected")
+        return 0
+    directory.mkdir(parents=True, exist_ok=True)
     written = 0
     for container in found.containers:
         try:
