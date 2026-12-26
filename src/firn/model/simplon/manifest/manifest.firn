@@ -256,7 +256,7 @@ Carriers typeOf firn.core.Class extends simplon.manifest.KernelSection {
 }
 
 // One carrier: the Proxmox host it is created on, the Portainer that drives it, the runner registered on it.
-// Each block's keys are `carrierspec`'s PROXMOX_KEYS, PORTAINER_KEYS and RUNNER_KEYS, refused when unknown.
+// Each block's keys are `carrierspec`'s PROXMOX_KEYS, PORTAINER_KEYS, RUNNER_KEYS and PROXY_KEYS, refused when unknown.
 Carrier typeOf firn.core.Class extends simplon.pipeline.Value {
   property proxmox typeOf firn.core.Composition {
     range = simplon.manifest.CarrierProxmox
@@ -270,6 +270,12 @@ Carrier typeOf firn.core.Class extends simplon.pipeline.Value {
   }
   property runner typeOf firn.core.Composition {
     range = simplon.manifest.CarrierRunner
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
+  // si#1338: the shared proxy, a stack in the carrier's Portainer.
+  property proxy typeOf firn.core.Composition {
+    range = simplon.manifest.CarrierProxy
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
@@ -338,6 +344,9 @@ CarrierPortainer typeOf firn.core.Class extends simplon.pipeline.Keyed {
     subjectCardinality = 0..1
   }
 }
+
+// `carriers: <name>: proxy:` (si#1338): the block is the switch and takes no key.
+CarrierProxy typeOf firn.core.Class extends simplon.pipeline.Keyed {}
 
 // `carriers: <name>: runner:` (si#781): the repository its runner registers on.
 CarrierRunner typeOf firn.core.Class extends simplon.pipeline.Keyed {

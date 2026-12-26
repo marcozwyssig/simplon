@@ -51,7 +51,7 @@ from typing import IO, TYPE_CHECKING, Callable, Iterable, Mapping
 import yaml
 
 from simplon.adapters import docker, instancerecord
-from simplon.manifest import environments
+from simplon.manifest import context, environments
 
 if TYPE_CHECKING:  # local: keeps the module head free of the manifest layer, the way `backend` does
     from simplon.model.carrierspec import Carrier
@@ -1301,25 +1301,68 @@ class PortainerBackend:
             log.ok(f"{message}, {len(values)} value(s) incl. {VERSION_VAR}={version.tag}")
             check_stack_access(target, env)
 
+        from simplon.adapters import carrierproxy
+
+        proxy, route = _proxy_for(env, target), carrierproxy.of(env)
+
+        def named() -> None:
+            assert proxy is not None
+            if route is None:
+                try:
+                    freed = carrierproxy.withdraw(proxy, context.current().name, env.name)
+                except carrierproxy.NoProxy:
+                    freed = ""
+                log.ok(f"{freed} no longer leads to {env.name}" if freed else f"{env.name} has no name on this carrier")
+                return
+            carrierproxy.closed(target, route)
+            carrierproxy.register(proxy, route)
+            log.ok(route.said())
+
+        before = [Phase("name", lambda: carrierproxy.check(proxy, route), f"The name {route.host} is free on the carrier")
+                  ] if proxy is not None and route is not None else []
+        after = [Phase("route", named, "The proxy knows the environment's name")] if proxy is not None else []
         # si#782, si#808 - the carrier is only asked about when there is something to check
         phases = [Phase("directories", directories, "The directories the stack mounts are on the carrier")
                   ] if env.directories else []
         return run_phases("deploy:up", [
-            *phases,
+            *before, *phases,
             Phase("registry", lambda: check_registry_access(target, repository, values),
                   "Portainer may pull the stack's images"),
-            Phase("stack", stack, f"Portainer brings {env.stack} up from its repository")])
+            Phase("stack", stack, f"Portainer brings {env.stack} up from its repository"), *after])
 
     def destroy(self, env: "Environment") -> int:
+        from simplon.adapters import carrierproxy
         from simplon.kernel import log
 
         target, _ = _target_for(env)
+        proxy = _proxy_for(env, target)
+
+        def free() -> None:
+            if proxy is None:
+                return
+            try:
+                freed = carrierproxy.withdraw(proxy, context.current().name, env.name)
+            except carrierproxy.NoProxy as error:
+                if env.proxy is not None:
+                    log.warn(f"the name {env.proxy.host} could not be freed: {error}. If it was registered, its route is "
+                             f"kept and leads to port {env.proxy.port} again after the next `deploy:carrier`; run "
+                             f"`deploy:down` once more after that")
+                return
+            if freed:
+                log.ok(f"the name {freed} is free")
+
+        if proxy is not None and find_stack(target) is None:
+            free()  # left by a run that removed the stack and stopped before this; `remove` still refuses below
         log.ok(remove(target))
+        free()
         return 0
 
     def status(self, env: "Environment") -> str:
+        from simplon.adapters import carrierproxy
+
         target, _ = _target_for(env)
-        return describe(target)
+        proxy, route = _proxy_for(env, target), carrierproxy.of(env)
+        return describe(target) + (f"\n{carrierproxy.state(proxy, route)}" if proxy is not None and route is not None else "")
 
     def instance(self, env: "Environment") -> instancerecord.Found:
         """The stack's containers, and the record its variables hold (si#1015)."""
@@ -1497,8 +1540,24 @@ def _target_for(env: "Environment") -> "tuple[PortainerTarget, Repository]":
             f"environment '{env.name}' names no `repository:`, and this backend deploys by handing "
             f"Portainer one to clone. It takes a `url:`, and a `compose:` when the document is not at "
             f"the repository root")
-    carriers = carrierspec.declared(context.current().manifest_data())
-    return PortainerTarget.from_carrier(carriers[env.carrier], env.stack), env.repository
+    from simplon.adapters import carrierproxy
+
+    carrier = carrierspec.declared(context.current().manifest_data())[env.carrier]
+    target = PortainerTarget.from_carrier(carrier, env.stack)
+    if carrier.proxy and target.stack_name.lower() == carrierproxy.STACK:
+        raise PortainerError(
+            f"environment '{env.name}' would act on {carrierproxy.STACK}, the proxy's own stack, which every name on "
+            f"carrier '{carrier.name}' runs through. Give it another `stack:`, or unset PORTAINER_STACK if that names it")
+    return target, env.repository
+
+
+def _proxy_for(env: "Environment", target: PortainerTarget) -> "PortainerTarget | None":
+    """The proxy's stack beside `target` (si#1338), or None when the environment's carrier declares none."""
+    from simplon.adapters import carrierproxy
+    from simplon.model import carrierspec
+
+    carrier = carrierspec.declared(context.current().manifest_data()).get(env.carrier)
+    return replace(target, stack_name=carrierproxy.STACK) if carrier is not None and carrier.proxy else None
 
 
 def _built_by_kernel(env: "Environment") -> bool:

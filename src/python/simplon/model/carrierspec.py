@@ -74,6 +74,8 @@ PROXMOX_KEYS = ("endpoint", "token_from", "insecure", "node", "kind",
 PORTAINER_KEYS = ("url_from", "endpoint", "insecure")
 #: si#781. `token_from:` is a PREFIX like Proxmox's: `token_from: COCKPIT` reads `COCKPIT_RUNNER_TOKEN`.
 RUNNER_KEYS = ("repository", "labels", "token_from")
+#: si#1338. The block is the switch and takes no key: the proxy listens on 80 and 443, or it is not shared.
+PROXY_KEYS: tuple[str, ...] = ()
 
 #: GitHub's own characters for `owner/name` (si#815): an owner is letters, digits and `-`, a repository's
 #: name adds `.` and `_`.
@@ -192,6 +194,8 @@ class Carrier(NamedTuple):
     proxmox: "Proxmox | None" = None
     portainer: "Portainer | None" = None
     runner: "Runner | None" = None
+    #: Whether this carrier has the shared proxy (si#1338), so that its environments can be reached under names.
+    proxy: bool = False
 
 
 def _block(spec: Mapping, key: str, allowed: tuple[str, ...], where: str) -> Mapping:
@@ -209,7 +213,7 @@ def _block(spec: Mapping, key: str, allowed: tuple[str, ...], where: str) -> Map
     if unknown:
         raise ValueError(
             f"{where}'s `{key}:` does not take {', '.join(unknown)} - it takes "
-            f"{', '.join(allowed)}. A credential does not belong in a manifest at all: name the "
+            f"{', '.join(allowed) or 'no key'}. A credential does not belong in a manifest at all: name the "
             f"environment-variable prefix with `url_from:` and keep the secret out of the file")
     return raw
 
@@ -217,7 +221,8 @@ def _block(spec: Mapping, key: str, allowed: tuple[str, ...], where: str) -> Map
 def _what(key: str) -> str:
     return {"proxmox": "which node the carrier stands on",
             "portainer": "where the Portainer on it answers",
-            "runner": "which repository the runner on it registers on"}.get(key, f"the `{key}:` half")
+            "runner": "which repository the runner on it registers on",
+            "proxy": "whether it has the shared proxy (write `proxy: {}`)"}.get(key, f"the `{key}:` half")
 
 
 def _carrier(name: str, spec: object, where: str) -> Carrier:
@@ -259,6 +264,13 @@ def _carrier(name: str, spec: object, where: str) -> Carrier:
                 f"on a machine you built yourself by hand")
         runner = _runner(_block(spec, "runner", RUNNER_KEYS, where), name, where)
 
+    if "proxy" in spec:
+        _block(spec, "proxy", PROXY_KEYS, where)
+        if "portainer" not in spec:
+            raise ValueError(
+                f"{where} declares a `proxy:` and no `portainer:`. The proxy is a stack in that Portainer, so nothing "
+                f"could set it up; add the `portainer:` half, or strike `proxy:`")
+
     if "portainer" not in spec:
         if machine is None:
             # NEITHER HALF. Each absence is a statement on its own; both at once state nothing at all,
@@ -297,7 +309,7 @@ def _carrier(name: str, spec: object, where: str) -> Carrier:
     return Carrier(name=name, proxmox=machine,
                    portainer=Portainer(url_from=url_from, endpoint=endpoint,
                                        insecure=_insecure(portainer, "portainer", where)),
-                   runner=runner)
+                   runner=runner, proxy="proxy" in spec)
 
 
 def _runner(block: Mapping, name: str, where: str) -> Runner:

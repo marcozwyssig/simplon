@@ -740,7 +740,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `artifacts:` | `release:artifact`, `build:nuget-pack`, `test:nuget`, `release:nuget`, `release:conan-*`, `build:maven-pack`, `release:maven`, `build:image`, `release:image`, `test:image` | one entry per artifact, each with its `kind:` (`image`, `directory`, `nuget`, `maven`, `conan`, ...) and that kind's keys - see [the kinds](../../with-what/kinds/) |
 | `assets:` | `release:asset` | one entry per set of files attached to a GitHub release, each with a `.sha256` beside it and read back by size and digest (si#685): `source:` (a glob under the product root), optional `asset_name:`, `repository:`, `tag:`, `title:` and `notes:` (the last two only for a release it creates), and `draft:`. Without `draft:` the step attaches to the one release the tag names, draft or published, and creates a published one when there is none. With `draft: true` it attaches only to the one draft `release:github-draft` made: it never creates a release and never touches a published one, so a missing draft (or one the listing does not show yet) is red and says whether it found no release or only a published one. `asset_name:` and `source:` may say `{tag}`, and `{os}` (`linux`, `darwin`, `windows`), `{arch}` (`amd64`, `arm64`) and `{exe}` (`.exe` on Windows, else empty), which the host it runs on fills in, so one entry names every runner's binary: `firn-{tag}-{os}-{arch}{exe}`. A same-named asset is replaced, so matrix cells whose `asset_name:` (or file name) does not carry `{os}`/`{arch}` replace each other's file on the one release, and only the last cell's survives. `source:` is relative to the product root; an absolute one is refused |
 | `build:` | `build:cmake-files`, `build:dotnet-solution` | `targets:`, the dependency edges between build targets that a directory layout cannot show |
-| `carriers:` | the environment selector | one entry per thing an environment is realised ON: its `proxmox:` node and kind, the `portainer:` on it, and a self-hosted actions `runner:` |
+| `carriers:` | the environment selector | one entry per thing an environment is realised ON: its `proxmox:` node and kind, the `portainer:` on it, the shared `proxy:` in that Portainer (si#1338), and a self-hosted actions `runner:` |
 | `cd:` | the loader, the environment selector, `--estate` (si#883) | the `deploy:` and `monitor:` commands, and the environment matrix beside them: `environments:` (name, backend, description) and `default:` (the environment a command targets when no env token is given). Optionally `estates:` beside them: `paths:`, each estate's name and its file, opaque to the kernel, read relative to the directory in the variable `env_var:` names, or from the product's root when it is unset or not named. A relative value of that variable is itself read against the product's root, not the caller's directory, and `env_var:` may not name a variable the launcher sets itself (`HOME`, `PYTHONPATH`, `DELIVERY_ROUTE`, `LAUNCH_*`, ...). A task that reads the estate (`deploy:up`, or a product's own through `estates.current()`) takes it in this order (si#1224): **explicit** - `<product> <env> deploy --estate <name> up`, or `DELIVERY_ESTATE` - **then the environment's `estate:`**, the one next to its `deploys:` in the environment the run selected (the env token, else `default:`), and says so in the log (``estate lab, from environment dev's `estate:` ``), **else refused**: there is no default estate, and an environment without `estate:` gives none. An explicit name that contradicts the environment's `estate:` is refused, naming both. An explicit name is exported as `DELIVERY_ESTATE` (which crosses the container route with the rest of `DELIVERY_*`; si#883's `SIMPLON_ESTATE` is retired and refused when set, by the launcher on every route); one taken from the environment is not, so a nested run in another environment never reads it as explicit. The file is exported as `DELIVERY_ESTATE_FILE` (si#883's `SIMPLON_ESTATE_FILE` is retired the same way) at the start of every run for which an estate applies, explicit or the environment's, and is unset when none does, so a shell body can read it without asking the kernel. It is never an input: an inherited value is dropped and resolved again for this run, on both routes, because on the container route it would be a host path. When the estate does not resolve, it stays unset with a warning that says why; a command that reads no estate is never refused for it. A derived run line still names the environment's `estate:` as a literal (`deploy --estate lab up`), and a hand-written line that names no estate gets the same one. On the launcher's container route the directory `env_var:` names is mounted read-only (the launchers carry the variable's name, so re-render them with `support launchers` after adding or renaming it); a directory the launcher could not mount is refused by name. Without `estates:` nothing changes |
 | `ci:` | the loader | the `build:`, `test:` and `release:` commands |
 | `claude:` | `support:claude-plugins`, `support:install` | optional, and only what a product ADDS to simplon's plugin default (si#525): `plugins:` and the `marketplaces:` they need, `exclude:` for a default plugin it does not want, and `requires:`, executables its own plugins run. One missing from PATH makes the task fail (rc 1). A default or toolchain plugin whose own executable is missing (`gh` for github, `node` for token-optimizer, a language server for an LSP plugin) is not installed, and the run names the plugin and the executable and stays green; one already installed is left and named as unable to run (si#582). A marketplace declared under a default's name replaces that default, so `ref:` pins it too; one this machine registered from another repo or ref fails and names `claude plugin marketplace remove` as the way out (si#581). `auto_install: false` stops the launcher from installing missing plugins before any command after a deps refresh (si#525); then only an explicit `support install` or `support claude plugins` installs (si#583). An absent section means the default |
@@ -4060,7 +4060,8 @@ carriers:
 ```
 
 `deploy carrier` refuses that one by name, because there is no machine for it to make, and it says so in
-terms of the alternative rather than of a fault. A carrier declaring **neither** half is refused at load:
+terms of the alternative rather than of a fault - unless it declares a [`proxy:`](#proxy---names-instead-of-ports),
+which is then all the command sets up there. A carrier declaring **neither** half is refused at load:
 each absence says something, both at once say nothing that any command can act on.
 
 ```yaml
@@ -4513,6 +4514,74 @@ GitHub publishes a new version, and this half leaves that on: GitHub's own docum
 with updates turned off must be updated within 63 days of a newer version (30 on GitHub Enterprise
 Server), and each version has a date after which it can no longer *register* at all - so the kernel's pin
 is bumped like every other one.
+
+### `proxy:` - names instead of ports
+
+Several environments on one carrier can share the ports 80 and 443 (si#1338). The carrier declares the proxy, and each
+environment that wants one names itself:
+
+```yaml
+carriers:
+  hausportainer:
+    portainer: { url_from: PORTAINER }
+    proxy: {}                      # the block is the switch and takes no key
+
+cd:
+  environments:
+    prod:
+      backend: portainer
+      carrier: hausportainer
+      stack: myctl-prod
+      repository: { url: github.com/you/myctl }
+      proxy:
+        host: myctl.lan
+        port: 8081                 # the stack speaks HTTP on the carrier's 127.0.0.1:8081
+        # https_port: 8443         # instead: it speaks HTTPS there, with its own certificate
+        networks: [10.0.0.0/24]    # who may reach the name
+```
+
+**An environment without a `proxy:` keeps its port, and nothing changes for it.**
+
+| key | meaning |
+| --- | --- |
+| `host:` | the name, as DNS knows it. The DNS entry that leads to the carrier is made by hand |
+| `port:` | exactly one of the two: the stack speaks HTTP there |
+| `https_port:` | the stack speaks HTTPS there. The proxy passes the connection through by its name and never opens it, so the certificate stays the product's; `http://` on that name is sent on to `https://` |
+| `networks:` | the networks a client may come from; every other one is turned away. Left out, every client gets in, and `deploy up` says so |
+
+**The compose document publishes the port on loopback only**, as `127.0.0.1:8081:80`, so that the name is the one way
+in. The kernel does not rewrite the document. Once the stack is up, it reads what Docker publishes and registers the name only when
+
+- a running container of the stack publishes the port on `127.0.0.1`,
+- the port is not published on any other address, and
+- the container port behind it is not published on any other address under a second number either.
+
+Another port of the stack that is open from outside is a warning, and so is a container on the host's network: Docker
+does not say what that one listens on, so it is not checked.
+
+- **`deploy carrier`** puts the proxy (Traefik) into the carrier's Portainer as the stack `simplon-proxy`, also on a carrier with only
+  `portainer:`. A port that is taken is refused with the name of the container that holds it, if one does. On a
+  carrier made in the same run the API token is not in the environment yet; that phase is red and asks for a second run.
+- **`deploy up`** refuses a name another product or environment holds, before the stack is touched, and a port another
+  name leads to: a route whose stack is gone would otherwise serve the new one under the old name. It registers the
+  name once the stack is up, and is green only when the proxy has taken it over.
+- **`deploy down`** frees the name and is green only when the proxy has let it go. Without a proxy to ask it warns: the
+  route is kept in the volume and comes back with the next `deploy carrier`; run `deploy down` once more after that.
+- **`monitor status`** shows the name, and whether the proxy has loaded it.
+
+**`simplon-proxy` is the proxy's own stack.** An environment on that carrier whose stack has this name is refused, also
+when `PORTAINER_STACK` says so.
+
+**One proxy per Docker host.** A Portainer that manages several servers has one carrier per server here, each with its
+own `endpoint:` and its own proxy. A name claimed twice is found on one server and not across two.
+
+What to know before using it:
+
+- While the proxy is down, no name on that carrier answers. The environments run on.
+- The product sees the proxy as its client and not the caller's address. Over HTTP the caller stands in
+  `X-Forwarded-For`; over `https_port:` it does not reach the product.
+- `networks:` judges the address that reaches the carrier. Behind another proxy or NAT that is the other machine's.
+- Not measured: a proxy inside an unprivileged LXC, and a client on another machine.
 
 ### `deploy:` - which version a deployment is deploying
 

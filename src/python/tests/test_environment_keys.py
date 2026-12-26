@@ -107,11 +107,14 @@ def test_an_unknown_key_is_refused_by_name():
 
 @pytest.mark.parametrize("key", environments.environment_keys())
 def test_every_derived_key_is_taken(key):
-    # arrange: a value each reader takes without needing another key beside it
+    # arrange: a value each reader takes; `proxy` alone needs another key beside it, the carrier that has one (si#1338)
     values = {"backend": "x", "description": "d", "carrier": "", "stack": "", "repository": None,
               "required": [], "optional": [], "secret": [], "deploys": "latest", "directories": None,
-              "container": None, "estate": "a", "servers": {"web": {"argv": ["x"]}}}
-    document = {"cd": {"environments": {"e": {"backend": "x", key: values[key]}}, "default": "e"}}
+              "container": None, "estate": "a", "servers": {"web": {"argv": ["x"]}},
+              "proxy": {"host": "app.lan", "port": 8081}}
+    beside = {"carrier": "haus"} if key == "proxy" else {}
+    document = {"carriers": {"haus": {"portainer": {"url_from": "HAUS"}, "proxy": {}}},
+                "cd": {"environments": {"e": {"backend": "x", **beside, key: values[key]}}, "default": "e"}}
 
     # act / assert
     assert "e" in environments.parse_data(document).environments

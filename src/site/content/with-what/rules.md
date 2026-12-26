@@ -71,9 +71,13 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 660 | nothing - the declaration had no working meaning |
-| expression rule | 92 | something it could otherwise have said |
-| **all load-time refusals** | **752** | |
+| diagnosis | 671 | nothing - the declaration had no working meaning |
+| expression rule | 93 | something it could otherwise have said |
+| **all load-time refusals** | **764** | |
+
+si#1338 added eleven diagnoses and one expression rule around `proxy:`, the name an environment is reached under. The
+diagnoses: a name, a port or a network the proxy could not serve, a name nothing would register, and one name for two
+environments. The expression rule: a key the block does not take, since a misspelt `networks:` would let every client in.
 
 si#1324 added two diagnoses around `suites: logs_command:`, the command that collects the logs between a lab's test
 phases: one that names no command of the manifest, and one without `suites: logs:`, the directory it leaves them in.
@@ -703,7 +707,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 84 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 85 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

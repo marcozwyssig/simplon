@@ -23,6 +23,26 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.89.0
+
+This is M3.3 (one proxy per carrier), the third part of M3.
+
+**What a product has to do:** nothing; without a `proxy:` nothing changes. A product that wants its environments under names
+declares `proxy: {}` on the carrier, runs `deploy carrier`, gives the environment its `proxy:`, publishes the port in the
+compose document on `127.0.0.1` only, and makes the DNS entry ([how](../../how/manifest/#proxy---names-instead-of-ports)). A
+product that places `deploy:carrier` for a carrier with only `portainer:` renders its launchers again, so that they pass
+the Portainer variables on.
+
+**What changed in every release:**
+
+- **Environments on one carrier are reached under names instead of ports** (si#1338). `deploy:carrier` sets up one
+  shared proxy as a stack in the carrier's Portainer, `deploy:up` registers the environment's name, `deploy:down` frees it and
+  `monitor:status` shows it. HTTPS is passed through, so a product keeps its certificate. The networks a name may be
+  reached from stand in the manifest, and a name or a port somebody else holds is refused before
+  anything changes.
+
+**Also in this release:** the kernel pins its own 0.88.0 image (#1390).
+
 ## 0.88.0
 
 This is M3.2 (one record of what runs), the second part of M3.

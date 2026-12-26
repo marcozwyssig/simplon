@@ -441,6 +441,9 @@ Its tasks: [`deploy`](../coordinates/#deploy).
 Portainer on it. Two tools, each in a pinned container, each doing the half it is good at - Pulumi
 describes a goal and keeps state, Ansible describes steps and keeps none.
 
+On a carrier with a `proxy:` it also sets up the shared proxy, through which `up` registers an environment under a name
+and `down` frees it again (si#1338, [`proxy:`](../../how/manifest/#proxy---names-instead-of-ports)).
+
 **It is its own command and not a preamble to `deploy up`**, which was decided rather than assumed: two
 verbs, two verdicts. A setup that fails says so, instead of taking a deployment down with it - and a
 `deploy up` that created a container the first time it ran would be a very large command.
@@ -619,7 +622,8 @@ and where the product has them the instance and the estate (its name, never its 
 containers (`simplon.deployment...`), and for a Portainer stack as the stack's variables (`SIMPLON_DEPLOYMENT_...`), so
 every machine reads the same and it goes with the instance.
 
-**`monitor:status`** (si#1015) shows it, with every container and its state. **`monitor:collect-logs`** (si#684) writes
+**`monitor:status`** (si#1015) shows it, with every container and its state, and the name a Portainer environment is
+reached under (si#1338). **`monitor:collect-logs`** (si#684) writes
 each container's log, both streams in order, to `<container>.log.gz` in `build/logs` or the directory `into:` names. It
 first removes the `*.log.gz` files an earlier run left in that directory. The values the instance holds for the
 environment's `secret:` names are masked in the logs; a secret the product hands its containers in another way is
