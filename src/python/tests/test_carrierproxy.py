@@ -18,6 +18,7 @@ from simplon.model import carrierspec
 from simplon.tasks import carrier
 
 ROUTE = Route("app.lan", "p", "prod", "app-prod", 8081, networks=("10.0.0.0/24",))
+WITHDRAW = carrierproxy.withdraw
 NAMED = {"host": "app.lan", "port": 8081, "networks": ["10.0.0.0/24"]}
 
 
@@ -60,6 +61,7 @@ def test_an_environment_and_a_carrier_without_the_block_have_no_proxy() -> None:
     ({"host": "app.lan", "https_port": 70000}, "https_port"),
     ({**NAMED, "networks": "10.0.0.0/24"}, "must be a list"), ({**NAMED, "networks": []}, "must be a list"),
     ({**NAMED, "networks": None}, "must be a list"), ({**NAMED, "networks": ["10.0.0.1/24"]}, "is no network"),
+    ({**NAMED, "networks": ["fe80::1%eth0"]}, "interface"),
 ])
 def test_a_name_that_could_not_be_served_is_refused_at_load(proxy, said) -> None:
     # act / assert
@@ -145,17 +147,105 @@ def test_a_changed_route_has_another_router_and_the_same_file() -> None:
     assert ROUTE._replace(product="p-prod", environment="x").file != ROUTE._replace(product="p", environment="prod-x").file
 
 
-def test_a_name_is_held_by_another_environment_or_a_foreign_file_and_never_by_itself() -> None:
+class Proxy:
+    """The proxy's container, answering as the real one did in the e2e: files, `rm`, and Traefik's router API.
+    `deaf` is a proxy that keeps what it loaded, as one with a broken file in its directory does."""
+
+    def __init__(self, monkeypatch, routes: "list[Route] | tuple" = (), deaf: bool = False, **more: str) -> None:
+        self.files = {**{route.file: carrierproxy.rendered(route) for route in routes}, **more}
+        self.loaded = {} if deaf and not routes else dict(self.files)
+        self.deaf = deaf
+        monkeypatch.setattr(carrierproxy, "_container", lambda target: ("c", "running"))
+        monkeypatch.setattr(carrierproxy, "files", lambda target, container: dict(self.files))
+        monkeypatch.setattr(carrierproxy, "_write", self._write)
+        monkeypatch.setattr(carrierproxy, "_inside", self._inside)
+        monkeypatch.setattr(carrierproxy, "LOAD_S", 0.0)
+        monkeypatch.setattr(portainer, "_container_log", lambda *a: "2026 ERR broken.yml: yaml: line 1")
+
+    def _write(self, target, container, file, text) -> None:
+        self.files[file] = text
+        self._take_over()
+
+    def _take_over(self) -> None:
+        if not self.deaf:
+            self.loaded = dict(self.files)
+
+    def _inside(self, target, container, argv) -> "tuple[int, str]":
+        if argv[0] == "rm":
+            self.files.pop(argv[-1].rsplit("/", 1)[-1], None)
+            self._take_over()
+            return 0, ""
+        path = argv[-1].split("/api/", 1)[1]
+        kind = path.split("/")[0]
+        names = [name for text in self.loaded.values() for name in (yaml.safe_load(text).get(kind) or {}).get("routers", {})]
+        if "/routers/" in path:
+            wanted = path.rsplit("/", 1)[-1].removesuffix("@file")
+            return (0, '{"status":"enabled"}') if wanted in names else (1, "404")
+        return 0, json.dumps([{"name": f"{name}@file", "status": "enabled"} for name in names])
+
+
+TARGET = portainer.PortainerTarget("https://portainer.local", "t", 3, carrierproxy.STACK)
+
+
+def test_a_name_is_held_by_another_environment_or_a_foreign_file_and_never_by_itself(monkeypatch) -> None:
     # arrange
-    other = ROUTE._replace(product="other")
+    elsewhere = ROUTE._replace(port=9999)
     foreign = "http: {routers: {x: {rule: 'Host(`app.lan`)'}}}\n"
 
     # act / assert
-    assert carrierproxy.holder({ROUTE.file: carrierproxy.rendered(ROUTE)}, ROUTE) == ""
-    assert carrierproxy.holder({other.file: carrierproxy.rendered(other)}, ROUTE) == "other prod (stack app-prod)"
-    assert "hand.yml" in carrierproxy.holder({"hand.yml": foreign}, ROUTE)
-    assert carrierproxy.holder({"hand.yml": foreign}, ROUTE._replace(host="b.lan")) == ""
+    Proxy(monkeypatch, [ROUTE])
+    carrierproxy.check(TARGET, ROUTE)
+    Proxy(monkeypatch, [ROUTE._replace(product="other")])
+    with pytest.raises(carrierproxy.ProxyError, match=r"app.lan belongs to other prod \(stack app-prod\)"):
+        carrierproxy.check(TARGET, elsewhere)
+    Proxy(monkeypatch, **{"hand.yml": foreign})
+    with pytest.raises(carrierproxy.ProxyError, match="hand.yml"):
+        carrierproxy.check(TARGET, ROUTE)
+    carrierproxy.check(TARGET, ROUTE._replace(host="b.lan"))
     assert carrierproxy.claimed("# simplon: {}\n") is None
+
+
+def test_a_port_another_name_leads_to_is_refused_before_and_after_the_deployment(monkeypatch) -> None:
+    # arrange: a stack removed by hand left its route behind, and a new environment takes its port
+    old = Route("old.lan", "other", "prod", "other-prod", ROUTE.port)
+
+    # act / assert
+    Proxy(monkeypatch, [old])
+    with pytest.raises(carrierproxy.ProxyError, match=r"port 8081 .*old.lan.* other prod.*deploy:down"):
+        carrierproxy.check(TARGET, ROUTE)
+    late = Proxy(monkeypatch, [old])
+    with pytest.raises(carrierproxy.ProxyError, match="old.lan"):
+        carrierproxy.register(TARGET, ROUTE)
+    assert set(late.files) == {old.file}
+    Proxy(monkeypatch, **{"hand.yml": "http: {services: {x: {url: 'http://localhost:8081/'}}}\n"})
+    with pytest.raises(carrierproxy.ProxyError, match="hand.yml"):
+        carrierproxy.check(TARGET, ROUTE)
+    Proxy(monkeypatch, [old._replace(port=80810)])
+    carrierproxy.check(TARGET, ROUTE)
+
+
+def test_a_name_is_free_only_when_the_proxy_has_let_it_go(monkeypatch) -> None:
+    # arrange
+    Proxy(monkeypatch, [ROUTE])
+    assert carrierproxy.withdraw(TARGET, "p", "prod") == "app.lan"
+    Proxy(monkeypatch, [ROUTE], deaf=True)
+
+    # act / assert: red, and red again on a second run, which finds no file any more
+    for _ in range(2):
+        with pytest.raises(carrierproxy.ProxyError, match="still .*broken.yml"):
+            carrierproxy.withdraw(TARGET, "p", "prod")
+
+
+def test_the_status_says_whether_the_proxy_has_loaded_the_name(monkeypatch) -> None:
+    # arrange
+    Proxy(monkeypatch, [ROUTE])
+    served = carrierproxy.state(TARGET, ROUTE)
+    deaf = Proxy(monkeypatch, deaf=True)
+    deaf.files[ROUTE.file] = carrierproxy.rendered(ROUTE)
+
+    # act / assert
+    assert served == ROUTE.said()
+    assert "not loaded" in carrierproxy.state(TARGET, ROUTE) and "broken.yml" in carrierproxy.state(TARGET, ROUTE)
 
 
 def test_the_proxys_stack_is_on_the_hosts_network_and_its_api_on_loopback() -> None:
@@ -177,7 +267,7 @@ def test_the_proxys_stack_is_on_the_hosts_network_and_its_api_on_loopback() -> N
     ([], "would lead nowhere"), ([("127.0.0.1", 8082)], "would lead nowhere")])
 def test_a_port_is_registered_only_when_it_is_published_on_loopback_alone(monkeypatch, bindings, said) -> None:
     # arrange
-    ports = [{"IP": ip, "PublicPort": port, "Type": "tcp"} for ip, port in bindings]
+    ports = [_bound(ip, port, port) for ip, port in bindings]
     monkeypatch.setattr(portainer, "_docker_json", lambda *a, **k: [{"Id": "x", "Ports": ports}])
     target = portainer.PortainerTarget("https://portainer.local", "t", 3, "app-prod")
 
@@ -187,6 +277,39 @@ def test_a_port_is_registered_only_when_it_is_published_on_loopback_alone(monkey
             carrierproxy.closed(target, ROUTE)
     else:
         carrierproxy.closed(target, ROUTE)
+
+
+def _listed(monkeypatch, *containers: dict) -> None:
+    monkeypatch.setattr(portainer, "_docker_json", lambda *a, **k: list(containers))
+
+
+def _bound(ip: str, public: int, private: int) -> dict:
+    return {"IP": ip, "PublicPort": public, "PrivatePort": private, "Type": "tcp"}
+
+
+def test_the_same_container_port_published_a_second_time_outside_is_refused(monkeypatch) -> None:
+    # arrange
+    inside, again, other = _bound("127.0.0.1", 8081, 80), _bound("0.0.0.0", 9000, 80), _bound("0.0.0.0", 9000, 443)
+
+    # act / assert
+    _listed(monkeypatch, {"Id": "x", "Ports": [inside, again]})
+    with pytest.raises(carrierproxy.ProxyError, match="9000"):
+        carrierproxy.closed(TARGET, ROUTE)
+    _listed(monkeypatch, {"Id": "x", "Ports": [inside, other]})
+    carrierproxy.closed(TARGET, ROUTE)
+
+
+def test_a_container_on_the_hosts_network_is_named_in_a_warning(monkeypatch, capsys) -> None:
+    # arrange
+    _listed(monkeypatch, {"Id": "x", "Ports": [_bound("127.0.0.1", 8081, 80)]},
+            {"Id": "y", "Names": ["/app-prod-side-1"], "HostConfig": {"NetworkMode": "host"}, "Ports": []})
+
+    # act
+    carrierproxy.closed(TARGET, ROUTE)
+    printed = capsys.readouterr()
+
+    # assert
+    assert "app-prod-side-1" in printed.out + printed.err and "host's network" in printed.out + printed.err
 
 
 # --- the order of the commands ------------------------------------------------------------------------
@@ -304,6 +427,37 @@ def test_down_frees_the_name_after_the_stack_is_gone_and_not_when_it_stayed(call
     assert kept == [] and seen == ["free p prod"]
 
 
+def test_down_without_a_proxy_warns_that_a_declared_name_comes_back(calls, monkeypatch, capsys) -> None:
+    # arrange: only the proxy's container is missing; `withdraw` is the real one
+    write, seen = calls
+    monkeypatch.setattr(carrierproxy, "withdraw", WITHDRAW)
+    monkeypatch.setattr(portainer, "_docker_json", lambda *a, **k: [])
+
+    # act
+    rc = portainer.PortainerBackend().destroy(write(NAMED))
+    named = capsys.readouterr()
+    portainer.PortainerBackend().destroy(write(None))
+    nameless = capsys.readouterr()
+
+    # assert
+    assert rc == 0 and "app.lan" in named.out + named.err and "deploy:carrier" in named.out + named.err
+    assert "deploy:carrier" not in nameless.out + nameless.err
+
+
+def test_no_environment_is_deployed_to_or_removed_as_the_proxys_own_stack(calls, monkeypatch) -> None:
+    # arrange
+    write, seen = calls
+    env = write(NAMED)
+    monkeypatch.setenv("PORTAINER_STACK", carrierproxy.STACK)
+
+    # act / assert
+    with pytest.raises(portainer.PortainerError, match="the proxy's own stack"):
+        _deploy(env)
+    with pytest.raises(portainer.PortainerError, match="the proxy's own stack"):
+        portainer.PortainerBackend().destroy(env)
+    assert seen == []
+
+
 def test_status_shows_the_name(calls, monkeypatch) -> None:
     # arrange
     write, _ = calls
@@ -323,6 +477,17 @@ def test_deploy_carrier_sets_the_proxy_up_in_a_portainer_somebody_else_built(cal
     # arrange
     write, seen = calls
     write(NAMED)
+    monkeypatch.setattr(carrierproxy, "install", lambda target: seen.append(f"install {target.stack_name}") or "created")
+
+    # act / assert
+    assert carrier.up("prod") == 0 and seen == [f"install {carrierproxy.STACK}"]
+
+
+def test_an_exported_stack_name_never_becomes_the_proxys(calls, monkeypatch) -> None:
+    # arrange: it names the application's stack, which `deploy` would replace, with prune
+    write, seen = calls
+    write(NAMED)
+    monkeypatch.setenv("PORTAINER_STACK", "app-prod")
     monkeypatch.setattr(carrierproxy, "install", lambda target: seen.append(f"install {target.stack_name}") or "created")
 
     # act / assert

@@ -27,6 +27,7 @@ from portainerlab import running_portainer
 from simplon.adapters import carrierproxy, portainer
 from simplon.adapters.carrierproxy import Route
 from simplon.manifest import context, deployment, environments
+from simplon.tasks import carrier
 
 pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run Portainer on")
 
@@ -121,7 +122,8 @@ def test_without_a_proxy_a_name_is_refused_and_a_teardown_has_nothing_to_free(la
     # act / assert
     with pytest.raises(carrierproxy.NoProxy, match="deploy:carrier"):
         carrierproxy.check(proxy, Route("plain.lan", "p", "prod", names["app"], ports["web"]))
-    assert carrierproxy.withdraw(proxy, "p", "prod") == ""
+    with pytest.raises(carrierproxy.NoProxy):
+        carrierproxy.withdraw(proxy, "p", "prod")
 
 
 def test_a_taken_port_names_its_holder_and_leaves_no_proxy(lab, monkeypatch) -> None:
@@ -135,6 +137,27 @@ def test_a_taken_port_names_its_holder_and_leaves_no_proxy(lab, monkeypatch) -> 
     with pytest.raises(carrierproxy.ProxyError, match=f"port {ports['open']} is taken: container {names['second']}-open-1 "):
         carrierproxy.install(proxy)
     assert portainer.find_stack(proxy) is None
+
+
+def test_deploy_carrier_leaves_the_stack_an_exported_name_points_at_alone(lab, monkeypatch, tmp_path) -> None:
+    # arrange
+    stack, ports, names, _ = lab
+    app, proxy = stack(names["app"]), stack(names["proxy"])
+    document = {"carriers": {"haus": {"portainer": {"url_from": "HAUS", "endpoint": app.endpoint_id}, "proxy": {}}},
+                "cd": {"default": "prod", "environments": {"prod": {"backend": "portainer", "carrier": "haus"}}}}
+    (tmp_path / "q.yaml").write_text(json.dumps(document), encoding="utf-8")
+    monkeypatch.setattr(context, "_current", context.ProductContext("q", tmp_path, tmp_path / "q.yaml"))
+    monkeypatch.setenv("HAUS_URL", app.url)
+    monkeypatch.setenv("HAUS_TOKEN", app.token)
+    monkeypatch.setenv("PORTAINER_STACK", names["app"])
+    before = [one.name for one in portainer.stack_instance(app).containers]
+
+    # act
+    rc = carrier.up("prod")
+
+    # assert
+    assert rc == 0 and portainer.find_stack(proxy) is not None
+    assert [one.name for one in portainer.stack_instance(app).containers] == before
 
 
 def test_a_name_leads_to_its_environment_and_any_other_to_none(lab) -> None:
@@ -198,7 +221,7 @@ def test_a_second_claim_is_refused_and_the_first_keeps_the_name(lab) -> None:
     # act / assert
     with pytest.raises(carrierproxy.ProxyError, match="belongs to p prod"):
         carrierproxy.check(proxy, second)
-    with pytest.raises(carrierproxy.ProxyError, match="was taken by p prod"):
+    with pytest.raises(carrierproxy.ProxyError, match="was not registered.*belongs to p prod"):
         carrierproxy.register(proxy, second)
     assert "Name: plain" in _ask(ports["http"], "plain.lan", lan)[1]
 
@@ -221,7 +244,7 @@ def test_the_real_port_443_is_not_written_into_the_redirect(lab, monkeypatch) ->
     monkeypatch.setattr(carrierproxy, "HTTPS_PORT", 443)
 
     # act
-    carrierproxy.register(proxy, Route("real.lan", "p", "real", names["app"], ports["tls"], https=True))
+    carrierproxy.register(proxy, Route("real.lan", "p", "real", names["app"], _free(), https=True))
 
     # assert
     assert _ask(ports["http"], "real.lan", path="/a")[2] == "https://real.lan/a"
@@ -233,13 +256,13 @@ def test_deploy_up_and_down_of_the_shipped_backend(lab, monkeypatch, tmp_path) -
     stack, ports, names, _ = lab
     proxy, second = stack(names["proxy"]), stack(names["second"])
 
-    def product(host: str, publish: str) -> environments.Environment:
+    def product(host: str, *publish: str) -> environments.Environment:
         document = {"carriers": {"haus": {"portainer": {"url_from": "HAUS", "endpoint": proxy.endpoint_id}, "proxy": {}}},
                     "cd": {"default": "prod", "environments": {"prod": {
                         "backend": "portainer", "carrier": "haus", "stack": names["second"],
                         "repository": {"url": "github.com/acme/app"}, "proxy": {"host": host, "port": ports["open"]}}}}}
         (tmp_path / "q.yaml").write_text(json.dumps(document), encoding="utf-8")
-        text = f"services: {{open: {{image: '{WHOAMI}', command: [--name, by-up], ports: ['{publish}:80']}}}}"
+        text = f"services: {{open: {{image: '{WHOAMI}', command: [--name, by-up], ports: {[f'{one}:80' for one in publish]}}}}}"
 
         def brought_up(target, repository, credential, env_vars):
             said = portainer.deploy(target, text, env_vars)
@@ -266,6 +289,15 @@ def test_deploy_up_and_down_of_the_shipped_backend(lab, monkeypatch, tmp_path) -
     # an open port is red and the name leads nowhere
     assert up(product("two.lan", str(ports["open"]))) != 0
     assert _ask(ports["http"], "two.lan")[0] == 404
+    # so is the same container port under a second number
+    assert up(product("two.lan", f"127.0.0.1:{ports['open']}", str(_free()))) != 0
+    assert _ask(ports["http"], "two.lan")[0] == 404
+    # a port that a route left behind leads to is refused with the stack untouched
+    carrierproxy.register(proxy, Route("left.lan", "gone", "prod", "gone-prod", ports["open"]))
+    before = portainer.stack_instance(second).containers
+    assert up(product("two.lan", f"127.0.0.1:{ports['open']}")) != 0
+    assert portainer.stack_instance(second).containers == before
+    assert carrierproxy.withdraw(proxy, "gone", "prod") == "left.lan"
     # closed, it is reached by name; and `down` frees it
     env = product("two.lan", f"127.0.0.1:{ports['open']}")
     assert up(env) == 0
@@ -286,11 +318,20 @@ def test_a_file_the_proxy_cannot_read_is_red_and_says_why(lab, monkeypatch) -> N
 
     # act / assert
     try:
+        late = Route("late.lan", "p", "late", names["app"], _free())
         with pytest.raises(carrierproxy.ProxyError, match="broken.yml"):
-            carrierproxy.register(proxy, Route("late.lan", "p", "late", names["app"], ports["web"]))
+            carrierproxy.register(proxy, late)
+        assert "not loaded" in carrierproxy.state(proxy, late)
+        # a name is not free while the proxy goes on serving it, and a second run says so again
+        for _ in range(2):
+            with pytest.raises(carrierproxy.ProxyError, match="still serves it.*broken.yml"):
+                carrierproxy.withdraw(proxy, "p", "prod")
+        assert _ask(ports["http"], "plain.lan", _lan())[0] == 200
     finally:
         carrierproxy._strike(proxy, container, "broken.yml")
-        carrierproxy.withdraw(proxy, "p", "late")
+    assert carrierproxy._until(lambda: carrierproxy.state(proxy, late) == late.said(), 15)
+    assert carrierproxy.withdraw(proxy, "p", "late") == "late.lan"
+    carrierproxy.register(proxy, Route("plain.lan", "p", "prod", names["app"], ports["web"], networks=(f"{_lan()}/32",)))
 
 
 def test_a_teardown_frees_the_name_and_the_others_stay(lab) -> None:

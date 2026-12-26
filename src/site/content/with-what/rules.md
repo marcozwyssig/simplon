@@ -71,11 +71,11 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 670 | nothing - the declaration had no working meaning |
+| diagnosis | 671 | nothing - the declaration had no working meaning |
 | expression rule | 93 | something it could otherwise have said |
-| **all load-time refusals** | **763** | |
+| **all load-time refusals** | **764** | |
 
-si#1338 added ten diagnoses and one expression rule around `proxy:`, the name an environment is reached under. The
+si#1338 added eleven diagnoses and one expression rule around `proxy:`, the name an environment is reached under. The
 diagnoses: a name, a port or a network the proxy could not serve, a name nothing would register, and one name for two
 environments. The expression rule: a key the block does not take, since a misspelt `networks:` would let every client in.
 

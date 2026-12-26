@@ -743,6 +743,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("environments", "_proxy", "a number from 1 to 65535"): DIAGNOSIS,
     ("environments", "_networks", "must be a list of networks"): DIAGNOSIS,
     ("environments", "_networks", "is no network"): DIAGNOSIS,
+    ("environments", "_networks", "names an interface of one machine"): DIAGNOSIS,
     ("environments", "_check_proxied", "backend registers a name, so nothing would"): DIAGNOSIS,
     ("environments", "_check_proxied", "there is no proxy to register it with"): DIAGNOSIS,
     ("environments", "_check_proxied", "both claim the name"): DIAGNOSIS,

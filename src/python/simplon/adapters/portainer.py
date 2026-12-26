@@ -1308,7 +1308,10 @@ class PortainerBackend:
         def named() -> None:
             assert proxy is not None
             if route is None:
-                freed = carrierproxy.withdraw(proxy, context.current().name, env.name)
+                try:
+                    freed = carrierproxy.withdraw(proxy, context.current().name, env.name)
+                except carrierproxy.NoProxy:
+                    freed = ""
                 log.ok(f"{freed} no longer leads to {env.name}" if freed else f"{env.name} has no name on this carrier")
                 return
             carrierproxy.closed(target, route)
@@ -1335,7 +1338,16 @@ class PortainerBackend:
         proxy = _proxy_for(env, target)
 
         def free() -> None:
-            freed = carrierproxy.withdraw(proxy, context.current().name, env.name) if proxy is not None else ""
+            if proxy is None:
+                return
+            try:
+                freed = carrierproxy.withdraw(proxy, context.current().name, env.name)
+            except carrierproxy.NoProxy as error:
+                if env.proxy is not None:
+                    log.warn(f"the name {env.proxy.host} could not be freed: {error}. If it was registered, its route is "
+                             f"kept and leads to port {env.proxy.port} again after the next `deploy:carrier`; run "
+                             f"`deploy:down` once more after that")
+                return
             if freed:
                 log.ok(f"the name {freed} is free")
 
@@ -1528,8 +1540,15 @@ def _target_for(env: "Environment") -> "tuple[PortainerTarget, Repository]":
             f"environment '{env.name}' names no `repository:`, and this backend deploys by handing "
             f"Portainer one to clone. It takes a `url:`, and a `compose:` when the document is not at "
             f"the repository root")
-    carriers = carrierspec.declared(context.current().manifest_data())
-    return PortainerTarget.from_carrier(carriers[env.carrier], env.stack), env.repository
+    from simplon.adapters import carrierproxy
+
+    carrier = carrierspec.declared(context.current().manifest_data())[env.carrier]
+    target = PortainerTarget.from_carrier(carrier, env.stack)
+    if carrier.proxy and target.stack_name.lower() == carrierproxy.STACK:
+        raise PortainerError(
+            f"environment '{env.name}' would act on {carrierproxy.STACK}, the proxy's own stack, which every name on "
+            f"carrier '{carrier.name}' runs through. Give it another `stack:`, or unset PORTAINER_STACK if that names it")
+    return target, env.repository
 
 
 def _proxy_for(env: "Environment", target: PortainerTarget) -> "PortainerTarget | None":

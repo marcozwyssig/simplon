@@ -4550,15 +4550,27 @@ cd:
 | `networks:` | the networks a client may come from; every other one is turned away. Left out, every client gets in, and `deploy up` says so |
 
 **The compose document publishes the port on loopback only**, as `127.0.0.1:8081:80`, so that the name is the one way
-in. The kernel checks that and does not rewrite the document: a port open past the proxy is red, and the name is not
-registered.
+in. The kernel does not rewrite the document. Once the stack is up, it reads what Docker publishes and registers the name only when
+
+- a running container of the stack publishes the port on `127.0.0.1`,
+- the port is not published on any other address, and
+- the container port behind it is not published on any other address under a second number either.
+
+Another port of the stack that is open from outside is a warning, and so is a container on the host's network: Docker
+does not say what that one listens on, so it is not checked.
 
 - **`deploy carrier`** puts the proxy (Traefik) into the carrier's Portainer as the stack `simplon-proxy`, also on a carrier with only
   `portainer:`. A port that is taken is refused with the name of the container that holds it, if one does. On a
   carrier made in the same run the API token is not in the environment yet; that phase is red and asks for a second run.
-- **`deploy up`** refuses a name another product or environment holds, before the stack is touched. It registers the
+- **`deploy up`** refuses a name another product or environment holds, before the stack is touched, and a port another
+  name leads to: a route whose stack is gone would otherwise serve the new one under the old name. It registers the
   name once the stack is up, and is green only when the proxy has taken it over.
-- **`deploy down`** frees the name. **`monitor status`** shows it.
+- **`deploy down`** frees the name and is green only when the proxy has let it go. Without a proxy to ask it warns: the
+  route is kept in the volume and comes back with the next `deploy carrier`; run `deploy down` once more after that.
+- **`monitor status`** shows the name, and whether the proxy has loaded it.
+
+**`simplon-proxy` is the proxy's own stack.** An environment on that carrier whose stack has this name is refused, also
+when `PORTAINER_STACK` says so.
 
 **One proxy per Docker host.** A Portainer that manages several servers has one carrier per server here, each with its
 own `endpoint:` and its own proxy. A name claimed twice is found on one server and not across two.

@@ -42,6 +42,7 @@ import os
 import re
 import shutil
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Iterator, Mapping
 
@@ -1377,7 +1378,9 @@ def _proxy_phase(carrier: carrierspec.Carrier) -> steps.Phase:
     so a Portainer somebody else built gets it too."""
     def proxied() -> int:
         try:
-            target = portainer.PortainerTarget.from_carrier(carrier, carrierproxy.STACK)
+            # `from_carrier` lets an exported PORTAINER_STACK win, and that names an application's stack
+            target = replace(portainer.PortainerTarget.from_carrier(carrier, carrierproxy.STACK),
+                             stack_name=carrierproxy.STACK)
         except portainer.PortainerError as error:
             log.error(f"the proxy is not set up yet: {error} On a carrier made just now the token is the one shown at the "
                       f"end of this run; set it and run this command again")

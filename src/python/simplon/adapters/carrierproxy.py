@@ -170,16 +170,26 @@ def claimed(text: str) -> "Route | None":
         return None
 
 
-def holder(files: "Mapping[str, str]", route: Route) -> str:
-    """Who holds the route's name besides this environment itself, or ""."""
+def conflict(files: "Mapping[str, str]", route: Route) -> str:
+    """What another file holds of this route, with the way out, or "".
+
+    THE PORT AS WELL AS THE NAME: a route whose stack is gone leads to whatever listens on its port next, under the old
+    name and past the new one's networks."""
     for file, text in sorted(files.items()):
         if file == route.file:
             continue
-        claim = claimed(text)
+        claim, by_hand = claimed(text), f"remove {file} from the volume {STACK}-routes"
         if claim is not None and claim.host == route.host:
-            return f"{claim.owner} (stack {claim.stack})"
-        if claim is None and f"(`{route.host}`)" in text.lower():
-            return f"the file {ROUTES}/{file}, which simplon did not write"
+            return (f"the name {route.host} belongs to {claim.owner} (stack {claim.stack}) on this carrier. Take another "
+                    f"`proxy: host:`, or free it with that environment's `deploy:down`; if that environment no longer "
+                    f"exists, {by_hand}")
+        if claim is not None and claim.port == route.port:
+            return (f"port {route.port} is where the name {claim.host} of {claim.owner} (stack {claim.stack}) leads, so "
+                    f"this environment would also answer under that name. Take another port, or free it with that "
+                    f"environment's `deploy:down`; if that environment no longer exists, {by_hand}")
+        if claim is None and (f"(`{route.host}`)" in text.lower() or re.search(rf":{route.port}(?!\d)", text)):
+            return (f"the file {ROUTES}/{file}, which simplon did not write, names {route.host} or port {route.port}. Take "
+                    f"another one, or {by_hand}")
     return ""
 
 
@@ -264,6 +274,28 @@ def _loaded(proxy: portainer.PortainerTarget, container: str, router: str, kind:
     return code == 0 and '"status":"enabled"' in said.replace(" ", "")
 
 
+def _serves(proxy: portainer.PortainerTarget, container: str, text: str) -> bool:
+    """Whether the proxy has loaded every router of this route file."""
+    named = [(name, kind) for kind, part in yaml.safe_load(text).items() for name in part["routers"]]
+    return bool(named) and all(_loaded(proxy, container, name, kind) for name, kind in named)
+
+
+def _still(proxy: portainer.PortainerTarget, container: str, owner: str) -> bool:
+    """Whether the proxy has any router of this environment loaded, whatever its content was."""
+    for kind in ("http", "tcp"):
+        code, said = _inside(proxy, container, ["wget", "-q", "-O", "-", f"http://{_LOOPBACK}:{API_PORT}/api/{kind}/"
+                                                                         f"routers?per_page=1000&search={owner}"])
+        try:
+            listed = json.loads(said) if code == 0 else None
+        except ValueError:
+            listed = None
+        if not isinstance(listed, list):
+            raise ProxyError(f"the proxy does not say which names it serves: {said.strip()[:200] or f'wget exited {code}'}")
+        if any(str(one.get("name")).startswith(f"{owner}-") for one in listed):
+            return True
+    return False
+
+
 def _until(done: "Callable[[], bool]", seconds: float) -> bool:
     deadline = time.monotonic() + seconds
     while not done():
@@ -326,15 +358,17 @@ def _publisher(proxy: portainer.PortainerTarget, port: int) -> str:
 
 
 def check(proxy: portainer.PortainerTarget, route: Route) -> None:
-    """Refuse before anything is changed: no proxy, one that does not run, or a name somebody else holds."""
-    held = holder(files(proxy, _running(proxy)), route)
+    """Refuse before anything is changed: no proxy, one that does not run, or a name or port somebody else holds."""
+    held = conflict(files(proxy, _running(proxy)), route)
     if held:
-        raise ProxyError(f"the name {route.host} belongs to {held} on this carrier, so nothing was deployed. Take "
-                         f"another `proxy: host:`, or free it with that environment's `deploy:down`")
+        raise ProxyError(f"nothing was deployed: {held}")
 
 
 def closed(stack: portainer.PortainerTarget, route: Route) -> None:
-    """Refuse a route whose port is open past the proxy, or that nothing listens on."""
+    """Refuse a route whose port is open past the proxy, under whatever number, or that nothing listens on.
+
+    Read from what Docker publishes. A container on the host's network publishes nothing and may listen anywhere, so it is
+    named in a warning."""
     filters = json.dumps({"label": [f"{portainer._PROJECT_LABEL}={stack.stack_name}"], "status": ["running"]})
     listed = portainer._docker_json(stack, "GET", "/containers/json?filters=" + urllib.parse.quote(filters))
     if not isinstance(listed, list):
@@ -349,9 +383,28 @@ def closed(stack: portainer.PortainerTarget, route: Route) -> None:
     if (_LOOPBACK, route.port) not in ports:
         raise ProxyError(f"no running container of stack {stack.stack_name} publishes {_LOOPBACK}:{route.port}, so "
                          f"{route.host} would lead nowhere and was not registered; {remedy}")
+    again = sorted({int(p["PublicPort"]) for one in listed for inner in _behind(one, route.port)
+                    for p in one.get("Ports") or [] if p.get("PublicPort") and p.get("Type") == "tcp"
+                    and p.get("PrivatePort") == inner and not _local(str(p.get("IP") or ""))})
+    if again:
+        raise ProxyError(f"what {route.host} leads to is also published on port {', '.join(map(str, again))} for "
+                         f"everybody, past the proxy. The stack is up and {route.host} was not registered; publish that "
+                         f"container port on {_LOOPBACK} only")
+    on_host = sorted(str((one.get("Names") or [one["Id"]])[0]).lstrip("/") for one in listed
+                     if (one.get("HostConfig") or {}).get("NetworkMode") == "host")
+    if on_host:
+        log.warn(f"{', '.join(on_host)} of stack {stack.stack_name} is on the host's network, where Docker does not say "
+                 f"what it listens on; whether it is open past the proxy was not checked")
     others = sorted({port for ip, port in ports if port != route.port and not _local(ip)})
     if others:
         log.warn(f"stack {stack.stack_name} also publishes {', '.join(map(str, others))} past the proxy")
+
+
+def _behind(one: "Mapping[str, object]", port: int) -> "set[object]":
+    """The container ports that this machine's own `port` leads to in this container."""
+    ports = one.get("Ports")
+    return {p.get("PrivatePort") for p in ports if p.get("PublicPort") == port and p.get("Type") == "tcp"
+            } if isinstance(ports, list) else set()
 
 
 def _local(ip: str) -> bool:
@@ -361,32 +414,40 @@ def _local(ip: str) -> bool:
 def register(proxy: portainer.PortainerTarget, route: Route) -> None:
     """Write the route and wait until the proxy has taken it over."""
     container = _running(proxy)
-    _write(proxy, container, route.file, rendered(route))
-    # two runs can both have found the name free, so what stands there now decides
-    held = holder(files(proxy, container), route)
+    text = rendered(route)
+    _write(proxy, container, route.file, text)
+    # two runs can both have found the name and the port free, so what stands there now decides
+    held = conflict(files(proxy, container), route)
     if held:
         _strike(proxy, container, route.file)
-        raise ProxyError(f"the name {route.host} was taken by {held} while this deployment ran, so it was not registered")
-    kinds = ("tcp", "http") if route.https else ("http",)
-    if not _until(lambda: all(_loaded(proxy, container, route.router, kind) for kind in kinds), LOAD_S):
+        raise ProxyError(f"{route.host} was not registered, because this changed while the deployment ran: {held}")
+    if not _until(lambda: _serves(proxy, container, text), LOAD_S):
         raise ProxyError(f"the proxy did not take {route.host} over within {LOAD_S:.0f}s; {_complaint(proxy, container)}")
     if not route.networks:
         log.warn(f"{route.host} names no `networks:`, so every client that reaches the carrier reaches it")
 
 
 def withdraw(proxy: portainer.PortainerTarget, product: str, environment: str) -> str:
-    """Free the name of this environment. The name that was freed, or "" when it had none."""
-    try:
-        container, _ = _container(proxy)
-    except NoProxy:
+    """Free the name of this environment, which it is when the proxy has let it go. The name, or "" when it had none;
+    `NoProxy` when there is nobody to ask.
+
+    Also asked when there is no file any more: a run before this one may have removed it from a proxy that did not look."""
+    container, state = _container(proxy)
+    owner = _of_owner(product, environment)
+    text = files(proxy, container).get(f"{owner}.yml")
+    if text is None and state != "running":
         return ""
-    file = _of_owner(product, environment) + ".yml"
-    text = files(proxy, container).get(file)
-    if text is None:
+    container = _running(proxy)
+    if text is None and not _still(proxy, container, owner):
         return ""
-    _strike(proxy, _running(proxy), file)
-    old = claimed(text)
-    return old.host if old is not None else file
+    old = claimed(text or "")
+    name = old.host if old is not None else f"the name of {product} {environment}"
+    if text is not None:
+        _strike(proxy, container, f"{owner}.yml")
+    if not _until(lambda: not _still(proxy, container, owner), LOAD_S):
+        raise ProxyError(f"the route of {name} is removed and the proxy still serves it after {LOAD_S:.0f}s; "
+                         f"{_complaint(proxy, container)}")
+    return name
 
 
 def state(proxy: portainer.PortainerTarget, route: Route) -> str:
@@ -394,11 +455,13 @@ def state(proxy: portainer.PortainerTarget, route: Route) -> str:
     try:
         container = _running(proxy)
         text = files(proxy, container).get(route.file)
+        there = claimed(text or "")
+        if text is not None and there is not None and not _serves(proxy, container, text):
+            return f"{there.url}: registered and not loaded by the proxy; {_complaint(proxy, container)}"
     except ProxyError as error:
         return f"{route.url}: not reachable, {error}"
     if text is None:
         return f"{route.url}: declared and not registered; `deploy:up` does that"
-    there = claimed(text)
     if there != route:
         return f"{there.said() if there else route.url} (the manifest says {route.said()}; `deploy:up` changes it)"
     return route.said()

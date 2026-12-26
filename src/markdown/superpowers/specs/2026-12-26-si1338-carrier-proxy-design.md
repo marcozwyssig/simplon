@@ -63,8 +63,16 @@ cd:
   `port:` that is published on anything but loopback is red, and no route is written. Then it writes the route and asks
   the proxy whether it has loaded it. The router's name carries a digest of the route, so an older route of the same
   environment cannot pass for the new one. An environment that no longer declares a name has its old one removed.
-- **`deploy:down`** removes the environment's own route after the stack is gone.
-- **`monitor:status`** shows the name.
+- **`deploy:down`** removes the environment's own route after the stack is gone, and waits until the proxy no longer
+  serves it: with a broken file in the volume it goes on doing so. Without a proxy it warns that the route comes back.
+- **`monitor:status`** shows the name, and whether the proxy has loaded it.
+
+A port is claimed like a name. A route whose stack was removed by hand leads to whatever listens on its port next, under
+the old name and past the new one's networks, so `deploy:up` refuses a port another route leads to. It also refuses when
+the container port behind the name is published to the outside under a second number.
+
+The proxy's stack is always `simplon-proxy`. An exported `PORTAINER_STACK` names an application's stack and never this
+one, and an environment that would act on `simplon-proxy` is refused.
 
 One route file per environment, named by product and environment, holding who claims the name. The kernel renders it, so
 no manifest value is spliced into text. That matters because one broken file stops every later change for all products.

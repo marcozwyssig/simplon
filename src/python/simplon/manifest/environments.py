@@ -358,6 +358,9 @@ def _networks(raw: object, where: str) -> tuple[str, ...]:
             f"{where}: `proxy: networks:` must be a list of networks such as `[10.0.0.0/24]`, not {raw!r}. Leave it out "
             f"to let every client in")
     for entry in raw:
+        if "%" in str(entry):
+            raise ValueError(f"{where}: `proxy: networks:` entry {entry!r} names an interface of one machine after the "
+                             f"`%`, which the proxy cannot compare a client with; write the network alone")
         try:
             ipaddress.ip_network(str(entry))
         except ValueError as error:

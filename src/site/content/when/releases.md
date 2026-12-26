@@ -38,7 +38,8 @@ the Portainer variables on.
 - **Environments on one carrier are reached under names instead of ports** (si#1338). `deploy:carrier` sets up one
   shared proxy as a stack in the carrier's Portainer, `deploy:up` registers the environment's name, `deploy:down` frees it and
   `monitor:status` shows it. HTTPS is passed through, so a product keeps its certificate. The networks a name may be
-  reached from stand in the manifest, and a name somebody else holds is refused before anything changes.
+  reached from stand in the manifest, and a name or a port somebody else holds is refused before
+  anything changes.
 
 **Also in this release:** the kernel pins its own 0.88.0 image (#1390).
 
