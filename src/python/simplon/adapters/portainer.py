@@ -1171,15 +1171,19 @@ def stack_instance(target: PortainerTarget, secret: "Iterable[str]" = ()) -> ins
         note = str(unsettled)
     if stack.get("Status") == STATUS_INACTIVE:
         note = f"stack {target.stack_name} is stopped"
-    return instancerecord.Found(containers, record, note, lambda container: _container_log(target, container.id))
+    return instancerecord.Found(containers, record, note, lambda container: _container_log(target, container.id, secret))
 
 
-def _container_log(target: PortainerTarget, container: str) -> str:
-    """A container's whole log through Portainer. Docker frames the stream only where there is no terminal."""
+def _container_log(target: PortainerTarget, container: str, secret: "Iterable[str]" = ()) -> str:
+    """A container's whole log through Portainer. Docker frames the stream only where there is no terminal.
+
+    The container's own values for the `secret` names are registered beside the stack's: after a deployment that failed
+    it still runs, and prints, the value from before, which the stack no longer holds."""
     seen = _docker_json(target, "GET", f"/containers/{container}/json")
     config = seen.get("Config") if isinstance(seen, dict) else None
     if not isinstance(config, dict):
         raise PortainerError(f"Docker did not describe container {container[:12]}")
+    instancerecord.hide(instancerecord.environment(config), secret)
     try:
         with _docker(target, "GET", f"/containers/{container}/logs?stdout=1&stderr=1&timestamps=1") as answer:
             raw = answer.read()

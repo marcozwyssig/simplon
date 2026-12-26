@@ -257,10 +257,16 @@ def inspected(names: "list[str]", secret: Iterable[str] = ()) -> tuple[Container
     try:
         seen = json.loads(asked.out or "[]")
         for one in seen:
-            hide(dict(entry.partition("=")[::2] for entry in one["Config"].get("Env") or ()), secret)
+            hide(environment(one["Config"]), secret)
         return tuple(_container(one) for one in seen)
     except (ValueError, KeyError, TypeError) as error:
         raise Unreadable(f"docker's answer about the containers is not readable: {error}") from error
+
+
+def environment(config: Mapping[str, object]) -> dict[str, str]:
+    """The variables a container runs with, off the `Config` docker describes it by."""
+    held = config.get("Env")
+    return dict(str(entry).partition("=")[::2] for entry in held) if isinstance(held, list) else {}
 
 
 def hide(values: Mapping[str, str], secret: Iterable[str]) -> None:

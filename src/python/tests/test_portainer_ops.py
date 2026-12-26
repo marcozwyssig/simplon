@@ -12,9 +12,12 @@ AAA throughout.
 """
 from __future__ import annotations
 
+import io
+
 import pytest
 
 from simplon.adapters import portainer
+from simplon.kernel import secrets
 from simplon.manifest import context
 from simplon.tasks import deploy
 
@@ -354,3 +357,25 @@ def test_the_callers_tail_is_appended_to_the_bound_argv_and_the_rc_is_the_comman
     assert rc == 3
     assert seen == [("backend", ["python", "-m", "app.backup", "restore", "snap.db"],
                      {"cwd": "/backups", "timeout": portainer.RUN_TIMEOUT_S})]
+
+
+def test_a_log_masks_the_value_the_container_runs_with_and_not_only_the_stacks(monkeypatch):
+    """si#684: after a failed deployment the stack holds the new value and the container prints the old one."""
+    # arrange
+    target = portainer.PortainerTarget("https://portainer.local", "t", 1, "app")
+    monkeypatch.setattr(portainer, "find_stack", lambda _: {
+        "Status": 1, "Env": [{"name": "DB_PASSWORD", "value": "canary-new"}]})
+    monkeypatch.setattr(portainer, "_docker_json", lambda _t, _m, path, *_: (
+        [{"Id": "c1", "Names": ["/app-db-1"], "State": "running"}] if path.startswith("/containers/json")
+        else {"Config": {"Tty": True, "Env": ["DB_PASSWORD=canary-old"]}}))
+    monkeypatch.setattr(portainer, "_docker", lambda *_a, **_k: io.BytesIO(b"canary-old canary-new\n"))
+
+    # act
+    found = portainer.stack_instance(target, ("DB_PASSWORD",))
+    text = found.read(found.containers[0])
+
+    # assert
+    try:
+        assert "canary" in text and "canary" not in secrets.redact(text)
+    finally:
+        secrets.reset()
