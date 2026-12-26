@@ -1,0 +1,84 @@
+# One proxy per carrier: environments under names (si#1338)
+
+## Decided by Marco (2026-12-25 and 2026-12-26)
+
+- Opt-in per environment. An environment that names no host keeps its port and changes in nothing.
+- Port 80 taken when the proxy is set up: the command refuses and names who holds it.
+- Allowed networks per name; the proxy turns every other client away.
+- A second claim on a name is refused before anything changes, and the message names the holder. `deploy:down` frees it.
+- An environment with a name is reachable through the name only. Its own port is closed from outside.
+
+## Measured (Traefik 3.8.3 on this machine, 2026-12-26)
+
+| Question | Answer |
+|---|---|
+| Does a new route file work without a restart? | yes, within seconds; removing the file gives 404 |
+| An unknown name, or the bare address | 404, never some environment |
+| Proxy on a bridge network, the app's port on `127.0.0.1` | 502: the proxy cannot reach it |
+| Proxy on the host's network, the app's port on `127.0.0.1` | works; the port is closed from the machine's LAN address |
+| Allowed networks, proxy on the host's network | 200 from an allowed address, 403 from any other |
+| A forged `X-Forwarded-For` | still 403 |
+| Port taken | the proxy exits 1; the bind error stands in its log |
+| Restart of the proxy | routes are kept (they lie in a volume) |
+| One broken route file | every later change is ignored until it is repaired; the old routes go on |
+
+Not measured: a client on another machine, a proxy inside an unprivileged LXC, and the way through Portainer's API.
+The first two need a real carrier, the last belongs to the end-to-end test.
+
+## The manifest
+
+```yaml
+carriers:
+  haus:
+    portainer: { url_from: PORTAINER }
+    proxy: {}                       # this carrier has the shared proxy
+
+cd:
+  environments:
+    prod:
+      backend: portainer
+      carrier: haus
+      proxy:
+        host: cockpit.lan
+        port: 8081                  # where the stack listens on the carrier's 127.0.0.1
+        networks: [10.0.0.0/24]     # left out: every client, and `deploy:up` says so
+```
+
+## What the commands do
+
+- **`deploy:carrier`** starts the proxy through Portainer's Docker API, as a phase of its own after Portainer. The same
+  way serves a carrier the kernel made and a Portainer somebody else built, which has no SSH way in. The proxy runs on
+  the host's network, restarts by itself, and keeps its routes in a volume. A free port is proved by the proxy
+  answering, not by looking first; when it is taken, the message names the container that publishes it, or says that
+  no container does. On a carrier made in this very run Portainer's token is new and not in the environment yet: the
+  phase says so and asks for a second run.
+- **`deploy:up`** first reads the routes: no proxy, or a name held by another product or environment, is refused before
+  the stack is touched. Then the stack comes up. Then the kernel reads the port bindings of the stack's containers. A
+  `port:` that is published on anything but loopback is red, and no route is written. Then it writes the route and asks
+  the proxy whether it has loaded it.
+- **`deploy:down`** removes the environment's own route after the stack is gone.
+- **`monitor:status`** shows the name.
+
+One route file per environment, named by product and environment, holding who claims the name. The kernel renders it, so
+no manifest value is spliced into text. That matters because one broken file stops every later change for all products.
+
+The port binding stands in the product's compose document (`127.0.0.1:8081:80`). The kernel checks it and does not
+rewrite it.
+
+## Limits, to be said on the site
+
+- The proxy is a single point of failure for the names on a carrier. Environments run on while it is down.
+- Two `deploy:up` runs at the same moment can both find a name free. The route is read back after writing, and the
+  later one is red.
+- Names are resolved by DNS entries made by hand. HTTPS is not part of this; port 443 stays free.
+- The allowed networks see the client's address. Behind another proxy or NAT that is the other machine's address.
+
+## Rejected, with what reopens it
+
+- **Labels on the product's containers** (Traefik's Docker provider): every product would write proxy configuration into
+  its compose document, and the proxy would need the Docker socket. Reopen if a stack needs several names per service.
+- **Caddy**: its routes change through one shared document or an admin API without files per environment. Reopen when
+  HTTPS with certificates of its own becomes a wish.
+- **A shared Docker network instead of loopback ports**: each compose document would have to join it. Reopen for a
+  product that cannot publish on loopback.
+- **Setting the proxy up inside `deploy:up`**: products with different kernel versions would replace each other's proxy.
