@@ -487,6 +487,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_uptodate typeOf simplon.architecture.Module {
     path = "tasks.uptodate"
   }
+  module m_tasks_packageserver typeOf simplon.architecture.Module {
+    path = "tasks.packageserver"
+  }
   module m_tasks_cachehandoff typeOf simplon.architecture.Module {
     path = "tasks.cachehandoff"
   }
