@@ -72,7 +72,7 @@ def test_submodules_configures_vcs_with_root_from_the_registered_context(monkeyp
     # arrange
     seen = {}
     monkeypatch.setattr(vcs_cmd.gitops, "configure", lambda root: seen.setdefault("root", root))
-    monkeypatch.setattr(vcs_cmd.gitops, "init_submodule", lambda: 0)
+    monkeypatch.setattr(vcs_cmd.gitops, "init_submodules", lambda: 0)
 
     # act
     vcs_cmd.submodules()

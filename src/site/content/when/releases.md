@@ -23,6 +23,22 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.93.0
+
+This is M4.1 (the gaps the products work around).
+
+**What a product has to do:** a product whose manifest has `submodules: {}` under `support git` deletes that line, or the
+load refuses it by name. A product that uses `support git submodules` places it: `support: groups: git: commands:
+submodules: { task: "vcs:submodules" }`. One that hid the command that way may delete the line; it loads either way.
+
+**What changed in every release:**
+
+- **`support git submodules` is no longer in every product** (si#1387): most have no submodule. The task stays,
+  initialises everything `.gitmodules` lists instead of `lib/platform` alone, and is red when there is no such file.
+
+**Also in this release:** the kernel pins its own 0.92.0 image (TODO-PIN-PR: the number of the pin pull request that
+follows v0.92.0).
+
 ## 0.92.0
 
 This is M2.4 (every product on its model), the part before the products move.

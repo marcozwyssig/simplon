@@ -285,14 +285,19 @@ def commit(message: str) -> int:
     return 0
 
 
-def init_submodule(path: str = "lib/platform") -> int:
-    """`git submodule update --init <path>` - init a vendored submodule a fresh worktree/clone needs
-    before the product's CLI can boot. git no-ops on an already-initialised checkout, so this composes
-    as a plain CLI command. `lib/platform` is only the family's conventional vendoring path
-    (netctl#434/#435/#658), not this kernel: simplon is installed from PyPI, never vendored. A product
-    vendoring something else passes its own path."""
+def init_submodules() -> int:
+    """`git submodule update --init`: every submodule `.gitmodules` lists, which a fresh worktree or clone needs.
+    git does nothing on a checkout that has them, so this composes as a plain CLI command. No path is named (si#1387):
+    which submodules there are is the product's own, and `.gitmodules` says it. git answers 0 where that file is
+    missing, which would read as "initialised", so that case is red here."""
     _require("git")
-    return 0 if git(ROOT, "submodule", "update", "--init", path).ok else 1
+    if not (ROOT / ".gitmodules").is_file():
+        log.error(f"{ROOT} has no .gitmodules, so there is no submodule to initialise; take the command out of the manifest")
+        return 1
+    done = git(ROOT, "submodule", "update", "--init")
+    if not done.ok:
+        log.error(f"git submodule update --init failed: {done.err.strip()}")
+    return 0 if done.ok else 1
 
 
 def default_branch() -> str:

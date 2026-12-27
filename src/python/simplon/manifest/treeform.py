@@ -630,6 +630,15 @@ def _refuse_a_folded_release(where: str, ref: str, spec: dict, task_ports: tuple
         f"`task:` off '{where}'")
 
 
+def _no_longer_placed(where: str, catalogue_tasks: dict) -> str:
+    """What an entry that refines a command of the kernel's has to hear when the kernel places none there (any more):
+    si#1387 took `support git submodules` out of every product, and one had written `submodules: {}`."""
+    name = where.rsplit(" ", 1)[-1]
+    offered = [f'`task: "{ref}"`' for ref in sorted(catalogue_tasks or {}) if ref.partition(":")[2] == name]
+    return (". An entry without either refines a command the kernel places, and the kernel places no command of that "
+            "name here: delete the entry" + (f", or place the task yourself with {' or '.join(offered)}" if offered else ""))
+
+
 def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: dict,
                  section_bound: dict[str, str], entry_bound: dict[str, tuple[str, ...]]) -> dict:
     if "impl" in spec:
@@ -655,7 +664,8 @@ def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: d
         if not spec.get("depends_on"):
             raise ValueError(
                 f"command '{where}' declares neither `task:` nor `depends_on:`. A command either "
-                f"instantiates a task or is an aggregate that plans other commands")
+                f"instantiates a task or is an aggregate that plans other commands"
+                f"{_no_longer_placed(where, catalogue_tasks)}")
         return spec
     # si#1126: `task:` beside `depends_on:` is a leaf that plans its dependencies before its own task.
 

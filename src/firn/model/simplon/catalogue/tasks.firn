@@ -91,8 +91,8 @@ vcs_auth_scopes typeOf simplon.pipeline.CatalogueTask {
 vcs_submodules typeOf simplon.pipeline.CatalogueTask {
   key = "vcs:submodules"
   body = "simplon.tasks.vcs:submodules"
-  help = "Initialise the lib/platform submodule"
-  details = "Runs git submodule update --init lib/platform, which a fresh worktree needs."
+  help = "Initialise the repository's git submodules"
+  details = "Runs git submodule update --init for all of .gitmodules, which a fresh clone needs."
   unattended = true
 }
 

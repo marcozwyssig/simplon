@@ -112,7 +112,7 @@ def test_a_provably_merged_branch_keeps_its_own_reason_under_the_flag():
     assert pr == ("delete", "pr-merged")
 
 
-# --- init_submodule (netctl#1280): git submodule update --init, no real subprocess ----------------------
+# --- init_submodules (netctl#1280, si#1387): git submodule update --init, no real subprocess ----------------------
 
 class _FakeResult:
     def __init__(self, ok):
@@ -120,43 +120,46 @@ class _FakeResult:
         self.err = ""
 
 
-def test_init_submodule_runs_git_submodule_update_init_at_the_configured_root(monkeypatch, tmp_path):
+def test_init_submodules_initialises_whatever_gitmodules_lists(monkeypatch, tmp_path):
     # arrange
     gitops.configure(tmp_path)
+    (tmp_path / ".gitmodules").write_text("", encoding="utf-8")
     calls = []
     monkeypatch.setattr(gitops, "run", lambda args, **kw: calls.append(args) or _FakeResult(True))
     monkeypatch.setattr(gitops.shutil, "which", lambda tool: "/usr/bin/git")
 
     # act
-    rc = gitops.init_submodule()
+    rc = gitops.init_submodules()
 
-    # assert
+    # assert: no path, because which submodules there are is the product's own (si#1387)
     assert rc == 0
-    assert calls == [["git", "-C", str(tmp_path), "submodule", "update", "--init", "lib/platform"]]
+    assert calls == [["git", "-C", str(tmp_path), "submodule", "update", "--init"]]
 
 
-def test_init_submodule_honours_a_custom_path(monkeypatch, tmp_path):
-    # arrange
+def test_init_submodules_without_gitmodules_is_red_and_says_why(monkeypatch, tmp_path, capsys):
+    # arrange: git itself answers 0 here, which reads as "initialised" (si#1387)
     gitops.configure(tmp_path)
-    calls = []
-    monkeypatch.setattr(gitops, "run", lambda args, **kw: calls.append(args) or _FakeResult(True))
+    monkeypatch.setattr(gitops, "run", lambda args, **kw: _FakeResult(True))
     monkeypatch.setattr(gitops.shutil, "which", lambda tool: "/usr/bin/git")
 
     # act
-    gitops.init_submodule("lib/other")
+    rc = gitops.init_submodules()
 
     # assert
-    assert calls == [["git", "-C", str(tmp_path), "submodule", "update", "--init", "lib/other"]]
+    assert rc == 1
+    said = capsys.readouterr()
+    assert "no .gitmodules" in said.out + said.err
 
 
-def test_init_submodule_returns_1_when_git_fails(monkeypatch, tmp_path):
+def test_init_submodules_returns_1_when_git_fails(monkeypatch, tmp_path):
     # arrange
     gitops.configure(tmp_path)
+    (tmp_path / ".gitmodules").write_text("", encoding="utf-8")
     monkeypatch.setattr(gitops, "run", lambda args, **kw: _FakeResult(False))
     monkeypatch.setattr(gitops.shutil, "which", lambda tool: "/usr/bin/git")
 
     # act
-    rc = gitops.init_submodule()
+    rc = gitops.init_submodules()
 
     # assert
     assert rc == 1

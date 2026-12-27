@@ -9,8 +9,7 @@ anything, not only from a Click parser, and the decorator lives only in generate
 The mechanism - git/gh subprocess wrappers and the pure `prune_verdict` decision - already lives in
 `simplon.tasks.gitops`; this module is the thin layer that points it at the calling product's repo root. ROOT
 comes from `simplon.manifest.context.current().root`, never from a product import: this module knows no product
-name and no product layout. The one exception is `submodules`, which carries a conventional default
-path - a convention, not a claim about what any particular product vendors there.
+name and no product layout.
 """
 from __future__ import annotations
 
@@ -62,12 +61,12 @@ def clean(force: bool = False) -> int:
 
 
 def submodules() -> int:
-    """git submodule update --init lib/platform - init the submodule a fresh worktree/clone needs.
+    """git submodule update --init - initialise the submodules `.gitmodules` lists, as a fresh clone needs.
 
-    A product that vendors nothing at that path simply has no use for this command; the kernel itself
-    is a PyPI dependency and is never what gets initialised here."""
+    A product with a submodule places this command itself (si#1387); the kernel is a PyPI dependency and
+    is never what gets initialised here."""
     _configure()
-    return gitops.init_submodule()
+    return gitops.init_submodules()
 
 
 def auth_scopes() -> int:

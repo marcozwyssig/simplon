@@ -1,6 +1,6 @@
 """The eight frozen manifests (fixtures/manifests), as their products hand them to the migration.
 
-THREE hand edits, and each is the product's, not the kernel's. The fixture files stay frozen (README: "Do not
+FOUR hand edits, and each is the product's, not the kernel's. The fixture files stay frozen (README: "Do not
 refresh these files"); each edit is made in memory, the way the product makes it.
 
 - cleon's `updatesite` is published by cleon's own code (`orchestrator.cli:publish_updatesite`), so no
@@ -14,6 +14,9 @@ refresh these files"); each edit is made in memory, the way the product makes it
   `runner:` task may only stand under `support runner`. Each product's own edit moves the command there with the
   new coordinate; a test folds the shelf back with `shelve_back` and the classes with `moved_impl`, so the rest
   of the CLI surface is still held to the golden.
+- agile-cockpit writes `submodules: {}` under `support git`, which refines a command the kernel no longer places
+  (si#1387), so the load refuses it by name and the product deletes the line. The other frozen goldens hold the
+  command the kernel placed for them; `without_submodules` takes it out of a golden whose product places none.
 """
 from pathlib import Path
 
@@ -36,6 +39,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "manifests"
 
 #: product -> [(the anchor, what the product's own edit makes of it), ...]
 HAND_EDITS = {
+    "agile-cockpit": [("          submodules: {}\n", "")],
     "cleon": [("  updatesite:\n", "  updatesite:\n    kind: directory\n")],
     "firn": [('      toolchain:\n        task: "build:image"\n',
               '      toolchain-image:\n        task: "build:image"\n'),
@@ -70,6 +74,16 @@ def shelve_back(surface: dict, golden: dict) -> None:
         members.insert(golden["groups"]["support"].index(old), old)
         surface["commands"]["support"][old] = specs[name]
     surface["commands"]["support"] = dict(sorted(surface["commands"]["support"].items()))
+
+
+def without_submodules(golden: dict, surface: dict) -> None:
+    """Take `support git submodules` out of the golden, in place (si#1387); a product that names the task itself has it
+    behind the kernel's commands instead of among them."""
+    golden["groups"]["support.git"].remove("submodules")
+    if "submodules" in surface["groups"]["support.git"]:
+        golden["groups"]["support.git"].append("submodules")
+    else:
+        del golden["commands"]["support.git"]["submodules"]
 
 
 def moved_impl(impl: str) -> str:
