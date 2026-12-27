@@ -2314,22 +2314,25 @@ def _within_the_limit(text: str, where: str) -> None:
                          f"that crosses between two jobs adds steps on both sides, so fewer of those help too")
 
 
-_ANCHORED = re.compile(r"^( +)run: &([\w-]+) \|\n((?:\1 +.*\n|\n)+)", re.M)
+#: Stands before the name `_dumped_step` gives a script, until `_scripts_once` has read it. YAML writes this character only
+#: escaped, so no text of a product can hold it, whatever a script of its own writes.
+_NAMED = "\0"
+_ANCHORED = re.compile(rf"^( +)run: {_NAMED}([\w-]+) \|\n((?:\1 +.*\n|\n)+)", re.M)
 
 
 def _scripts_once(text: str) -> str:
-    """`text` with each script `_dumped_step` gave an anchor written where it first stands, and named after that."""
+    """`text` with each script `_dumped_step` gave a name written where it first stands, under an anchor, and named after
+    that. A step whose script only begins like that one keeps its own text."""
     count = Counter(found[2] for found in _ANCHORED.finditer(text))
     written: dict[str, str] = {}
 
     def once(found: "re.Match[str]") -> str:
         indent, name, body = found.groups()
-        if count[name] == 1:
-            return f"{indent}run: |\n{body}"
-        if name not in written:
+        if count[name] > 1 and name not in written:
             written[name] = body.rstrip()
-            return found[0]
-        assert written[name] == body.rstrip(), f"two scripts are called {name}"
+            return f"{indent}run: &{name} |\n{body}"
+        if written.get(name) != body.rstrip():
+            return f"{indent}run: |\n{body}"
         # The blank line the renderer puts between two jobs belongs to the file, not to the script.
         return f"{indent}run: *{name}\n" + "\n" * (len(body) - len(body.rstrip("\n")) - 1)
     return _ANCHORED.sub(once, text)
@@ -3141,7 +3144,7 @@ def _dumped_step(step: Mapping[str, object], indent: str) -> list[str]:
     text = yaml.dump([_plain(step)], Dumper=_BlockDumper, sort_keys=False, default_flow_style=False,
                      allow_unicode=True, width=100)
     if anchor := cachehandoff.anchor(step.get("run")):
-        text = text.replace("  run: |\n", f"  run: &{anchor} |\n", 1)
+        text = text.replace("  run: |\n", f"  run: {_NAMED}{anchor} |\n", 1)
     version = cachehandoff.PINNED_VERSIONS.get(str(step.get("uses")))
     if version:
         text = text.replace(f"uses: {step['uses']}\n", f"uses: {step['uses']} # {version}\n", 1)

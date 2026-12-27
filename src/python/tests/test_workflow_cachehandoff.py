@@ -999,6 +999,42 @@ def test_each_script_stands_once_in_a_file_and_every_step_runs_it():
     assert "&handoff-pack" not in text  # one step runs it, so it needs no name
 
 
+@pytest.mark.parametrize("name", ["mine", "handoff-take", "handoff-look-up"])
+@pytest.mark.parametrize("bodies", [["echo one"], ["echo one", "echo two"], ["echo one", "echo one"]])
+def test_a_script_of_the_product_that_writes_a_workflow_stays_as_it_is(name, bodies):
+    # arrange: at every depth a line of the kernel's own can stand at, in a script and in a value of `env:`
+    writes = "".join(f"cat > w{at}-{deep}.yml <<'EOF'\n{' ' * deep}run: &{name} |\n{' ' * deep}  {body}\nEOF\n"
+                     for at, body in enumerate(bodies) for deep in range(9))
+    data = yaml.safe_load(SPLIT)
+    ci = data["workflows"]["ci"]
+    ci["env"] = {"TEXT": writes}
+    for job in ci["jobs"].values():
+        job["steps"].append({"name": "Write a workflow", "run": writes})
+
+    # act
+    read = yaml.safe_load(_text(yaml.safe_dump(data)))
+
+    # assert
+    assert read["env"]["TEXT"] == writes
+    assert [step["run"] for job in read["jobs"].values() for step in job["steps"]
+            if step.get("name") == "Write a workflow"] == [writes] * 2
+
+
+def test_a_script_of_the_product_that_begins_like_one_of_the_kernels_keeps_its_end():
+    # arrange
+    longer = cachehandoff.ASK_SCRIPT + "echo more\n"
+    data = yaml.safe_load(SPLIT)
+    for job in data["workflows"]["ci"]["jobs"].values():
+        job["steps"].append({"name": "Mine", "run": longer})
+
+    # act
+    steps = [step for job in yaml.safe_load(_text(yaml.safe_dump(data)))["jobs"].values() for step in job["steps"]]
+
+    # assert
+    assert [step["run"] for step in steps if step.get("name") == "Mine"] == [longer] * 2
+    assert sum(step.get("run") == cachehandoff.ASK_SCRIPT for step in steps) == 1
+
+
 def test_a_file_github_would_not_start_is_refused_with_its_size(monkeypatch):
     # arrange
     size = len(_text().encode())
