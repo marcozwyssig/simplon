@@ -705,7 +705,7 @@ def _authentication(credential: "tuple[str, str] | None") -> dict:
 
 def deploy_from_repository(target: PortainerTarget, repository: "Repository",
                            credential: "tuple[str, str] | None" = None,
-                           env_vars: "dict[str, str] | None" = None) -> str:
+                           env_vars: "dict[str, str] | None" = None, *, ended: "Callable[[], None] | None" = None) -> str:
     """Create the stack from its repository, or redeploy the one that is there. Returns what happened.
 
     THE TWO CALLS ARE NOT THE SAME CALL with a different verb, which is why this is not `deploy`'s shape
@@ -738,7 +738,7 @@ def deploy_from_repository(target: PortainerTarget, repository: "Repository",
                 **_authentication(credential),
             },
         )
-        return _deployed(target, repository, "created")
+        return _deployed(target, repository, "created", ended)
     _described(target, existing, repository)
     _request(
         target,
@@ -752,7 +752,7 @@ def deploy_from_repository(target: PortainerTarget, repository: "Repository",
             **_authentication(credential),
         },
     )
-    return _deployed(target, repository, "redeployed")
+    return _deployed(target, repository, "redeployed", ended)
 
 
 def _same_url(one: str, other: str) -> bool:
@@ -854,9 +854,9 @@ def _say_what_ended(target: PortainerTarget, environment: str) -> None:
                  + (f"`{logs}` writes their logs" if logs else "Portainer shows their logs"))
 
 
-def _deployed(target: PortainerTarget, repository: "Repository", verb: str) -> str:
+def _deployed(target: PortainerTarget, repository: "Repository", verb: str, ended: "Callable[[], None] | None") -> str:
     """What Portainer reports it deployed, once the stack has settled; red where that is not the manifest's."""
-    stack = _settled(target, find_stack(target), verb)
+    stack = _settled(target, find_stack(target), verb, ended=ended)
     used = stack.get("GitConfig") or {}
     if not used:
         raise PortainerError(f"stack {target.stack_name} was {verb}, and Portainer reports no repository for it, so "
@@ -883,8 +883,9 @@ def _message(stack: dict) -> str:
 
 def _settled(target: PortainerTarget, stack: "dict | None", what: str,
              timeout: float = SETTLE_TIMEOUT_S, now: "Callable[[], float]" = time.monotonic,
-             sleep: "Callable[[float], None]" = time.sleep) -> dict:
-    """Wait until the stack has stopped deploying, and refuse if it failed.
+             sleep: "Callable[[float], None]" = time.sleep, *, ended: "Callable[[], None] | None" = None) -> dict:
+    """Wait until the stack has stopped deploying, and refuse if it failed. `ended` is called only when Portainer says up or failed: a
+    status that is missing or unknown is no proof that nothing comes after it.
 
     WHY THIS EXISTS AT ALL, since the create call already answered 200. It answered 200 for accepting the
     stack. Against the real carrier a stack whose compose file did not exist was accepted with a 200 and
@@ -909,6 +910,8 @@ def _settled(target: PortainerTarget, stack: "dict | None", what: str,
         raise PortainerError(
             f"stack {target.stack_name} was {what} and is not there any more, so nothing of this "
             f"deployment survived to be reported on")
+    if ended is not None and stack.get("Status") in (STATUS_UP, STATUS_FAILED):
+        ended()
     if stack.get("Status") == STATUS_FAILED:
         raise PortainerError(
             f"stack {target.stack_name} was {what}, and Portainer could not bring it up: "
@@ -1511,18 +1514,22 @@ class PortainerBackend:
         def directories() -> None:
             check_directories(target, env, create=not _built_by_kernel(env), values=values)
 
-        begun = False
+        touched = ended = False
+
+        def end() -> None:
+            nonlocal ended
+            ended = True
 
         def stack() -> None:
-            nonlocal begun
-            begun = True
+            nonlocal touched
+            touched = True
             if repository:
                 log.info(f"{env.stack} <- {_shown(repository.url)} ({repository.ref}), {repository.compose}")
-                message = deploy_from_repository(target, repository, credential, env_vars=values)
+                message = deploy_from_repository(target, repository, credential, env_vars=values, ended=end)
             else:
                 log.info(f"{env.stack} <- {env.compose}, sent as text")
                 message = deploy(target, document, values)
-                _names_no_repository(target, _settled(target, find_stack(target), "sent"))
+                _names_no_repository(target, _settled(target, find_stack(target), "sent", ended=end))
             log.ok(f"{message}, {len(values)} value(s) incl. {VERSION_VAR}={version.tag}")
             _say_what_ended(target, env.name)
             check_stack_access(target, env)
@@ -1568,7 +1575,7 @@ class PortainerBackend:
                 *tight, Phase("stack", stack, f"Portainer brings {env.stack} up from {'its repository' if repository else env.compose}"), *after])
         finally:
             if rc != 0 and proxy is not None and route is not None:
-                log.error(f"what the name does now: {carrierproxy.after_red(proxy, route, target if begun else None)}")
+                log.error(f"what the name does now: {carrierproxy.after_red(proxy, route, touched=touched, ended=ended)}")
         return rc
 
     def destroy(self, env: "Environment") -> int:

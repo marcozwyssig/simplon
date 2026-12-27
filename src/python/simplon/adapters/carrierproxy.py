@@ -826,17 +826,18 @@ def register(proxy: portainer.PortainerTarget, route: Route) -> None:
         log.warn(unknown)
 
 
-def after_red(proxy: portainer.PortainerTarget, route: Route, stack: "portainer.PortainerTarget | None") -> str:
-    """What the name does after a deployment that ended red, for its message. Once the `stack` was touched, None when it was not, another
-    version may answer behind an open name, so its login is asked once, and the name is shut unless it refuses. While Portainer still
-    deploys, the one that answers may be the old version's, so nothing is proved then."""
-    if stack is not None and route.login is not None:
+def after_red(proxy: portainer.PortainerTarget, route: Route, *, touched: bool, ended: bool) -> str:
+    """What the name does after a deployment that ended red, for its message. Once the stack was `touched`, another version may answer
+    behind an open name, so its login is asked once, and the name is shut unless it refuses. Unless this run saw the deployment
+    `ended`, the one that answers may be the version before, so nobody is asked and the name is shut."""
+    if touched and route.login is not None:
         try:
             container = _running(proxy)
             text = files(proxy, container).get(route.file)
             if text is not None and not _stands(text)[1]:
-                wrong, may_open = _on_its_way(stack), route.login.may_be_off
-                if not wrong:
+                wrong, may_open = ("this run did not see Portainer end the deployment, so the login that answers may still be that of the "
+                                   "version before"), route.login.may_be_off
+                if ended:
                     try:
                         status = _login_says(proxy, container, route)
                     except ProxyError:
@@ -849,17 +850,6 @@ def after_red(proxy: portainer.PortainerTarget, route: Route, stack: "portainer.
             return (f"{route.url}: it may be OPEN with a login nobody has checked, because it could not be shut: {error}. Run "
                     f"`deploy:up` again once the proxy and Portainer answer; until then look at it with `monitor:status`")
     return state(proxy, route)
-
-
-def _on_its_way(stack: portainer.PortainerTarget) -> str:
-    """Why another version than the one that answers may still come up in this stack, or ""."""
-    try:
-        there = portainer.find_stack(stack)
-    except portainer.PortainerError as error:
-        return f"whether Portainer is done with the stack could not be read, so its login proves nothing: {error}"
-    if there is not None and there.get("Status") == portainer.STATUS_DEPLOYING:
-        return "Portainer is still deploying the stack, so its login proves nothing yet"
-    return ""
 
 
 def _staying(text: str, route: Route) -> "Route | None":

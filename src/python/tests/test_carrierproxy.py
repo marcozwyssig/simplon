@@ -6,6 +6,7 @@ AAA throughout.
 """
 from __future__ import annotations
 
+import functools
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -771,6 +772,10 @@ def test_a_container_on_the_hosts_network_is_named_in_a_warning(monkeypatch, cap
 # --- the order of the commands ------------------------------------------------------------------------
 
 
+#: The real one; the fixture below puts a stand-in there.
+FROM_REPOSITORY = portainer.deploy_from_repository
+
+
 @pytest.fixture
 def calls(monkeypatch, tmp_path):
     """The backend on a product whose manifest is written here; every reach outside is recorded, none is made."""
@@ -785,7 +790,7 @@ def calls(monkeypatch, tmp_path):
     monkeypatch.setenv("HAUS_URL", "https://portainer.local")
     monkeypatch.setenv("HAUS_TOKEN", "t")
     monkeypatch.setattr(portainer, "check_registry_access", lambda *a: None)
-    monkeypatch.setattr(portainer, "deploy_from_repository", lambda *a, **k: seen.append("stack") or "created")
+    monkeypatch.setattr(portainer, "deploy_from_repository", lambda *a, ended, **k: seen.append("stack") or ended() or "created")
     monkeypatch.setattr(portainer, "find_stack", lambda target: {"Id": 1})
     monkeypatch.setattr(portainer, "remove", lambda target: seen.append(f"remove {target.stack_name}") or "removed")
     monkeypatch.setattr(carrierproxy, "check", lambda target, route: seen.append(f"check {target.stack_name}"))
@@ -830,12 +835,14 @@ def test_a_name_somebody_holds_leaves_the_stack_untouched(calls, monkeypatch) ->
     assert rc != 0 and seen == []
 
 
-@pytest.mark.parametrize(("red", "deployed"), [("check", False), ("tighten", False), ("stack", True), ("closed", True), ("register", True)])
-def test_every_red_deployment_says_what_the_name_does_and_whether_the_stack_was_touched(calls, monkeypatch, capsys, red, deployed) -> None:
+@pytest.mark.parametrize(("red", "touched", "ended"), [
+    ("check", False, False), ("tighten", False, False), ("stack", True, False), ("closed", True, True), ("register", True, True)])
+def test_every_red_deployment_says_what_the_name_does_and_how_far_the_stack_came(calls, monkeypatch, capsys, red, touched, ended) -> None:
     # arrange
     write, _ = calls
-    asked: "list[tuple[str, bool]]" = []
-    monkeypatch.setattr(carrierproxy, "after_red", lambda _, route, stack: asked.append((route.host, stack is not None)) or "this and that")
+    asked: "list[tuple[str, bool, bool]]" = []
+    monkeypatch.setattr(carrierproxy, "after_red",
+                        lambda _, route, *, touched, ended: asked.append((route.host, touched, ended)) or "this and that")
 
     def refused(*_, **__):
         raise portainer.PortainerError("no")
@@ -844,49 +851,86 @@ def test_every_red_deployment_says_what_the_name_does_and_whether_the_stack_was_
     # act / assert
     with pytest.raises(portainer.PortainerError, match="^no$"):
         _deploy(write(NAMED))
-    assert asked == [("app.lan", deployed)] and "what the name does now: this and that" in "".join(capsys.readouterr())
+    assert asked == [("app.lan", touched, ended)] and "what the name does now: this and that" in "".join(capsys.readouterr())
 
 
-@pytest.mark.parametrize(("status", "off", "deployed", "shut"), [
+#: What a deployment comes to, and whether the run saw it end. An exception is what the request itself came to.
+ENDS = {
+    "up": ({"Status": portainer.STATUS_UP}, True), "failed": ({"Status": portainer.STATUS_FAILED}, True),
+    "the request timed out": (portainer.PortainerError("timed out"), False), "interrupted": (KeyboardInterrupt(), False),
+    "still deploying": ({"Status": portainer.STATUS_DEPLOYING}, False), "no status": ({}, False),
+    "an unknown status": ({"Status": 9}, False), "inactive": ({"Status": portainer.STATUS_INACTIVE}, False), "no stack": (None, False),
+}
+
+
+@pytest.mark.parametrize("off", [False, True])
+@pytest.mark.parametrize("way", ["repository", "compose"])
+@pytest.mark.parametrize("end", ENDS)
+def test_only_an_end_this_run_saw_lets_the_login_speak_for_the_name(calls, monkeypatch, tmp_path, capsys, end, way, off) -> None:
+    # arrange: the login refuses, as that of the version before does too; what does not fail earlier ends red in `closed`
+    document = _document({**NAMED, "login": {"path": "/check", "may_be_off": off}})
+    prod = document["cd"]["environments"]["prod"]
+    if way == "compose":
+        del prod["repository"]
+        prod["compose"] = "compose.yml"
+        (tmp_path / "compose.yml").write_text("services: {app: {image: 'ghcr.io/acme/app:1'}}", encoding="utf-8")
+    (tmp_path / "p.yaml").write_text(json.dumps(document), encoding="utf-8")
+    env = environments.parse_data(document).environments["prod"]
+    route = carrierproxy.of(env)
+    proxy = Proxy(monkeypatch, [route])
+    came_to, seen = ENDS[end]
+    git = {} if way == "compose" else {"GitConfig": {
+        "URL": "https://github.com/acme/app", "ReferenceName": None, "ConfigFilePath": env.repository.compose}}
+    sent: "list[str]" = []
+
+    def request(target, method, path, *_, **__) -> dict:
+        sent.append(path)
+        if isinstance(came_to, BaseException):
+            raise came_to
+        return {}
+
+    def stack(target) -> "dict | None":  # the version before is up until the request, and after one that failed
+        before = not sent or isinstance(came_to, BaseException)
+        there = {"Status": portainer.STATUS_UP} if before else came_to
+        return None if there is None else {"Id": 1, **there, **git}
+
+    def closed(*_) -> None:
+        raise carrierproxy.ProxyError("a port is open")
+    monkeypatch.setattr(portainer, "deploy_from_repository", FROM_REPOSITORY)
+    monkeypatch.setattr(portainer, "_request", request)
+    monkeypatch.setattr(portainer, "find_stack", stack)
+    monkeypatch.setattr(portainer, "_settled", functools.partial(portainer._settled, timeout=0))
+    for name in ("_say_what_ended", "check_stack_access"):
+        monkeypatch.setattr(portainer, name, lambda *_: None)
+    monkeypatch.setattr(carrierproxy, "closed", closed)
+    monkeypatch.setattr(carrierproxy, "_login_says", lambda *_: 401)
+
+    # act
+    with pytest.raises((portainer.PortainerError, KeyboardInterrupt)):
+        _deploy(env)
+    printed = "".join(capsys.readouterr())
+
+    # assert
+    assert sent and _shut(proxy.loaded[ROUTE.file]) is (not seen and not off)
+    assert ("did not see Portainer end the deployment" in printed) is (not seen and not off)
+
+
+@pytest.mark.parametrize(("status", "off", "touched", "shut"), [
     (200, False, True, True), (0, False, True, True), (503, False, True, True), (401, False, True, False), (302, False, True, False),
     (200, True, True, False), (200, False, False, False)])
-@pytest.mark.parametrize("stands", [portainer.STATUS_UP, portainer.STATUS_FAILED])
-def test_a_red_deployment_leaves_an_open_name_only_when_its_login_refuses(monkeypatch, status, off, deployed, shut, stands) -> None:
+def test_a_red_deployment_leaves_an_open_name_only_when_its_login_refuses(monkeypatch, status, off, touched, shut) -> None:
     # arrange
     route = ROUTE._replace(login=LOGIN._replace(may_be_off=off))
     proxy = Proxy(monkeypatch, [route])
     asked: "list[int]" = []
     monkeypatch.setattr(carrierproxy, "_login_says", lambda *_: asked.append(1) or status)
-    monkeypatch.setattr(portainer, "find_stack", lambda target: {"Id": 1, "Status": stands})
 
     # act
-    said = carrierproxy.after_red(TARGET, route, TARGET if deployed else None)
+    said = carrierproxy.after_red(TARGET, route, touched=touched, ended=touched)
 
     # assert: asked once, and `state` asks for its own line where nothing was shut
     assert _shut(proxy.loaded[ROUTE.file]) is shut and ("SHUT, nobody passes" in said) is shut
-    assert len(asked) == (1 if shut or not deployed else 2)
-
-
-@pytest.mark.parametrize("off", [False, True])
-@pytest.mark.parametrize("stands", ["deploying", "not readable"])
-def test_a_login_that_refuses_proves_nothing_while_another_version_may_still_come(monkeypatch, stands, off) -> None:
-    # arrange: the run gave up waiting, or was ended, and Portainer goes on
-    route = ROUTE._replace(login=LOGIN._replace(may_be_off=off))
-    proxy = Proxy(monkeypatch, [route])
-    monkeypatch.setattr(carrierproxy, "_login_says", lambda *_: 401)
-
-    def stack(target) -> dict:
-        if stands == "deploying":
-            return {"Id": 1, "Status": portainer.STATUS_DEPLOYING}
-        raise portainer.PortainerError("no answer")
-    monkeypatch.setattr(portainer, "find_stack", stack)
-
-    # act
-    said = carrierproxy.after_red(TARGET, route, TARGET)
-
-    # assert
-    assert _shut(proxy.loaded[ROUTE.file]) is not off
-    assert off or ("SHUT" in said and ("still deploying" if stands == "deploying" else "no answer") in said and "deploy:up" in said)
+    assert len(asked) == (1 if shut or not touched else 2)
 
 
 def test_a_name_that_could_not_be_shut_is_said_to_be_open(monkeypatch) -> None:
@@ -897,13 +941,12 @@ def test_a_name_that_could_not_be_shut_is_said_to_be_open(monkeypatch) -> None:
     def silent(*_) -> None:
         raise carrierproxy.ProxyError("the proxy could not be asked")
     monkeypatch.setattr(carrierproxy, "_login_says", silent)
-    monkeypatch.setattr(portainer, "find_stack", lambda target: {"Id": 1, "Status": portainer.STATUS_UP})
-    shut = carrierproxy.after_red(TARGET, route, TARGET)
+    shut = carrierproxy.after_red(TARGET, route, touched=True, ended=True)
     proxy.files[ROUTE.file] = carrierproxy.rendered(route)
     monkeypatch.setattr(carrierproxy, "_write", silent)
 
     # act
-    said = carrierproxy.after_red(TARGET, route, TARGET)
+    said = carrierproxy.after_red(TARGET, route, touched=True, ended=True)
 
     # assert
     assert "SHUT" in shut and "it may be OPEN" in said and "could not be asked" in said
