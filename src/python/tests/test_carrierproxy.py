@@ -792,7 +792,7 @@ def calls(monkeypatch, tmp_path):
     monkeypatch.setenv("HAUS_URL", "https://portainer.local")
     monkeypatch.setenv("HAUS_TOKEN", "t")
     monkeypatch.setattr(portainer, "check_registry_access", lambda *a: None)
-    monkeypatch.setattr(portainer, "deploy_from_repository", lambda *a, ended, **k: seen.append("stack") or ended(portainer.STATUS_UP) or "created")
+    monkeypatch.setattr(portainer, "deploy_from_repository", lambda *a, sends, ended, **k: sends() or seen.append("stack") or ended(portainer.STATUS_UP) or "created")
     monkeypatch.setattr(portainer, "find_stack", lambda target: {"Id": 1})
     monkeypatch.setattr(portainer, "remove", lambda target: seen.append(f"remove {target.stack_name}") or "removed")
     monkeypatch.setattr(carrierproxy, "check", lambda target, route: seen.append(f"check {target.stack_name}"))
@@ -838,7 +838,7 @@ def test_a_name_somebody_holds_leaves_the_stack_untouched(calls, monkeypatch) ->
 
 
 @pytest.mark.parametrize(("red", "touched", "ended"), [
-    ("check", False, False), ("tighten", False, False), ("stack", True, False), ("closed", True, True), ("register", True, True)])
+    ("check", False, False), ("tighten", False, False), ("before the request", False, False), ("stack", True, False), ("closed", True, True), ("register", True, True)])
 def test_every_red_deployment_says_what_the_name_does_and_how_far_the_stack_came(calls, monkeypatch, capsys, red, touched, ended) -> None:
     # arrange
     write, _ = calls
@@ -846,9 +846,11 @@ def test_every_red_deployment_says_what_the_name_does_and_how_far_the_stack_came
     monkeypatch.setattr(carrierproxy, "after_red",
                         lambda _, route, *, touched, ended: asked.append((route.host, touched, ended)) or "this and that")
 
-    def refused(*_, **__):
+    def refused(*_, sends=lambda: None, **__):
+        if red == "stack":
+            sends()
         raise portainer.PortainerError("no")
-    monkeypatch.setattr(*((portainer, "deploy_from_repository") if red == "stack" else (carrierproxy, red)), refused)
+    monkeypatch.setattr(*((portainer, "deploy_from_repository") if red in ("stack", "before the request") else (carrierproxy, red)), refused)
 
     # act / assert
     with pytest.raises(portainer.PortainerError, match="^no$"):
@@ -871,7 +873,7 @@ def ending(calls, monkeypatch, tmp_path):
     """A deployment under an open name whose login refuses, as that of the version before does too. What does not fail earlier ends red
     in `closed`. It answers whether the name is shut, and what was printed and raised."""
     def deploy(came_to, way: str = "repository", off: bool = False, after: "tuple[object, ...]" = (portainer.STATUS_UP,),
-               running: "tuple[object, ...]" = ("a", "a")) -> "tuple[bool, str]":
+               running: "tuple[object, ...]" = ("a", "a"), unread: bool = False) -> "tuple[bool, str]":
         document = _document({**NAMED, "login": {"path": "/check", "may_be_off": off}})
         prod = document["cd"]["environments"]["prod"]
         if way == "compose":
@@ -895,6 +897,8 @@ def ending(calls, monkeypatch, tmp_path):
             return {}
 
         def stack(target) -> "dict | None":  # the version before is up until the request; `after` is its status when that failed
+            if unread:
+                raise portainer.PortainerError("no answer to the look")
             if not sent:
                 there = {"Status": portainer.STATUS_UP}
             elif isinstance(came_to, BaseException):
@@ -903,7 +907,8 @@ def ending(calls, monkeypatch, tmp_path):
                 there = came_to
             return None if there is None else {"Id": 1, **there, **git}
 
-        def ids(*_) -> list:
+        def ids(target, method, path) -> list:
+            assert "all=true" in path and "running" not in path, "a container that ended, or never started, would not be seen"
             now = running[1 if sent else 0]
             if isinstance(now, BaseException):
                 raise now
@@ -922,7 +927,7 @@ def ending(calls, monkeypatch, tmp_path):
         monkeypatch.setattr(carrierproxy, "_login_says", lambda *_: 401)
         with pytest.raises((portainer.PortainerError, KeyboardInterrupt)) as red:
             _deploy(env)
-        assert sent
+        assert bool(sent) is not unread
         return _shut(proxy.loaded[ROUTE.file]), str(red.value)
     return deploy
 
@@ -955,6 +960,15 @@ def test_a_refused_request_proves_nothing_unless_the_same_containers_run(ending,
     assert shut and raised == "no such branch"
 
 
+@pytest.mark.parametrize("way", ["repository", "compose"])
+def test_a_look_that_fails_before_anything_was_sent_leaves_the_name_as_it_is(ending, way) -> None:
+    # act: the containers and the stack could not be read, so no request to change it went out
+    shut, raised = ending(None, way, unread=True)
+
+    # assert
+    assert not shut and raised == "no answer to the look"
+
+
 @pytest.mark.parametrize("status", [{}, {"Status": 9}, {"Status": portainer.STATUS_INACTIVE}])
 @pytest.mark.parametrize("off", [False, True])
 def test_behind_a_login_a_stack_nobody_says_is_up_ends_red(ending, capsys, status, off) -> None:
@@ -970,7 +984,7 @@ def test_behind_a_login_a_stack_nobody_says_is_up_ends_red(ending, capsys, statu
 def test_without_a_login_a_stack_nobody_says_is_up_goes_on_as_it_did(calls, monkeypatch) -> None:
     # arrange
     write, seen = calls
-    monkeypatch.setattr(portainer, "deploy_from_repository", lambda *_, ended, **__: ended(None) or "created")
+    monkeypatch.setattr(portainer, "deploy_from_repository", lambda *_, sends, ended, **__: sends() or ended(None) or "created")
 
     # act / assert
     assert _deploy(write(NAMED)) == 0 and seen[-1] == "register app.lan"

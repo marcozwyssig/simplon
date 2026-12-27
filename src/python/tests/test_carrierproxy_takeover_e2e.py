@@ -130,8 +130,8 @@ def lab(tmp_path_factory):
                             "proxy": {"host": HOST, **proxy}}}}}
             (root / "p.yaml").write_text(json.dumps(document), encoding="utf-8")
 
-            def brought_up(target, repository, credential, env_vars, ended):
-                said = portainer.deploy(target, compose, env_vars, pull=False)
+            def brought_up(target, repository, credential, env_vars, sends, ended):
+                said = portainer.deploy(target, compose, env_vars, pull=False, sends=sends)
                 portainer._settled(target, portainer.find_stack(target), "created", timeout=180, ended=ended)
                 return said
             patched.setattr(portainer, "deploy_from_repository", brought_up if compose is not None else from_repository)
