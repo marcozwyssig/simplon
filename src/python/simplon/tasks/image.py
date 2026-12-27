@@ -480,6 +480,21 @@ def missing_declared_paths(cfg: Image, root: Path) -> list[MissingPath]:
     return missing
 
 
+def _outdated(cfg: Image, root: Path) -> list[str]:
+    """si#1128: each `contexts:` file that is the firn editor's binary and was built from other sources than these, with
+    the command that builds it. A file another task makes is asked nothing: a fetched one is held to its sha256."""
+    from simplon.tasks import firnaggregate    # imports this module through imagefile
+    manifest = context.current().manifest()
+    lines = []
+    for name, path in cfg.files:
+        makers = [manifest.commands[group][command] for group, command in ports.producers(manifest, name)]
+        if any(isinstance(spec, TaskCommand) and spec.task == firnaggregate.TASK for spec in makers):
+            why = firnaggregate.stale(name, root)
+            if why:
+                lines.append(f"contexts: {name} - {path}: {why}; {run_first(name, firnaggregate.TASK)}")
+    return lines
+
+
 def run_first(artifact: str, coordinate: str) -> str:
     """The way out for an artifact a step has not made yet, in the PRODUCT's words (si#494).
 
@@ -1085,6 +1100,10 @@ def build(name: str = "", tag: str = "", platform: str = "", archive: str = "") 
                       f"image{'s' if len(declaring) > 1 else ''} {images}")
         log.error(f"{header}:\n  "
                   + "\n  ".join(one.line for _, one in missing) + tail)
+        return 1
+    outdated = [line for _, one in checked for line in _outdated(one, root)]
+    if outdated:
+        log.error(f"image '{name}' would hold a file that is not current:\n  " + "\n  ".join(outdated))
         return 1
     docker.ensure_docker()
     if cfg.platforms:

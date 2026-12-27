@@ -2185,6 +2185,16 @@ build_editor_binary typeOf simplon.pipeline.CatalogueTask {
     key = "timeout"
     help = "seconds the whole run may take (default 900); a run past it is red and its container removed"
   }
+  // si#1128: the binary as an artifact, which an image names in its `contexts:`.
+  params p_file typeOf simplon.pipeline.TaskParam {
+    key = "file"
+    help = "the file artifact the binary is, with `path: editor/build/firn/firn`; `build:image` refuses it once a project it was built over has changed (normally bound with `produces:`)"
+  }
+  output file typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.File
+    param = "file"
+    needs = simplon.vocabulary.Artifact.path
+  }
 }
 
 // `firn decorate` (si#940, demand from cleon-firn): with the product's own firn only, because the stock firn

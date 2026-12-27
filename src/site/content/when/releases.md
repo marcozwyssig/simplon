@@ -37,6 +37,9 @@ submodules: { task: "vcs:submodules" }`. One that hid the command that way may d
   initialises everything `.gitmodules` lists instead of `lib/platform` alone, and is red when there is no such file.
 - **`executable: true` on a `kind: file` entry** (si#1371): `build:fetch` leaves the file executable
   ([how](../../how/manifest/#a-file-from-outside-fetched-once-and-handed-to-the-build)). Without the key nothing changes.
+- **`build:editor-binary` hands on its binary as a file** (si#1128): bind it with `produces: { file: <entry> }` and name
+  the entry in an image's `contexts:`. The image is then refused when a project the binary was built over has changed
+  since. A product that does not bind it sees no change.
 
 **Also in this release:** the kernel pins its own 0.92.0 image (TODO-PIN-PR: the number of the pin pull request that
 follows v0.92.0).

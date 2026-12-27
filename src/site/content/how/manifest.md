@@ -1467,6 +1467,24 @@ ci:
   `contexts:`, so an aggregate that plans the image before the fetch is refused. So is an image whose
   file no command fetches. Writing `consumes: { file: ... }` on the image command is refused, because
   `contexts:` already says it.
+- **The firn editor's binary is a file an image can take too** (si#1128). `build:editor-binary` writes it at
+  `editor/build/firn/firn`, so that is the entry's `path:`:
+
+  ```yaml
+  artifacts:
+    editor: { kind: file, path: editor/build/firn/firn }
+    app: { kind: image, contexts: [editor], ... }
+  ci:
+    build:
+      commands:
+        editor-binary: { task: "build:editor-binary", with: { image: ... }, produces: { file: editor } }
+  ```
+
+  `build:image` then refuses a binary that is not current, before docker starts, and names the projects that changed and
+  the command that builds it. Current means by content: the files git tracks or would track in `editor/` and in every
+  project it depends on, directly or not, are those the build read. A commit that touches none of them leaves the binary
+  current, and an edit you have not committed does not. In a workflow, a binary that another job of the run handed over is
+  taken as it is. A new builder image version alone does not make it stale.
 - **A file context needs BuildKit** (`--build-context`), the builder that `docker build` uses since
   Docker 23 and the one the kernel image carries.
 
