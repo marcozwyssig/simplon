@@ -41,7 +41,7 @@ def server(monkeypatch, tmp_path):
         subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=60)
         _docker("run", "-d", "--name", name, carrier.ANSIBLE_IMAGE, "sh", "-c",
                 f"passwd -u root; mkdir -p /root/.ssh && echo '{public.strip()}' > /root/.ssh/authorized_keys && "
-                "ssh-keygen -A && exec /usr/sbin/sshd -D -e")
+                "ssh-keygen -A && exec /usr/sbin/sshd -D -e -o PerSourcePenalties=no")  # so many scans in a row it refuses
         address = _docker("inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name).strip()
         carrier._presented_keys(address)
         shown = _docker("exec", name, "ssh-keygen", "-lf", "/etc/ssh/ssh_host_ed25519_key.pub")
