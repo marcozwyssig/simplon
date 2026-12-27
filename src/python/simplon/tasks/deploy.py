@@ -28,9 +28,10 @@ re-fetch, and `down` has something exact to remove instead of a directory it has
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
 import typer
@@ -184,7 +185,10 @@ def up(version: str = "") -> int:
     what = f"{resolved.selector} (the current build)" if resolved.builds else resolved.tag
     log.info(f"deploying {what} to {env.name} ({env.backend})"
              + (f", estate {estate[0]} ({estate[1]})" if estate is not None else ""))
-    return backend.resolve(env, drivable_backends()).deploy(env, resolved)
+    driver = backend.resolve(env, drivable_backends())
+    with _in_words("deploy:up"):
+        _refuse_anothers(env, _held(env, driver))
+        return driver.deploy(env, resolved)
 
 
 def down(version: str = "") -> int:
@@ -209,7 +213,50 @@ def down(version: str = "") -> int:
     driver = backend.resolve(env, drivable_backends())
     _take_the_running_estate(env, driver)
     log.info(f"destroying {env.name} ({env.backend})")
-    return driver.destroy(env)
+    with _in_words("deploy:down"):
+        _refuse_anothers(env, _held(env, driver))
+        return driver.destroy(env)
+
+
+@contextlib.contextmanager
+def _in_words(where: str) -> Iterator[None]:
+    """What Portainer or docker did not answer, as a sentence at the command (si#1149): a traceback through this
+    kernel's code tells whoever runs an estate nothing."""
+    try:
+        yield
+    except (portainer.PortainerError, instancerecord.Unreadable) as error:
+        raise context.TaskRefused(f"{where}: {error}") from error
+
+
+def _held(env: environments.Environment, driver: backend.Backend) -> "instancerecord.Held | None":
+    """What lies under this environment's name, asked of a backend that can answer, as the kernel's Portainer and
+    docker can; None where there is nothing or the backend cannot say."""
+    ask = getattr(driver, "held", None)
+    return ask(env) if callable(ask) else None
+
+
+def _refuse_anothers(env: environments.Environment, held: "instancerecord.Held | None") -> None:
+    """Refuse to touch what lies under this environment's name when its record says it is another deployment's, or
+    when simplon did not deploy it (si#1149).
+
+    NO RECORD, BUT SIMPLON'S: an older kernel deployed it, or the product had no estates then. That is named and taken
+    over, since nothing could tell it apart later either."""
+    if held is None:
+        return
+    product, estate = context.current().name, instancerecord.current_estate(env.name)
+    way_out = ("Two deployments do not share one name on one machine: give this one another name in the manifest, or remove "
+               "the other from where it was deployed")
+    if not held.simplon:
+        raise context.TaskRefused(f"{held.what} is there and was not deployed by simplon, so it was left alone. {way_out}")
+    record = held.record
+    for kind, theirs, ours in () if record is None else (
+            ("product", record.product, product), ("environment", record.environment, env.name),
+            ("estate", record.estate, estate)):
+        if theirs and ours and theirs != ours:
+            raise context.TaskRefused(f"{held.what} is {kind} {theirs}'s and not {ours}'s, so it was left alone. {way_out}")
+    if record is None or estate and not record.estate:
+        log.warn(f"{held.what} carries no record of {'the estate' if record else 'who deployed it'}; this run takes it for "
+                 f"{product}/{env.name}{f', estate {estate}' if estate else ''}")
 
 
 def _take_the_running_estate(env: environments.Environment, driver: backend.Backend) -> None:
@@ -285,11 +332,10 @@ def _stop_hint(env: environments.Environment) -> str:
 
 
 def _operate(where: str, act: "Callable[[portainer.PortainerTarget], str]") -> int:
-    _, target = _portainer_target(where)
-    try:
+    env, target = _portainer_target(where)
+    with _in_words(where):
+        _refuse_anothers(env, portainer.held(target))
         log.ok(act(target))
-    except portainer.PortainerError as error:
-        raise context.TaskRefused(f"{where}: {error}") from error
     return 0
 
 
@@ -342,6 +388,8 @@ def run_once(ctx: typer.Context, service: str = "", argv: list[str] | None = Non
     if not all(isinstance(name, str) for name in must_stop):
         raise context.TaskRefused(f"{where}: `stopped:` must be a list of service names; got {stopped!r}")
     env, target = _portainer_target(where)
+    with _in_words(where):
+        _refuse_anothers(env, portainer.held(target))
     try:
         if must_stop:
             stack = portainer._existing(target)

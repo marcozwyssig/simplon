@@ -368,6 +368,7 @@ PLAIN: dict[str, str] = {
     "PYTEST_ADDOPTS": "pytest's own options; the kernel only asks whether `--junit` is among them",
     "DELIVERY_HOST_ROOT": _PATH,
     "DELIVERY_LIBRARY_ESTATES": _PATH,
+    "DELIVERY_LIBRARY_TOOLS": _PATH,
     "DELIVERY_LIBRARY": "si#1149: the published library a run came from, its reference with version and digest",
     "DELIVERY_MANIFEST": _PATH,
     "DELIVERY_MOUNT_ROOT": _PATH,
@@ -447,6 +448,8 @@ READS_DYNAMIC: dict[tuple[str, str], str] = {
     ("simplon.adapters.portainer", "from_carrier"):
         "copies `<prefix>_URL`/`_TOKEN` onto `PORTAINER_URL`/`_TOKEN` in a local copy; the token was read "
         "through `secrets.read` two lines above, so its value is registered",
+    ("simplon.adapters.portainer", "_said_by_the_estate"):
+        "`<prefix>_ENDPOINT` and `<prefix>_INSECURE`: a number and a switch the estate writes into its file (si#1149)",
     ("simplon.cli", "resolve_environment"):
         "`DELIVERY_ENVIRONMENT` and the product's `ENV_VAR`, each an environment's name (si#1037)",
     ("simplon.kernel.secrets", "read"): "the reader itself",
@@ -604,6 +607,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.cli.library", "log_in"):
         "si#1149: the login itself, into the docker config `oras` and `docker` read it from, in a container that is "
         "removed with the run",
+    ("simplon.tasks.library", "_starts"): "si#1149: the packed files, unpacked for one start and removed",
     ("simplon.tasks.library", "_loads"): "si#1149: the packed manifest, read back once and removed",
     ("simplon.cli.library", "product_context"):
         "si#1149: the library's manifest with the names of the estates; no value of the environment or the estate",

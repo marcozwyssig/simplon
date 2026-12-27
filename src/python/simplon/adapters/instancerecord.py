@@ -123,6 +123,15 @@ class Found(NamedTuple):
         return self.log(container) if self.log is not None else local_log(container)
 
 
+class Held(NamedTuple):
+    """What lies under the name a deployment is about to take (si#1149): what it is, the record it carries, and whether
+    simplon deployed it at all, which one from before the record says with its version alone."""
+
+    what: str
+    record: "Record | None"
+    simplon: bool
+
+
 # --- writing ----------------------------------------------------------------------------------------
 
 
@@ -131,7 +140,7 @@ def current(env: "Environment", version: "Version") -> Record:
     return Record(product=context.current().name, environment=env.name, backend=env.backend,
                   version=version.tag or version.selector,
                   started=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                  instance=labinstance.declared(), estate=_estate(env.name),
+                  instance=labinstance.declared(), estate=current_estate(env.name),
                   library=os.environ.get(LIBRARY_ENV, "").strip())
 
 
@@ -140,7 +149,7 @@ def key(environment: str) -> str:
     return "/".join(part for part in (context.current().name, environment, labinstance.declared()) if part)
 
 
-def _estate(environment: str) -> str:
+def current_estate(environment: str) -> str:
     """The name of the estate this run deploys, or "" for a product that declares none."""
     document = context.current().manifest_data()
     spec = estates.declared(document)

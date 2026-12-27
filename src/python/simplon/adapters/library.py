@@ -15,6 +15,7 @@ make a number of `0755` and a truth value of `no`, and the deployment would get 
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import NamedTuple
@@ -23,15 +24,18 @@ import yaml
 
 from simplon.adapters import instancerecord, portainer
 from simplon.kernel import secrets
-from simplon.manifest import context, environments
+from simplon.manifest import context, environments, launcherenv
 from simplon.model import carrierspec
 
 #: The estate's file, beside its launcher.
 ESTATE_FILE = "estate.yaml"
 
-#: The directory in the wheel that is the product's root in a run, and the description in it.
+#: The directory in the wheel, with the description and the cut manifest in it.
 PACKAGE = "simplon_library"
 DESCRIPTION = "library.yaml"
+MANIFEST = "manifest.yaml"
+#: The product's root in a run, below `PACKAGE`: its files lie here alone, so none can have the name of one of the two.
+ROOT = "root"
 
 #: The file beside the wheel that a shell can read: one `key=value` a line.
 NOTE = "library.txt"
@@ -42,6 +46,8 @@ MEDIA_TYPE = "application/vnd.simplon.library.v1"
 
 _TOP = ("library", "estates")
 _ESTATE = ("values", "file")
+#: An address with a login in it, `https://name:word@host`; a name alone counts for http, where it is a token.
+_LOGIN = re.compile(r"(?:^https?://[^/\s?#]+@|://[^/\s:@]*:[^/\s]+@)", re.IGNORECASE)
 
 
 class Value(NamedTuple):
@@ -58,13 +64,22 @@ class Estate(NamedTuple):
 def read(path: Path) -> dict[str, Estate]:
     """The estates `estate.yaml` declares, or a refusal that names the file and the line."""
     try:
-        node = yaml.compose(path.read_text(encoding="utf-8"), Loader=yaml.SafeLoader)
+        raw = path.read_bytes()
     except OSError as error:
         raise context.TaskRefused(f"{path.name} could not be read: {error.strerror or error}") from error
-    except yaml.MarkedYAMLError as error:
-        # the parser's own text quotes the line, and the line may hold a value nobody should read in a log
-        line = error.problem_mark.line + 1 if error.problem_mark else 0
-        raise context.TaskRefused(f"{path.name}:{line}: this is no YAML: {error.problem}") from error
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        line = raw.count(b"\n", 0, error.start) + 1
+        raise context.TaskRefused(f"{path.name}:{line}: this is not UTF-8. Save the file in that encoding") from None
+    try:
+        node = yaml.compose(text, Loader=yaml.SafeLoader)
+    except yaml.YAMLError as error:
+        # none of the parser's words: they quote what stands there, and that can be a value nobody should read in a log
+        mark = getattr(error, "problem_mark", None)
+        line = mark.line + 1 if mark else text.count("\n", 0, getattr(error, "position", 0) or 0) + 1
+        raise context.TaskRefused(f"{path.name}:{line}: the file cannot be read as YAML from here on. Look at the "
+                                  f"indentation and the colons, and put a value with special characters in quotes") from None
     out: dict[str, Estate] = {}
     for name, body in _mapping(_mapping(node, path, "the file", _TOP).get("estates"), path, "`estates:`").items():
         entry = _mapping(body, path, f"estate {name}", _ESTATE)
@@ -84,7 +99,10 @@ def _mapping(node: "yaml.Node | None", path: Path, what: str, keys: tuple[str, .
         raise context.TaskRefused(f"{at}: {what} is a list or a single value, and names with values belong there")
     out: dict[str, yaml.Node] = {}
     for key, value in node.value:
-        at, name = f"{path.name}:{key.start_mark.line + 1}", str(key.value)
+        at = f"{path.name}:{key.start_mark.line + 1}"
+        if not isinstance(key, yaml.ScalarNode):
+            raise context.TaskRefused(f"{at}: {what} has a list or a mapping where a name belongs")
+        name = str(key.value)
         if keys and name not in keys:
             raise context.TaskRefused(f"{at}: {what} does not take `{name}:`, it takes {', '.join(keys)}")
         if name in out:
@@ -112,10 +130,24 @@ def roles(data: Mapping[str, object], env: "environments.Environment | None" = N
     return found
 
 
+def known(data: Mapping[str, object], secret: Iterable[str]) -> dict[str, str]:
+    """Every name anything in this library reads: `roles`, and what its own commands take through `env: pass:`, secret
+    where the library says so in `secret`."""
+    found, hidden = roles(data), set(secret)
+    for name in launcherenv.declared(data, derive=lambda task: ()):
+        found.setdefault(name, secrets.SECRET if name in hidden else secrets.PLAIN)
+    return found
+
+
 def needed(data: Mapping[str, object], env: "environments.Environment", *, deploying: bool) -> list[str]:
     """The names a run on `env` cannot do without: how its carrier is reached, and to deploy its `required:` ones."""
     carrier = carrierspec.declared(data).get(env.carrier)
-    target = portainer.target_variables(carrier.portainer.url_from) if carrier and carrier.portainer else ()
+    target: tuple[str, ...] = ()
+    if carrier and carrier.portainer:
+        prefix = carrier.portainer.url_from
+        target = portainer.target_variables(prefix)
+        if carrier.portainer.from_estate:
+            target = (*target, prefix + portainer.ENDPOINT_SUFFIX)
     return [*target, *(name for name in env.required if deploying and name not in target)]
 
 
@@ -130,9 +162,15 @@ def check(estate: Estate, name: str, known: Mapping[str, str]) -> None:
                 f"{at}: {key} of estate {name} is a secret, and a secret does not stand in this file: what was once "
                 f"committed stays in the history. Take the line out and set {key} in the environment of the command. "
                 f"If the file was pushed with it, replace the secret")
+        if _LOGIN.search(value.text):
+            secrets.register(key, value.text)
+            raise context.TaskRefused(
+                f"{at}: {key} of estate {name} is an address with a login in it, and a secret does not stand in this file. "
+                f"Write the address without the part before the `@`; a login is given through the names the library lists as "
+                f"secret. If the file was pushed with it, replace the secret")
         if key not in known:
             raise context.TaskRefused(
-                f"{at}: nothing in this library reads {key}, so its value would be ignored. It reads: "
+                f"{at}: nothing in this library reads {key} of estate {name}, so its value would be ignored. It reads: "
                 f"{', '.join(sorted(n for n, role in known.items() if role != secrets.SECRET)) or '(nothing)'}")
 
 

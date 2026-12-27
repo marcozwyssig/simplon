@@ -7,6 +7,12 @@ everything an estate decides: an environment's `estate:` and `cd: estates:` name
 `proxy: host:` is an address, which is refused rather than dropped, since the deployment would not be reached without
 it.
 
+ONLY WHAT GIT TRACKS IS PACKED, AND OF THE CODE ONLY WHAT IS IMPORTED (`tasks.librarycode`), and the build prints each
+file. The library is started once before the wheel is written: a wheel is no proof that a run can load it.
+
+A PLACE BELONGS TO AN ESTATE. A host address, a path on the host and a `directories:` path without a variable are
+refused with the way out: read from the library they would be a value of an estate, and the wrong one on every other.
+
 A RUN IS THE SAME EVERYWHERE OR IT IS NOT PACKED. The wheel requires one exact simplon version and, with commands of
 the product's own, one exact version of each package they need. A range would give two machines two programs.
 
@@ -23,6 +29,7 @@ import importlib.util
 import io
 import os
 import re
+import sys
 import tempfile
 import zipfile
 from collections.abc import Iterator, Mapping
@@ -34,10 +41,11 @@ import yaml
 from simplon.adapters import githubpackages, portainer
 from simplon.adapters import library as lib
 from simplon.kernel import log, secrets
+from simplon.kernel.run import run
 from simplon.manifest import artifactsection, context, deployment, environments, launcherenv, treeform
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model import artifactschema, carrierspec
-from simplon.tasks import artifact, kernelpins
+from simplon.tasks import artifact, image, kernelpins, librarycode
 
 SECTION = "artifacts"
 ENTRY = artifactschema.DirectoryEntry
@@ -52,36 +60,52 @@ KERNEL_REPOSITORY = "ghcr.io/marcozwyssig/simplon"
 _EXACT = re.compile(r"^[A-Za-z0-9][\w.-]*(\[[^\]]*\])?==[^\s*;,]+(\s*;.+)?$")
 #: `${NAME}`, `${NAME:-text}`, `${NAME:?text}` and `$NAME` of a compose document; `$$` is a plain dollar.
 _READ = re.compile(r"\$(?:\$|\{([A-Za-z_]\w*)|([A-Za-z_]\w*))")
+#: How long the packed library may take to print its help.
+_START_S = 60.0
+#: The addresses that mean the same on every host, and the paths every Linux host has.
+_ANY_HOST = ("0.0.0.0", "127.0.0.1", "::", "::1", "localhost")
+_EVERY_HOST = ("/var/run/docker.sock", "/run/docker.sock", "/etc/localtime", "/etc/timezone", "/dev", "/proc", "/sys")
+_OF_AN_ESTATE = ("which is a place of one estate, and no value of an estate is packed. Read it from a variable, "
+                 "`${NAME:?}`, and declare that under `required:`")
+_READ_ONLY = "a folder of this checkout, which is read-only in a library. Use a named volume"
 #: A fixed date for every entry, so the same input gives the same wheel.
 _STAMP = (2020, 1, 1, 0, 0, 0)
 
 
 def build(library: str = "", environments: list[str] | None = None, describe: list[str] | None = None,
-          commands: list[str] | None = None, files: list[str] | None = None) -> int:
+          commands: list[str] | None = None, files: list[str] | None = None, secret: list[str] | None = None) -> int:
     """Pack the wheel and the note beside it into the folder of the artifact `library`."""
     ctx = context.current()
     data = ctx.manifest_data()
     folder = ctx.root / _folder(data, library)
     simplon, requirements = _requirements(bool(commands))
     packed, own = _cut(data, list(environments or ()), list(commands or ()))
-    composes = _composes(ctx.root, packed)
-    described = _described(packed, describe or [])
+    composes = _composes(packed)
+    roles = _roles(packed, secret or [])
+    described = _described(packed, describe or [], roles)
     _loads(ctx.name, packed)
-    image = _image(simplon)
-    roles = lib.roles(packed)
-    note = {"product": ctx.name, "kernel": simplon, "image": image, "launcher": lib.LAUNCHER,
+    runs_in = _image(simplon)
+    note = {"product": ctx.name, "kernel": simplon, "image": runs_in, "launcher": lib.LAUNCHER,
             "registry": githubpackages.registry_host(deployment.source_of(packed, ctx.manifest_path.name).registry),
-            "secrets": " ".join(sorted({*_passed(packed), *roles}
-                                       - {name for name, role in roles.items() if role != secrets.SECRET}))}
+            "secrets": " ".join(sorted(name for name, role in roles.items() if role == secrets.SECRET))}
     content: dict[str, bytes] = {
-        f"{lib.PACKAGE}/{ctx.name}.yaml": _yaml(packed),
-        f"{lib.PACKAGE}/{lib.DESCRIPTION}": _yaml({"describe": described})}
-    for name in composes:
-        content[f"{lib.PACKAGE}/{name}"] = (ctx.root / name).read_bytes()
-    for name, body in _files(ctx.root, files or []):
-        content[f"{lib.PACKAGE}/{name}"] = body
-    for module in own:
-        content.update(_code(module))
+        f"{lib.PACKAGE}/{lib.MANIFEST}": _yaml(packed),
+        f"{lib.PACKAGE}/{lib.DESCRIPTION}": _yaml({"describe": described, "secret": sorted(secret or [])})}
+    tracked = librarycode.tracked(ctx.root)
+    code = librarycode.imported(ctx.root, tracked, own)
+    beside = {path.parent: Path(name).parent for name, path in code.items()}    # a module's folder, and where it is packed
+    content.update({name: path.read_bytes() for name, path in code.items()})
+    for name in [*composes, *_files(ctx.root, tracked, files or [])]:
+        path = librarycode.taken(ctx.root, tracked, ctx.root / name)
+        content[f"{lib.PACKAGE}/{lib.ROOT}/{name}"] = path.read_bytes()
+        if (at := beside.get(ctx.root / Path(name).parent)) is not None:    # code may read it through its own path
+            content[(at / Path(name).name).as_posix()] = path.read_bytes()
+    _starts(content, ctx.name)
+    for name in content:
+        log.info(f"packed: {name.removeprefix(f'{lib.PACKAGE}/')}")
+    plain = [name for name, role in roles.items() if role != secrets.SECRET]
+    log.info(f"an estate writes into its file: {', '.join(plain) or '(nothing)'}")
+    log.info(f"an estate sets in the environment, as a secret: {note['secrets'] or '(nothing)'}")
     folder.mkdir(parents=True, exist_ok=True)
     for old in folder.glob("*"):
         if old.suffix == ".whl" or old.name == lib.NOTE:
@@ -99,6 +123,27 @@ def _loads(name: str, packed: Mapping[str, Any]) -> None:
         path = Path(work) / f"{name}.yaml"
         path.write_bytes(_yaml(packed))
         context.ProductContext(name, Path(work), path).manifest()
+
+
+def _starts(content: Mapping[str, bytes], name: str) -> None:
+    """Start the library as an estate does, from what is packed alone, or refuse with what it said: loading a manifest
+    does not load a command, and a command that cannot be loaded ends every call of the library."""
+    with tempfile.TemporaryDirectory(prefix="simplon-library-") as work:
+        site = Path(work) / "site"
+        for entry, body in content.items():
+            (site / entry).parent.mkdir(parents=True, exist_ok=True)
+            (site / entry).write_bytes(body)
+        (Path(work) / lib.ESTATE_FILE).write_text("", encoding="utf-8")
+        kernel = Path(str(importlib.util.find_spec("simplon.cli").origin)).parents[2]  # type: ignore[union-attr]
+        held = {key: value for key, value in os.environ.items() if key in ("PATH", "LANG", "TMPDIR", "SYSTEMROOT")}
+        for words in (["help"], ["estate", "example"]):
+            done = run([sys.executable, "-m", "simplon.cli.library", *words], cwd=work, timeout=_START_S, terminal=False,
+                       inherit=False, env={**held, "HOME": work, "PYTHONDONTWRITEBYTECODE": "1", "NO_COLOR": "1",
+                                           "PYTHONPATH": os.pathsep.join((str(site), str(kernel))),
+                                           context.WORK_ENV: work, "DELIVERY_LIBRARY_ESTATES": work})
+            if not done.ok:
+                raise context.TaskRefused(f"the packed library does not start: `{name}.sh {' '.join(words)}` ended with "
+                                          f"{done.rc}. It said:\n{(done.err or done.out or '').strip()[-2000:]}")
 
 
 def _folder(data: Mapping[str, Any], name: str) -> str:
@@ -188,7 +233,7 @@ def _cut(data: Mapping[str, Any], named: list[str], commands: list[str]) -> tupl
             "no command under `cd: deploy:` runs `deploy:up`, so the library could deploy nothing")
     cd: dict[str, Any] = {"environments": kept, "default": default if default in kept else named[0],
                           **_held({key: area[key] for key in AREAS if key in area}, held)}
-    carriers = {held_by: {"portainer": {"url_from": carrier.portainer.url_from}}
+    carriers = {held_by: {"portainer": {"url_from": carrier.portainer.url_from, "from_estate": True}}
                 for held_by, carrier in carrierspec.declared(data).items()
                 if carrier.portainer and held_by in {spec.get("carrier") for spec in kept.values()}}
     source = deployment.source_of(dict(data), context.current().manifest_path.name)
@@ -233,16 +278,45 @@ def _environment(name: str, spec: Mapping[str, Any]) -> dict[str, Any]:
             f"environment '{name}' names no `compose:`"
             f"{', and Portainer would clone the repository' if spec.get('repository') else ''}. A library "
             f"brings its compose file along: name it there, below the product root")
+    for entry in spec.get("directories") or []:
+        path = str(entry.get("path") or "") if isinstance(entry, Mapping) else str(entry)
+        if "$" not in path:
+            raise context.TaskRefused(f"environment '{name}': `directories:` names {path}, {_OF_AN_ESTATE}")
+    container = spec.get("container")
+    if isinstance(container, Mapping):
+        _places(f"environment '{name}': `container:`", container, relative=True)
     return {key: value for key, value in spec.items() if key != "estate"}
 
 
-def _composes(root: Path, packed: Mapping[str, Any]) -> list[str]:
+def _places(where: str, service: Mapping[str, Any], *, relative: bool = False) -> None:
+    """Refuse a host address and a path on the host that a service or a `container:` has written down."""
+    for port in service.get("ports") or []:
+        if isinstance(port, Mapping):
+            address = str(port.get("host_ip") or "")
+        else:
+            split = portainer.parts(str(port))
+            address = ":".join(split[:-2])
+        address = portainer.stands_for(address).strip("[]")
+        if address and address not in _ANY_HOST:
+            raise context.TaskRefused(f"{where} publishes a port on {address}, {_OF_AN_ESTATE}")
+    for volume in service.get("volumes") or []:
+        source = portainer.volume_place(volume)
+        if source.startswith("/") and source not in _EVERY_HOST or relative and source.startswith((".", "~")):
+            raise context.TaskRefused(f"{where} mounts {source}, {_OF_AN_ESTATE if source.startswith('/') else _READ_ONLY}")
+
+
+def _composes(packed: Mapping[str, Any]) -> list[str]:
     """The compose files, each checked: it can be sent alone, and it reads no name the manifest does not declare."""
     out: list[str] = []
     for name, env in environments.parse_data(packed).environments.items():
         if not env.compose:
             continue
-        text = portainer.sent_document(env)
+        try:
+            text = portainer.sent_document(env)
+        except portainer.PortainerError as error:
+            raise context.TaskRefused(str(error)) from error
+        for service, spec in yaml.safe_load(text)["services"].items():
+            _places(f"{env.compose}: service {service}", spec if isinstance(spec, dict) else {})
         declared = {*env.required, *env.optional, environments.KERNEL_VARIABLE}
         undeclared = sorted({a or b for a, b in _READ.findall(text) if a or b} - declared)
         if undeclared:
@@ -255,15 +329,27 @@ def _composes(root: Path, packed: Mapping[str, Any]) -> list[str]:
     return out
 
 
-def _described(packed: Mapping[str, Any], sentences: list[str]) -> dict[str, str]:
+def _roles(packed: Mapping[str, Any], hidden: list[str]) -> dict[str, str]:
+    """Every name the library reads with its role; `hidden` says which ones of the packed commands are secret."""
+    passed = launcherenv.declared(packed, derive=lambda task: ())
+    kernels = lib.roles(packed)
+    wrong = sorted(name for name in hidden if name not in passed or name in kernels)
+    if wrong:
+        raise context.TaskRefused(
+            f"`secret:` has {', '.join(wrong)}, and it takes the names of `env: pass:` that no environment declares. A name "
+            f"in `required:` or `optional:` is secret by the `secret:` of its environment")
+    return lib.known(packed, hidden)
+
+
+def _described(packed: Mapping[str, Any], sentences: list[str], known: Mapping[str, str]) -> dict[str, str]:
     """One sentence per name an estate gives. What the kernel itself reads has the kernel's own sentence."""
-    known = lib.roles(packed)
     given = {name: rest.strip() for name, _, rest in (line.strip().partition(" ") for line in sentences)}
     strangers = sorted(set(given) - set(known))
     if strangers:
-        raise context.TaskRefused(f"`describe:` has {', '.join(strangers)}, and no packed environment reads it")
+        raise context.TaskRefused(f"`describe:` has {', '.join(strangers)}, and nothing that is packed reads it")
     declared = {name for env in environments.parse_data(packed).environments.values()
                 for name in (*env.required, *env.optional)}
+    declared |= set(launcherenv.declared(packed, derive=lambda task: ()))
     bare = sorted(name for name in declared if not given.get(name))
     if bare:
         raise context.TaskRefused(
@@ -273,38 +359,25 @@ def _described(packed: Mapping[str, Any], sentences: list[str]) -> dict[str, str
 
 
 def _said_by_the_kernel(name: str) -> str:
-    what = {"_URL": "the address of the carrier's Portainer", "_TOKEN": "an API key of the carrier's Portainer"}
-    return next((said for end, said in what.items() if name.endswith(end)),
-                "the login Portainer pulls a private image with; leave it out where the images are public")
+    what = {portainer.URL_SUFFIX: "the address of the Portainer this is deployed to, https://...",
+            portainer.TOKEN_SUFFIX: "an API key of that Portainer",
+            portainer.ENDPOINT_SUFFIX: "the number of the Docker environment in that Portainer; its address in the browser "
+                                       "shows it",
+            portainer.INSECURE_SUFFIX: "true for a Portainer whose certificate nobody signed",
+            f"{portainer.REGISTRY_SUFFIX}_USER": "the GitHub account Portainer pulls private images of ghcr.io with",
+            f"{portainer.REGISTRY_SUFFIX}_PASSWORD": "a token of that account with read:packages"}
+    return next(said for end, said in what.items() if name.endswith(end))
 
 
-def _passed(packed: Mapping[str, Any]) -> list[str]:
-    """The names the packed commands take through `env: pass:`; they are handed on by name, as secrets are."""
-    return list(launcherenv.declared(packed, derive=lambda task: ()))
-
-
-def _files(root: Path, named: list[str]) -> Iterator[tuple[str, bytes]]:
+def _files(root: Path, tracked: frozenset[str], named: list[str]) -> Iterator[str]:
+    """The tracked files `files:` names, a folder with everything git tracks in it."""
     for name in named:
-        path = root / validate_relative_dir(name, "build:library: `files:`", "give a path below the product root",
-                                            inside="the product root")
-        found = sorted(p for p in path.rglob("*") if p.is_file()) if path.is_dir() else [path]
-        if not path.exists() or not found:
-            raise context.TaskRefused(f"`files:` names {name}, which is not there or is empty")
-        for one in found:
-            yield one.relative_to(root).as_posix(), one.read_bytes()
-
-
-def _code(module: str) -> dict[str, bytes]:
-    """The package `module` belongs to, every file of it but the compiled ones."""
-    top = module.partition(".")[0]
-    spec = importlib.util.find_spec(top)
-    if spec is None or not spec.origin and not spec.submodule_search_locations:
-        raise context.TaskRefused(f"the package {top} of a command's `impl:` was not found")
-    if not spec.submodule_search_locations:
-        return {Path(str(spec.origin)).name: Path(str(spec.origin)).read_bytes()}
-    base = Path(next(iter(spec.submodule_search_locations)))
-    return {f"{top}/{path.relative_to(base).as_posix()}": path.read_bytes()
-            for path in sorted(base.rglob("*")) if path.is_file() and "__pycache__" not in path.parts}
+        at = Path(validate_relative_dir(name, "build:library: `files:`", "give a path below the product root",
+                                        inside="the product root")).as_posix()
+        found = [at] if at in tracked else sorted(one for one in tracked if one.startswith(f"{at}/"))
+        if not found:
+            raise context.TaskRefused(f"`files:` names {name}, and git tracks nothing there below {root}")
+        yield from found
 
 
 def _yaml(document: Mapping[str, Any]) -> bytes:
@@ -330,6 +403,16 @@ def _write_wheel(path: Path, name: str, requirements: list[str], content: Mappin
             wheel.writestr(at, body)
 
 
+def _image_is_there(tag: str) -> None:
+    """The library of a version deploys the image of that version, so it is not published before it (si#1149): an estate
+    could take it, and its `up` would be refused."""
+    source = deployment.declared()
+    reference = f"{source.reference}:{tag}"
+    if not image.published(reference):
+        raise context.TaskRefused(f"release:library: the registry does not serve {reference}, which this library would "
+                                  f"deploy. Publish the image first: in the release, its command stands before this one")
+
+
 def publish(name: str = "", tag: str = "") -> int:
     """Push the wheel and its note under `tag`, the note with the version in it."""
     if not name:
@@ -341,6 +424,7 @@ def publish(name: str = "", tag: str = "") -> int:
     if len(wheels) != 1 or not note.is_file():
         raise context.TaskRefused(f"release:library: {spec.path} holds {len(wheels)} wheels and "
                                   f"{'a' if note.is_file() else 'no'} {lib.NOTE}, not what build:library packs")
+    _image_is_there(resolved)
     registry = spec.registry or ""
     reference = githubpackages.reference(registry, spec.repository or "", resolved)
     with tempfile.TemporaryDirectory(prefix="simplon-library-") as work:

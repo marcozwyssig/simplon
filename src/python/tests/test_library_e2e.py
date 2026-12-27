@@ -72,6 +72,10 @@ def registry():
     subprocess.run(["docker", "rm", "-f", "-v", name], capture_output=True, timeout=120)
 
 
+def _digest(reference: str) -> str:
+    return subprocess.run(["oras", "resolve", reference], check=True, capture_output=True, text=True, timeout=60).stdout
+
+
 @pytest.fixture
 def published(product, registry, kernel):     # noqa: F811
     """The library in both versions; the name of its stack is this run's own."""
@@ -84,6 +88,9 @@ def published(product, registry, kernel):     # noqa: F811
     build(describe=DESCRIBE[:2])
     for version in (FIRST, SECOND):
         assert task.publish("shop-library", version) == 0
+    first = _digest(f"{registry[1]}/shop-commands:{FIRST}")
+    build(describe=DESCRIBE[:2])
+    assert task.publish("shop-library", FIRST) == 0 and _digest(f"{registry[1]}/shop-commands:{FIRST}") == first
     return f"{registry[1]}/shop-commands", stack
 
 
@@ -130,13 +137,13 @@ def test_an_empty_directory_and_docker_deploy_a_version(machine, published, regi
     library, stack = published
     machine.init(library)
     secrets = {"SHOP_PASSWORD": "password-of-the-test"}
-    with running_portainer(f"{stack}-portainer", [stack]) as (_url, token, _endpoint):
+    with running_portainer(f"{stack}-portainer", [stack]) as (_url, token, endpoint):
         address = docker("inspect", "-f", "{{.NetworkSettings.Networks.bridge.IPAddress}}", f"{stack}-portainer").strip()
         secrets["BOX_TOKEN"] = token
         # act: take the version, look at what is asked for, deploy
         used = machine.run(f"use {FIRST}")
         example = machine.run("estate example")
-        machine.write({"BOX_URL": f"http://{address}:9000", "SHOP_NAME": "0123"})
+        machine.write({"BOX_URL": f"http://{address}:9000", "BOX_ENDPOINT": str(endpoint), "SHOP_NAME": "0123"})
         up = machine.run("prod deploy --estate home up", **secrets)
         # assert
         assert used[0] == 0, used[1]
@@ -148,6 +155,15 @@ def test_an_empty_directory_and_docker_deploy_a_version(machine, published, regi
         held = json.loads(docker("inspect", *running))[0]["Config"]["Env"]
         assert {f"VERSION={FIRST}", "NAME=0123", "PASSWORD=password-of-the-test"} <= set(held)
         assert "password-of-the-test" not in up[1] and token not in up[1]
+
+        # act: a second estate in the file, on the same Portainer
+        file = machine.estate / "estate.yaml"
+        file.write_text(file.read_text() + "".join(["  cabin:\n", *file.read_text().splitlines(keepends=True)[3:]]))
+        others = [machine.run(f"prod deploy --estate cabin {word}", **secrets) for word in ("up", "down")]
+        # assert
+        assert all(rc == 1 and "home's and not cabin's" in " ".join(said.replace("│", " ").split())
+                   for rc, said in others), others
+        assert docker("ps", "-q", "--filter", f"label=com.docker.compose.project={stack}").split() == running
 
         # act: the registry is gone, the version stays
         before = machine.cached()
@@ -166,7 +182,7 @@ def test_what_must_not_start_is_refused(machine, published, registry):
     # arrange
     library, _stack = published
     machine.init(library)
-    values = {"BOX_URL": "http://portainer.invalid", "SHOP_NAME": "shop"}
+    values = {"BOX_URL": "http://portainer.invalid", "BOX_ENDPOINT": "1", "SHOP_NAME": "shop"}
     secrets = {"SHOP_PASSWORD": "password-of-the-test", "BOX_TOKEN": "token-of-the-test"}
     up = "prod deploy --estate home up"
 
@@ -186,7 +202,7 @@ def test_what_must_not_start_is_refused(machine, published, registry):
     # act / assert: a secret in the file
     machine.write({**values, "SHOP_PASSWORD": "password-of-the-test"})
     rc, said = machine.run(up, **secrets)
-    assert rc == 1 and "estate.yaml:7" in said and "password-of-the-test" not in said
+    assert rc == 1 and "estate.yaml:8" in said and "password-of-the-test" not in said
 
     # act / assert: the version beside the digest is another one, cached or not, and `--version` asks for another
     machine.write(values)

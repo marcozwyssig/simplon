@@ -71,14 +71,18 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 684 | nothing - the declaration had no working meaning |
-| expression rule | 96 | something it could otherwise have said |
-| **all load-time refusals** | **780** | |
+| diagnosis | 686 | nothing - the declaration had no working meaning |
+| expression rule | 99 | something it could otherwise have said |
+| **all load-time refusals** | **785** | |
 
-si#1149 added five diagnoses and three expression rules around `build:library`. The diagnoses: a name nothing declares, and
-a manifest without a deployment to pack. The rules: a library deploys through the backends `portainer` and `docker`, an
-environment in it has no `proxy:`, whose host is an address of one estate, and one for Portainer brings its compose file
-along instead of naming a repository.
+si#1149 added six diagnoses and six expression rules around `build:library`. The diagnoses: a name nothing declares, a
+manifest without a deployment to pack, and a release that pushes the library before the image it deploys. The rules: a
+library deploys through the backends `portainer` and `docker`, an environment in it has no `proxy:`, whose host is an
+address of one estate, one for Portainer brings its compose file along instead of naming a repository, and a host address
+in `ports:`, a path on the host in `volumes:` or in `directories:` is read from a variable, since it is a place of one
+estate.
+
+si#1149 added one diagnosis: a carrier's `from_estate:` that is neither true nor false.
 
 si#1149 added three diagnoses around `compose:`, the file the kernel sends to Portainer itself: a value that is no path,
 one beside a `repository:`, and one on a backend of the kernel that sends none or without a `stack:`.
@@ -725,7 +729,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 | reach | count | meaning |
 | --- | --- | --- |
 | the kernel is held to it too | 85 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
-| a statement about the platform/product seam | 11 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
+| a statement about the platform/product seam | 14 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
 **That last row used to say one, and how it got to zero is the point of measuring it.** The rule was

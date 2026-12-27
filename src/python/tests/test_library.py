@@ -14,7 +14,7 @@ import yaml
 from simplon.adapters import githubpackages, instancerecord, library
 from simplon.manifest import artifactsection, catalogue, context, environments
 from simplon.manifest import load as manifest_load
-from simplon.tasks import cipipeline, workflowgen
+from simplon.tasks import cipipeline, image, workflowgen
 from simplon.tasks import library as task
 
 COMPOSE = """services:
@@ -57,6 +57,12 @@ def dependent() -> dict:
     return data
 
 
+def track(root: Path) -> None:
+    """Every file below `root` as git tracks it; only those are packed."""
+    subprocess.run(["git", "init", "-q", str(root)], check=True, timeout=30)
+    subprocess.run(["git", "add", "-A", "-f"], cwd=root, check=True, timeout=30)
+
+
 @pytest.fixture
 def product(tmp_path, monkeypatch):
     """A product in tmp_path; the returned function writes its files and registers it."""
@@ -69,6 +75,7 @@ def product(tmp_path, monkeypatch):
                            "data/greeting.txt": "hello"}.items():
             (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / name).write_text(text)
+        track(tmp_path)
         monkeypatch.setenv("LAUNCH_ORCH_DIR", str(tmp_path / "deploy/orchestrator"))
         monkeypatch.setenv("LAUNCH_IMAGE_PIN", str(tmp_path / "image.pin"))
         monkeypatch.syspath_prepend(str(tmp_path / "deploy/orchestrator"))
@@ -94,10 +101,10 @@ def test_the_wheel_holds_the_deployment_and_nothing_of_the_checkout(product):
     rc = build()
     # assert
     files = packed(folder)
-    manifest = yaml.safe_load(files["simplon_library/shop.yaml"])
-    assert rc == 0 and files["simplon_library/deploy/compose.yml"].decode() == COMPOSE
+    manifest = yaml.safe_load(files["simplon_library/manifest.yaml"])
+    assert rc == 0 and files["simplon_library/root/deploy/compose.yml"].decode() == COMPOSE
     assert set(manifest) == {"product", "deploy", "cd", "artifacts", "carriers"}
-    assert manifest["carriers"] == {"box": {"portainer": {"url_from": "BOX"}}}
+    assert manifest["carriers"] == {"box": {"portainer": {"url_from": "BOX", "from_estate": True}}}
     assert set(manifest["cd"]["environments"]) == {"prod"} and "estate" not in manifest["cd"]["environments"]["prod"]
     assert set(manifest["cd"]["deploy"]["commands"]) == {"up", "down"} and "estates" not in manifest["cd"]
     assert list(manifest["artifacts"]) == ["app"] and "dockerfile" not in manifest["artifacts"]["app"]
@@ -135,10 +142,10 @@ def test_pip_installs_the_wheel_with_a_product_command_and_its_files(product, tm
                     "--target", str(tmp_path / "site"), str(next(folder.glob("*.whl")))], check=True, timeout=120)
     # assert
     site = tmp_path / "site"
-    manifest = yaml.safe_load((site / "simplon_library/shop.yaml").read_text())
+    manifest = yaml.safe_load((site / "simplon_library/manifest.yaml").read_text())
     assert list(manifest["tasks"]) == ["greet"] and "greet" in manifest["cd"]["deploy"]["commands"]
     assert (site / "shopcommands/greet.py").is_file()
-    assert (site / "simplon_library/data/greeting.txt").read_text() == "hello"
+    assert (site / "simplon_library/root/data/greeting.txt").read_text() == "hello"
 
 
 @pytest.mark.parametrize("make, call, said", [
@@ -173,6 +180,7 @@ def test_publish_pushes_the_wheel_and_the_note_with_the_version(product, monkeyp
     # arrange
     product()
     build()
+    monkeypatch.setattr(image, "published", lambda _reference: True)
     pushed = {}
     monkeypatch.setattr(githubpackages, "push_files", lambda reference, folder, kind: pushed.update(
         {"reference": reference, **{path.name: path.read_text(errors="replace") for path in folder.iterdir()}}))
@@ -214,13 +222,43 @@ def test_a_value_is_taken_as_it_is_written(tmp_path):
 @pytest.mark.parametrize("text, said", [
     ("- a\n", "estate.yaml:1"), ("estates: {home: {value: {}}}\n", "`value:`"), ("other: 1\n", "`other:`"),
     ("estates:\n  home: {values: {A: 1}}\n  home: {values: {A: 2}}\n", "estate.yaml:3: `home`"),
-    ("estates: {home: {values: {A: [1]}}}\n", "`A`"), ("estates:\n  home: {\n", "estate.yaml:")])
+    ("estates: {home: {values: {A: [1]}}}\n", "`A`"), ("estates:\n  home: {\n", "estate.yaml:"),
+    ("estates:\n  home:\n    values:\n      A: hunter22: x\n", "estate.yaml:4"),
+    ("estates:\n  home:\n    values:\n      A: *hunter22\n", "estate.yaml:4"),
+    ("estates:\n  home:\n    values: {[hunter22]: x}\n", "estate.yaml:3"),
+    ("estates:\n  home:\n    values: {A: \"hunter22\x01\"}\n", "estate.yaml:3")])
 def test_a_file_that_cannot_be_meant_is_refused_with_its_line(tmp_path, text, said):
     # act
     with pytest.raises(context.TaskRefused) as refused:
         estate(tmp_path, text)
+    # assert: the parser's own words can quote a value, so none of them is printed
+    assert said in str(refused.value) and "hunter22" not in str(refused.value)
+
+
+def test_a_file_that_is_not_utf8_is_refused_with_its_line(tmp_path):
+    # arrange
+    (tmp_path / "estate.yaml").write_bytes("library: x\n# caf\u00e9\n".encode("latin-1"))
+    # act
+    with pytest.raises(context.TaskRefused) as refused:
+        library.read(tmp_path / "estate.yaml")
     # assert
-    assert said in str(refused.value)
+    assert "estate.yaml:2" in str(refused.value) and "UTF-8" in str(refused.value)
+
+
+@pytest.mark.parametrize("address, line", [
+    ("https://admin:hunter22@portainer.example.org", True), ("https://hunter22@portainer.example.org", True),
+    ("postgres://shop:hunter22@db/shop", True), ("https://portainer.example.org/a@b", False), ("a@example.org", False)])
+def test_a_login_inside_an_address_is_refused(tmp_path, address, line):
+    # arrange
+    home = estate(tmp_path, f"estates:\n  home:\n    values:\n      SHOP_NAME: {address}\n")["home"]
+    # act
+    said = ""
+    try:
+        library.check(home, "home", KNOWN)
+    except context.TaskRefused as refused:
+        said = str(refused)
+    # assert
+    assert ("estate.yaml:4" in said and "login" in said) == line and "hunter22" not in said
 
 
 KNOWN = {"SHOP_NAME": "plain", "SHOP_PASSWORD": "secret"}
@@ -244,7 +282,7 @@ def test_a_name_nothing_reads_is_refused(tmp_path):
     with pytest.raises(context.TaskRefused) as refused:
         library.check(home, "home", KNOWN)
     # assert
-    assert "SHOP_NAM," in str(refused.value) and "SHOP_NAME" in str(refused.value)
+    assert "reads SHOP_NAM of" in str(refused.value) and "SHOP_NAME" in str(refused.value)
 
 
 def test_missing_names_plain_and_secret_and_takes_an_empty_one_as_missing(tmp_path):

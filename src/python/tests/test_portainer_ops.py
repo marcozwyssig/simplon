@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import io
 
+from types import SimpleNamespace
+
 import pytest
 
-from simplon.adapters import portainer
+from simplon.adapters import instancerecord, portainer
 from simplon.kernel import secrets
 from simplon.manifest import context
 from simplon.tasks import deploy
@@ -27,7 +29,8 @@ TARGET = portainer.PortainerTarget("https://portainer.local", "t", 3, "app-prod"
 
 
 def _stack(status: int, **extra: object) -> dict:
-    return {"Name": "app-prod", "EndpointId": 3, "Id": 7, "Status": status, **extra}
+    return {"Name": "app-prod", "EndpointId": 3, "Id": 7, "Status": status,
+            "Env": [{"name": "SIMPLON_VERSION", "value": "1.4.0"}], **extra}
 
 
 class Stacks(Recorder):
@@ -297,6 +300,8 @@ def _portainer_env(monkeypatch, recorder) -> None:
     env = environments.Environment(name="prod", backend=portainer.BACKEND, description="", stack="app-prod")
     monkeypatch.setattr(deploy, "_portainer_target", lambda where: (env, TARGET))
     monkeypatch.setattr(portainer, "_request", recorder)
+    monkeypatch.setattr(instancerecord, "current_estate", lambda environment: "")
+    monkeypatch.setattr(context, "current", lambda: SimpleNamespace(name="app"))
 
 
 def test_a_stopped_precondition_naming_no_service_of_the_stack_is_refused(monkeypatch) -> None:

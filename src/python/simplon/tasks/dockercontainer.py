@@ -169,6 +169,13 @@ class DockerContainerBackend:
             return f"{env.name}: container {spec.name} absent"
         return f"{env.name}: container {spec.name} unknown (docker could not be asked: {said or inspected.rc})"
 
+    def held(self, env: "Environment") -> "instancerecord.Held | None":
+        """Whose the container is that has this environment's name now (si#1149)."""
+        found = instancerecord.inspected([_container(env).name])
+        if not found:
+            return None
+        return instancerecord.Held(f"container {_container(env).name}", found[0].record, found[0].record is not None)
+
     def instance(self, env: "Environment") -> instancerecord.Found:
         """The one container by its declared name, with the record it carries (si#1015)."""
         containers = instancerecord.inspected([_container(env).name], env.secret)

@@ -6,6 +6,7 @@ import json
 import pytest
 
 from simplon.adapters import portainer
+from simplon.kernel import log
 from simplon.manifest import context, deployment, environments
 
 COMPOSE = 'services:\n  app:\n    image: "registry.example.org/shop:${SIMPLON_VERSION:?}"\n'
@@ -76,8 +77,19 @@ def test_a_stack_portainer_could_not_bring_up_is_red(product, calls):
     assert "could not bring it up" in str(refused.value)
 
 
-def test_a_stack_portainer_cloned_is_not_overwritten_with_the_text(product, calls):
-    # arrange: Portainer would keep its record of the repository beside another document
+def test_a_stack_portainer_cloned_runs_the_text_afterwards(product, calls, monkeypatch):
+    # arrange: Portainer drops its record of the repository with the update (the e2e file measures it)
+    env = product(_document())
+    stack = {"Id": 7, "Name": "shop", "Status": portainer.STATUS_UP, "Env": [{"name": "SIMPLON_VERSION", "value": "v1"}],
+             "GitConfig": {"URL": "https://git.example.org/shop"}}
+    calls[0].append(stack)
+    monkeypatch.setattr(portainer, "deploy", lambda *_: stack.pop("GitConfig") and "updated")
+    # act / assert
+    assert portainer.PortainerBackend().deploy(env, VERSION) == 0
+
+
+def test_a_portainer_that_keeps_its_record_of_the_repository_is_red(product, calls):
+    # arrange: the stack would then name a source it does not run
     env = product(_document())
     calls[0].append({"Id": 7, "Name": "shop", "GitConfig": {"URL": "https://git.example.org/shop"}})
     # act
@@ -85,7 +97,23 @@ def test_a_stack_portainer_cloned_is_not_overwritten_with_the_text(product, call
         portainer.PortainerBackend().deploy(env, VERSION)
     # assert
     assert "git.example.org/shop" in str(refused.value) and "deploy:down" in str(refused.value)
-    assert not [call for call in calls[1] if call[0] in ("PUT", "POST")]
+
+
+def test_a_container_that_ended_with_an_error_is_named(product, calls, monkeypatch):
+    # arrange: Portainer calls the stack up once its containers were started
+    env = product(_document())
+    held = [{"Names": ["/shop-app-1"], "State": "exited", "Status": "Exited (1) 2 seconds ago"},
+            {"Names": ["/shop-setup-1"], "State": "exited", "Status": "Exited (0) 2 seconds ago"},
+            {"Names": ["/shop-web-1"], "State": "restarting", "Status": "Restarting (3) 1 second ago"},
+            {"Names": ["/shop-db-1"], "State": "running", "Status": "Up 2 seconds"}]
+    monkeypatch.setattr(portainer, "_docker_json", lambda *_: held)
+    warned: list[str] = []
+    monkeypatch.setattr(log, "warn", warned.append)
+    # act
+    portainer.PortainerBackend().deploy(env, VERSION)
+    # assert
+    said = "\n".join(warned)
+    assert "shop-app-1" in said and "shop-web-1" in said and "shop-setup-1" not in said and "shop-db-1" not in said
 
 
 @pytest.mark.parametrize("text, said", [

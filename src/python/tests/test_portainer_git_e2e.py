@@ -71,6 +71,16 @@ def _compose(mark: str) -> str:
             f'    environment: {{ MARK: "{mark}" }}\n')
 
 
+VOLUMES = """services:
+  app:
+    image: alpine:3.20
+    command: [sleep, "100000"]
+    environment: { MARK: git }
+    volumes: ["named:/named", /nameless]
+volumes: { named: {} }
+"""
+
+
 @pytest.fixture(scope="module")
 def repositories(tmp_path_factory):
     """The base URL of three repositories - `app`, `moved`, `private` - each with branches `main` and `next` and the
@@ -89,6 +99,7 @@ def repositories(tmp_path_factory):
                 git("checkout", "-q", "-b", branch)
             for file in ("docker-compose.yml", "other.yml"):
                 (work / file).write_text(_compose(f"{name}/{branch}/{file}"))
+            (work / "volumes.yml").write_text(VOLUMES)
             git("add", ".")
             git("commit", "-q", "-m", branch)
         git("checkout", "-q", "main")
@@ -108,7 +119,7 @@ def repositories(tmp_path_factory):
 def lab(repositories):
     docker("pull", "-q", "alpine:3.20")
     prefix = f"si1337e2e{uuid.uuid4().hex[:6]}"
-    stacks = [f"{prefix}{which}" for which in ("ref", "moved", "private")]
+    stacks = [f"{prefix}{which}" for which in ("ref", "moved", "private", "text")]
     with running_portainer(prefix, stacks) as (url, token, endpoint):
         yield {name[len(prefix):]: portainer.PortainerTarget(url=url, token=token, endpoint_id=endpoint, stack_name=name)
                for name in stacks}
@@ -170,3 +181,32 @@ def test_moving_a_stack_to_a_private_repository_stores_no_credential(lab, reposi
     assert not portainer.find_stack(target)["GitConfig"].get("Authentication")
     with pytest.raises(portainer.PortainerError, match="authentication required"):
         portainer.deploy_from_repository(target, private)
+
+
+def test_a_cloned_stack_takes_a_text_and_keeps_its_named_volume(lab, repositories) -> None:
+    """si#1149: the way from `repository:` to `compose:` needs no `down`. The volume without a name is left behind, on the
+    host and with its data, as every deployment through Portainer leaves it."""
+    # arrange
+    target = lab["text"]
+    portainer.deploy_from_repository(target, Repository(f"{repositories}/app.git", compose="volumes.yml"))
+
+    def running() -> tuple[str, dict[str, str]]:
+        [container] = docker("ps", "-q", "--filter", f"label=com.docker.compose.project={target.stack_name}").split()
+        return container, {one["Destination"]: one["Name"] for one in json.loads(docker("inspect", container))[0]["Mounts"]}
+    before, held = running()
+    docker("exec", before, "sh", "-c", "echo kept > /named/data; echo kept > /nameless/data")
+
+    # act
+    portainer.deploy(target, VOLUMES.replace("MARK: git", "MARK: text"), {})
+    stack = portainer._settled(target, portainer.find_stack(target), "sent")
+
+    # assert
+    after, now = running()
+    try:
+        assert not stack.get("GitConfig") and _mark(target) == "text"
+        assert docker("exec", after, "cat", "/named/data") == "kept\n" and now["/named"] == held["/named"]
+        assert now["/nameless"] != held["/nameless"]
+        assert docker("run", "--rm", "-v", f"{held['/nameless']}:/old", "alpine:3.20", "cat", "/old/data") == "kept\n"
+    finally:
+        docker("rm", "-f", after)
+        docker("volume", "rm", held["/nameless"], now["/nameless"])

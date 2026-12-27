@@ -26,6 +26,9 @@ HELPER = """#!/bin/sh
 read -r host
 [ "$host" = ghcr.io ] && echo '{"ServerURL":"ghcr.io","Username":"reader","Secret":"pat"}' || exit 1
 """
+NONE = "#!/bin/sh\necho 'credentials not found in native keychain'\nexit 1\n"
+BROKEN = "#!/bin/sh\necho 'the keychain is locked'\nexit 1\n"
+TALKS = "#!/bin/sh\necho 'hello'\n"
 AUTH = base64.b64encode(b"reader:pat").decode()
 
 
@@ -39,7 +42,8 @@ def start(tmp_path):
     (held / "library.txt").write_text("product=shop\nkernel=0.93.0\nimage=kernel:v0.93.0\nlauncher=1\nregistry=ghcr.io\n"
                                       "secrets=BOX_TOKEN SHOP_PASSWORD\nversion=v1.4.0\n")
     (here / "shop.sh").write_text(launchers.render_estate("shop"))
-    for name, text in {"docker": DOCKER, "docker-credential-store": HELPER}.items():
+    for name, text in {"docker": DOCKER, "docker-credential-store": HELPER, "docker-credential-none": NONE,
+                       "docker-credential-broken": BROKEN, "docker-credential-talks": TALKS}.items():
         (tools / name).write_text(text)
         (tools / name).chmod(0o755)
 
@@ -65,6 +69,27 @@ def test_the_one_login_of_the_registry_crosses_and_no_other(start, config, login
     rc, said, _ = start("prod deploy up", config)
     # assert
     assert rc == 0 and said == f"login={login}\n"
+
+
+@pytest.mark.parametrize("helper, said", [
+    ("none", ""), ("broken", "the keychain is locked"), ("talks", "no login"), ("absent", "docker-credential-absent")])
+def test_what_a_helper_says_instead_of_a_login_is_no_login(start, helper, said):
+    # act: a public library needs none, so the run goes on, and only a failure is worth a word
+    rc, out, _ = start("prod deploy up", {"credsStore": helper})
+    # assert
+    assert rc == 0 and out.startswith("login=\n") and said in out and (said or out == "login=\n")
+
+
+def test_the_oras_of_this_machine_is_used_again(start, tmp_path):
+    # arrange
+    from simplon.adapters import oras
+    held = tmp_path / f"home/.cache/simplon/oras/{oras.ORAS_VERSION}"
+    held.mkdir(parents=True)
+    (held / "oras").write_text("")
+    # act
+    _, _, args = start("prod deploy up")
+    # assert
+    assert f"{held}:/tools:ro" in args
 
 
 def test_secrets_cross_by_name_and_only_the_ones_the_library_lists(start):

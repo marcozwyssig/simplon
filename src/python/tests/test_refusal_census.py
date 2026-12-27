@@ -487,6 +487,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # write the refusal a second time it moved into `_insecure`, which both halves call - so the census
     # key moved with it and the count did not grow. A refusal shared by two callers is one rule.
     ("carrierspec", "_insecure", "must be true or false"): DIAGNOSIS,
+    ("carrierspec", "_carrier", "from_estate:` must be true or false"): DIAGNOSIS,     # si#1149
     # si#781: the `runner:` half. Six diagnosis and one expression rule.
     #
     # Diagnosis: a runner with no `repository:` or no `token_from:` cannot register anywhere; a repository
@@ -632,6 +633,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("library", "_environment", "and a library deploys through"): EXPRESSION,
     ("library", "_environment", "is an address of one estate"): EXPRESSION,
     ("library", "_environment", "brings its compose file along"): EXPRESSION,
+    # si#1149: a place of one machine in a library would be used on every other estate's machine too
+    ("library", "_environment", "`directories:` names"): EXPRESSION,
+    ("library", "_places", "publishes a port on"): EXPRESSION,
+    ("library", "_places", "mounts"): EXPRESSION,
+    ("releasepipeline", "_refuse_a_library_before_its_image", "the library deploys the image that one publishes"): DIAGNOSIS,
     # si#1149, three diagnoses around `compose:`: no path at all, two sources for one deployment, and a document on a
     # backend the kernel ships that sends none (or a stack without a name).
     ("environments", "_compose", "it is the path of the compose file below the product root"): DIAGNOSIS,
@@ -2422,6 +2428,9 @@ REACH: dict[tuple[str, str, str], str] = {
     ("library", "_environment", "and a library deploys through"): REACH_SEAM,
     ("library", "_environment", "is an address of one estate"): REACH_SEAM,
     ("library", "_environment", "brings its compose file along"): REACH_SEAM,
+    ("library", "_environment", "`directories:` names"): REACH_SEAM,
+    ("library", "_places", "publishes a port on"): REACH_SEAM,
+    ("library", "_places", "mounts"): REACH_SEAM,
     # si#1167: MERGED - `gates` walks every aggregate of the merged tree's `ci build` and `ci test` groups, the
     # catalogue's placements included.
     ("cipipeline", "_refuse_publishing_member", "only the release publishes"): REACH_MERGED,

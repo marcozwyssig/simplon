@@ -815,7 +815,7 @@ def _init_estate(product: str | None, target: Path, library: str) -> int:
     shim.chmod(0o755)
     print(f"simplon init: {shim} written")
     if library:
-        path.write_text(f"library: {library}\nestates: {{}}\n", encoding="utf-8", newline="\n")
+        path.write_text(f"library: {library}\n# Below this line, the `estates:` that `./{product}.sh estate example` prints.\n", encoding="utf-8", newline="\n")
         print(f"simplon init: {path} written. Next: ./{product}.sh use <version>, then ./{product}.sh estate example")
     return 0
 

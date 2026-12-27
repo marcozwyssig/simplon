@@ -4307,7 +4307,8 @@ every deployment**. Portainer keeps the one a stack was created with, and a rede
 product root, which the kernel reads and sends to Portainer as text. Portainer then needs no access to a repository. An
 environment has one of the two. Only the document is sent, so one that takes something from a file beside it (`build:`,
 `env_file:`, `extends:`, `include:`, a relative volume, a config with `file:`) is refused by name. A stack Portainer
-cloned is not changed over in place: run `deploy down` once, then `deploy up`.
+cloned before takes the file with the next `deploy up`
+([what happens to its volumes](../library/#a-stack-portainer-cloned-until-now)).
 
 **A changed `repository:` reaches a stack that already exists** (si#1337). `deploy up` sends the `ref:` with
 every deployment. A changed `url:` or `compose:` is written to the stack first, which Portainer 2.45.0 takes;
@@ -4407,6 +4408,10 @@ so is `servers:` on `portainer`, `devcontainer` or `docker`, where nothing would
 **`portainer: insecure:` is the same value as the Proxmox one and is there for a measured reason.**
 Portainer generates its own certificate on first start, so a carrier the kernel has just built answers
 only with verification off. Give it a real certificate and leave this out.
+
+**`portainer: from_estate: true`** says that whoever deploys names both beside the address, as `<url_from>_ENDPOINT` and
+`<url_from>_INSECURE`: `endpoint:` and `insecure:` are not read then, and a missing number is refused.
+[`build:library`](../library/) writes it, because the Portainer is the estate's.
 
 {{< callout type="warning" >}}
 **`deploy up` does not report success on a deployment that did not come up.** Portainer answers `200` to

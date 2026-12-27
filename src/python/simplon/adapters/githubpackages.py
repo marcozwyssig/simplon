@@ -295,11 +295,13 @@ def push(reference_: str, file_path: str, media_type: str) -> None:
 
 
 def push_files(reference_: str, directory: Path, artifact_type: str) -> None:
-    """Push every file of `directory` as one OCI artifact, each under its own name (si#1149)."""
+    """Push every file of `directory` as one OCI artifact, each under its own name (si#1149). The date oras would write
+    into it is a fixed one, so the same files give the same digest however often they are pushed."""
     require_oras()
     names = sorted(path.name for path in directory.iterdir())
     log.info(f"pushing {', '.join(names)} to {reference_}")
-    rc = run.stream(["oras", "push", "--artifact-type", artifact_type, reference_,
+    rc = run.stream(["oras", "push", "--artifact-type", artifact_type,
+                     "--annotation", "org.opencontainers.image.created=2020-01-01T00:00:00Z", reference_,
                      *(f"{name}:application/octet-stream" for name in names)], cwd=str(directory))
     if rc != 0:
         raise PackageError(f"oras push {reference_} failed (rc={rc})\n" + scope_advice())

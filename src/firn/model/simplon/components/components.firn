@@ -463,6 +463,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_defaultbranch typeOf simplon.architecture.Module {
     path = "tasks.defaultbranch"
   }
+  module m_tasks_librarycode typeOf simplon.architecture.Module {
+    path = "tasks.librarycode"
+  }
   module m_tasks_buildcopy typeOf simplon.architecture.Module {
     path = "tasks.buildcopy"
   }

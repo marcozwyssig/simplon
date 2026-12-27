@@ -2645,7 +2645,7 @@ build_library typeOf simplon.pipeline.CatalogueTask {
   key = "build:library"
   body = "simplon.tasks.library:build"
   help = "Pack the deployment as a library an estate can run"
-  details = "A wheel with the manifest's deploy and monitor commands, the compose files and the names of the values an estate gives. It holds no value of an estate: a `proxy:` or a missing description of what the compose file reads is refused."
+  details = "A wheel with the manifest's deploy and monitor commands, the compose files and the names of the values an estate gives. It holds no value of an estate: an address or a path of one machine and a value without a description are refused. Only files git tracks are packed, and the build starts the library once."
   unattended = true
   params p_library typeOf simplon.pipeline.TaskParam {
     key = "library"
@@ -2668,6 +2668,10 @@ build_library typeOf simplon.pipeline.CatalogueTask {
   params p_files typeOf simplon.pipeline.TaskParam {
     key = "files"
     help = "further files or folders below the product root the product's own commands read"
+  }
+  params p_secret typeOf simplon.pipeline.TaskParam {
+    key = "secret"
+    help = "of the names the packed commands take through `env: pass:` and no environment declares, the secret ones"
   }
   output library typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.Directory

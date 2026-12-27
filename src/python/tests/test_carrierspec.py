@@ -211,6 +211,16 @@ def test_the_sizes_a_carrier_leaves_out_are_the_helper_scripts_own():
     assert (proxmox.cores, proxmox.memory, proxmox.disk) == (2, 2048, 4)
 
 
+def test_from_estate_may_not_be_a_string():
+    """si#1149: read as "no", `from_estate: "yes"` would deploy to Docker environment 1 and say nothing."""
+    # arrange
+    spec = {"portainer": {"url_from": "BOX", "from_estate": "yes"}}
+
+    # act / assert
+    with pytest.raises(ValueError, match="from_estate:` must be true or false, got 'yes'"):
+        carrierspec.declared({"carriers": {"c": spec}}, "x")
+
+
 def test_insecure_may_not_be_a_string():
     """THE NASTIEST OF THE THREE. `insecure:` turns TLS verification off, and every non-empty string is
     truthy - so `insecure: "no"` would mean the opposite of what it says and deploy happily."""

@@ -34,6 +34,9 @@ ESTATES_ENV = "DELIVERY_LIBRARY_ESTATES"
 #: the base64 of `user:password`, or what a credential helper answers.
 LOGIN_ENV = "DELIVERY_LIBRARY_LOGIN"
 
+#: The directory with the `oras` the launcher fetched the library with, so that a run does not fetch it again.
+TOOLS_ENV = "DELIVERY_LIBRARY_TOOLS"
+
 
 def root() -> Path:
     """The library's directory among the installed packages."""
@@ -50,13 +53,20 @@ def log_in(registry: str, home: Path) -> None:
     if not said:
         return
     del os.environ[LOGIN_ENV]
+    entry = {"auth": said}
     if said.startswith("{"):
-        held = json.loads(said)
-        secrets.register(LOGIN_ENV, str(held.get("Secret") or ""))
-        said = base64.b64encode(f"{held.get('Username')}:{held.get('Secret')}".encode()).decode()
-        secrets.register(LOGIN_ENV, said)
+        try:
+            held = json.loads(said)
+        except ValueError:
+            log.warn(f"the login for {registry} could not be read, so this run asks {registry} without one")
+            return
+        user, word = str(held.get("Username") or ""), str(held.get("Secret") or "")
+        secrets.register(LOGIN_ENV, word)
+        auth = base64.b64encode(f"{user}:{word}".encode()).decode()
+        secrets.register(LOGIN_ENV, auth)
+        entry = {"identitytoken": word} if user == "<token>" else {"auth": auth}     # docker's own spelling
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
-    (home / "config.json").write_text(json.dumps({"auths": {registry: {"auth": said}}}), encoding="utf-8")
+    (home / "config.json").write_text(json.dumps({"auths": {registry: entry}}), encoding="utf-8")
 
 
 def product_context(data: dict, held: Mapping[str, library.Estate], work: Path) -> context.ProductContext:
@@ -70,17 +80,16 @@ def product_context(data: dict, held: Mapping[str, library.Estate], work: Path) 
     part.write_text(json.dumps(data), encoding="utf-8")
     part.replace(path)
     os.environ[context.MANIFEST_ENV] = str(path)
-    try:
-        return context.bootstrap(name, root())
-    except RuntimeError as error:
-        log.die(str(error))
+    # both places are known here, so nothing is searched for: a search would go up into folders that are not the library's
+    return context.set_current(context.ProductContext.resolve(name, root() / library.ROOT, path))
 
 
-def example(data: dict, described: Mapping[str, str]) -> str:
+def example(data: dict, described: Mapping[str, str], roles: Mapping[str, str]) -> str:
     """An `estates:` section to fill in. IT IS PRINTED AND NEVER READ BACK, and it holds no value to forget there."""
-    roles = library.roles(data)
-    required = {name for env in environments.parse_data(data).environments.values()
-                for name in library.needed(data, env, deploying=True)}
+    matrix = environments.parse_data(data).environments.values()
+    may = {name for env in matrix for name in env.optional}
+    required = {name for env in matrix for name in library.needed(data, env, deploying=True)}
+    required |= {name for name in launcherenv.declared(data, derive=lambda task: ()) if name not in may}
     lines = ["# Fill in every value and put this into estate.yaml, below its `library:` line.", "estates:",
              "  home:                    # the name after --estate", "    values:"]
     for name, role in roles.items():
@@ -95,28 +104,33 @@ def example(data: dict, described: Mapping[str, str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _command(manifest: Manifest, argv: list[str]) -> "TaskCommand | None":
-    """The command the line names, or None for a group alone, an aggregate or a word nothing owns."""
+def _commands(manifest: Manifest, argv: list[str]) -> list[TaskCommand]:
+    """Every command the line will run, one of several with all of its parts; none for a group alone or a word nothing
+    owns."""
     taxonomy, words = manifest.taxonomy(), [word for word in argv if not word.startswith("-")]
     if not words:
-        return None
+        return []
     path = words.pop(0)
     if taxonomy.resolve_path(path) is None:      # the short form, `up` for `deploy up`
         named = [(group, name) for group, names in manifest.groups.items() for name in names
                  if cli.clitaxonomy.flat_alias(group, name) == path]
-        spec = manifest.spec_for(*named[0]) if len(named) == 1 else None
+        found = named[0] if len(named) == 1 else None
     else:
         while words and taxonomy.resolve_path(f"{path}.{words[0]}") is not None:
             path = f"{path}.{words.pop(0)}"
-        spec = manifest.spec_for(path, words[0]) if words and words[0] in manifest.groups.get(path, ()) else None
-    return spec if isinstance(spec, TaskCommand) else None
+        found = (path, words[0]) if words and words[0] in manifest.groups.get(path, ()) else None
+    if found is None:
+        return []
+    planned = (manifest.spec_by_name(word) for word in manifest.plan_for(found[1], group=found[0]))
+    root_spec = manifest.spec_for(*found)       # its own name can be one several groups have
+    return [spec for spec in (*planned, root_spec) if isinstance(spec, TaskCommand)]
 
 
-def give_values(ctx: context.ProductContext, held: Mapping[str, library.Estate], environment: str,
-                argv: list[str]) -> None:
+def give_values(ctx: context.ProductContext, held: Mapping[str, library.Estate], everywhere: Mapping[str, str],
+                environment: str, argv: list[str]) -> None:
     """Put the values of the estate this run names into its environment, or refuse before anything starts."""
-    spec = _command(ctx.manifest(), argv)
-    if spec is None:
+    specs = _commands(ctx.manifest(), argv)
+    if not specs:
         return      # nothing to run: Typer answers with the help or its own error
     shim = context.launcher(ctx.name)
     name = os.environ.get(estates.ESTATE_ENV, "").strip()
@@ -127,14 +141,20 @@ def give_values(ctx: context.ProductContext, held: Mapping[str, library.Estate],
             f"{', '.join(held)}")
     data = ctx.manifest_data()
     env, estate = environments.parse_data(data).environments[environment], held[name]
-    everywhere = library.roles(data)
-    library.check(estate, name, everywhere)
-    deploying = spec.task == "deploy:up"
-    known, needed = library.roles(data, env, deploying=deploying), library.needed(data, env, deploying=deploying)
-    if ":" not in (spec.task or ""):
-        # a command of the product's own gets the names it declares under `env: pass:`, as in a checkout
-        known = {key: everywhere.get(key, secrets.SECRET) for key in spec.env_pass}
-        needed = [key for key in library.needed(data, env, deploying=True) if key in known]
+    for each, one in held.items():      # a secret in another estate's part of the file is in the file all the same
+        library.check(one, each, everywhere)
+    known: dict[str, str] = {}
+    needed: list[str] = []
+    for spec in specs:
+        if ":" in (spec.task or ""):
+            up = spec.task == "deploy:up"
+            known.update(library.roles(data, env, deploying=up))
+            needed += library.needed(data, env, deploying=up)
+        # what a command declares under `env: pass:` it gets, as in a checkout, and it is there to be read
+        known.update({key: everywhere[key] for key in spec.env_pass})
+        needed += [key for key in spec.env_pass if key not in env.optional]
+    needed = list(dict.fromkeys(needed))
+    deploying = any(spec.task == "deploy:up" for spec in specs)
     plain, hidden = library.missing(needed, estate, everywhere, os.environ)
     if plain or hidden:
         said = [f"{library.ESTATE_FILE}, `values:` of estate {name}: {', '.join(plain)}"] if plain else []
@@ -155,14 +175,15 @@ def give_values(ctx: context.ProductContext, held: Mapping[str, library.Estate],
 
 def main() -> None:
     package = root()
-    described = yaml.safe_load((package / library.DESCRIPTION).read_text(encoding="utf-8")).get("describe") or {}
-    manifests = [path for path in package.glob("*.yaml") if path.name != library.DESCRIPTION]
-    if len(manifests) != 1:
-        log.die(f"{package} holds {len(manifests)} manifests, so it is not what build:library packs")
-    data = yaml.safe_load(manifests[0].read_text(encoding="utf-8"))
+    said = yaml.safe_load((package / library.DESCRIPTION).read_text(encoding="utf-8"))
+    data = yaml.safe_load((package / library.MANIFEST).read_text(encoding="utf-8"))
+    everywhere = library.known(data, said.get("secret") or ())
+    tools = os.environ.get(TOOLS_ENV, "").strip()
+    if tools:
+        os.environ["PATH"] = f"{os.environ.get('PATH', '')}{os.pathsep}{tools}"
     shim, argv = context.launcher(str(data["product"])), sys.argv[1:]
     if argv == ["estate", "example"]:
-        sys.stdout.write(example(data, described))
+        sys.stdout.write(example(data, said.get("describe") or {}, everywhere))
         return
     at = Path(os.environ.get(ESTATES_ENV, "").strip() or ".")
     try:
@@ -195,7 +216,7 @@ def main() -> None:
     provider = environments.Provider(launchers.env_var_name(ctx.name), shim=shim,
                                      valid_backends=environments.declared_backends(document))
     cli.main(app=app, context=ctx, environments=provider, aliases={},
-             before=lambda environment: give_values(ctx, held, environment, sys.argv[1:]))
+             before=lambda environment: give_values(ctx, held, everywhere, environment, sys.argv[1:]))
 
 
 if __name__ == "__main__":

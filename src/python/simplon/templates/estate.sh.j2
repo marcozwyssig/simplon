@@ -129,7 +129,19 @@ print("helper " + helper if helper else "auth " + auth if auth else "")' "$REGIS
         || die "$CONFIG could not be read"
     case "$LOGIN" in
         "auth "*) DELIVERY_LIBRARY_LOGIN="${LOGIN#auth }" ;;
-        "helper "*) DELIVERY_LIBRARY_LOGIN="$(printf '%s' "$REGISTRY" | "docker-credential-${LOGIN#helper }" get 2>/dev/null || true)" ;;
+        "helper "*)
+            HELPER="docker-credential-${LOGIN#helper }"     # it prints a login as JSON, and what went wrong on stdout too
+            if SAID="$(printf '%s' "$REGISTRY" | "$HELPER" get 2>/dev/null)"; then
+                case "$SAID" in
+                    "{"*) DELIVERY_LIBRARY_LOGIN="$SAID" ;;
+                    *) printf '%s\n' "$PRODUCT: $HELPER answered with no login, so $REGISTRY is asked without one" >&2 ;;
+                esac
+            else
+                case "$SAID" in
+                    *"credentials not found"*) ;;       # no login there, which a public package does not need
+                    *) printf '%s\n' "$PRODUCT: $HELPER failed, so $REGISTRY is asked without a login: ${SAID:-it is not there, or says nothing}" >&2 ;;
+                esac
+            fi ;;
     esac
 fi
 export DELIVERY_LIBRARY_LOGIN
@@ -141,6 +153,9 @@ RUN=(-v "$LIBRARY:/library:ro" -v "$HERE:/estates:ro" -v "$WORK:/work" -w /work
      -e "DELIVERY_LIBRARY=$NAMED@$DIGEST" -e DELIVERY_LIBRARY_ESTATES=/estates -e DELIVERY_WORK_ROOT=/work
      -e DELIVERY_ROUTE=inside -e "DELIVERY_HOST_ROOT=$WORK" -e DELIVERY_MOUNT_ROOT=/work
      -e DELIVERY_ESTATES_MOUNT=/estates -e "DELIVERY_ESTATES_HOST=$HERE" -e DELIVERY_LIBRARY_LOGIN)
+if [ "$(uname -s)" = Linux ] && [ -e "$CACHE/oras/{{ oras_version }}/oras" ]; then
+    RUN+=(-v "$CACHE/oras/{{ oras_version }}:/tools:ro" -e DELIVERY_LIBRARY_TOOLS=/tools)
+fi
 if [ -t 0 ]; then RUN+=(-i); fi
 if [ -t 0 ] && [ -t 1 ]; then RUN+=(-t); fi
 if [ -S /var/run/docker.sock ]; then

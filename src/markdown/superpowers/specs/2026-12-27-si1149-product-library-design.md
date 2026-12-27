@@ -178,7 +178,14 @@ Marco took every recommendation.
   command's `with:`, and there is no new artifact kind (`directory` holds the wheel and a note a shell can read).
 - `build:library` also refuses a compose variable the environment does not declare, with a default or without: a default
   in the file would be a value of an estate out of the library.
-- A stack Portainer cloned is refused by `up` with `compose:`; it is taken down once and deployed again.
+- A stack Portainer cloned takes the text with the next `up`. The first build refused it and asked for a `down`, on the
+  assumption that Portainer keeps its record of the repository. Measured on 2.27.0, 2.33.0 and 2.45.0: it drops it, named
+  volumes stay attached, and anonymous ones are left behind, as with every deployment through Portainer.
+- The Docker environment of the Portainer and whether its certificate is checked are the estate's
+  (`<url_from>_ENDPOINT`, `<url_from>_INSECURE`), named by `from_estate:` in the packed carrier.
+- The product's files lie in a folder of their own in the wheel, so none can take the name of the manifest there. Only
+  files git tracks are packed, and of the code the modules the commands import. The build starts the library once.
+- `up`, `down`, `stop`, `start` and `run` leave a stack alone that is recorded for another estate, environment or product.
 - The Portainer route that sends a text returned before the containers were up, and so before a failure was known. The
   end-to-end test found it; `deploy up` waits now, as it does for a repository.
 - `deploy up` in a library deploys the library's own version, so the image and the library are published under one tag.
