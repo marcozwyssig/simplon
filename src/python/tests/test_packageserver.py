@@ -333,6 +333,15 @@ def test_gradle_that_loads_leaves_the_offline_script_beside_its_cache(product, l
     assert "def lead = true\n" in script and "def keep = '/simplon-packages/init.gradle'" in script and "@" not in script
 
 
+def test_gradle_keeps_a_login_for_the_address_it_was_made_for(product, lab):
+    # act
+    _run("gradle", "test")
+
+    # assert: what Gradle does with it is measured in the e2e test
+    script = lab.files[0]["init.gradle"]
+    assert script.index("} else if (to != null && login(one)) {") < script.index("one.url = to")
+
+
 # --- a red run# --- a red run --------------------------------------------------------------------------------------------------
 
 
@@ -391,7 +400,8 @@ def test_the_address_in_a_file_git_holds_is_red_and_named(product, lab, capsys, 
     rc = _run("npm", "install")
 
     # assert
-    assert rc == int(red) and (f"stands in {name} " in capsys.readouterr().err) is red
+    said = capsys.readouterr().err
+    assert rc == int(red) and (f"stands in {name} " in said and "or commit it" in said) is red
 
 
 def _commit(root, *names):
@@ -429,6 +439,20 @@ def test_outside_of_a_git_repository_one_line_says_that_nothing_checks_it(produc
 
     # assert
     assert rc == 0 and capsys.readouterr().out.count("so nothing checks that") == 1
+
+
+@pytest.mark.parametrize("argv", [["npm", "ci"], ["mvn", "verify"], ["dotnet", "restore"]])
+def test_outside_of_a_git_repository_a_tool_whose_settings_cannot_be_seen_is_not_led(product, lab, monkeypatch, capsys, argv):
+    # arrange
+    shutil.rmtree(product / ".git")
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(product.parent))
+
+    # act
+    rc = _run(*argv)
+
+    # assert
+    assert rc == 0 and lab.files == [{}] and lab.asked == [] and _line(lab) == argv
+    assert capsys.readouterr().out.count("git does not say which") == 1
 
 
 # --- nuget.config -----------------------------------------------------------------------------------------------

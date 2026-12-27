@@ -7,7 +7,7 @@ NOTHING OF THE PRODUCT IS CHANGED, AND NO SETTING OF ITS OWN IS PASSED BY. Each 
 global npmrc, Maven user settings, Gradle an init script, and NuGet, which has no level below the product's, a copy of the product's
 nuget.config with the address of nuget.org replaced. Only the public registries are led to the server. Where a setting of the product
 could be hidden by that file, or a login could go to the server, the tool is not led and one line says why. What stands only in the image
-is not seen.
+is not seen, nor a login a Gradle build gives its repository after declaring it.
 
 WHAT WAS LOADED THROUGH THE SERVER IS FOUND OFFLINE, AND THE REVERSE. Maven files a package under the id of its repository, so the mirror
 has the id `central`. Gradle files it under the address, so a script beside its cache adds the server's repositories when it is offline.
@@ -110,7 +110,8 @@ _SETTINGS = """<settings>
 #: network, nothing is changed: behind each repository comes one with the server's address, since Gradle's cache knows a package by the
 #: address it came from. A copy that does only that stays in Gradle's own directory (@KEEP@ is this file), for the next command that is
 #: offline, whoever starts it. A settings file that names no repository for plugins uses the portal without saying so, and is given it
-#: by name. `beforeSettings` came with Gradle 6.0, and with 6.4 a repository says which files it reads.
+#: by name. A repository with a login stays where it is, since the login would go along; so does one that does not say whether it has
+#: one (Gradle does not promise that method). `beforeSettings` came with Gradle 6.0, and with 6.4 a repository says which files it reads.
 _INIT = """def lead = @LEAD@
 def keep = '@KEEP@'
 def past = { why -> System.err.println("simplon: ${why}, so Gradle loads from the internet and not from the package server") }
@@ -152,6 +153,15 @@ def served = [
     'https://repo1.maven.org/maven2': '@CENTRAL@',
     'https://plugins.gradle.org/m2': '@PLUGINS@',
 ]
+def login = { one ->
+    try {
+        def held = one.getConfiguredCredentials()
+        return held instanceof Provider ? held.present : held != null
+    } catch (Exception ignored) {
+        return true
+    }
+}
+def said = false
 def point = { repositories ->
     repositories.withType(MavenArtifactRepository).all { one ->
         def to = served[one.url?.toString()?.replaceAll('/+$', '')]
@@ -166,6 +176,11 @@ def point = { repositories ->
                     if (from.ignoreGradleMetadataRedirectionEnabled) into.ignoreGradleMetadataRedirection()
                 }
             }
+        } else if (to != null && login(one)) {
+            if (!said) {
+                past("its repository ${one.name} has a login that is not the server's")
+            }
+            said = true
         } else if (to != null) {
             one.url = to
         }
@@ -434,9 +449,12 @@ class Server:
             try:
                 if self.url.startswith("http:"):
                     raise _Not(f"{tool.name} needs HTTPS")
-                if why := why_not(tool) or self._serves(tool, network):
+                if why := why_not(tool):
                     raise _Not(why)
-                led[tool] = self._put(tool, content(tool, self.url, root, start))
+                text = content(tool, self.url, root, start)
+                if why := self._serves(tool, network):
+                    raise _Not(why)
+                led[tool] = self._put(tool, text)
             except _Not as reason:
                 self._past(tool, str(reason))
         self.used = tuple(led)
@@ -514,7 +532,7 @@ class Server:
             new -= {name.removeprefix("HEAD:") for name in gitops.git(self._root, *grep, "-e", address, "HEAD").out.split("\0")}
         return (f"{self._where}: the address of the package server stands in {', '.join(sorted(new))} and not in the last commit, and nobody "
                 f"outside of this network can use that. Take the change back and run the command with `{nexusclient.VARIABLE}=` in front of "
-                f"it") if new else ""
+                f"it, or commit it") if new else ""
 
     def blamed(self, code: int) -> str:
         """What to say behind a red run whose packages came from the server."""

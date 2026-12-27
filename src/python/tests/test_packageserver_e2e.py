@@ -337,6 +337,25 @@ def test_gradle_loads_packages_and_plugins_through_the_server(lab, settings):
     assert "/repository/gradle-plugins/io/spring/dependency-management/" in asked
 
 
+@pytest.mark.parametrize("login", ["credentials { username = 'me'; password = 'secret' }",
+                                   "credentials(HttpHeaderCredentials) { name = 'X-Me'; value = 'secret' }\n"
+                                   "authentication { header(HttpHeaderAuthentication) }"])
+def test_gradle_with_a_login_for_maven_central_goes_there(lab, capfd, login):
+    # arrange: the plugin still comes from the server
+    _java_trusts(lab, GRADLE)
+    _gradle(lab, PLUGIN)
+    text = (lab.root / "build.gradle").read_text()
+    (lab.root / "build.gradle").write_text(text.replace("mavenCentral()", f"mavenCentral {{\n{login}\n}}"))
+
+    # act
+    rc = _run(GRADLE, "gradle", "-q", "--no-daemon", "load", GRADLE_OPTS=STORE, GRADLE_USER_HOME="/tmp/g")
+
+    # assert
+    asked = _asked(lab)
+    assert rc == 0 and "org/hamcrest/hamcrest/2.2/" not in asked and "/repository/gradle-plugins/" in asked
+    assert "".join(capfd.readouterr()).count("has a login") == 1
+
+
 KEPT = {"GRADLE_OPTS": STORE, "GRADLE_USER_HOME": "/work/build/g"}
 
 
