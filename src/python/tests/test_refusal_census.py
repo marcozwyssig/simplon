@@ -336,6 +336,9 @@ BORROWS_A_READER = {
     "tasks.plantuml": "`check` asks `outputs` where to stage the diagrams and `toolchain.invocation` for the docker line "
                       "(si#1328); this module rules on the .puml and .adoc files, on PlantUML's report and on the "
                       "images it wrote, never on the manifest",
+    "tasks.firnprojects": "asks `firneditor.listed` which folders `firn-workspace.toml` lists and "
+                          "`toolchain.invocation` for the docker line (si#692); it rules on its `steps:` and on files on "
+                          "disk, never on the manifest",
     "tasks.junitsummary": "`summary` asks `testrun.config()` for the validated `suites:` section, which "
                           "testrun reads and refuses on itself; this module rules on the junit files on disk, "
                           "never on the manifest (si#679); its one refusal, an empty `not_started` mark, is "
@@ -1602,6 +1605,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("artifactschema", "_typed", "must be a list of non-empty strings"): DIAGNOSIS,
     ("artifactschema", "_typed", "must be a mapping of name to value"): DIAGNOSIS,
     ("artifactschema", "_typed", "must be a scalar, not"): DIAGNOSIS,
+    # si#1371: a yes that is neither true nor false says nothing, and `executable:` without a url reaches no reader
+    ("artifactschema", "_typed", "must be true or false"): DIAGNOSIS,
+    ("artifactsection", "check", "`executable:` is read by `build:fetch`"): DIAGNOSIS,
 
     # --- manifest/sources.py: the `sources:` section, the submodules a job checks out (si#873) --------
     # Every one is a diagnosis: a scalar, an unknown key, a path outside the checkout or a path twice is a
@@ -1624,6 +1630,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # has would be written twice under one key, where YAML keeps the later one and the product's never runs.
     ("handoffs", "declared", "`handoffs:` must be"): DIAGNOSIS,
     ("workflowgen", "_cleanup_job", "the name of the job"): DIAGNOSIS,
+    # A diagnosis: GitHub starts no job of such a file, whatever stands in it.
+    ("workflowgen", "_within_the_limit", "bytes, and GitHub starts no job"): DIAGNOSIS,
 
     # --- tasks/site.py: the `site:` section (three products declare one) ------------------------------
     ("site", "declared", "section is missing or is not a mapping - declare the pinned hugo image"):

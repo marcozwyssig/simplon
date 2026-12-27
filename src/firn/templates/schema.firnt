@@ -2,7 +2,10 @@ template ArtifactSchema {
 
   // The SHAPE of a kind's key, read off its property (si#647; kinds.firn says which is which).
   function shape(f) {
-    if f.typeOf().name == "Attribute" {
+    if f.typeOf().name == "Attribute" and f.range.name == "BooleanLiteral" {
+      |flag
+    }
+    if f.typeOf().name == "Attribute" and f.range.name != "BooleanLiteral" {
       |text<<if f.subjectCardinality.name.endsWith("_N")>>s<<end>>
     }
     if f.typeOf().name == "Composition" {
@@ -48,6 +51,7 @@ template ArtifactSchema {
     |_text: TypeAlias = "str | None"
     |_texts: TypeAlias = "tuple[str, ...] | None"
     |_table: TypeAlias = "dict[str, str] | None"
+    |_flag: TypeAlias = "bool | None"
     |_untyped: TypeAlias = object
     |
     |#: Each kind and the one kind it refines, "" for the root - the catalogue's `kinds:`, from the same model.
@@ -204,6 +208,10 @@ template ArtifactSchema {
         |            if not isinstance(value, list) or not all(isinstance(item, str) and item.strip() for item in value):
         |                raise ValueError(f"'{key}' must be a list of non-empty strings, e.g. [a, b]")
         |            return tuple(dict.fromkeys(item.strip() for item in value))
+        |        if shape == "flag":
+        |            if not isinstance(value, bool):
+        |                raise ValueError(f"'{key}' must be true or false")
+        |            return value
         |        if not isinstance(value, Mapping):
         |            raise ValueError(f"'{key}' must be a mapping of name to value")
         |        out: dict[str, str] = {}

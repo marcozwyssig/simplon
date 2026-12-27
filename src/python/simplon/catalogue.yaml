@@ -94,8 +94,6 @@ groups:
             task: "vcs:clean"
             params:
               force: { help: "remove what the preview lists (without it nothing is removed)" }
-          submodules:
-            task: "vcs:submodules"
           auth-scopes:
             task: "vcs:auth-scopes"
       tasks:
@@ -139,7 +137,7 @@ tasks:
     help: "Grant the gh token the package scopes GHCR needs\n\nInteractive; without a terminal it does nothing. Safe to repeat."
     unattended: true
   vcs:submodules:
-    help: "Initialise the lib/platform submodule\n\nRuns git submodule update --init lib/platform, which a fresh worktree needs."
+    help: "Initialise the repository's git submodules\n\nRuns git submodule update --init for all of .gitmodules, which a fresh clone needs. A submodule that stands on a branch or another commit goes back to the commit the repository records. Submodules inside a submodule are not initialised."
     unattended: true
   runner:privileges:
     help: "Give a user passwordless sudo and the docker group\n\nChanges this host. Needs root; safe to repeat."
@@ -279,6 +277,15 @@ tasks:
       timeout: { help: "seconds firn may run (default 900); a run past it is red and its container removed" }
       library: { help: "the library jar the project builds on, a file artifact handed to firn as -cp; red when it is not there or is no firn library (normally bound with `consumes:`)" }
       expect_output: { help: "this project generates files: red when firn compared 0 output files or its count cannot be read (default false)" }
+  test:model-projects:
+    help: "Check every firn project of the repository\n\nRuns the steps in each project firn-workspace.toml lists, dependencies first, with one verdict per project. A project whose dependency failed is skipped, and the run is red. No project is red too."
+    unattended: true
+    params:
+      image: { help: "the pinned firn image; for the step binary firn-builder, which has Gradle" }
+      steps: { help: "what to run in each project, in the order given: of binary, validate, verify and fmt (which only checks). A project with Java functions needs binary before the others" }
+      network: { help: "the docker network the run is on (default 'none')" }
+      jobs: { help: "projects run at once, firn's --jobs (default: firn's bound from memory and cores)" }
+      timeout: { help: "seconds the whole run may take (default 900); a run past it is red and its container removed. Building many binaries needs far more" }
   test:plantuml:
     help: "Check that every PlantUML diagram renders\n\nRenders each .puml file and each [plantuml] block of the .adoc files, and names the ones PlantUML refuses with file and line. No diagram found is red. An edge to an alias nobody defined is no error to PlantUML and is not found."
     unattended: true
@@ -342,7 +349,7 @@ tasks:
     help: "List the environments and the backend each targets\n\nMarks the active one."
     unattended: true
   support:layout:
-    help: "Show where the tree differs from the directory template\n\nNames the components that follow it, what the manifest declares elsewhere, and each folder outside it with its number of files. The last line is the number of files left; it is a report, so it exits 0."
+    help: "Show where the tree differs from the directory template\n\nNames the components that follow it, what the manifest declares elsewhere, and each folder outside it with its number of files. Inside src/adoc it names the place each part of a document belongs to. The last line is the number of files left; it is a report, so it exits 0."
     unattended: true
   support:completion:
     help: "Regenerate the shell completion from the manifest"
@@ -603,6 +610,16 @@ tasks:
       network: { help: "the docker network the build runs on (default 'none': gradle runs --offline)" }
       jobs: { help: "projects built at once, firn's --jobs (default: firn's bound from memory and cores)" }
       timeout: { help: "seconds the whole run may take (default 900); a run past it is red and its container removed" }
+      file: { help: "the file artifact the binary is, with `path: editor/build/firn/firn`; `build:image` refuses it once a project it was built over has changed (normally bound with `produces:`)" }
+  build:model-projects:
+    help: "Generate from every firn project of the repository\n\nRuns the steps in each project firn-workspace.toml lists, dependencies first, with one verdict per project. A project whose dependency failed is skipped, and the run is red. No project is red too."
+    unattended: true
+    params:
+      image: { help: "the pinned firn image; for the step binary firn-builder, which has Gradle" }
+      steps: { help: "what to run in each project, in the order given: of binary, gen, validate, verify and fmt (which only checks). A project with Java functions needs binary before the others" }
+      network: { help: "the docker network the run is on (default 'none')" }
+      jobs: { help: "projects run at once, firn's --jobs (default: firn's bound from memory and cores)" }
+      timeout: { help: "seconds the whole run may take (default 900); a run past it is red and its container removed. Building many binaries needs far more" }
   build:model-decorate:
     help: "Add and remove decorators with this product's firn\n\nSays whether there was nothing to decorate, something changed, or it refused."
     unattended: true
@@ -926,4 +943,4 @@ tasks:
       network: { help: "the docker network the container joins ('none' for no networking); pin it with `with:` on a command whose verdict depends on what it can or cannot reach" }
       cwd: { help: "the directory under the mount the command starts in (a plain relative path); absent means the mount itself" }
       mounts: { help: "bind mounts `<path under the tree>:<absolute container path>[:ro]`; each path is created as the calling user before the run" }
-# Generated by firn, do not edit outside protected regions. id=[Catalogue:,b0964c30caef07d7]
+# Generated by firn, do not edit outside protected regions. id=[Catalogue:,dc6c6d563b5d1322]

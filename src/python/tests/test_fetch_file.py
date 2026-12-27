@@ -280,8 +280,31 @@ def test_a_failed_download_says_its_one_attempt_the_time_it_took_and_what_the_ca
     assert held in err
 
 
+def test_a_record_that_is_not_a_declared_url_is_never_printed(product, cache, monkeypatch, capsys):
+    """It may come out of a cache, and a line of a log can mean something to the runner that reads it."""
+    # arrange: at both places a record is read
+    text = "https://example.org/other\n::notice::a second line"
+    _cached(cache, url=text)
+    dest = product / "build" / "dist" / "plain.bin"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(ARCHIVE)
+    dest.with_name("plain.bin.url").write_text(text)
+
+    def stalled(url, dest, **kwargs):
+        raise transfer.DownloadError(f"could not download {url}: TimeoutError: timed out")
+    monkeypatch.setattr(transfer, "download", stalled)
+
+    # act
+    rc = fetchfile.fetch(name="plain")
+
+    # assert
+    said = "".join(capsys.readouterr())
+    assert rc == 1 and "another url" in said
+    assert "a second line" not in said and "example.org/other" not in said
+
+
 @pytest.mark.parametrize("entry,said", [
-    ({"url": "https://mirror.example.org/plain.bin"}, "for https://mirror.example.org/plain.bin, not this url"),
+    ({"url": "https://mirror.example.org/plain.bin"}, "for another url, not this url"),
     ({"body": b"another file"}, f"with sha256 {hashlib.sha256(b'another file').hexdigest()}, not the declared one"),
     ({}, "could not be read (PermissionError: unreadable)"),
 ])
@@ -899,6 +922,75 @@ def test_a_token_from_that_could_reach_nothing_is_refused_at_load(body, fragment
 
     assert "demo.yaml: 'artifacts.f'" in str(refused.value)
     assert "0123456789abcdef" not in str(refused.value)    # a value written in the name's place is not repeated
+
+
+# --- `executable:` (si#1371) ------------------------------------------------------------------------------
+
+def _runs(path: Path) -> bool:
+    """Whether everybody who may read the file may run it, and nobody else may."""
+    mode = stat.S_IMODE(path.stat().st_mode)
+    return mode & 0o111 == (mode & 0o444) >> 2
+
+
+@pytest.fixture
+def program(product):
+    text = _MANIFEST.replace("    url: https://example.org/plain.bin\n",
+                             "    url: https://example.org/plain.bin\n    executable: true\n")
+    (product / "demo.yaml").write_text(text, encoding="utf-8")
+    return product / "build/dist/plain.bin"
+
+
+def test_a_file_declared_executable_is_so_after_a_download_a_cache_hit_and_a_file_in_place(program, served, monkeypatch):
+    # act / assert: downloaded
+    assert fetchfile.fetch(name="plain") == 0
+    assert _runs(program)
+
+    # act / assert: in place, where an earlier run without the key left it
+    _no_network(monkeypatch)
+    program.chmod(0o640)
+    assert fetchfile.fetch(name="plain") == 0
+    assert stat.S_IMODE(program.stat().st_mode) == 0o750
+
+    # act / assert: from the download cache
+    program.unlink()
+    assert fetchfile.fetch(name="plain") == 0
+    assert _runs(program)
+
+
+def test_the_cache_entry_of_an_executable_file_stays_as_it_was(program, served, cache):
+    # act
+    assert fetchfile.fetch(name="plain") == 0
+
+    # assert: an entry of the same file without the key is restored without the bit
+    assert stat.S_IMODE((cache / SHA / "plain.bin").stat().st_mode) & 0o111 == 0
+
+
+@pytest.mark.parametrize("written", ["", "    executable: false\n"])
+def test_a_file_not_declared_executable_keeps_its_mode(product, served, written):
+    # arrange
+    text = _MANIFEST.replace("    url: https://example.org/plain.bin\n", "    url: https://example.org/plain.bin\n" + written)
+    (product / "demo.yaml").write_text(text, encoding="utf-8")
+
+    # act
+    assert fetchfile.fetch(name="plain") == 0
+
+    # assert
+    assert stat.S_IMODE((product / "build/dist/plain.bin").stat().st_mode) & 0o111 == 0
+
+
+@pytest.mark.parametrize("body,fragment", [
+    ({"executable": "yes"}, "'executable' must be true or false"),
+    ({"executable": 1}, "'executable' must be true or false"),
+    ({"executable": True, "url": None}, "`executable:` is read by `build:fetch`"),
+])
+def test_an_executable_that_says_nothing_is_refused_at_load(body, fragment):
+    entry = {"kind": "file", "path": "build/f", "url": "https://example.org/f", "sha256": SHA, **body}
+    text = yaml.safe_dump({"product": "demo", "artifacts": {"f": {k: v for k, v in entry.items() if v is not None}}})
+
+    with pytest.raises(ValueError, match=re.escape(fragment)) as refused:
+        manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
+
+    assert "demo.yaml: 'artifacts.f'" in str(refused.value)
 
 
 # --- the named secret's way to the step (si#1057) ---------------------------------------------------------

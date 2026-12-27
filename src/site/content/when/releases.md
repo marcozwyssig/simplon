@@ -23,6 +23,54 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.92.0
+
+This is M4.1 (the gaps the products work around).
+
+**What a product has to do:** a product whose manifest has a `submodules:` entry without `task:` under `support git` deletes
+that entry, or the load refuses it by name: `{}`, and also one that only wrote `hidden: true`, `help:` or `ci:`. A product
+that uses `support git submodules` places it: `support: groups: git: commands: submodules: { task: "vcs:submodules" }`. An
+entry that names the task and `hidden: true` loads as before, and can go. A product with `handoffs: cache`,
+or with a derived job on a GitHub-hosted platform cell that fetches a toolchain file, runs `support github workflows` and
+commits the result.
+
+**What changed in every release:**
+
+- **`support git submodules` is no longer in every product** (si#1387): most have no submodule. The task stays,
+  initialises everything `.gitmodules` lists instead of `lib/platform` alone, and is red when there is no submodule.
+- **`executable: true` on a `kind: file` entry** (si#1371): `build:fetch` leaves the file executable
+  ([how](../../how/manifest/#a-file-from-outside-fetched-once-and-handed-to-the-build)). Without the key nothing changes.
+- **`build:editor-binary` hands on its binary as a file** (si#1128): bind it with `produces: { file: <entry> }` and name
+  the entry in an image's `contexts:`. The image is then refused when a project the binary was built over has changed
+  since. A product that does not bind it sees no change.
+- **The test report names the module of a test that two modules both have** (si#1373): `adds() [core]` and `adds() [app]`
+  instead of `adds()` and `adds() [2]`. For TRX files and raw Allure results it also ends a loss: allure took two such
+  results for retries of one test and showed only the last, so a red test could stand there green. The exit code of the
+  test command was right all along. With one module nothing changes.
+- **New tasks `build:model-projects` and `test:model-projects`** (si#692) run firn's steps in every project that
+  `firn-workspace.toml` lists, with one verdict per project
+  ([with what](../../with-what/phases/#test)). A derived CI can call them at the root, where the tasks for one project
+  are red for want of a `firn.toml`.
+- **With `handoffs: cache` a hand-off holds exactly the one expected file and is refused otherwise** (si#1389), before
+  anything of it is written into the checkout. Each consuming job gets one more step, which checks that this holds on its
+  machine ([how](../../how/manifest/#handoffs---files-between-jobs-through-the-actions-cache)).
+- **A hosted platform cell takes a toolchain file from the run's cache only when the entry holds exactly the expected
+  files** (si#1389). Otherwise a warning says so and the file is downloaded, as from an empty cache. A file over 2 GiB is
+  not saved there.
+- **A generated workflow over 500 KB is refused with its size and the way out** (si#1389): GitHub starts no job of such a
+  file. The scripts of the steps above stand once in a file, under a YAML anchor, and every further step names it. An
+  `actionlint` before 1.7.10 reports those lines as errors.
+- **Generated workflows pin `actions/cache` by commit, with the version beside it** (si#1389), because these checks are
+  written against what that version does. A tool that updates it in a generated file turns `test generated` red; it moves
+  with the kernel.
+- **The directory template says how an AsciiDoc document is laid out** (si#1396), and `support layout` names what stands
+  elsewhere inside `src/adoc`. It refuses nothing, and a tree without `src/adoc` sees no change
+  ([the parts, what docToolchain needs, and how to move](../../how/manifest/#an-asciidoc-document)).
+
+**Also in this release:** the kernel pins its own 0.91.0 image (#1400). A test of the shared proxy no longer compares for
+how many seconds a container runs (si#1338). The batch was built on the short names in delivery models (si#1363), which
+came with 0.91.0.
+
 ## 0.91.0
 
 This is M2.4 (every product on its model), the part before the products move.

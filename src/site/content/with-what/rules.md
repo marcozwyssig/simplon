@@ -71,9 +71,14 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 673 | nothing - the declaration had no working meaning |
+| diagnosis | 676 | nothing - the declaration had no working meaning |
 | expression rule | 93 | something it could otherwise have said |
-| **all load-time refusals** | **766** | |
+| **all load-time refusals** | **769** | |
+
+si#1389 added one diagnosis: a workflow file over 500 KB, of which GitHub starts no job.
+
+si#1371 added two diagnoses around a `kind: file` entry's `executable:`: a value that is neither true nor false, and the
+key on an entry without `url:`, which nothing reads.
 
 si#1338 added eleven diagnoses and one expression rule around `proxy:`, the name an environment is reached under. The
 diagnoses: a name, a port or a network the proxy could not serve, a name nothing would register, and one name for two
@@ -735,9 +740,9 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **120** coordinates and its own tree places
-**21** of them; those 21 are the platform's half - in the merged tree because the catalogue put them there,
-not because this product asked - and all 21 reach every rule the table calls *held to it too*. Exactly two
+rule is asked what it was actually handed. The catalogue holds **122** coordinates and its own tree places
+**20** of them; those 20 are the platform's half - in the merged tree because the catalogue put them there,
+not because this product asked - and all 20 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown
 the catalogue until si#85, for the rewrite it no longer prints) and the one that enforces which groups
 exist, and every rule in both is a seam statement. A rule labelled *held to it too* that was handed only the product's

@@ -18,7 +18,8 @@
 | `workflowgen.report_upload`, `evidence_upload`, `phase_upload`, `phase_logs` | the HTML report, results and logs | a person downloads it, stays |
 | `UPLOAD_PAGES_ACTION`, `DEPLOY_PAGES_ACTION` | the website | GitHub Pages takes nothing else, stays |
 
-`dist_cache_steps` (toolchain downloads) uses the cache already and does not change.
+`dist_cache_steps` (toolchain downloads) uses the cache already. Its entry is kept whole the same way
+([below](#an-entry-is-kept-whole)).
 
 ## The setting
 
@@ -34,6 +35,7 @@ diagnosis). simplon does not set it: artifact storage is free for a public repos
 | Path | `.simplon-handoff/<artifact>.tar` in the checkout on both sides, there only between neighbouring steps. The cache hashes the path text and the compression into the entry's version; `runner.temp` differs per machine, and a path with `..` is refused by the action. |
 | Did the save work? | `actions/cache/save` warns and stays green when it saved nothing. The producer asks the cache (`lookup-only`) and is red when the entry is not there. |
 | Missing entry | Red in the consuming job, naming the three reasons (7 days unread, cache full, run already green) and the way out: re-run all jobs. |
+| Exactly one file | An entry holds exactly the one expected file and is refused otherwise ([below](#an-entry-is-kept-whole)). |
 | Different file | The sha256 is compared before anything is unpacked; red with both values. The checks of si#1311 on the archive's content follow unchanged. |
 | What a person sees | Name, size, sha256 and producing job in the run's summary. |
 | Test results and advisory records | The same way, but a failure is a warning, as with their uploads today. |
@@ -61,6 +63,58 @@ fork's pull request is refused on a self-hosted machine as before (si#1139).
 **Limits.** 10 GB per repository, shared with every other cache in it. Over it GitHub removes the entries read longest
 ago, which can be a run's own hand-offs or a product's build caches. With a 1.3 GB file per platform a few red runs in
 a week come close.
+
+## An entry is kept whole
+
+A hand-off holds exactly the one expected file and is refused otherwise. `actions/cache/restore` has no input that only
+fetches: it hands the entry to `tar`. It decompresses with the program named `unzstd` on PATH, so for that one step a small
+program of ours keeps the entry as it came and gives `tar` an empty archive. Four steps on the consuming side:
+
+1. **Look up**: reads key and sha256, provides zstd, puts the small program first on PATH.
+2. **See that this machine keeps it whole**: runs the action's own tar command on a small archive, with the tar the action
+   picks. Red when the archive is not kept or anything of it is written. The fetch runs only after a green check, also in a
+   tolerant hand-off.
+3. **Fetch**: `actions/cache/restore`.
+4. **Take**: decompresses the entry in the runner's temp directory, lists it, compares the list with the one expected name,
+   takes that file as a stream and compares its sha256. Then the checks of si#1311 follow.
+
+- **No name is taken from an entry.** What it lists is only compared with names this machine computed itself.
+- **What is unpacked is bounded**: a hand-off by the size the producing job handed on beside the sha256, a download by
+  2 GiB, the most GitHub takes as one release asset. A larger one is refused.
+- **Nothing of an entry stays on the disk**, however the last step ends. That step runs whenever the check was green, also
+  after a fetch that failed, and gives the job its real zstd back. A fetch that broke off with part of an entry kept, by a
+  full disk for example, is said in a line of its own.
+
+- **Rejected: a filter that passes the entry on when its listing is right.** The sha256 is over the very bytes that go on.
+- **Rejected: fetching without the action.** The cache service's interface is not documented for others, and has changed once.
+- **The small program is switched on by a file**, not by a variable: bsdtar starts it without any environment (measured with
+  bsdtar 3.7.4). Outside the two steps it is the real zstd.
+- **It answers the question for the version itself.** Without an answer the action would take gzip and look for another entry.
+- **Windows:** the action calls `zstd -d` there, through the tar of Git for Windows. Without that tar the check is red.
+  The action finds only a `zstd.exe` there, so nothing else counts as zstd.
+
+Measured on 2026-12-27 with the action's own bundle (v4, restore) against a local service, zstd through docker: an entry with the
+one file arrives; an entry with anything more is red, and nothing of it is written, with and without debug logging. The
+same steps with bsdtar 3.7.4 gave the same. A 1.3 GB file takes 28.7 s in the last step and 2.6 s in the fetch;
+unpacking it inside the fetch took about 25 s. The entry is never on disk more than twice before the checks of si#1311.
+
+**The download cache of a host job** (si#1265) goes the same four steps, with or without `handoffs: cache`. Its entry is a
+directory with the file and its record. It is taken only when it lists that directory and those two names, once each. The
+directory's name differs per system (relative to the checkout, or absolute on Windows, where the tool cache is on another
+drive), so the step computes it from the two paths as the action does. The files are written into this machine's
+download cache by name. `build:fetch` rules on the sha256 as before. Nothing here is a verdict: a refused entry is a warning and the file is downloaded, a miss says nothing, and a
+machine that would not keep the entry whole restores none and saves none. What no run would take, a file
+over the 2 GiB or a directory with other files in it, is not saved, with a warning. A refused entry stays in the way until it is
+deleted, because an entry cannot be written twice; the warning says so.
+
+**Each script stands once in a file.** GitHub starts no job of a workflow file over 500 KB, and the four steps in full came to
+about 13 KB per hand-off taken. The scripts differ between steps in their `env:` alone, so the first step carries the text under
+a YAML anchor and the others name it: about 2 KB each. The file reads the same to GitHub as with every text in full.
+Rejected: a script that one step writes and later ones run, because then a step between them could change it. A file that is
+still over the limit is refused by the generator, with its size and the way out.
+
+**`actions/cache` is pinned by commit** (v4.3.0), its version behind it as a comment. The check before a fetch repeats what that
+version calls, so it moves only with a look at the new bundle.
 
 ## zstd
 
@@ -115,6 +169,9 @@ full fetch in those jobs on a self-hosted machine.
 
 ## What only a real run on GitHub shows
 
+- ~~That the check of the second step is green on a hosted Windows and macOS machine.~~ Measured on 2026-12-27 on
+  ubuntu-latest, macos-latest, windows-latest and simplon's own runner (runs 52057881676 and 52057881712): on each one the
+  good entries arrived, and those with another file were refused, for the hand-offs and for the download cache.
 - Save on a hosted macOS or Windows machine and restore on a self-hosted one through the docker programs, and back.
 - That the entry is found by the question right after the save.
 - That the cleanup job may list and remove entries with `actions: write` alone.

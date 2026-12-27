@@ -110,7 +110,7 @@ def test_the_kinds_of_the_model_are_the_kinds_of_the_catalogue():
     for kind, cls in modelschema.KINDS.items():
         shapes = {name: shape for name, shape in artifactschema.validate(kind, {"kind": kind}).SHAPES.items()
                   if name != "kind"}
-        said = {"text": "text", "texts": "texts", "map": "table", "one": "untyped"}
+        said = {"text": "text", "texts": "texts", "map": "table", "flag": "flag", "one": "untyped"}
         assert {field.key: said[field.shape] for field in modelschema.RECORDS[cls].fields} == shapes
 
 

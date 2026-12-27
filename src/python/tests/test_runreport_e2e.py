@@ -67,3 +67,36 @@ def test_the_rendered_report_has_one_group_per_level_and_names_what_did_not_run(
     assert groups["acceptance: NOT RUN"]["skipped"] == 1
     said = {item["name"]: item["values"] for item in _embedded(archive, "widgets/environment.json")}
     assert said["level.acceptance"][0].startswith("NOT RUN")
+
+
+def test_a_red_test_of_one_module_is_not_hidden_by_the_same_green_test_of_another(monkeypatch, tmp_path):
+    # arrange: si#1373 - the same test in two modules, in each of the three formats, red in `core` alone
+    (tmp_path / "demo.yaml").write_text(MANIFEST, encoding="utf-8")
+    monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
+    monkeypatch.delenv(runreport.RUN_ENV, raising=False)
+    monkeypatch.delenv(runreport.PLAN_ENV, raising=False)
+    level = tmp_path / "build/reports/levels/test-unit"
+    level.mkdir(parents=True)
+    modules = {}
+    for at, (module, red) in enumerate((("core", True), ("app", False))):
+        raw = {"uuid": module, "historyId": "h", "name": "logs in", "status": "failed" if red else "passed",
+               "start": 1 + at, "stop": 2 + at, "labels": []}
+        for name, text in {
+                f"{module}.xml": f'<testsuite name="A"><testcase classname="A" name="x">{"<failure/>" if red else ""}'
+                                 '</testcase></testsuite>',
+                f"{module}.trx": TRX.replace("Passed", "Failed") if red else TRX,
+                f"{module}-result.json": json.dumps(raw)}.items():
+            (level / name).write_text(text, encoding="utf-8")
+            modules[name] = module
+    (level / runreport.RECORD).write_text(json.dumps(
+        {"slug": "test-unit", "heading": "unit", "state": "failed", "line": "failed (rc 1)", "cases": 6, "red": 3,
+         "started": 1, "modules": modules}))
+
+    # act
+    from simplon.tasks import testrun
+    assert testrun.report_cmd() == 0
+
+    # assert
+    items = _embedded(_archive(tmp_path / "build/reports"), "widgets/suites.json")["items"]
+    (unit,) = [item["statistic"] for item in items if item["name"] == "unit"]
+    assert (unit["total"], unit["failed"], unit["passed"]) == (6, 3, 3)

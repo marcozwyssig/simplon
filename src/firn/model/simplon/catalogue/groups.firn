@@ -244,9 +244,6 @@ support typeOf simplon.pipeline.CatalogueGroup {
         help = "remove what the preview lists (without it nothing is removed)"
       }
     }
-    command submodules typeOf simplon.pipeline.CatalogueCommand {
-      task = simplon.catalogue.vcs_submodules
-    }
     // Credentials, not tooling - which is why this is here and not in `support install`: it opens
     // a browser and asks a human to authorise something, rather than touching the machine.
     command auth_scopes typeOf simplon.pipeline.CatalogueCommand {

@@ -40,6 +40,13 @@ template LayoutTemplate {
       |    "${p.key}": "${p.path}",
     }
     |}
+    |
+    |#: name -> where that part of an AsciiDoc document stands. `{language}/` is left out where there is one language.
+    |DOCUMENT_PARTS: dict[str, str] = {
+    for d : `simplon.layout.DocumentPart` {
+      |    "${d.key}": "${d.path}",
+    }
+    |}
   }
 }
 
@@ -68,6 +75,19 @@ template LayoutPage {
     for t : `simplon.layout.Technology` {
       || `${t.word}` | ${t.owns} | <<for b : t.build_file sep ", ">>`${b}`<<end>> |
     }
+    |
+    |## Inside an AsciiDoc document
+    |
+    |`{document}` is the document's folder, and `{language}/` is left out where there is one language. AsciiDoc that firn
+    |generates and the product commits follows the same rule; rendered HTML and PDF go to `build/`.
+    |
+    || Path | Holds |
+    ||---|---|
+    for d : `simplon.layout.DocumentPart` {
+      || `${d.path}` | ${d.holds} |
+    }
+    |
+    |[What docToolchain needs for it](../../how/manifest/#an-asciidoc-document) is on the manifest page.
     |
     |## The root list
     |

@@ -91,8 +91,8 @@ vcs_auth_scopes typeOf simplon.pipeline.CatalogueTask {
 vcs_submodules typeOf simplon.pipeline.CatalogueTask {
   key = "vcs:submodules"
   body = "simplon.tasks.vcs:submodules"
-  help = "Initialise the lib/platform submodule"
-  details = "Runs git submodule update --init lib/platform, which a fresh worktree needs."
+  help = "Initialise the repository's git submodules"
+  details = "Runs git submodule update --init for all of .gitmodules, which a fresh clone needs. A submodule that stands on a branch or another commit goes back to the commit the repository records. Submodules inside a submodule are not initialised."
   unattended = true
 }
 
@@ -715,6 +715,38 @@ test_model_verify typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// si#692 (cleon-firn): the firn steps over every project of a repository. `firn projects run` orders, skips and reports;
+// a task per step would start one run each and lose the binary the step `binary` builds for the ones after it.
+test_model_projects typeOf simplon.pipeline.CatalogueTask {
+  key = "test:model-projects"
+  body = "simplon.tasks.firnprojects:check"
+  help = "Check every firn project of the repository"
+  details = "Runs the steps in each project firn-workspace.toml lists, dependencies first, with one verdict per project. A project whose dependency failed is skipped, and the run is red. No project is red too."
+  unattended = true
+  params p_image typeOf simplon.pipeline.TaskParam {
+    key = "image"
+    required = true
+    help = "the pinned firn image; for the step binary firn-builder, which has Gradle"
+  }
+  params p_steps typeOf simplon.pipeline.TaskParam {
+    key = "steps"
+    required = true
+    help = "what to run in each project, in the order given: of binary, validate, verify and fmt (which only checks). A project with Java functions needs binary before the others"
+  }
+  params p_network typeOf simplon.pipeline.TaskParam {
+    key = "network"
+    help = "the docker network the run is on (default 'none')"
+  }
+  params p_jobs typeOf simplon.pipeline.TaskParam {
+    key = "jobs"
+    help = "projects run at once, firn's --jobs (default: firn's bound from memory and cores)"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds the whole run may take (default 900); a run past it is red and its container removed. Building many binaries needs far more"
+  }
+}
+
 // si#1328 (cleon-firn): a diagram with a syntax error becomes an error picture in the rendered document, and no gate
 // said so. Under `test:` because it gives a verdict and leaves no file. The image is the product's pin, like firn's.
 // DECLARED, NOT PLACED: a product without diagrams has nothing to check, and "no diagram found" is red.
@@ -929,7 +961,7 @@ support_layout typeOf simplon.pipeline.CatalogueTask {
   key = "support:layout"
   body = "simplon.tasks.layoutreport:report"
   help = "Show where the tree differs from the directory template"
-  details = "Names the components that follow it, what the manifest declares elsewhere, and each folder outside it with its number of files. The last line is the number of files left; it is a report, so it exits 0."
+  details = "Names the components that follow it, what the manifest declares elsewhere, and each folder outside it with its number of files. Inside src/adoc it names the place each part of a document belongs to. The last line is the number of files left; it is a report, so it exits 0."
   unattended = true
 }
 
@@ -2184,6 +2216,47 @@ build_editor_binary typeOf simplon.pipeline.CatalogueTask {
   params p_timeout typeOf simplon.pipeline.TaskParam {
     key = "timeout"
     help = "seconds the whole run may take (default 900); a run past it is red and its container removed"
+  }
+  // si#1128: the binary as an artifact, which an image names in its `contexts:`.
+  params p_file typeOf simplon.pipeline.TaskParam {
+    key = "file"
+    help = "the file artifact the binary is, with `path: editor/build/firn/firn`; `build:image` refuses it once a project it was built over has changed (normally bound with `produces:`)"
+  }
+  output file typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.File
+    param = "file"
+    needs = simplon.vocabulary.Artifact.path
+  }
+}
+
+// si#692: as `test:model-projects`, for the steps that write.
+build_model_projects typeOf simplon.pipeline.CatalogueTask {
+  key = "build:model-projects"
+  body = "simplon.tasks.firnprojects:build"
+  help = "Generate from every firn project of the repository"
+  details = "Runs the steps in each project firn-workspace.toml lists, dependencies first, with one verdict per project. A project whose dependency failed is skipped, and the run is red. No project is red too."
+  unattended = true
+  params p_image typeOf simplon.pipeline.TaskParam {
+    key = "image"
+    required = true
+    help = "the pinned firn image; for the step binary firn-builder, which has Gradle"
+  }
+  params p_steps typeOf simplon.pipeline.TaskParam {
+    key = "steps"
+    required = true
+    help = "what to run in each project, in the order given: of binary, gen, validate, verify and fmt (which only checks). A project with Java functions needs binary before the others"
+  }
+  params p_network typeOf simplon.pipeline.TaskParam {
+    key = "network"
+    help = "the docker network the run is on (default 'none')"
+  }
+  params p_jobs typeOf simplon.pipeline.TaskParam {
+    key = "jobs"
+    help = "projects run at once, firn's --jobs (default: firn's bound from memory and cores)"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds the whole run may take (default 900); a run past it is red and its container removed. Building many binaries needs far more"
   }
 }
 

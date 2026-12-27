@@ -29,7 +29,7 @@ _simplon_nodes() {
         'support.firn') _simplon_reply=('editor') ;;
         'support.github') _simplon_reply=('workflows') ;;
         'support.runner') _simplon_reply=('privileges' 'disk-hygiene' 'arm64' 'disk-preflight' 'disk-cleanup' 'docker-preflight') ;;
-        'support.git') _simplon_reply=('commit' 'push' 'prune-branches' 'clean' 'submodules' 'auth-scopes') ;;
+        'support.git') _simplon_reply=('commit' 'push' 'prune-branches' 'clean' 'auth-scopes') ;;
         'support.tasks') _simplon_reply=('catalogue' 'generate') ;;
         'support.manifest') _simplon_reply=('migrate' 'model') ;;
         'support.model') _simplon_reply=('show' 'migrate') ;;

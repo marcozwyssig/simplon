@@ -3,13 +3,18 @@ rendered by firn) and `build:editor-binary`. firn and docker are replaced here; 
 through the real image. AAA; the name states the behaviour under test."""
 from __future__ import annotations
 
+import shutil
+import subprocess
 import types
 from pathlib import Path
 
 import pytest
+import yaml
 
 from simplon.kernel.run import Result
-from simplon.tasks import firnaggregate, firneditor
+from simplon.manifest import catalogue
+from simplon.manifest import load as manifest_mod
+from simplon.tasks import firnaggregate, firneditor, image
 from simplon.tasks.firnaggregate import Member
 
 import ownmanifest
@@ -359,3 +364,227 @@ def test_green_without_a_binary_is_red(builder, capsys):
 def test_a_negative_jobs_is_red_before_anything_runs(builder):
     assert firnaggregate.build(BUILD, image=ONLY, jobs=-1) == 1
     assert builder.argv is None
+
+
+# --- the binary as an artifact, and whether it is current (si#1128) ------------------------------------------------
+
+EDITOR_YAML = """\
+product: p
+artifacts:
+  editor: { kind: file, path: editor/build/firn/firn }
+  elsewhere: { kind: file, path: build/firn }
+  app: { kind: image, registry: ghcr.io/o, repository: app, dockerfile: Dockerfile, context: ".", contexts: [editor] }
+ci:
+  build:
+    commands:
+      window:
+        task: "build:editor-binary"
+        with: { image: "ghcr.io/marcozwyssig/firn-builder:v0.27.1" }
+        produces: { file: editor }
+      image: { task: "build:image", with: { name: app } }
+"""
+
+
+@pytest.fixture
+def tree(builder, monkeypatch):
+    """A product in git whose editor depends on project a, which depends on b; c is in neither. Its manifest is real."""
+    root = builder.root
+    for name, on in (("a", "b"), ("b", ""), ("c", "")):
+        (root / "src" / name).mkdir(parents=True)
+        (root / "src" / name / "firn.toml").write_text(
+            f'name = "{name}"\n' + (f'[dependencies]\n"{on}" = {{ path = "../{on}" }}\n' if on else ""))
+        (root / "src" / name / "m.firn").write_text(f"package {name}\n")
+    (root / "editor/firn.toml").write_text('name = "editor"\n[dependencies]\n"a" = { path = "../src/a" }\n')
+    (root / ".gitignore").write_text("build/\n")
+    (root / "p.yaml").write_text(EDITOR_YAML)
+    (root / "Dockerfile").write_text("FROM scratch\n")
+    for argv in (["init", "-q"], ["add", "-A"],
+                 ["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "x"]):
+        subprocess.run(["git", "-C", str(root), *argv], check=True)
+    manifest = manifest_mod.load(EDITOR_YAML, catalogue=catalogue.load(), manifest_path="p.yaml")
+    ctx = types.SimpleNamespace(name="p", root=root, manifest_path=root / "p.yaml", manifest=lambda: manifest,
+                                manifest_data=lambda: yaml.safe_load(EDITOR_YAML))
+    monkeypatch.setattr(firnaggregate.context, "current", lambda: ctx)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    return builder
+
+
+def _stale(tree) -> str:
+    return firnaggregate.stale("editor", tree.root)
+
+
+def test_a_binary_just_built_is_current_and_stays_so_when_another_project_changes(tree):
+    assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 0
+    assert _stale(tree) == ""
+    (tree.root / "src/c/m.firn").write_text("package c2\n")
+    (tree.root / "src/a/build").mkdir()
+    (tree.root / "src/a/build/out").write_text("ignored by git")
+    assert _stale(tree) == ""
+
+
+@pytest.mark.parametrize("change", [
+    lambda root: (root / "src/b/m.firn").write_text("package changed\n"),
+    lambda root: (root / "src/b/new.firn").write_text("package new\n"),
+    lambda root: (root / "src/b/m.firn").unlink(),
+], ids=["changed", "added", "deleted"])
+def test_a_change_in_a_project_the_editor_is_built_over_makes_it_stale_naming_the_project(tree, change):
+    assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 0
+    change(tree.root)
+    said = _stale(tree)
+    assert "src/b" in said and "src/a" not in said, said
+    assert "new.firn" in said or "m.firn" in said, said
+
+
+def _repository(path):
+    """`path` as a git repository of its own, with what it holds committed."""
+    for argv in (["init", "-q"], ["add", "-A"],
+                 ["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "x"]):
+        subprocess.run(["git", "-C", str(path), *argv], check=True)
+
+
+@pytest.mark.parametrize("inside", ["src/b", "src/b/lib"], ids=["the-project-is-one", "the-project-holds-one"])
+@pytest.mark.parametrize("registered", [True, False], ids=["submodule", "nested-repository"])
+def test_a_change_inside_a_repository_of_its_own_makes_it_stale(tree, inside, registered):
+    # arrange: the outer git lists such a directory as one entry, whatever is in it
+    own = tree.root / inside
+    own.mkdir(exist_ok=True)
+    (own / "x.firn").write_text("package x\n")
+    _repository(own)
+    if registered:
+        subprocess.run(["git", "-C", str(tree.root), "rm", "-rq", "--cached", "--ignore-unmatch", inside], check=True)
+        subprocess.run(["git", "-C", str(tree.root), "-c", "advice.addEmbeddedRepo=false", "add", inside], check=True)
+    assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 0
+    assert _stale(tree) == ""
+
+    # act
+    (own / "x.firn").write_text("package changed\n")
+
+    # assert
+    assert "src/b" in _stale(tree) and "x.firn" in _stale(tree)
+
+
+def test_a_project_with_no_file_at_all_cannot_be_told(tree, capsys):
+    (tree.root / ".gitignore").write_text("build/\nsrc/b/\n")
+    subprocess.run(["git", "-C", str(tree.root), "rm", "-rq", "--cached", "src/b"], check=True)
+    assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 1
+    said = "".join(capsys.readouterr())
+    assert tree.argv is None and "could not tell" in said and "src/b" in said
+
+
+def test_a_git_hooks_environment_does_not_make_an_unchanged_tree_stale(tree, tmp_path_factory, monkeypatch):
+    # arrange: built outside the hook, asked inside one that belongs to another repository
+    other = tmp_path_factory.mktemp("other")
+    (other / "x").write_text("x")
+    _repository(other)
+    with (tree.root / ".gitignore").open("a") as rules:
+        rules.write("*.log\n")
+    (tree.root / "src/b/run.log").write_text("ignored by the root's own rules")
+    assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 0
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(other / ".git/index"))
+
+    # act / assert
+    assert _stale(tree) == ""
+
+
+def test_a_tracked_file_replaced_by_a_folder_is_a_change_and_no_submodule(tree):
+    # arrange
+    (tree.root / "src/b/part").write_text("a file")
+    subprocess.run(["git", "-C", str(tree.root), "add", "src/b/part"], check=True)
+    assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 0
+
+    # act
+    (tree.root / "src/b/part").unlink()
+    (tree.root / "src/b/part").mkdir()
+    (tree.root / "src/b/part/x.firn").write_text("package x\n")
+
+    # assert
+    said = _stale(tree)
+    assert "submodule" not in said and "src/b (part, part/x.firn)" in said, said
+
+
+def test_what_firn_and_gradle_write_is_no_change_where_git_does_not_ignore_it(tree):
+    # arrange: no .gitignore for them; one file under build/ is the product's own, tracked
+    (tree.root / ".gitignore").unlink()
+    kept = tree.root / "src/a/build/kept.txt"
+    kept.parent.mkdir()
+    kept.write_text("tracked")
+    subprocess.run(["git", "-C", str(tree.root), "add", "src/a/build/kept.txt"], check=True)
+    assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 0
+
+    # act / assert
+    for name in ("build/firn/projects/binary.log", ".gradle/x", ".firn-cache/x", "sub/build/x", "sub/deep/.gradle/x"):
+        (tree.root / "src/a" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree.root / "src/a" / name).write_text("written by the build")
+    assert _stale(tree) == ""
+    kept.write_text("edited")
+    assert "build/kept.txt" in _stale(tree)
+
+
+def test_a_project_the_editor_newly_depends_on_makes_it_stale(tree):
+    assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 0
+    with (tree.root / "src/b/firn.toml").open("a") as toml:
+        toml.write('[dependencies]\n"c" = { path = "../c" }\n')
+    said = _stale(tree)
+    assert "src/b (firn.toml)" in said and "src/c (not built in before)" in said, said
+
+
+def test_a_binary_another_hand_put_there_or_one_with_no_record_is_not_current(tree):
+    binary = tree.root / firnaggregate.BINARY
+    assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 0
+    binary.write_text("another")
+    assert "is not the file the last build left" in _stale(tree)
+    (tree.root / firnaggregate.SOURCES).unlink()
+    assert "nothing says what it was built from" in _stale(tree)
+
+
+def test_in_a_workflow_a_binary_without_its_record_came_from_another_job_of_the_run(tree, monkeypatch, capsys):
+    # arrange: the hand-off carries the artifact's path and not the record beside it
+    assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 0
+    (tree.root / firnaggregate.SOURCES).unlink()
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+
+    # act / assert
+    assert _stale(tree) == ""
+    said = "".join(capsys.readouterr())
+    assert "freshness NOT CHECKED" in said and "editor/build/firn/firn" in said, said
+
+
+def test_a_red_build_leaves_no_record_of_an_earlier_one(tree):
+    assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 0
+    tree.result = Result(8, "", "")
+    assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 8
+    assert not (tree.root / firnaggregate.SOURCES).exists()
+
+
+def test_the_artifact_is_the_path_the_build_writes_or_red_before_anything_runs(tree, capsys):
+    assert firnaggregate.build(BUILD, image=ONLY, file="elsewhere") == 1
+    assert tree.argv is None
+    assert "`path: editor/build/firn/firn`" in "".join(capsys.readouterr())
+
+
+def test_unbound_it_records_nothing_and_asks_git_nothing(builder):
+    # no git repository here: what is recorded is for a reader, and unbound there is none
+    assert firnaggregate.build(BUILD, image=ONLY) == 0
+    assert not (builder.root / firnaggregate.SOURCES).exists()
+
+
+def test_bound_outside_git_it_cannot_tell_what_it_builds_from_and_says_so_first(tree, capsys):
+    shutil.rmtree(tree.root / ".git")
+    assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 1
+    assert tree.argv is None and "could not tell" in "".join(capsys.readouterr())
+
+
+def test_an_image_over_a_stale_binary_is_refused_before_docker(tree, monkeypatch, capsys):
+    def docker_asked():
+        raise RuntimeError("docker")
+    monkeypatch.setattr(image.docker, "ensure_docker", docker_asked)
+    assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 0
+    with pytest.raises(RuntimeError, match="docker"):
+        image.build("app")                       # current: it goes on to docker
+    (tree.root / "src/a/m.firn").write_text("package changed\n")
+
+    assert image.build("app") == 1
+
+    said = "".join(capsys.readouterr())
+    assert "contexts: editor" in said and "src/a" in said and "build window" in said, said

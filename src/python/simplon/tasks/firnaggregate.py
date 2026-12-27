@@ -20,6 +20,7 @@ The workspace gate in `firneditor` points the editor at what `build` leaves (`BI
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import posixpath
@@ -37,7 +38,8 @@ import typer
 from simplon.adapters import docker, hostpath
 from simplon.kernel import log
 from simplon.manifest import context, layout, outputs, treeform
-from simplon.tasks import buildcopy, firneditor, firngen, generated, profiles, toolchain
+from simplon.tasks import buildcopy, firneditor, firngen, generated, gitops, imagefile, profiles, toolchain
+from simplon.tasks.hostnative import FOREIGN
 
 #: The aggregate's folder at the product root (D1, fixed: no manifest key, one consumer and no collision).
 AGGREGATE = "editor"
@@ -46,6 +48,8 @@ FILES = ("firn.toml", "build.gradle.kts", "settings.gradle.kts", ".gitignore")
 #: What `build` leaves, relative to the product root, and what the workspace's settings name.
 BINARY = f"{AGGREGATE}/build/firn/firn"
 ARGUMENTS = f"{AGGREGATE}/build/firn/lsp.args"
+#: What the binary was built from, beside it (si#1128): its own sha256 and one digest per file of each project folder.
+SOURCES = f"{AGGREGATE}/build/firn/firn.sources.json"
 #: The task that builds it, and the firn release the aggregate behaviour needs (firn#1460, D4).
 TASK = "build:editor-binary"
 SINCE = (0, 21, 0)
@@ -434,8 +438,125 @@ def only_refusal(image: str, where: str = "") -> str:
     return ""
 
 
+#: What firn and Gradle write into a project folder. Left out where git does not track it, so that a project whose
+#: `.gitignore` does not cover it is not "changed" by its own build. At any depth: a project below it writes there too.
+_WRITTEN = ("build", ".gradle", ".firn-cache")
+
+#: The mode git records a submodule with.
+_SUBMODULE = "160000"
+
+
+def _built_over(root: Path) -> dict[str, dict[str, str]]:
+    """The folder of each project the editor's binary is built over, its own included -> the files in it that git tracks
+    or would track, each with a digest (si#1128). ValueError when that cannot be told."""
+    folders, waiting = set(), [AGGREGATE]
+    while waiting:
+        folder = waiting.pop()
+        if folder in folders:
+            continue
+        folders.add(folder)
+        needs = _firn_toml(root / folder / "firn.toml").get("dependencies")
+        for need in needs.values() if isinstance(needs, Mapping) else ():
+            path = need.get("path") if isinstance(need, Mapping) else None
+            if isinstance(path, str):
+                waiting.append(posixpath.normpath(posixpath.join(folder, path)))
+    found = {folder: _digests(root / folder) for folder in sorted(folders)}
+    empty = [folder for folder, files in found.items() if not files]
+    if empty:
+        raise ValueError(f"git lists no file of {', '.join(empty)} under {root}, so a change there would not be seen")
+    return found
+
+
+def _digests(at: Path) -> dict[str, str]:
+    """Every file below `at` that git tracks or would track, relative to it, with what it holds. Asked from inside `at`,
+    so a folder in a submodule is answered by the submodule's own git; a repository inside it, which git lists as one
+    entry, is asked itself."""
+    def listed(*flags: str) -> list[str]:
+        said = gitops.git(at, "ls-files", "-z", *flags, without=FOREIGN)
+        if not said.ok:
+            raise ValueError(f"git cannot list the files of {at}: {said.err.strip()}")
+        return [name for name in said.out.split("\0") if name]
+
+    found: dict[str, str] = {}
+    own = [name for name in listed("--others", "--exclude-standard") if not {*name.split("/")[:-1]} & {*_WRITTEN}]
+    # "<mode> <sha> <stage>\t<name>"; the mode says what git records there, whatever stands there now.
+    tracked = {name: entry.split(" ", 1)[0] for entry, _, name in (line.partition("\t") for line in
+                                                                   listed("--cached", "--stage"))}
+    for name in {*tracked, *own}:
+        path = at / name
+        if path.is_symlink():
+            found[name] = f"link {os.readlink(path)}"
+        elif path.is_file():
+            found[name] = _sha256(path)
+        elif name in tracked and tracked[name] != _SUBMODULE:
+            continue    # tracked and deleted, or a folder now, whose files git lists as untracked
+        elif path.is_dir() and (path / ".git").exists():
+            found |= {posixpath.join(name, inner): held for inner, held in _digests(path).items()}
+        elif path.is_dir() and any(path.iterdir()):
+            raise ValueError(f"{path} is a submodule to git and holds files without being a repository, so what is in it "
+                             f"cannot be told")
+        # Else a submodule that is not initialised: not there, as for the build.
+    return found
+
+
+def _changed(then: Mapping[str, str] | None, now: Mapping[str, str] | None) -> str:
+    """What differs in one project folder: the files, the first few by name."""
+    if then is None or now is None:
+        return "not built in before" if then is None else "no longer built in"
+    names = sorted(name for name in {*then, *now} if then.get(name) != now.get(name))
+    return ", ".join(names[:_NAMED]) + (f" and {len(names) - _NAMED} more" if len(names) > _NAMED else "")
+
+
+#: How many changed files of a project the refusal names.
+_NAMED = 5
+
+
+def _sha256(path: Path) -> str:
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def stale(artifact: str, root: Path) -> str:
+    """Why the binary the file entry `artifact` is no longer the one these sources give, or "" (si#1128).
+
+    Decided by content and not by the commit: a commit that touches none of the projects the binary is built over
+    leaves it current, and an edit nobody committed does not. In a workflow a binary without its record came from
+    another job of the run, which built it from the same commit: the hand-off carries the artifact's path alone, and a
+    checkout removes what an earlier run left. The builder image's version is not part of the record."""
+    record = root / SOURCES
+    try:
+        if not record.is_file():
+            if os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true":
+                log.warn(f"{artifact}: freshness NOT CHECKED: {BINARY} is here without {posixpath.basename(SOURCES)}, the "
+                         f"record of what it was built from. In a workflow that is a binary another job of this run "
+                         f"handed over, and it is taken as built from this commit")
+                return ""
+            return f"nothing says what it was built from ({SOURCES} is not there)"
+        said = json.loads(record.read_text(encoding="utf-8"))
+        if said["binary"] != _sha256(root / BINARY):
+            return "it is not the file the last build left"
+        now, then = _built_over(root), dict(said["projects"])
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        return f"could not tell what it was built from ({type(e).__name__}: {e})"
+    changed = [folder for folder in sorted({*now, *then}) if now.get(folder) != then.get(folder)]
+    return ("changed since it was built: "
+            + ", ".join(f"{folder} ({_changed(then.get(folder), now.get(folder))})" for folder in changed)) if changed else ""
+
+
+def _bound(file: str) -> dict[str, dict[str, str]]:
+    """What the binary bound as the artifact `file` is about to be built from; ValueError when the entry is another path."""
+    entry, root = imagefile.file_entry(context.current().manifest_data(), file, TASK)
+    if posixpath.normpath(str(entry.path)) != BINARY:
+        raise ValueError(f"the artifact '{file}' has `path: {entry.path}`, and this command writes its binary at "
+                         f"`path: {BINARY}`: give the entry that path")
+    try:
+        return _built_over(root)
+    except ValueError as e:
+        raise ValueError(f"could not tell which sources the artifact '{file}' is built from: {e}") from e
+
+
 def build(ctx: typer.Context, image: str = "", network: str | None = None, jobs: int = 0,
-          timeout: int = firngen.FIRN_TIMEOUT) -> int:
+          timeout: int = firngen.FIRN_TIMEOUT, file: str = "") -> int:
     """`build:editor-binary`: `firn projects run binary --only editor` at the product root in `firn-builder`
     (D2, si#1262): the aggregate is built natively, and each project it depends on only as its jar.
 
@@ -449,6 +570,9 @@ def build(ctx: typer.Context, image: str = "", network: str | None = None, jobs:
     In a job that can publish it builds in a throwaway copy of the tree (si#1311, `tasks.buildcopy`), mounted at the
     root's own path all the same, so `lsp.args` names the paths it names elsewhere; the directory of `BINARY` and
     `ARGUMENTS` comes back.
+
+    `file` is the file artifact the binary is (si#1128, bound with `produces:`). Then `SOURCES` says what it was built
+    from, read before the build, so an edit made while it runs makes the binary stale and not current.
     """
     where = ctx.command_path or TASK
     root = context.current().root
@@ -465,6 +589,12 @@ def build(ctx: typer.Context, image: str = "", network: str | None = None, jobs:
     if why:
         log.error(f"{where}: {why} (simplon's verdict, rc 1)")
         return 1
+    try:
+        projects = _bound(file) if file else {}
+    except ValueError as e:
+        log.error(f"{where}: {e} (simplon's verdict, rc 1)")
+        return 1
+    (root / SOURCES).unlink(missing_ok=True)
     same = hostpath.translate(root)
     try:
         with buildcopy.tree(where, [posixpath.dirname(BINARY)]) as tree:
@@ -494,5 +624,8 @@ def build(ctx: typer.Context, image: str = "", network: str | None = None, jobs:
     if not (root / BINARY).is_file():
         log.error(f"{where}: firn was green and left no {BINARY} (simplon's verdict, rc 1)")
         return 1
+    if projects:
+        (root / SOURCES).write_text(json.dumps({"binary": _sha256(root / BINARY), "projects": projects}, indent=2) + "\n",
+                                    encoding="utf-8")
     log.ok(f"{where}: built {BINARY}; an open editor window starts it without a reload")
     return 0

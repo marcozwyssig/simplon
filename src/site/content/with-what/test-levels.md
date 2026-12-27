@@ -748,6 +748,15 @@ terminal and on the workflow run's page:
 | `unit: NO RESULTS` | broken | it failed, or was killed, before it wrote one; or its job's results did not arrive |
 | an extra test under `unit` | broken | the command was red and every test it reported is green |
 
+**A test that two modules both have says which one it is from** (si#1373): `demo.CalcTest.adds() [core]` beside
+`demo.CalcTest.adds() [app]`. The module is the directory the build tool wrote its results under (`core/build/test-results`,
+`core/target/surefire-reports`, `tests/Core.Tests/TestResults`, `core/build/allure-results`), and the product's own is
+`[the product root]`. A test that only one module has keeps its name, and so does everything in a product with one module.
+Two result files with one test from any other place are numbered, `[2]`. Raw Allure results are the exception where the
+level is green: two of one history id are then one test run again, and allure shows the first as its retry.
+On a red level a test that was retried therefore shows as two, and the number follows the names of the files, not the
+order in which they ran.
+
 **Only this run's results are in it.** A run is one start of the launcher with every step of its plan. `test report`
 typed on its own has no run behind it: it takes what each level left last and gives the time of each. A command
 started with arguments of its own (`test unit --tests X`) may run a part of its tests, so it is left out, as is an

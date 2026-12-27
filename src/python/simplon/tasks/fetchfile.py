@@ -57,7 +57,8 @@ A HOSTED RUNNER STARTS EMPTY, SO CI CARRIES THE CACHE ACROSS RUNS (si#1265). On 
 turned a host cell red (firn run 50295149501). Marco chose a cache keyed by the pinned sha256 over a retry:
 a derived job on a platform cell restores `<cache>/<sha256>/` with actions/cache before its leaves and saves it
 after them (`workflowgen.dist_cache_steps`), keyed by the sha256 and a hash of the url, the file name and the
-mirrors, so a key that hits names an entry `_restore` takes; a restored entry is still checked like any other hit, on the copy. A job on
+mirrors, so a key that hits names an entry `_restore` takes. An entry
+that holds anything but the expected files is not taken, with a warning (`cachehandoff.restore_download`); a restored entry is still checked like any other hit, on the copy. A job on
 another GitHub-hosted kind (`github-ubuntu`) starts empty too and is not cached: reopened by a stalled download
 turning one red. A cold cache still
 downloads once, unretried, and a failure says the url, the attempt and the seconds it took. REJECTED: retry with
@@ -119,6 +120,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import time
 import tomllib
 from collections.abc import Callable, Mapping
@@ -172,6 +174,8 @@ class File:
     mirrors: tuple[str, ...] = ()
     #: si#1057: the name of the secret `url` is read with, "" for none.
     token_from: str = ""
+    #: si#1371: whether the file is left executable for everybody who may read it.
+    executable: bool = False
 
     def sources(self, version: str = "") -> tuple[str, ...]:
         """Every url the file is fetched from, in the order they are asked, with `version` where they write it."""
@@ -244,7 +248,7 @@ def declared(section: Mapping[str, object], name: str, source: str) -> File:
             raise ValueError(f"{where}: the url {versioned[0]} writes {VERSION} and the entry declares no "
                              f"`version_from:` - name the TOML file and key the version is read from, or write the "
                              f"version into the url")
-        return File(path, url, sha256, mirrors=mirrors, token_from=token_from)
+        return File(path, url, sha256, mirrors=mirrors, token_from=token_from, executable=bool(entry.executable))
     unknown = sorted(set(version_from) - set(VERSION_FROM_KEYS))
     missing = [key for key in VERSION_FROM_KEYS if not str(version_from.get(key, "")).strip()]
     if unknown or missing:
@@ -262,7 +266,7 @@ def declared(section: Mapping[str, object], name: str, source: str) -> File:
     version_file = validate_relative_dir(version_from["file"], f"{where}: 'version_from.file'",
                                          "give the TOML file's path under the product root",
                                          inside="the product root")
-    return File(path, url, sha256, version_file, version_from["key"].strip(), mirrors, token_from)
+    return File(path, url, sha256, version_file, version_from["key"].strip(), mirrors, token_from, bool(entry.executable))
 
 
 def _from_document(document: Mapping[str, object], name: str, source: str) -> File:
@@ -324,6 +328,11 @@ def _fetched_from(path: Path) -> str:
         return ""
 
 
+def _other(recorded: str) -> str:
+    """A record that names none of the declared urls, for a message. Never its text: the file may come out of a cache."""
+    return "another url" if recorded else "no recorded url"
+
+
 def _either(sources: tuple[str, ...]) -> str:
     return " or ".join(sources)
 
@@ -341,9 +350,9 @@ def _restore(cached: Path, spec: File, dest: Path, sources: tuple[str, ...]) -> 
         return False, f"the download cache held nothing at {cached}"
     recorded = _fetched_from(cached)
     if recorded not in sources:
-        log.info(f"the download cache holds {cached} for {recorded or 'no recorded url'}, "
+        log.info(f"the download cache holds {cached} for {_other(recorded)}, "
                  f"not {_either(sources)}; the url is fetched so the checksum rules on what it serves now")
-        return False, f"the download cache held {cached} for {recorded or 'no recorded url'}, not this url"
+        return False, f"the download cache held {cached} for {_other(recorded)}, not this url"
     copy: Path | None = None
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -444,8 +453,29 @@ def _fetch(name: str, credential: Credential) -> int:
     ctx = context.current()
     source = ctx.manifest_path.name
     spec = _from_document(ctx.manifest_data(), name, source)
-    where = f"{source}: '{SECTION}.{name}'"
-    root = ctx.root
+    rc = _delivered(name, spec, f"{source}: '{SECTION}.{name}'", ctx.root, credential)
+    return rc or _made_executable(name, ctx.root / spec.path) if spec.executable else rc
+
+
+def _made_executable(name: str, dest: Path) -> int:
+    """Let everybody who may read `dest` run it (si#1371): after a download, a cache hit and a file already in place alike.
+    The cache entry keeps the plain mode. On Windows the suffix decides what runs, and `chmod` changes nothing there."""
+    mode = stat.S_IMODE(dest.stat().st_mode)
+    wanted = mode | (mode & 0o444) >> 2
+    if os.name == "nt" or mode == wanted:
+        return 0
+    try:
+        dest.chmod(wanted)
+    except OSError as fault:
+        log.error(f"{name}: {dest} is there, and this user may not make it executable ({fault}) - delete it and run this "
+                  f"again")
+        return 1
+    log.info(f"{dest.name} is made executable (`executable: true`)")
+    return 0
+
+
+def _delivered(name: str, spec: File, where: str, root: Path, credential: Credential) -> int:
+    """The file under its path with its sha256: already there, out of the cache, or downloaded."""
     version = version_of(spec, root, where) if spec.version_file else ""
     sources = spec.sources(version)
     dest = root / spec.path
@@ -459,7 +489,7 @@ def _fetch(name: str, credential: Credential) -> int:
             return 0
         else:
             log.info(f"{spec.path} has the declared sha256 and was verified against "
-                     f"{recorded or 'no recorded url'}, not {_either(sources)}; the url is fetched so the checksum "
+                     f"{_other(recorded)}, not {_either(sources)}; the url is fetched so the checksum "
                      f"rules on what it serves now")
     cache = cache_dir()
     cached = cache / spec.sha256 / dest.name if cache is not None else None

@@ -215,7 +215,7 @@ def test_the_shipped_catalogue_parses_and_offers_the_namespaces_netctl_imports()
     # builds a Windows installer for one binary with the pinned WiX 3.14. `choco-pack` (si#530) packs a Chocolatey
     # package around that installer. `m2-library` (si#1272) writes the kernel's metamodel as a firn library jar.
     assert sorted(cat.namespace("build")) == ["choco-pack", "cmake-files", "compile", "conan-cache", "dotnet-solution", "editor-binary", "fetch",
-                                              "homebrew-binary-formula", "homebrew-formula", "image", "image-file", "m2-library", "maven-pack", "model", "model-binary", "model-decorate",
+                                              "homebrew-binary-formula", "homebrew-formula", "image", "image-file", "m2-library", "maven-pack", "model", "model-binary", "model-decorate", "model-projects",
                                               "msi", "nuget-config", "nuget-pack", "nuget-restore", "vsix-pack"]
     # `release:tag` (#32) is the newest, and the odd one out in its own namespace: `artifact` and `image`
     # publish what a build produced and both read a manifest section, while `tag` publishes NOTHING - it
@@ -736,7 +736,7 @@ def test_the_shipped_catalogue_places_the_general_commands_and_nothing_that_need
     placed = _placed_tasks(cat.groups)
 
     # assert
-    assert set(git) == {"commit", "push", "prune-branches", "clean", "submodules", "auth-scopes"}
+    assert set(git) == {"commit", "push", "prune-branches", "clean", "auth-scopes"}
     assert set(tasks) == {"catalogue", "generate"}
     # `support:install` and `vcs:auth-scopes` are placed for the same reason the git verbs are: both
     # read nothing from a product manifest - one drives the tool gates, the other the gh token.
@@ -774,8 +774,9 @@ def test_the_shipped_catalogue_places_the_general_commands_and_nothing_that_need
     # `workflows:` section it refuses, naming the section. Marco placed it anyway (2026-11-22), because a
     # product that has to name a command to get its workflows is a product doing something (si#788 spec,
     # section 9), and si#858 turns the missing section into the derived case.
+    # `vcs:submodules` was here until si#1387: most products have no submodule, and a command for nothing.
     # `support:firn-editor` (si#930) was here until si#1061: a product without firn had a command for nothing.
-    assert placed == {"vcs:commit", "vcs:push", "vcs:prune-branches", "vcs:clean", "vcs:submodules",
+    assert placed == {"vcs:commit", "vcs:push", "vcs:prune-branches", "vcs:clean",
                       "vcs:auth-scopes", "support:install", "support:completion", "support:migrate",
                       "support:model", "support:model-show", "support:model-migrate",
                       "support:claude-plugins", "support:claude-md", "support:toolchain",

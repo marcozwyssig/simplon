@@ -960,6 +960,7 @@ def test_a_migrated_real_manifest_assembles_the_cli_it_always_did(product):
         tag["help"] = golden["commands"]["release"]["tag"]["help"]
     # si#1194 moved `support:ci-*` to `runner:*` under `support runner`: held under the old place
     realmanifests.shelve_back(surface, golden)
+    realmanifests.without_submodules(golden, surface)
     # si#1188 reworded every catalogue task's help: a command that kept its coordinate's own help sees the new
     # wording, only that - a product's own `help:` matches no catalogue text and is still held to the golden
     kernel_words = {str(spec.get("help", "")) for spec in catalogue.load().tasks.values()}

@@ -86,6 +86,150 @@ def test_a_firn_project_at_the_root_owns_the_whole_of_src_firn(tmp_path):
 
 # --- declared ---------------------------------------------------------------------------------------------------
 
+# --- inside an AsciiDoc document (si#1396) -----------------------------------------------------------------------
+
+_ONE = ("src/adoc/arc42/arc42.adoc", "src/adoc/arc42/01_introduction/introduction.adoc", "src/adoc/arc42/images/a.png",
+        "src/adoc/arc42/diagrams/a.puml")
+_TWO = tuple(f"src/adoc/guide/{language}/{name}" for language in ("de", "en")
+             for name in ("guide.adoc", "01_start/start.adoc", "images/a.png")) + ("src/adoc/guide/diagrams/a.puml",)
+
+
+def test_a_document_in_one_language_and_one_in_two_follow_the_template(tmp_path):
+    # act: what firn generates may nest deeper inside a chapter
+    found = _survey(tmp_path, *_ONE, *_TWO, "src/adoc/arc42/05_blocks/shop/orders/orders.adoc", "src/adoc/adr/0001-x.adoc")
+
+    # assert
+    assert [(f.path, f.state) for f in found] == [
+        (path, "conformant") for path in ("src/adoc/adr", "src/adoc/arc42", "src/adoc/guide")]
+
+
+@pytest.mark.parametrize("tree, extra, path, files, expected", [
+    (_ONE, ["introduction/a.adoc", "introduction/b.adoc"], "introduction", 2, "src/adoc/arc42/<nn>_introduction/"),
+    (_ONE, ["other.adoc"], "other.adoc", 1, "src/adoc/arc42/<nn>_other/"),
+    (_ONE, ["logo.svg"], "logo.svg", 1, "src/adoc/arc42/images/"),
+    (_ONE, ["pics/a.png", "pics/b.jpg"], "pics", 2, "src/adoc/arc42/images/"),
+    (_ONE, ["flow.puml"], "flow.puml", 1, "src/adoc/arc42/diagrams/"),
+    (_ONE, ["plantuml/a.puml"], "plantuml", 1, "src/adoc/arc42/diagrams/"),
+    (_ONE, ["data/a.csv"], "data", 1, "in a chapter"),
+    (_TWO, ["images/b.png"], "images", 1, "src/adoc/guide/<language>/images/"),
+    (_TWO, ["02_more/a.adoc"], "02_more", 1, "src/adoc/guide/<language>/02_more/"),
+    (_TWO, ["guide.adoc"], "guide.adoc", 1, "src/adoc/guide/<language>/guide.adoc"),
+    (_TWO, ["de/diagrams/b.puml"], "de/diagrams", 1, "src/adoc/guide/diagrams/"),
+    (_TWO, ["en/more/a.adoc"], "en/more", 1, "src/adoc/guide/en/<nn>_more/"),
+])
+def test_what_deviates_inside_a_document_is_named_with_its_place(tmp_path, tree, extra, path, files, expected):
+    # arrange
+    document = "/".join(tree[0].split("/")[:3])
+
+    # act
+    found = _survey(tmp_path, *tree, *(f"{document}/{name}" for name in extra))
+
+    # assert
+    assert _lines(found, "undeclared") == [(f"{document}/{path}", files)]
+    assert expected in next(f.detail for f in found if f.state == "undeclared")
+    assert document not in _paths(found, "conformant")
+
+
+def test_a_single_language_has_no_language_folder(tmp_path):
+    found = _survey(tmp_path, "src/adoc/guide/de/guide.adoc", "src/adoc/guide/de/01_start/start.adoc",
+                    "src/adoc/guide/diagrams/a.puml")
+    assert _lines(found, "undeclared") == [("src/adoc/guide/de", 2)]
+    assert "one language" in next(f.detail for f in found if f.state == "undeclared")
+
+
+def test_a_document_without_its_entry_says_so_once(tmp_path):
+    # act
+    found = _survey(tmp_path, "src/adoc/arc42/01_a/a.adoc", "src/adoc/guide/de/guide.adoc", "src/adoc/guide/en/01_a/a.adoc")
+
+    # assert
+    assert _lines(found, "undeclared") == [("src/adoc/arc42/arc42.adoc", 0), ("src/adoc/guide/en/guide.adoc", 0)]
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("manual.adoc", "src/adoc/manual/manual.adoc"), ("theme/pdf.yml", "no AsciiDoc document"),
+    ("adr/drafts/x.adoc", "src/adoc/adr/*.adoc"), ("adr/x.png", "src/adoc/adr/*.adoc")])
+def test_what_is_no_document_below_src_adoc_is_named(tmp_path, name, expected):
+    found = _survey(tmp_path, *_ONE, "src/adoc/adr/0001-x.adoc", f"src/adoc/{name}")
+    [line] = [f for f in found if f.state == "undeclared"]
+    assert f"src/adoc/{name}".startswith(line.path) and line.files == 1 and expected in line.detail
+
+
+def test_a_deviation_inside_a_document_can_be_declared(tmp_path):
+    # arrange: a chapter folder without a number, and an entry under another name
+    lay = _declared(projects={"adoc/arc42/introduction": "src/adoc/arc42/intro",
+                              "adoc/arc42/arc42.adoc": "src/adoc/arc42/index.adoc"})
+
+    # act
+    found = _survey(tmp_path, "src/adoc/arc42/index.adoc", "src/adoc/arc42/intro/a.adoc", "src/adoc/arc42/02_b/b.adoc", lay=lay)
+
+    # assert
+    assert _paths(found, "undeclared") == []
+    assert _paths(found, "declared") == ["src/adoc/arc42/index.adoc", "src/adoc/arc42/intro"]
+    assert _paths(found, "conformant") == ["src/adoc/arc42"]
+
+
+def _undeclared(tmp_path, *files):
+    return {f.path.removeprefix("src/adoc/"): (f.files, f.detail)
+            for f in _survey(tmp_path, *(f"src/adoc/{name}" for name in files)) if f.state == "undeclared"}
+
+
+@pytest.mark.parametrize("name", ["index", "main", "manual"])
+@pytest.mark.parametrize("files, at, entry", [
+    (["hb/{}.adoc"], "hb/{}.adoc", "hb/hb.adoc"),
+    (["hb/{}.adoc", "hb/01_a/a.adoc"], "hb/{}.adoc", "hb/hb.adoc"),
+    (["hb/de/{}.adoc"], "hb/de/{}.adoc", "hb/hb.adoc"),
+    (["hb/de/hb.adoc", "hb/en/{}.adoc", "hb/en/01_a/a.adoc"], "hb/en/{}.adoc", "hb/en/hb.adoc"),
+    (["hb/de/hb.adoc", "hb/en/{}.adoc"], "hb/en/{}.adoc", "hb/en/hb.adoc"),
+], ids=["alone", "with-chapters", "one-language", "two-languages", "two-languages-alone"])
+def test_an_entry_under_another_name_is_sent_to_the_entrys_place(tmp_path, name, files, at, entry):
+    said = _undeclared(tmp_path, *(f.format(name) for f in files))
+    assert said == {at.format(name): (1, f"expected at src/adoc/{entry}")}
+
+
+def test_several_loose_texts_without_an_entry_get_no_chapter_and_the_entry_is_missed(tmp_path):
+    # arrange: attributes that documents share
+    said = _undeclared(tmp_path, "shared/attributes.adoc", "shared/versions.adoc")
+
+    # assert
+    assert set(said) == {"shared/attributes.adoc", "shared/versions.adoc", "shared/shared.adoc"}
+    assert said["shared/shared.adoc"][0] == 0 and "<nn>_" not in str(said)
+
+
+@pytest.mark.parametrize("folder", ["ui", "db", "it"])
+def test_a_two_letter_folder_that_is_no_language_is_a_chapter(tmp_path, folder):
+    # `it` is Italian too, and holds nothing that says so
+    said = _undeclared(tmp_path, "hb/hb.adoc", f"hb/{folder}/parts.adoc", f"hb/{folder}/more.adoc")
+    assert said == {f"hb/{folder}": (2, f"expected in src/adoc/hb/<nn>_{folder}/")}
+
+
+def test_a_second_language_beside_a_document_without_a_folder_makes_the_first_one_move(tmp_path):
+    said = _undeclared(tmp_path, "hb/hb.adoc", "hb/en/hb.adoc")
+    assert said == {"hb/hb.adoc": (1, "expected at src/adoc/hb/<language>/hb.adoc")}
+
+
+@pytest.mark.parametrize("files", [["de/hb/hb.adoc"], ["de/hb/hb.adoc", "en/hb/hb.adoc"], ["de/hb/01_a/a.adoc"]])
+def test_a_tree_by_language_first_is_sent_to_the_document_first(tmp_path, files):
+    said = _undeclared(tmp_path, *files)
+    assert set(said) == {"/".join(f.split("/")[:2]) for f in files}
+    for path, (count, detail) in said.items():
+        assert count == 1 and f"src/adoc/hb/{path[:2]}/" in detail, detail
+
+
+def test_a_document_whose_name_is_a_language_code_is_a_document(tmp_path):
+    assert _undeclared(tmp_path, "io/io.adoc", "io/01_a/a.adoc") == {}
+
+
+@pytest.mark.parametrize("folder", ["hb/adr", "gd/de/adr", "de/adr"])
+def test_decisions_inside_a_document_are_sent_to_their_own_folder(tmp_path, folder):
+    said = _undeclared(tmp_path, "hb/hb.adoc", "gd/de/gd.adoc", "gd/en/gd.adoc", "de/xy/xy.adoc", f"{folder}/0001-x.adoc")
+    assert said[folder] == (1, "expected in src/adoc/adr/, one decision per file")
+
+
+def test_a_language_folder_that_is_declared_still_counts_as_one(tmp_path):
+    found = _survey(tmp_path, *_TWO, lay=_declared(projects={"adoc/guide/english": "src/adoc/guide/en"}))
+    assert _paths(found, "undeclared") == []
+
+
 def test_a_product_declared_path_by_path_has_no_undeclared(tmp_path):
     # arrange
     lay = _declared(tests="test", projects={"java/netctl": "src/netctl", "python/sidecar": "src/sidecar"},

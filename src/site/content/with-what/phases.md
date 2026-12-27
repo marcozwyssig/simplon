@@ -283,6 +283,35 @@ model-verify: { task: "test:model-verify", with: { image: "ghcr.io/marcozwyssig/
 Then a run that compared 0 output files is red, and so is one whose count the kernel cannot read. It rules on the whole
 project: one target of several that produces nothing is still firn's warning W302 only.
 
+**`test:model-projects` checks every firn project of a repository in one run** (si#692). The other firn tasks run one
+project, the one their `cwd` names. A repository with several lists them in `firn-workspace.toml` at its root, and one
+command runs firn's steps in each:
+
+```yaml
+ci:
+  build:
+    commands:
+      projects: { task: "build:model-projects", with: { image: "ghcr.io/marcozwyssig/firn:v0.30.0", steps: [gen] } }
+  test:
+    commands:
+      projects:
+        task: "test:model-projects"
+        with: { image: "ghcr.io/marcozwyssig/firn:v0.30.0", steps: [validate, verify, fmt] }
+```
+
+- It is `firn projects run`: dependencies first, independent projects at once (`jobs`), and one verdict per project with
+  the end of a red one's log. What depends on a project that did not pass is skipped, and the run is red, rc 8.
+- No `firn-workspace.toml`, or one that lists no project, is red, rc 3.
+- firn passes a project it only warned about. The kernel reads each project's log and is red, with the project's name, for
+  what `build:model` is red for: a `templates` entry that names no template (W105), a protected region or a file no
+  template produces any more (rc 4), and a `gen` that ran a template and wrote nothing.
+- The steps run in the order you give: `validate`, `verify`, `fmt` (which only checks), `gen` and `binary`.
+  `test:model-projects` refuses `gen`, after which `verify` would find in order whatever was committed.
+- **A project with Java functions** needs its own binary. Put `binary` first and pin `firn-builder`, which has Gradle:
+  firn then runs the steps after it with the binary it built. A binary an earlier run built is not used. Building many
+  takes long, so raise `timeout` (900 seconds by default).
+- `cwd`, `library` and `expect_output` of the tasks for one project have no counterpart here.
+
 **And one of them is answered by a person.** `test:walk` puts somebody through the product's own
 `.feature` files a step at a time and records what they said - the manual half of an acceptance test, so
 a customer can verify for themselves that the functionality they asked for is there. It is in `test`

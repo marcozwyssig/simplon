@@ -66,6 +66,24 @@ Place typeOf firn.core.Class extends firn.core.NamedResource {
   }
 }
 
+// Where a part of an AsciiDoc document stands (si#1396). `{document}` is the document's folder, `{language}` its language
+// folder, which is left out where there is one language; `*` and `[a-z]` as in a file name, `/` at the end a whole folder.
+DocumentPart typeOf firn.core.Class extends firn.core.NamedResource {
+  allowRoot = true
+  property key typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property path typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property holds typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+}
+
 cpp typeOf simplon.layout.Technology {
   word = "cpp"
   owns = "a C++ build"
@@ -388,4 +406,40 @@ place_system typeOf simplon.layout.Place {
   key = "system"
   path = "tests/system"
   holds = "the system tests"
+}
+
+document_language typeOf simplon.layout.DocumentPart {
+  key = "language"
+  path = "src/adoc/{document}/[a-z][a-z]/"
+  holds = "one language, by its ISO 639-1 code; left out where there is only one"
+}
+
+document_entry typeOf simplon.layout.DocumentPart {
+  key = "entry"
+  path = "src/adoc/{document}/{language}/{document}.adoc"
+  holds = "the entry, which includes the chapters"
+}
+
+document_chapter typeOf simplon.layout.DocumentPart {
+  key = "chapter"
+  path = "src/adoc/{document}/{language}/[0-9]*_*/"
+  holds = "one chapter, numbered; what is inside it may nest deeper"
+}
+
+document_images typeOf simplon.layout.DocumentPart {
+  key = "images"
+  path = "src/adoc/{document}/{language}/images/"
+  holds = "the pictures of this language"
+}
+
+document_diagrams typeOf simplon.layout.DocumentPart {
+  key = "diagrams"
+  path = "src/adoc/{document}/diagrams/"
+  holds = "PlantUML, shared by all languages"
+}
+
+document_decisions typeOf simplon.layout.DocumentPart {
+  key = "decisions"
+  path = "src/adoc/adr/*.adoc"
+  holds = "the architecture decisions, one per file"
 }

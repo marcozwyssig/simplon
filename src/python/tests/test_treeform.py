@@ -317,6 +317,21 @@ def test_a_command_with_neither_a_task_nor_depends_on_is_rejected():
         treeform.resolve(flat, PRODUCT_TASKS, CATALOGUE_TASKS)
 
 
+def test_an_entry_for_a_command_the_kernel_no_longer_places_says_both_ways_out():
+    # arrange: si#1387 - a product wrote `submodules: {}` to keep the command the kernel placed for it
+    flat = {"support.git": {"submodules": {}}}
+    tasks = {**CATALOGUE_TASKS, "vcs:submodules": {"impl": "simplon.tasks.vcs:submodules", "help": "h."}}
+
+    # act
+    with pytest.raises(ValueError) as refused:
+        treeform.resolve(flat, PRODUCT_TASKS, tasks)
+
+    # assert: delete the line, or place the task that still exists under that name
+    said = str(refused.value)
+    assert "the kernel places no command of that name" in said
+    assert "delete the entry" in said and '`task: "vcs:submodules"`' in said
+
+
 def test_an_impl_inside_a_group_is_rejected():
     # arrange: the old form's leaf, written where a command now goes. Rejecting it is what makes the
     # migration a ratchet instead of two forms living side by side forever.

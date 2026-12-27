@@ -1425,6 +1425,12 @@ ci:
   is not there"; a repository that does not exist and one the token may not see are one answer from GitHub. A url that is
   no release asset on github.com refuses the key. What "Only `build:fetch` holds that token" and "Not covered" say above
   holds for this token too, except that a `ci: prepare:` command gets it (si#1370).
+- **`executable: true`** is optional (si#1371): `build:fetch` leaves the file executable for everybody who may read it,
+  for a tool a later step runs. It holds after a download, out of the download cache and for a file already in place.
+  Without the key a file is written with the mode a plain write gives, because an image build's layer cache counts the
+  mode. Taking the key out again does not change a file already in place: delete it, and the next fetch writes it so. So
+  adding the key rebuilds, once, the layers of an image that takes the file. On Windows the file's suffix decides whether
+  it runs, and the key changes nothing. An entry without `url:` is refused with it, since nothing would read it.
 - **The sha256 belongs to one file.** When the version moves, the download arrives with another
   checksum. Nothing is stored, and the run is red and names both the checksum and where the version was
   read from.
@@ -1453,7 +1459,8 @@ ci:
   machine starts with an empty `$RUNNER_TOOL_CACHE`, so for every `toolchains:` file its leaves name in
   `with:`, the job restores `<cache>/<sha256>/` with `actions/cache/restore` right after its arch check,
   keyed `simplon-dist-<sha256>-<hash of url, file name and mirrors>` (what an entry must match to be used), and
-  saves it last, whatever the verdict, when the restore missed. A restored entry is checked like any hit.
+  saves it last, whatever the verdict, when the restore missed. An entry is taken only when it holds exactly the
+  expected files (si#1389), otherwise a warning says so and the file is downloaded. What is taken is checked like any hit.
   A cold cache still downloads, once: a download is not retried, and a failed one says the url, the one
   attempt, the seconds it took and what the cache held. Only platform cells get this: a job on another
   GitHub-hosted kind (`github-ubuntu`) starts empty too and stays uncached, which a stalled download
@@ -1462,6 +1469,26 @@ ci:
   `contexts:`, so an aggregate that plans the image before the fetch is refused. So is an image whose
   file no command fetches. Writing `consumes: { file: ... }` on the image command is refused, because
   `contexts:` already says it.
+- **The firn editor's binary is a file an image can take too** (si#1128). `build:editor-binary` writes it at
+  `editor/build/firn/firn`, so that is the entry's `path:`:
+
+  ```yaml
+  artifacts:
+    editor: { kind: file, path: editor/build/firn/firn }
+    app: { kind: image, contexts: [editor], ... }
+  ci:
+    build:
+      commands:
+        editor-binary: { task: "build:editor-binary", with: { image: ... }, produces: { file: editor } }
+  ```
+
+  `build:image` then refuses a binary that is not current, before docker starts, and names the files that changed, by project, and
+  the command that builds it. Current means by content: the files git tracks or would track in `editor/` and in every
+  project it depends on, directly or not, are those the build read; what firn and Gradle write there (`build/`, `.gradle/`,
+  `.firn-cache/`, at any depth) counts only where git tracks it, so a new source folder named `build` counts once it is
+  added with `git add`. A commit that touches none of them leaves the binary
+  current, and an edit you have not committed does not. In a workflow, a binary that another job of the run handed over
+  comes without the record of its sources: it is taken as it is, and a warning says `freshness NOT CHECKED`. A new builder image version alone does not make it stale.
 - **A file context needs BuildKit** (`--build-context`), the builder that `docker build` uses since
   Docker 23 and the one the kernel image carries.
 
@@ -2818,7 +2845,8 @@ file and named there, since a member cannot declare `ci: { skip: }`.
 **`test:model-verify` runs before what regenerates** (si#1242). It compares the committed firn output with
 its model and writes nothing, and the leaves of a run share one checkout. So it moves in front of the first
 `test:generated` leaf, and of the first `build:model` leaf with the same `cwd`: after either of them it
-would compare the regenerated tree with itself. In an aggregate of your own you write the order, so put it
+would compare the regenerated tree with itself. `test:model-projects` with the step `verify` does the same, in front of
+`build:model` in any directory and of `build:model-projects` with the step `gen` (si#692). In an aggregate of your own you write the order, so put it
 before those two there.
 
 **A leaf whose task needs a parameter nothing binds is refused** (si#887). A derived step runs the
@@ -3676,7 +3704,8 @@ result.
   stays in the artifact storage:** what a person downloads (the test report, results and logs) and the website for GitHub
   Pages. So a full storage can still turn the report's upload red.
 - **Each file is checked.** The producing job hands on the key and the sha256 as a job output, and the consuming job is red
-  when the file is missing or is not that file. The run's summary names each file with its size, sha256 and job.
+  when the file is missing or is not that file. What crosses holds exactly the one expected file and is refused otherwise;
+  nothing of it is written into the checkout before that is known. The run's summary names each file with its size, sha256 and job.
 - **Re-running only the failed jobs works** as long as GitHub holds the files. It removes what nobody read for 7 days. The
   red job then says so, and the way out is to re-run all jobs.
 - **When no job failed or was cancelled**, the last job, `handoff-cleanup`, removes the run's files. Otherwise they stay, so
@@ -3684,7 +3713,7 @@ result.
 - **It needs zstd**, because an entry is found again only with the same compression. GitHub's machines have it. On a
   Linux machine of your own without it the job runs it through docker, from a pinned image. **That docker has to be on the
   runner's own PATH**: a client that `DELIVERY_DOCKER_BOOTSTRAP` fetches comes too late. On a Windows machine of your own,
-  install zstd. Without either, the job is red and says so. If a job of yours also uses `actions/cache` itself, install zstd on that runner, or that step may stop finding its
+  install zstd, and Git for Windows in its usual place. Without either, the job is red and says so. If a job of yours also uses `actions/cache` itself, install zstd on that runner, or that step may stop finding its
   own entries.
 - **Pushing 1.3 GB takes minutes.** firn measured 9 minutes to save such a file and 3 to restore it.
 
@@ -3890,6 +3919,58 @@ A component is found by its build file, at any depth. The orchestrator block nee
 launcher names it. The command exits 0 on every tree it could read; where git does not answer it is red, and in a tree
 without a checkout the last line says that only `src` and the tests directory were read.
 
+#### An AsciiDoc document
+
+`support layout` also looks inside `src/adoc` (si#1396), and names the place a file or folder belongs to. The parts are
+[a table on the template's page](../../with-what/layout/#inside-an-asciidoc-document):
+
+```text
+src/adoc/guide/                    two languages       src/adoc/arc42/                    one language
+    de/guide.adoc                  the entry               arc42.adoc
+    de/01_introduction/...         a chapter               01_introduction/...
+    de/images/                     its pictures            images/
+    en/...                         the same again
+    diagrams/context.puml          for both languages      diagrams/context.puml
+src/adoc/adr/0001-one-decision.adoc
+```
+
+`docs:render` needs this in `docToolchainConfig.groovy`:
+
+```groovy
+inputPath = 'src/adoc'
+inputFiles = [
+  [file: 'arc42/arc42.adoc',    formats: ['html','pdf']],
+  [file: 'guide/de/guide.adoc', formats: ['html','pdf']],
+  [file: 'guide/en/guide.adoc', formats: ['html','pdf']],
+]
+imageDirs = []
+failOnMissingImages = true
+```
+
+`failOnMissingImages` puts every picture into the HTML file itself, and a picture that is not there makes the render red.
+`imageDirs` cannot do it: docToolchain copies all of those folders into one `images/` at the top, so the render stops when
+two languages have a picture of the same name, and an entry in a folder of its own does not find its pictures there.
+
+A picture is `image::context.png[]`, and a shared diagram `plantuml::../diagrams/context.puml[format=svg]`, without the
+`../` where there is one language. Both paths start at the entry, also inside a chapter. `test:plantuml` checks the
+`.puml` files. A `[plantuml]` block that includes one through `{docdir}` renders too, but `test:plantuml` cannot follow it
+and is red.
+
+**Give diagrams of different documents different file names.** docToolchain keeps the diagrams of all PDFs in one folder. On
+a second render without a clean `build/`, a PDF showed the other document's diagram of the same name.
+
+This was measured with docToolchain v3.5.0, HTML and PDF, one language and two.
+
+**To move an existing document**, one commit per step:
+
+1. Move the folder to `src/adoc/<document>/` and name the entry `<document>.adoc`. Set `inputPath` and `inputFiles`.
+2. With several languages, move each into `<language>/`, with its own entry and `images/`.
+3. Number the chapter folders, `01_introduction/`, and correct the `include::` lines.
+4. Move the `.puml` files to `diagrams/` and correct the lines that name them.
+5. Set `imageDirs` and `failOnMissingImages` as above, render, and compare the pages. Then run `support layout`.
+
+What stays elsewhere is declared like everything else, `projects: { adoc/arc42/glossary: src/adoc/arc42/glossary }`.
+
 #### Moving an existing product to the template
 
 Nothing forces a move: declared is a final state too. Each step below is one commit, green on its own, and lowers the
@@ -3898,7 +3979,8 @@ last number of `support layout`.
 1. **Declare everything that deviates**, in `projects`, `project_tests` and `tests`, until the report says
    `0 undeclared`. From here each step moves one folder and removes its line.
 2. **Documents:** `docs/adr` and the like to `src/markdown/` or `src/adoc/`, plans and specs of the agent skills to
-   `src/markdown/superpowers/`. Check the links between pages and to code.
+   `src/markdown/superpowers/`. Check the links between pages and to code. An AsciiDoc document has
+   [steps of its own](#an-asciidoc-document).
 3. **The website** to `src/site`, and `website: source:` with it. Check that the site builds with the same pages.
 4. **Dockerfiles** to `src/docker/<image>/` and **compose files** to `src/compose/<stack>/`, with `dockerfile:` and
    `compose:` in the manifest. The build context stays the root, so `COPY` lines stay; check the relative paths inside a
