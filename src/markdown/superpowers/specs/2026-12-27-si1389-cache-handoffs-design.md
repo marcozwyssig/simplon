@@ -34,6 +34,7 @@ diagnosis). simplon does not set it: artifact storage is free for a public repos
 | Path | `.simplon-handoff/<artifact>.tar` in the checkout on both sides, there only between neighbouring steps. The cache hashes the path text and the compression into the entry's version; `runner.temp` differs per machine, and a path with `..` is refused by the action. |
 | Did the save work? | `actions/cache/save` warns and stays green when it saved nothing. The producer asks the cache (`lookup-only`) and is red when the entry is not there. |
 | Missing entry | Red in the consuming job, naming the three reasons (7 days unread, cache full, run already green) and the way out: re-run all jobs. |
+| Exactly one file | An entry holds exactly the one expected file and is refused otherwise ([below](#an-entry-is-kept-whole)). |
 | Different file | The sha256 is compared before anything is unpacked; red with both values. The checks of si#1311 on the archive's content follow unchanged. |
 | What a person sees | Name, size, sha256 and producing job in the run's summary. |
 | Test results and advisory records | The same way, but a failure is a warning, as with their uploads today. |
@@ -61,6 +62,34 @@ fork's pull request is refused on a self-hosted machine as before (si#1139).
 **Limits.** 10 GB per repository, shared with every other cache in it. Over it GitHub removes the entries read longest
 ago, which can be a run's own hand-offs or a product's build caches. With a 1.3 GB file per platform a few red runs in
 a week come close.
+
+## An entry is kept whole
+
+A hand-off holds exactly the one expected file and is refused otherwise. `actions/cache/restore` has no input that only
+fetches: it hands the entry to `tar`. It decompresses with the program named `unzstd` on PATH, so for that one step a small
+program of ours keeps the entry as it came and gives `tar` an empty archive. Four steps on the consuming side:
+
+1. **Look up**: reads key and sha256, provides zstd, puts the small program first on PATH.
+2. **See that this machine keeps it whole**: runs the action's own tar command on a small archive, with the tar the action
+   picks. Red when the archive is not kept or anything of it is written. The fetch runs only after a green check, also in a
+   tolerant hand-off.
+3. **Fetch**: `actions/cache/restore`.
+4. **Take**: decompresses the entry in the runner's temp directory, lists it, compares the list with the one expected name,
+   takes that file as a stream and compares its sha256. Then the checks of si#1311 follow.
+
+- **Rejected: a filter that passes the entry on when its listing is right.** `tar` would then read it again, and whether two
+  programs read one archive alike would matter. Now the listing only decides what is said; the sha256 is over the very
+  bytes that go on.
+- **Rejected: fetching without the action.** The cache service's interface is not documented for others, and has changed once.
+- **The small program is switched on by a file**, not by a variable: bsdtar starts it without any environment (measured with
+  bsdtar 3.7.4). Outside the two steps it is the real zstd.
+- **It answers the question for the version itself.** Without an answer the action would take gzip and look for another entry.
+- **Windows:** the action calls `zstd -d` there, through the tar of Git for Windows. Without that tar the check is red.
+
+Measured on 2026-12-27 with the action's own bundle (v4, restore) against a local service, zstd through docker: an entry with the
+one file arrives; an entry with anything more is red, and nothing of it is written, with and without debug logging. The
+same steps with bsdtar 3.7.4 gave the same. A 1.3 GB file takes 28.7 s in the last step and 2.6 s in the fetch;
+unpacking it inside the fetch took about 25 s. The entry is never on disk more than twice before the checks of si#1311.
 
 ## zstd
 
@@ -115,6 +144,7 @@ full fetch in those jobs on a self-hosted machine.
 
 ## What only a real run on GitHub shows
 
+- That the check of the second step is green on a hosted Windows and macOS machine. If it is not, the job is red there.
 - Save on a hosted macOS or Windows machine and restore on a self-hosted one through the docker programs, and back.
 - That the entry is found by the question right after the save.
 - That the cleanup job may list and remove entries with `actions: write` alone.

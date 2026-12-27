@@ -3,10 +3,12 @@ workspace. AAA; the scripts are run for real, with a directory standing in for G
 (that the action finds an entry again from another machine) is in the design document, not claimed here."""
 import dataclasses
 import hashlib
+import io
 import os
 import re
 import shutil
 import subprocess
+import tarfile
 import textwrap
 import time
 
@@ -33,7 +35,10 @@ def _text(body=SPLIT, cached=True, key="ci"):
 
 
 class Runner:
-    """Just enough of a runner to run one job's hand-off steps: expressions this file knows, PATH, outputs, a cache."""
+    """Just enough of a runner to run one job's hand-off steps: expressions this file knows, PATH, outputs, a cache.
+
+    The two cache steps run the tar command actions/cache@v4 runs on Linux, as its own bundle printed it (2026-12-27),
+    and like the action a restore whose tar fails is green and no hit."""
 
     def __init__(self, tmp, name, cache, needs=None, attempt="1"):
         self.ws, self.temp = tmp / name / "ws", tmp / name / "temp"
@@ -58,13 +63,17 @@ class Runner:
         rc = 0
         if uses := step.get("uses"):
             entry = self.cache / hashlib.sha256((given["key"] + "\n" + given["path"]).encode()).hexdigest()
+            env = {**os.environ, "PATH": self.path, **{k: str(v) for k, v in step.get("env", {}).items()}}
             if uses == cachehandoff.SAVE_ACTION:
-                shutil.copy(self.ws / given["path"], entry)
+                subprocess.run(["tar", "--posix", "-cf", str(entry), "-P", "-C", str(self.ws), given["path"],
+                                "--use-compress-program", "zstdmt"], env=env, check=True)
             else:
-                got["cache-hit"] = "true" if entry.exists() else ""
-                if entry.exists() and given.get("lookup-only") != "True":
-                    (self.ws / given["path"]).parent.mkdir()
-                    shutil.copy(entry, self.ws / given["path"])
+                hit = entry.exists()
+                if hit and given.get("lookup-only") != "True":
+                    done = subprocess.run(["tar", "-xf", str(entry), "-P", "-C", str(self.ws),
+                                           "--use-compress-program", "unzstd"], env=env, capture_output=True, text=True)
+                    hit, self.said = done.returncode == 0, self.said + done.stderr
+                got["cache-hit"] = "true" if hit else ""
         else:
             files = {name: self.temp / f"_{name}" for name in ("GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STEP_SUMMARY")}
             for file in files.values():
@@ -94,11 +103,12 @@ class Runner:
 
 @pytest.fixture
 def zstd(tmp_path, monkeypatch):
-    """A `zstd` that says its version: this machine has none, and the scripts only ask for it."""
+    """A `zstd` that says its version and changes no byte: this machine has none."""
     where = tmp_path / "bin"
     where.mkdir()
-    (where / "zstd").write_text("#!/bin/sh\necho v1.5.7\n")
-    (where / "zstd").chmod(0o755)
+    for name in ("zstd", "zstdmt", "unzstd"):
+        (where / name).write_text('#!/bin/sh\ncase "$*" in *--version*) echo v1.5.7;; *) exec cat;; esac\n')
+        (where / name).chmod(0o755)
     monkeypatch.setenv("PATH", f"{where}:{os.environ['PATH']}")
 
 
@@ -110,7 +120,7 @@ def cache(tmp_path):
 
 def _parts():
     doc = yaml.safe_load(_text())
-    return doc, _steps(doc, "test")[3:7], _steps(doc, "release")[1:4]
+    return doc, _steps(doc, "test")[3:7], _steps(doc, "release")[1:5]
 
 
 def _sent(tmp_path, cache, name="producer", attempt="1", body='{"rc": 0}\n'):
@@ -148,8 +158,8 @@ def test_the_consuming_job_takes_the_key_and_the_digest_from_the_producing_job()
     # assert
     assert doc["jobs"]["release"]["needs"] == "test"
     assert take[0]["env"]["HANDED"] == "${{ needs.test.outputs.handoff-app-checked }}"
-    assert take[1]["uses"] == cachehandoff.RESTORE_ACTION
-    assert take[1]["with"] == {"path": ".simplon-handoff/app-checked.tar", "enableCrossOsArchive": True,
+    assert [step.get("uses") for step in take] == [None, None, cachehandoff.RESTORE_ACTION, None]
+    assert take[2]["with"] == {"path": ".simplon-handoff/app-checked.tar", "enableCrossOsArchive": True,
                                "key": "${{ steps.handoff-test-app-checked-asked.outputs.key }}"}
 
 
@@ -168,7 +178,7 @@ def test_the_path_and_its_mode_arrive_and_nothing_stays_in_either_checkout(tmp_p
     done = consumer.all(_parts()[2])
 
     # assert
-    assert done == (3, True), consumer.said
+    assert done == (4, True), consumer.said
     got = consumer.ws / "build" / "test" / "app.json"
     assert got.read_text() == '{"rc": 0}\n' and got.stat().st_mode & 0o777 == 0o755
     assert not (producer.ws / ".simplon-handoff").exists() and not (consumer.ws / ".simplon-handoff").exists()
@@ -181,7 +191,7 @@ def test_a_failed_job_run_again_alone_still_finds_the_file_of_the_first_attempt(
     consumer = Runner(tmp_path, "consumer", cache, needs, attempt="2")
 
     # act / assert
-    assert consumer.all(_parts()[2]) == (3, True), consumer.said
+    assert consumer.all(_parts()[2]) == (4, True), consumer.said
 
 
 def test_a_producer_run_again_hands_on_what_it_built_last(tmp_path, cache, zstd):
@@ -229,22 +239,172 @@ def test_an_entry_that_is_gone_is_red_and_says_what_helps(tmp_path, cache, zstd)
     consumer = Runner(tmp_path, "consumer", cache, needs)
 
     # act / assert
-    assert consumer.all(_parts()[2]) == (3, False)
+    assert consumer.all(_parts()[2]) == (4, False)
     assert "::error::the hand-off app-checked from test is not in the Actions cache any more" in consumer.said
     assert "Re-run all jobs" in consumer.said
+
+
+def _packed(entry, members):
+    """`entry` written anew, holding `members`: a name with its bytes, or a `TarInfo` as it stands."""
+    with tarfile.open(entry, "w", format=tarfile.PAX_FORMAT) as made:
+        for member in members:
+            info, body = (member, b"") if isinstance(member, tarfile.TarInfo) else (tarfile.TarInfo(member[0]), member[1])
+            info.size = len(body)
+            made.addfile(info, io.BytesIO(body))
+
+
+def _link(name, to, kind=tarfile.SYMTYPE):
+    info = tarfile.TarInfo(name)
+    info.type, info.linkname = kind, to
+    return info
+
+
+def _directory(name):
+    info = tarfile.TarInfo(name)
+    info.type = tarfile.DIRTYPE
+    return info
+
+
+def _tree(where):
+    return sorted(str(path.relative_to(where)) for path in where.rglob("*"))
+
+
+HELD = ".simplon-handoff/app-checked.tar"
+
+
+@pytest.mark.parametrize("held", [
+    lambda body: [(HELD, body), ("more.txt", b"x")],
+    lambda body: [("more.txt", b"x"), (HELD, body)],
+    lambda body: [(HELD, body), (HELD, body)],
+    lambda body: [(HELD, body), ("long/" * 60 + "more.txt", b"x")],
+    lambda body: [_directory(".simplon-handoff"), (HELD, body)],
+    lambda body: [("./" + HELD, body)],
+    lambda body: [("app-checked.tar", body)],
+    lambda body: [_link(HELD, "more.txt")],
+    lambda body: [("more.txt", body), _link(HELD, "more.txt", tarfile.LNKTYPE)],
+    lambda body: [_link(HELD, "more.txt", tarfile.LNKTYPE)],
+    lambda body: [],
+], ids=["second", "first", "twice", "long", "directory", "dot", "other", "link", "hard-link-to",
+        "hard-link", "empty"])
+def test_an_entry_that_is_not_exactly_the_one_file_is_red_and_nothing_of_it_is_written(tmp_path, cache, zstd, held):
+    # arrange
+    _, needs = _sent(tmp_path, cache)
+    (entry,) = cache.iterdir()
+    with tarfile.open(entry) as made:
+        body = made.extractfile(HELD).read()
+    _packed(entry, held(body))
+    consumer = Runner(tmp_path, "consumer", cache, needs)
+
+    # act
+    done = consumer.all(_parts()[2])
+
+    # assert
+    assert done == (4, False)
+    assert "::error::the hand-off app-checked from test is not exactly the one file" in consumer.said
+    assert _tree(consumer.ws) == []
+    assert not list(tmp_path.rglob("more.txt"))
+
+
+@pytest.mark.parametrize("behind", ["archive", "bytes"])
+def test_an_entry_with_something_behind_the_archives_end_is_red(tmp_path, cache, zstd, behind):
+    # arrange
+    _, needs = _sent(tmp_path, cache)
+    (entry,) = cache.iterdir()
+    _packed(tmp_path / "second.tar", [("more.txt", b"x")])
+    entry.write_bytes(entry.read_bytes() + ((tmp_path / "second.tar").read_bytes() if behind == "archive" else b"x" * 512))
+    consumer = Runner(tmp_path, "consumer", cache, needs)
+
+    # act / assert
+    assert consumer.all(_parts()[2]) == (4, False)
+    assert "is not exactly the one file" in consumer.said and _tree(consumer.ws) == []
 
 
 def test_a_different_file_is_red_and_does_not_reach_the_checkout(tmp_path, cache, zstd):
     # arrange
     _, needs = _sent(tmp_path, cache)
     (entry,) = cache.iterdir()
-    entry.write_bytes(entry.read_bytes() + b"\0")
+    _packed(entry, [(HELD, b"another")])
     consumer = Runner(tmp_path, "consumer", cache, needs)
 
     # act / assert
-    assert consumer.all(_parts()[2]) == (3, False)
+    assert consumer.all(_parts()[2]) == (4, False)
     assert "is not what that job handed on: sha256 " in consumer.said
-    assert not (consumer.ws / "build").exists()
+    assert _tree(consumer.ws) == []
+
+
+def test_an_entry_that_cannot_be_read_is_red(tmp_path, cache, zstd):
+    # arrange
+    _, needs = _sent(tmp_path, cache)
+    (entry,) = cache.iterdir()
+    entry.write_bytes(entry.read_bytes()[:700])
+    consumer = Runner(tmp_path, "consumer", cache, needs)
+
+    # act / assert
+    assert consumer.all(_parts()[2]) == (4, False) and "::error::the hand-off app-checked" in consumer.said
+    assert _tree(consumer.ws) == []
+
+
+def test_the_fetch_does_not_run_when_the_cache_action_would_unpack_the_entry_itself(tmp_path, cache, zstd):
+    # arrange: another program of that name comes first on PATH after the look-up
+    _, needs = _sent(tmp_path, cache)
+    consumer = Runner(tmp_path, "consumer", cache, needs)
+    look_up, *others = _parts()[2]
+    assert consumer.run(look_up) == 0
+    consumer.path = f"{tmp_path / 'bin'}:{consumer.path}"
+
+    # act / assert
+    assert consumer.all(others) == (1, False)
+    assert "::error::the hand-off app-checked from test is not fetched" in consumer.said
+    assert _tree(consumer.ws) == []
+
+
+def test_an_entry_the_action_unpacked_itself_is_red(tmp_path, cache, zstd):
+    # arrange
+    _, needs = _sent(tmp_path, cache)
+    consumer = Runner(tmp_path, "consumer", cache, needs)
+    look_up, check, fetch, take = _parts()[2]
+    assert consumer.all([look_up, check]) == (2, True)
+    consumer.path = f"{tmp_path / 'bin'}:{consumer.path}"
+
+    # act / assert
+    assert consumer.all([fetch, take]) == (2, False)
+    assert "was not kept whole" in consumer.said
+
+
+def test_the_products_own_unzstd_is_what_it_was_after_the_look_up(tmp_path, cache, zstd):
+    # arrange
+    _, needs = _sent(tmp_path, cache)
+    consumer = Runner(tmp_path, "consumer", cache, needs)
+    consumer.all(_parts()[2])
+
+    # act
+    out = subprocess.run(["unzstd"], input="abc", env={"PATH": consumer.path}, capture_output=True, text=True)
+
+    # assert
+    assert out.stdout == "abc", out.stderr
+
+
+def test_a_condition_does_not_let_the_fetch_run_after_a_red_check():
+    # act
+    made = [each.body for each in cachehandoff.receive("app", "build/app", job="test", unpack="",
+                                                       condition="${{ always() || failure() }}")]
+
+    # assert
+    assert [step.get("if") for step in made] == [
+        "${{ always() || failure() }}",
+        "${{ (always() || failure()) && steps.handoff-test-app-asked.outcome == 'success' }}",
+        *2 * ["${{ (always() || failure()) && steps.handoff-test-app-kept.outcome == 'success' }}"]]
+
+
+def test_two_hand_offs_in_one_job_each_arrive(tmp_path, cache, zstd):
+    # arrange
+    _, needs = _sent(tmp_path, cache)
+    consumer = Runner(tmp_path, "consumer", cache, needs)
+
+    # act / assert: the second look-up finds the first one's program on PATH
+    for _ in range(2):
+        shutil.rmtree(consumer.temp / "simplon-received-test-app-checked", ignore_errors=True)
+        assert consumer.all(_parts()[2]) == (4, True), consumer.said
 
 
 @pytest.mark.parametrize("handed", ["", "simplon-handoff/1/ci/1/app-checked " + "a" * 64,
@@ -303,9 +463,9 @@ def test_a_machine_without_zstd_runs_it_through_docker_for_the_rest_of_the_job(t
 
 def _consumer_without_zstd(tmp_path, cache, *, docker):
     _, needs = _sent(tmp_path, cache)
-    tools = _tools(tmp_path, "mktemp", "find", "readlink", "dirname", "mv", "rmdir")
+    tools = _tools(tmp_path, "mktemp", "find", "readlink", "dirname", "mv", "head", "ls")
     if docker:
-        (tools / "docker").write_text("#!/bin/sh\nexit 0\n")
+        (tools / "docker").write_text('#!/bin/sh\ncase "$*" in *--version*) echo v1.5.7;; run*) exec cat;; esac\n')
         (tools / "docker").chmod(0o755)
     job = Runner(tmp_path, "consumer", cache, needs)
     job.path = str(tools)
@@ -328,7 +488,7 @@ def test_a_consuming_job_without_zstd_takes_the_file_with_docker(tmp_path, cache
     job = _consumer_without_zstd(tmp_path, cache, docker=True)
 
     # act / assert
-    assert job.all(_parts()[2]) == (3, True), job.said
+    assert job.all(_parts()[2]) == (4, True), job.said
     assert (job.ws / "build" / "test" / "app.json").is_file() and "simplon-zstd" in job.path
 
 
@@ -466,7 +626,7 @@ def test_an_odd_name_crosses(tmp_path, cache, zstd, name):
     taken = consumer.all([each.body for each in cachehandoff.receive(**where, job="test", unpack=workflowgen.UNPACK_SCRIPT)])
 
     # assert
-    assert sent == (4, True) and taken == (3, True), producer.said + consumer.said
+    assert sent == (4, True) and taken == (4, True), producer.said + consumer.said
     assert re.fullmatch(r"[A-Za-z0-9_-]+", output)
     assert (consumer.ws / "build" / "x y.json").read_text() == "x"
 
@@ -547,7 +707,7 @@ def test_the_test_results_of_every_job_and_cell_reach_the_report(tmp_path, cache
                         or "handoff-" in str(step)])
 
     # assert: each into a directory of its own, where `test:report` looks for them at any depth
-    assert taken == (9, True), report.said
+    assert taken == (12, True), report.said
     got = (report.ws / "build" / "reports" / "jobs").rglob("level.json")
     assert sorted(file.read_text() for file in got) == ["ci", f"{cells}3.12", f"{cells}3.13"]
 
@@ -558,8 +718,10 @@ def test_a_missing_test_result_is_a_warning_and_the_report_is_still_made(tmp_pat
     taking = [step for step in jobs["test-report"]["steps"] if "needs." in str(step.get("if"))]
 
     # assert
-    assert len(taking) == 9 and all(step["continue-on-error"] is True for step in taking)
-    assert all(step["if"].endswith("!= '' }}") for step in taking)
+    assert len(taking) == 12 and all(step["continue-on-error"] is True for step in taking)
+    # and one whose check was red is not fetched, though the job goes on
+    checked = [re.findall(r"-(asked|kept)\.outcome == 'success' }}$", step["if"]) for step in taking]
+    assert checked == 3 * [[], ["asked"], ["kept"], ["kept"]]
 
 
 def test_the_advisory_records_reach_the_comparison_where_it_reads_them(tmp_path, cache, zstd):
@@ -578,7 +740,7 @@ def test_the_advisory_records_reach_the_comparison_where_it_reads_them(tmp_path,
 
     # act
     last = Runner(tmp_path, "compare", cache, needs)
-    assert last.all(compare[:-1]) == (6, True), last.said
+    assert last.all(compare[:-1]) == (8, True), last.said
 
     # assert
     (group,) = yaml.safe_load(compare[-1]["env"]["COMPARE"])["groups"]

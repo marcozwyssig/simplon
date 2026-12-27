@@ -12,8 +12,14 @@ WHAT EACH SIDE DOES
   warns and stays green when it saved nothing. Then it hands on, as an output of the job, the key and the sha256.
 - The consuming job takes the key from that output, so it reads what this run's producer saved last, also when only the
   failed jobs are run again: an entry cannot be written twice, so its key carries the attempt that wrote it. The archive
-  is taken into the checkout only when its sha256 is the one handed on; a missing one is red and says why.
+  is taken into the checkout only when the entry holds exactly that one file and its sha256 is the one handed on; a
+  missing one is red and says why.
 - The last job (`cleanup_step`) removes the run's entries once the run is green.
+
+A HAND-OFF HOLDS EXACTLY THE ONE EXPECTED FILE, and is refused otherwise. `actions/cache/restore` hands an entry to `tar`
+as it is and has no input that only fetches. But it decompresses with the program of that name on PATH. So for that one
+step a program of this module keeps the entry as it came and gives `tar` an empty archive, and the step after it reads
+the entry: it lists it, takes the one file as a stream, and compares the sha256.
 
 TWO THINGS THE CACHE ASKS FOR. An entry is found again only under the same PATH TEXT and the same COMPRESSION (both are
 hashed into its version). So the archive lies at one relative path in the checkout on every machine, for the time between
@@ -91,8 +97,31 @@ _ZSTD = r"""if ! zstd --version >/dev/null 2>&1; then
   chmod 0755 "$temp/simplon-zstd/zstd" "$temp/simplon-zstd/zstdmt" "$temp/simplon-zstd/unzstd"
   "$temp/simplon-zstd/zstd" --version || red "needs zstd, and docker could not run it from $ZSTD_IMAGE; it says why above"
   echo "$temp/simplon-zstd" >> "$GITHUB_PATH"
+  PATH="$temp/simplon-zstd:$PATH"
 fi
 """.replace("@BIN_DIR@", BIN_DIR)
+
+#: `unzstd`, and `zstd` which the action calls on Windows and asks for its version, ahead of the real ones on PATH. The
+#: version is answered here: with none the action would take gzip and look for another entry. Written once per job, or a
+#: second look-up would take this program for the real one; named on GITHUB_PATH every time, which puts it first again.
+#: They keep the entry only while the file `on` is there, from the check before the fetch to the step after it, and are the
+#: real zstd otherwise. A file and no variable: bsdtar starts the program without any environment (measured, 3.7.4).
+_KEEP = r"""keep="$temp/simplon-whole"
+if [ ! -d "$keep" ]; then
+  real="$(command -v zstd)" || red "needs zstd, and this machine has none"
+  mkdir -- "$keep"
+  for name in "zstd:" "unzstd: -d"; do
+    {
+      printf '#!/bin/sh\nkeep=%q\nif [ ! -f "$keep/on" ]; then exec %q%s "$@"; fi\n' "$keep" "$real" "${name#*:}"
+      printf '%s\n' 'case " $* " in *" --version "*) echo 1.5.7; exit 0 ;; esac' \
+        'cat > "$keep/entry.part" && mv -f -- "$keep/entry.part" "$keep/entry" && head -c 10240 /dev/zero'
+    } > "$keep/${name%%:*}"
+  done
+  chmod 0755 "$keep/zstd" "$keep/unzstd"
+fi
+if [ "${RUNNER_OS:-}" = Windows ]; then keep="$(cygpath -w "$keep")"; fi
+echo "$keep" >> "$GITHUB_PATH"
+"""
 
 PACK_SCRIPT = _HEAD + _ZSTD + r"""rm -rf -- .simplon-handoff
 if [ ! -e "$HANDOFF_PATH" ] && [ "${SAYS:-error}" = warning ]; then
@@ -119,22 +148,63 @@ case "$key" in "simplon-handoff/${GITHUB_RUN_ID:?}/"*) ;; *) key="" ;; esac
 if [ -z "$key" ] || [ "${#sha256}" -ne 64 ] || [ -n "$rest" ]; then
   red "was not handed on by the job $FROM: its output names no archive of this run. Re-run all jobs"
 fi
-""" + _ZSTD + r"""rm -rf -- .simplon-handoff
+""" + _ZSTD + _KEEP + r"""rm -rf -- .simplon-handoff
 echo "key=$key" >> "$GITHUB_OUTPUT"
 echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
 """
 
+#: Before the entry is fetched: the tar command of actions/cache@v4 (its bundle, read 2026-12-27) on a small archive, with
+#: the tar it picks on each system. Red when the archive is not kept whole or anything of it is written, so the fetch never
+#: runs on a machine where that would not hold. A step of its own, because GITHUB_PATH counts from the next step on.
+KEPT_SCRIPT = _HEAD + r"""keep="$temp/simplon-whole"
+no() { rm -f -- "$keep/on"; red "from $FROM is not fetched: this machine would not keep its entry whole ($1)"; }
+tar=tar; with=unzstd
+case "${RUNNER_OS:-}" in
+  macOS) if command -v gtar >/dev/null; then tar=gtar; fi ;;
+  Windows)
+    with="zstd -d"; tar="$(cygpath -u "${PROGRAMFILES:?}")/Git/usr/bin/tar.exe"
+    if [ ! -f "$tar" ]; then no "there is no tar of Git for Windows in its usual place"; fi ;;
+esac
+rm -f -- "$keep/entry"
+: > "$keep/on"
+probe="$(mktemp -d "$temp/simplon-probe.XXXXXX")"
+mkdir -- "$probe/from" "$probe/to"
+echo probe > "$probe/from/probe"
+tar -cf "$probe/cache.tzst" -C "$probe/from" probe
+if [ -z "$(zstd --quiet --version)" ]; then no "zstd says no version"; fi
+"$tar" -xf "$probe/cache.tzst" -P -C "$probe/to" --use-compress-program "$with" || no "tar says why above"
+if [ -n "$(ls -A "$probe/to")" ] || [ ! -f "$keep/entry" ] \
+    || [ "$(digest "$keep/entry")" != "$(digest "$probe/cache.tzst")" ]; then
+  no "another $with comes first on PATH"
+fi
+rm -f -- "$keep/entry"
+"""
+
 #: What stands before `workflowgen.UNPACK_SCRIPT`, which judges what the archive holds and takes the declared path.
-TAKE_SCRIPT = _HEAD + r"""if [ "$HIT" != true ] || [ ! -f "$ARCHIVE" ] || [ -L "$ARCHIVE" ]; then
+TAKE_SCRIPT = _HEAD + r"""rm -f -- "$temp/simplon-whole/on"
+if [ "$HIT" != true ]; then
   red "from $FROM is not in the Actions cache any more, unless the step above names another reason. GitHub removes an entry nobody read for 7 days, and the ones read longest ago when the repository's cache is full; a run that went green removes its own. Re-run all jobs, not only the failed ones"
 fi
-found="$(digest "$ARCHIVE")"
+entry="$temp/simplon-whole/entry"
+if [ ! -f "$entry" ]; then
+  red "from $FROM was not kept whole by the step above, so nothing of it is taken"
+fi
+zstd -d < "$entry" > "$entry.tar" || red "from $FROM cannot be read, and zstd says why above"
+rm -f -- "$entry"
+# To the last byte, not only to the archive's end mark.
+if ! held="$(tar --ignore-zeros -tf - < "$entry.tar")" || [ "$held" != "$ARCHIVE" ]; then
+  red "from $FROM is not exactly the one file $ARCHIVE"
+fi
+mkdir -- "$temp/$HANDOFF_FROM"
+taken="$temp/$HANDOFF_FROM/$HANDOFF_ARCHIVE"
+# As a stream, so tar writes no name of its own; a link has no bytes here.
+tar -xOf - "$ARCHIVE" < "$entry.tar" > "$taken" || red "from $FROM cannot be read, and tar says why above"
+rm -f -- "$entry.tar"
+if [ ! -s "$taken" ]; then red "from $FROM is not exactly the one file $ARCHIVE"; fi
+found="$(digest "$taken")"
 if [ "$found" != "$SHA256" ]; then
   red "from $FROM is not what that job handed on: sha256 $found, and it handed on $SHA256"
 fi
-mkdir -- "$temp/$HANDOFF_FROM"
-mv -- "$ARCHIVE" "$temp/$HANDOFF_FROM/$HANDOFF_ARCHIVE"
-rmdir -- .simplon-handoff
 if [ -n "$INTO" ]; then mkdir -p -- "$INTO" && cd -- "$INTO"; fi
 """
 
@@ -231,14 +301,21 @@ def send(artifact: str, path: str, *, workflow: str, condition: str = "", cell: 
 
 def receive(artifact: str, path: str, *, job: str, unpack: str, condition: str = "", cell: str = "", into: str = "",
             tolerant: bool = False, note: str = "") -> list[Made]:
-    """The steps that take `artifact` from `job`, before anything reads it: read what it handed on, restore, check and
-    unpack. `into` is a directory of the checkout, "" the checkout itself. `unpack` is `workflowgen.UNPACK_SCRIPT`.
+    """The steps that take `artifact` from `job`, before anything reads it: read what it handed on, see that an entry is
+    kept whole here, restore, check and unpack. `into` is a directory of the checkout, "" the checkout itself. `unpack`
+    is `workflowgen.UNPACK_SCRIPT`.
     `tolerant`: skipped where the job handed nothing on, and a failure is a warning."""
     named = f"{artifact}@{cell}" if cell else artifact
     # One job may take the same artifact from several jobs (each test job's results), so the ids name the job too.
     each, archive = _slug(f"{job}-{named}"), _archive(artifact)
     ident, handed = f"handoff-{each}", f"needs.{job}.outputs.{output(artifact, cell)}"
     when: dict[str, object] = {"if": condition} if condition else {}
+    # The fetch only after a green check, also where a condition or a tolerated failure would let the job go on.
+    inner, more = _inner(condition), {"continue-on-error": True} if tolerant else {}
+    if tolerant:
+        inner = f"{handed} != ''"
+    checking, kept = ({"if": f"${{{{ ({inner}) && steps.{ident}-{step}.outcome == 'success' }}}}", **more} if inner else {}
+                      for step in ("asked", "kept"))
     says: dict[str, object] = {"NAMED": named, "FROM": job}
     if tolerant:
         when = {"if": f"${{{{ {handed} != '' }}}}", "continue-on-error": True}
@@ -247,10 +324,12 @@ def receive(artifact: str, path: str, *, job: str, unpack: str, condition: str =
         Made({"name": f"Look up {named} from {job}", "id": f"{ident}-asked", **when, "shell": "bash",
               "env": {**says, "HANDED": f"${{{{ {handed} }}}}", "ZSTD_IMAGE": ZSTD_IMAGE}, "run": ASK_SCRIPT},
              note or RECEIVE_NOTE.format(artifact=artifact, job=job)),
-        Made({"name": f"Fetch {named} from the Actions cache", "id": f"{ident}-got", **when, "uses": RESTORE_ACTION,
+        Made({"name": f"See that this machine keeps {named} whole", "id": f"{ident}-kept", **checking, "shell": "bash",
+              "env": dict(says), "run": KEPT_SCRIPT}),
+        Made({"name": f"Fetch {named} from the Actions cache", "id": f"{ident}-got", **kept, "uses": RESTORE_ACTION,
               "with": {"path": archive, "key": f"${{{{ steps.{ident}-asked.outputs.key }}}}",
                        "enableCrossOsArchive": True}}),
-        Made({"name": f"Take {named} into {into or 'the checkout'}", **when, "shell": "bash",
+        Made({"name": f"Take {named} into {into or 'the checkout'}", **kept, "shell": "bash",
               "env": {**says, "HIT": f"${{{{ steps.{ident}-got.outputs.cache-hit }}}}",
                       "SHA256": f"${{{{ steps.{ident}-asked.outputs.sha256 }}}}", "ARCHIVE": archive, "INTO": into,
                       "HANDOFF_FROM": f"simplon-received-{each}", "HANDOFF_ARCHIVE": PurePosixPath(archive).name,

@@ -30,7 +30,8 @@ This is M4.1 (the gaps the products work around).
 **What a product has to do:** a product whose manifest has a `submodules:` entry without `task:` under `support git` deletes
 that entry, or the load refuses it by name: `{}`, and also one that only wrote `hidden: true`, `help:` or `ci:`. A product
 that uses `support git submodules` places it: `support: groups: git: commands: submodules: { task: "vcs:submodules" }`. An
-entry that names the task and `hidden: true` loads as before, and can go.
+entry that names the task and `hidden: true` loads as before, and can go. A product with `handoffs: cache` runs
+`support github workflows` and commits the result.
 
 **What changed in every release:**
 
@@ -49,6 +50,9 @@ entry that names the task and `hidden: true` loads as before, and can go.
   `firn-workspace.toml` lists, with one verdict per project
   ([with what](../../with-what/phases/#test)). A derived CI can call them at the root, where the tasks for one project
   are red for want of a `firn.toml`.
+- **With `handoffs: cache` a hand-off holds exactly the one expected file and is refused otherwise** (si#1389), before
+  anything of it is written into the checkout. Each consuming job gets one more step, which checks that this holds on its
+  machine ([how](../../how/manifest/#handoffs---files-between-jobs-through-the-actions-cache)).
 - **The directory template says how an AsciiDoc document is laid out** (si#1396), and `support layout` names what stands
   elsewhere inside `src/adoc`. It refuses nothing, and a tree without `src/adoc` sees no change
   ([the parts, what docToolchain needs, and how to move](../../how/manifest/#an-asciidoc-document)).

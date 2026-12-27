@@ -3703,7 +3703,8 @@ result.
   stays in the artifact storage:** what a person downloads (the test report, results and logs) and the website for GitHub
   Pages. So a full storage can still turn the report's upload red.
 - **Each file is checked.** The producing job hands on the key and the sha256 as a job output, and the consuming job is red
-  when the file is missing or is not that file. The run's summary names each file with its size, sha256 and job.
+  when the file is missing or is not that file. What crosses holds exactly the one expected file and is refused otherwise;
+  nothing of it is written into the checkout before that is known. The run's summary names each file with its size, sha256 and job.
 - **Re-running only the failed jobs works** as long as GitHub holds the files. It removes what nobody read for 7 days. The
   red job then says so, and the way out is to re-run all jobs.
 - **When no job failed or was cancelled**, the last job, `handoff-cleanup`, removes the run's files. Otherwise they stay, so
@@ -3711,7 +3712,7 @@ result.
 - **It needs zstd**, because an entry is found again only with the same compression. GitHub's machines have it. On a
   Linux machine of your own without it the job runs it through docker, from a pinned image. **That docker has to be on the
   runner's own PATH**: a client that `DELIVERY_DOCKER_BOOTSTRAP` fetches comes too late. On a Windows machine of your own,
-  install zstd. Without either, the job is red and says so. If a job of yours also uses `actions/cache` itself, install zstd on that runner, or that step may stop finding its
+  install zstd, and Git for Windows in its usual place. Without either, the job is red and says so. If a job of yours also uses `actions/cache` itself, install zstd on that runner, or that step may stop finding its
   own entries.
 - **Pushing 1.3 GB takes minutes.** firn measured 9 minutes to save such a file and 3 to restore it.
 
