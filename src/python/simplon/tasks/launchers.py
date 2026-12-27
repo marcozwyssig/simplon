@@ -208,33 +208,45 @@ GET_PIP = (
 )
 
 
+#: What `PIP_INDEX` ends with when DELIVERY_NEXUS_URL is no address, so that the launcher does not take it for pip's failure
+#: and advise something about pip.
+BAD_ADDRESS = 78
+
 #: PIP THROUGH THE NETWORK'S PACKAGE SERVER (si#1053), `simplon.adapters.nexusclient` for the moment before there is a
 #: kernel to import: with DELIVERY_NEXUS_URL set and no PIP_INDEX_URL it loads one file as pip would, and starts the
 #: command given to it with that index. Any other answer is one sentence and the command as it is. A file and not a list,
-#: because a server whose licence nobody accepted gives lists and no file. OVER HTTPS ONLY, since pip installs without
-#: hashes here, and no host is ever named to pip as trusted. An address with a login, or that is none, stops the run and is
-#: not shown; any other is built again from its parts. Same constraints as USERBASE_CHECK. argv: product, the command.
+#: because a server whose licence nobody accepted gives lists and no file. THE FILE MAY BE AN OLD COPY of a server that takes
+#: in nothing new, so a command that fails with that index runs once more without it. OVER HTTPS ONLY, since pip installs
+#: without hashes here, and no host is ever named to pip as trusted. An address with a login, or that is none, stops the run
+#: and is not shown; any other is built again from its parts. A DAEMON THREAD ASKS, and what it says or dies of lands in
+#: `said`: the timeout of a socket counts from byte to byte, and a server that drips would hold the launcher for minutes.
+#: Same constraints as USERBASE_CHECK. argv: product, the command.
 PIP_INDEX = (
-    "import os,subprocess,sys,urllib.request as r; from urllib.parse import urlsplit as u; "
-    "from concurrent.futures import ThreadPoolExecutor as T; prod,cmd,env=sys.argv[1],sys.argv[2:],dict(os.environ); "
-    f"raw=env.get('{nexusclient.VARIABLE}','').strip(); "
-    "at=T(1).submit(lambda: (lambda s: (s.scheme,s.hostname or '',s.port,s.path.rstrip('/')))(u(raw))); "
-    "known=not at.exception() and '@' not in raw and at.result()[0] in ('http','https') and at.result()[1]; "
-    f"raw and not known and sys.exit(prod+': {nexusclient.NO_ADDRESS}'); "
-    "scheme,host,port,path=at.result() if raw else ('','',None,''); "
+    "import os,subprocess,sys,threading as t,urllib.request as r; from urllib.parse import urlsplit as u; "
+    "prod,cmd,env,said=sys.argv[1],sys.argv[2:],dict(os.environ),[]; tell=lambda s: print(prod+': '+s,file=sys.stderr); "
+    f"raw=env.get('{nexusclient.VARIABLE}','').strip(); t.excepthook=lambda a: said.append(a.exc_value); "
+    "within=lambda f,s: (lambda w: (said.clear(),w.start(),w.join(s),(said or [None])[0])[3])"
+    "(t.Thread(target=lambda: said.append(f()),daemon=True)); "
+    "at=within(lambda: (lambda s: (s.scheme,s.hostname or '',s.port,s.path.rstrip('/')))(u(raw)),9) if raw else None; "
+    "known='@' not in raw and isinstance(at,tuple) and at[0] in ('http','https') and at[1]; "
+    f"raw and not known and (tell('{nexusclient.NO_ADDRESS}'),sys.exit({BAD_ADDRESS})); "
+    "scheme,host,port,path=at or ('','',None,''); "
     "base=scheme+'://'+('['+host+']' if ':' in host else host)+(':'+str(port) if port else '')+path; "
-    "repo=base+'/repository/pypi/'; tls=scheme=='https'; "
-    f"ask=lambda: [r.urlopen(repo+p,timeout={nexusclient.TIMEOUT_S:g}).read(1) "
-    f"for p in ('{nexusclient.LISTS['pypi']}','{nexusclient.PROBES['pypi']}')]; "
-    "want=bool(raw) and not env.get('PIP_INDEX_URL'); bad=T(1).submit(ask).exception() if want and tls else None; "
-    "text=bad.read().decode(errors='replace').lower() if hasattr(bad,'read') else ''; "
-    "code=getattr(bad,'code',None); root=getattr(bad,'reason',None) or bad; "
+    "repo=base+'/repository/pypi/'; tls=scheme=='https'; want=bool(raw) and not env.get('PIP_INDEX_URL'); "
+    "keep=lambda s,q,a: a if a.status//100 in (4,5) else r.HTTPErrorProcessor.https_response(s,q,a); "
+    "web=r.build_opener(type('Q',(r.HTTPErrorProcessor,),{'https_response':keep})); "
+    f"ask=lambda: [(a.status,a.read(2000)) for p in ('{nexusclient.LISTS['pypi']}','{nexusclient.PROBES['pypi']}') "
+    f"for a in [web.open(repo+p,timeout={nexusclient.TIMEOUT_S:g})]][1]; "
+    f"got=within(ask,{2 * nexusclient.TIMEOUT_S:g}) if want and tls else None; "
+    "code,body=got if isinstance(got,tuple) else (None,b''); root=getattr(got,'reason',None) or got; "
     f"why='pip {nexusclient.PLAIN_HTTP}' if not tls else 'nobody has accepted its licence' if "
-    f"'{nexusclient.LICENCE_TEXT}' in text else 'HTTP '+str(code) if code else "
-    "str(root) if isinstance(root,OSError) else type(bad).__name__; "
-    "want and (bad or not tls) and print(prod+': '+base+' gives no Python package ('+why+'), so pip loads from the internet',file=sys.stderr); "
-    "good=want and tls and not bad; good and env.update(PIP_INDEX_URL=repo+'simple'); "
-    "good and env.get('SSL_CERT_FILE') and env.setdefault('PIP_CERT',env['SSL_CERT_FILE']); "
+    f"'{nexusclient.LICENCE_TEXT}' in body.decode(errors='replace').lower() else 'HTTP '+str(code) if code else "
+    f"'no answer within {2 * nexusclient.TIMEOUT_S:g} s' if got is None else "
+    "str(root) if isinstance(root,OSError) else type(got).__name__; good=want and tls and code==200; "
+    "want and not good and tell(base+' gives no Python package ('+why+'), so pip loads from the internet'); "
+    "ours=dict(env,PIP_INDEX_URL=repo+'simple'); ours.get('SSL_CERT_FILE') and ours.setdefault('PIP_CERT',ours['SSL_CERT_FILE']); "
+    "good and (subprocess.call(cmd,env=ours)==0 and sys.exit(0) or "
+    "tell('pip failed with the packages of '+base+' (its own words are above). It runs once more, from the internet')); "
     "os.name=='nt' and sys.exit(subprocess.call(cmd,env=env)); os.execvpe(cmd[0],cmd,env)"
 )
 
@@ -347,6 +359,7 @@ def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[st
                .replace("{{ userbase_check }}", USERBASE_CHECK)
                .replace("{{ venv_check }}", VENV_CHECK)
                .replace("{{ get_pip }}", GET_PIP)
+               .replace("{{ bad_address }}", str(BAD_ADDRESS))
                .replace("{{ pip_index }}", PIP_INDEX)
                .replace("{{ python_roots_sh }}", "".join(f":$ROOT/{root}" for root in python_roots))
                .replace("{{ python_roots_src }}", "".join(f":/src/{root}" for root in python_roots))

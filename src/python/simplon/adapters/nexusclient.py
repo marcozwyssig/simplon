@@ -5,7 +5,8 @@ product writes nothing, so its repository never holds the address.
 
 THE CHECK FETCHES A FILE. Measured 2026-12-27 on 3.99.2: until a person accepts the licence, the lists of npm, PyPI and
 NuGet answer 200 and every file behind them 403. A check of a list, or one that takes any answer, would send pip to a server
-that gives it nothing.
+that gives it nothing. A FILE THAT CAME PROVES THAT ONE AND NO OTHER: the server keeps a copy of it for ever, so whoever loads
+through it goes on without it when its own load fails (`pip_through`).
 
 OVER PLAIN HTTP ONLY WHAT THE CHECKOUT VERIFIES ITSELF COMES FROM THE SERVER: a file whose sha256 the manifest names, an image
 by digest, packages whose lock file holds their hashes. Everything else needs HTTPS, or it goes to the internet as before.
@@ -18,13 +19,16 @@ from __future__ import annotations
 
 import enum
 import functools
+import http.client
 import os
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Callable, Mapping, NamedTuple
 
 from simplon.kernel import log
+from simplon.kernel.run import Result
 
 VARIABLE = "DELIVERY_NEXUS_URL"
 #: How long the server may take. It stands in the same network, and an answer later than this is a reason to go past it.
@@ -114,14 +118,13 @@ def judged(code: "int | None", body: str) -> Verdict:
     if code is None:
         return Verdict(Serves.NO_ANSWER, body or "no answer")
     if code == 200:
-        return Verdict(Serves.YES, "serves files")
+        return Verdict(Serves.YES, "gave the file it was asked for")
     if code == 403 and LICENCE_TEXT in body.lower():
         return Verdict(Serves.NO_LICENCE, "answers and serves no file: a person has to accept its licence first")
     return Verdict(Serves.NOT_THIS, f"answers and does not serve the file (HTTP {code})")
 
 
-def fetched(url: str, seconds: float = TIMEOUT_S) -> "tuple[int | None, str]":
-    """GET without a login, from this process."""
+def _answered(url: str, seconds: float) -> "tuple[int | None, str]":
     try:
         with urllib.request.urlopen(url, timeout=seconds) as answer:  # noqa: S310
             answer.read(1)
@@ -131,8 +134,18 @@ def fetched(url: str, seconds: float = TIMEOUT_S) -> "tuple[int | None, str]":
             return error.code, error.read(2000).decode(errors="replace")
         except OSError:
             return error.code, ""
-    except (OSError, ValueError) as error:  # a refused connection, a name nobody knows, a limit reached, no address at all
+    except (OSError, ValueError, http.client.HTTPException) as error:  # refused, unknown, too late, no address at all
         return None, _why(error)
+
+
+def fetched(url: str, seconds: float = TIMEOUT_S) -> "tuple[int | None, str]":
+    """GET without a login, from this process. `seconds` is for everything: a socket's own timeout counts from one byte to
+    the next, so a server that drips is left to a thread that ends with this process."""
+    came: "list[tuple[int | None, str]]" = []
+    asking = threading.Thread(target=lambda: came.append(_answered(url, seconds)), daemon=True)
+    asking.start()
+    asking.join(seconds)
+    return came[0] if came else (None, f"no answer within {seconds:g} s")
 
 
 def check(url: str, name: str, fetch: Fetch = fetched) -> Verdict:
@@ -154,7 +167,7 @@ def _pip_verdict(url: str) -> Verdict:
 
 def pip_environment(environ: "Mapping[str, str] | None" = None) -> dict[str, str]:
     """What pip needs in its environment to load through the server, or nothing: no address, a PIP_INDEX_URL of the
-    caller's own, or a server that gives no file. The launchers' `PIP_INDEX` is the same rule for before the kernel."""
+    caller's own, or a server that gives no file. For `pip_through`, which knows what to do when that was too good."""
     env = os.environ if environ is None else environ
     try:
         url = address(env)
@@ -166,3 +179,19 @@ def pip_environment(environ: "Mapping[str, str] | None" = None) -> dict[str, str
     if env.get("SSL_CERT_FILE") and not env.get("PIP_CERT"):  # what the check trusted; an older pip does not read it
         index["PIP_CERT"] = env["SSL_CERT_FILE"]
     return index
+
+
+def pip_through(start: "Callable[[dict[str, str]], Result]", environ: "Mapping[str, str] | None" = None) -> Result:
+    """Run pip through the server, and once more without it when that fails.
+
+    THE CHECK LOADS ONE FILE, WHICH THE SERVER KEEPS A COPY OF. A server above its limits, on a full disk or without telemetry
+    for 30 days still gives that copy and takes in nothing new, so only pip's own run shows it. The launchers' `PIP_INDEX` is
+    the same rule for before the kernel."""
+    ours = pip_environment(environ)
+    done = start(ours)
+    if done.ok or not ours:
+        return done
+    server = ours["PIP_INDEX_URL"].partition("/repository/")[0]
+    log.warn(f"pip failed with the packages of {server}: {(done.err or done.out).strip()[-300:] or '(it wrote nothing)'}. "
+             f"It runs once more, from the internet")
+    return start({})

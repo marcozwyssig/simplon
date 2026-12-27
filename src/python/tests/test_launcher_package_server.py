@@ -8,15 +8,18 @@ accepted (403 and the licence's name). What it cannot show is a Nexus that serve
 """
 from __future__ import annotations
 
+import contextlib
 import http.server
 import io
 import json
 import os
 import shutil
+import socket
 import ssl
 import subprocess
 import sys
 import threading
+import time
 import urllib.request
 import zipfile
 from contextlib import contextmanager
@@ -27,6 +30,7 @@ import yaml
 
 from simplon.adapters import nexusclient, pyvenv
 from simplon.cli import bootstrap
+from simplon.kernel.run import Result
 from simplon.manifest import layout
 from simplon.tasks import launchers
 
@@ -123,6 +127,103 @@ def test_a_real_pip_installs_from_it(certificate, tmp_path):
     assert (tmp_path / "si1053.py").is_file()
 
 
+#: A pip that installs with our index as `server` says, and without it as `internet` says; it writes down each call.
+def _pip(log: Path, server: int, internet: int) -> "list[str]":
+    return [sys.executable, "-c", f"import os; url=os.environ.get('PIP_INDEX_URL',''); "
+                                  f"open({str(log)!r},'a').write((url or 'internet')+chr(10)); "
+                                  f"raise SystemExit({server} if url else {internet})"]
+
+
+@pytest.mark.parametrize("internet", [0, 7])
+def test_a_pip_that_fails_through_the_server_names_it_and_runs_once_more_without(certificate, tmp_path, internet):
+    """The file the check loads may be an old copy: a server that is full or above its limits gives that one and no new one."""
+    # arrange / act
+    with _server((200, b"wheel"), certificate) as (url, _):
+        done = _wrapped({nexusclient.VARIABLE: url, "SSL_CERT_FILE": str(certificate)}, _pip(tmp_path / "log", 1, internet))
+
+    # assert
+    assert (tmp_path / "log").read_text().split() == [f"{url}/repository/pypi/simple", "internet"]
+    assert done.returncode == internet
+    assert done.stderr.count("\n") == 1 and url in done.stderr and "once more, from the internet" in done.stderr
+
+
+def test_a_pip_that_fails_without_the_server_runs_once(tmp_path):
+    # act
+    done = _wrapped({}, _pip(tmp_path / "log", 1, 7))
+
+    # assert
+    assert done.returncode == 7 and (tmp_path / "log").read_text().split() == ["internet"]
+
+
+@pytest.mark.parametrize("server", [0, 1])
+def test_the_kernels_own_pip_runs_once_more_without_the_server(monkeypatch, capsys, server):
+    # arrange
+    nexusclient._pip_verdict.cache_clear()
+    monkeypatch.setattr(nexusclient, "check", lambda *_: nexusclient.judged(200, ""))
+    seen = []
+
+    def start(env):
+        seen.append(dict(env))
+        return Result(server if env else 0, "", "")
+
+    # act
+    done = nexusclient.pip_through(start, {nexusclient.VARIABLE: "https://nexus"})
+
+    # assert
+    ours = {"PIP_INDEX_URL": "https://nexus/repository/pypi/simple"}
+    assert done.ok and seen == ([ours, {}] if server else [ours])
+    assert ("https://nexus" in "".join(capsys.readouterr())) is bool(server)
+
+
+@contextmanager
+def _dripping(certificate: Path, before: bytes):
+    """A server that sends `before` and then one byte a second for ever, so that no single read lasts long."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificate)
+    listener, over = socket.create_server(("127.0.0.1", 0)), threading.Event()
+
+    def serve(line: socket.socket) -> None:
+        with contextlib.suppress(OSError), context.wrap_socket(line, server_side=True) as spoken:
+            spoken.recv(4096)
+            spoken.sendall(before)
+            while not over.wait(1):
+                spoken.sendall(b"x")
+
+    def accept() -> None:
+        with contextlib.suppress(OSError):
+            while True:
+                threading.Thread(target=serve, args=(listener.accept()[0],), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+    try:
+        yield f"https://localhost:{listener.getsockname()[1]}"
+    finally:
+        over.set()
+        listener.close()
+
+
+@pytest.mark.parametrize("before", [b"HTTP/1.1 200 OK\r\nX-Slow: ", b"HTTP/1.1 403 No\r\nContent-Length: 2000\r\n\r\n"])
+def test_a_server_that_drips_is_given_up_after_a_limit_in_total(certificate, before, monkeypatch):
+    # arrange
+    monkeypatch.setenv("SSL_CERT_FILE", str(certificate))
+    monkeypatch.setattr(urllib.request, "_opener", None)
+    limit = 2 * nexusclient.TIMEOUT_S
+
+    # act
+    with _dripping(certificate, before) as url:
+        started = time.monotonic()
+        done = _wrapped({nexusclient.VARIABLE: url, "SSL_CERT_FILE": str(certificate)})
+        launcher = time.monotonic() - started
+        verdict = nexusclient.check(url, "pypi")
+        kernel = time.monotonic() - started - launcher
+
+    # assert
+    assert launcher < limit + 2 and kernel < limit + 2
+    assert done.returncode == 0 and json.loads(done.stdout) == {}
+    assert "no answer within" in done.stderr and "no answer within" in verdict.said
+    assert verdict.serves is nexusclient.Serves.NO_ANSWER
+
+
 def test_over_http_pip_goes_to_the_internet_and_the_server_is_not_asked():
     # arrange / act
     with _server((200, b"wheel")) as (url, asked):
@@ -184,8 +285,8 @@ def test_an_address_with_a_login_or_that_is_none_is_refused_and_not_shown(addres
     with pytest.raises(nexusclient.AddressError) as refused:
         nexusclient.address()
 
-    # assert: the run stops before pip, naming the variable
-    assert done.returncode == 1 and done.stdout == ""
+    # assert: the run stops before pip, naming the variable, with the code the launcher tells from pip's
+    assert done.returncode == launchers.BAD_ADDRESS and done.stdout == ""
     for said in (done.stderr, str(refused.value)):
         assert nexusclient.VARIABLE in said and "hunter2" not in said and "Traceback" not in said
 
@@ -275,6 +376,33 @@ def test_no_launcher_loads_a_script_from_a_moving_address():
     for text in _launchers():
         assert "bootstrap.pypa.io" not in text
     assert pyvenv.GET_PIP_URL in _launchers()[0] and pyvenv.GET_PIP_SHA256 in _launchers()[0]
+
+
+@pytest.mark.parametrize(("address", "said", "advice"), [("http://me:hunter2@nexus", "DELIVERY_NEXUS_URL is not an address", False),
+                                                         ("", "Install venv support", True)])
+def test_a_bad_address_is_not_taken_for_a_missing_pip(tmp_path, address, said, advice):
+    # arrange: a host without ensurepip and apt, on which get-pip.py can be loaded and gives no pip
+    bootstrap.write("democtl", tmp_path)
+    real, tools = shutil.which("python3"), tmp_path / "tools"
+    tools.mkdir()
+    (tools / "python3").write_text(f"""#!/bin/sh
+case "$*" in
+  *"-m ensurepip"*) exit 1 ;;
+  *"import hashlib,pathlib"*) for to; do :; done; echo > "$to"; exit 0 ;;
+esac
+exec {real} "$@"
+""")
+    (tools / "apt-get").write_text("#!/bin/sh\nexit 1\n")
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+
+    # act
+    done = subprocess.run(["bash", str(tmp_path / "democtl.sh"), "help"], capture_output=True, text=True, timeout=60, env={
+        **os.environ, "PATH": f"{tools}:{os.environ['PATH']}", nexusclient.VARIABLE: address, "DELIVERY_ROUTE": "venv"})
+
+    # assert
+    assert done.returncode == 1 and said in done.stderr, done.stderr
+    assert ("Install venv support" in done.stderr) is advice and "hunter2" not in done.stderr
 
 
 # --- both launchers ---------------------------------------------------------------------------------------------

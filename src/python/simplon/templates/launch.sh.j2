@@ -567,7 +567,8 @@ if ! _venv_is_whole; then
         # ONE get-pip.py, at a fixed address and with its sha256 (si#1399): a file with another sum is
         # refused by name and never run. Loaded by this host's python, so it needs no curl.
         "${PIP_ENV[@]}" python3 -I -c "{{ get_pip }}" "$LAUNCH_PRODUCT" "$VENV/get-pip.py" \
-            && "${PIP_ENV[@]}" python3 -I -c "{{ pip_index }}" "$LAUNCH_PRODUCT" "$PY" "$VENV/get-pip.py" -q || true
+            && "${PIP_ENV[@]}" python3 -I -c "{{ pip_index }}" "$LAUNCH_PRODUCT" "$PY" "$VENV/get-pip.py" -q \
+            || [ $? != {{ bad_address }} ] || exit 1  # it said what is wrong, and it is nothing about pip
         rm -f "$VENV/get-pip.py"
     else
         python3 -m venv "$VENV"
