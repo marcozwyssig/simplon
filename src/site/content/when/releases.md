@@ -94,7 +94,7 @@ new parameters, and there is a new task. A product with a `proxmox:` carrier tha
   task on the server and takes its old policies off. It asks only the public interface of Nexus, as the licence demands. `nexus status`
   also shows components and requests against the limits.
 
-**Also in this release:** the kernel pins its own 0.94.0 image (si#1420).
+**Also in this release:** the kernel pins its own 0.94.0 image (#1420). The batch was built on the library of 0.94.0 (si#1149).
 
 ## 0.94.0
 
