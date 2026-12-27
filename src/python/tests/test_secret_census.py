@@ -126,6 +126,18 @@ ci:
       push-site: { task: "release:artifact", with: { also: [latest] } }
 """)
 
+#: si#1393: no frozen manifest declares the network's package server yet.
+_NEXUS = yaml.safe_load("""\
+product: estate
+carriers:
+  packages:
+    kind: ubuntu
+    portainer: { url_from: PACKAGES, endpoint: 3 }
+    proxy: { certificates: { dns_provider: cloudflare, dns_variables: [CF_DNS_API_TOKEN] } }
+    nexus: { host: packages.example.org, port: 8081, keep_days: 30, password_from: PACKAGES }
+""")
+
+
 def _population() -> list[tuple[str, dict]]:
     """Every document the census rules on: the frozen eight, this kernel's own manifest, and the live
     shapes. `yaml.safe_load` rather than the kernel's loader, because a frozen manifest is read as it was."""
@@ -133,7 +145,8 @@ def _population() -> list[tuple[str, dict]]:
     documents.append(("simplon.firn (this kernel)", ownmanifest.document()))
     return [*documents, ("biz-cockpit (live shape)", _BIZ), ("carrier the kernel makes", _CARRIER),
             ("firn's vsix on a server of its own (si#1122)", _VSIX),
-            ("an image and an artifact that move a pointer (si#1193, si#1163)", _ALSO)]
+            ("an image and an artifact that move a pointer (si#1193, si#1163)", _ALSO),
+            ("the network's package server (si#1393)", _NEXUS)]
 
 
 # --- the census: every name has a role ---------------------------------------------------------------

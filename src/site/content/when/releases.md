@@ -23,6 +23,79 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.95.0
+
+This is M4.3 (one package server for the network).
+
+**What a product has to do:** on a carrier whose proxy gets certificates, **never run `deploy carrier` with a simplon before 0.95.0**: it does not know them
+and takes them away from every name there. Bring every product on that carrier to 0.95.0 first.
+
+Then run `support github workflows` and `support launchers`, and commit what they change. In a workflow that is
+the commit and the version of each action, and the step after the upload of a report. On Windows, run it once more if the first run
+ends with an odd message: the old `.cmd` file rewrites itself while it runs, the new one no longer minds. A product with a `nexus:`
+section of its own runs `nexus cleanup` once more (see below). A product that added lines of its own to its launcher can drop
+them where one of these covers it: a package index through `DELIVERY_NEXUS_URL`, and `layout: python_roots:`. A `toolchain:run`
+command that is green while what it declares under `produces:` is not there is now red in every run, and not only in a job that can
+publish (si#672). A file of an earlier run counts as there. A product that commits the page of `docs:reference` runs that command again: `toolchain:run` has
+new parameters, and there is a new task. A product with a `proxmox:` carrier that installs something commits `deploy/carriers/<carrier>.known_hosts` after its next
+`deploy carrier` (si#1410). When that run says the key is unchecked, compare it once with the container's console.
+
+**What a product can use now:**
+
+- **The shared proxy speaks HTTPS** (si#1408), with certificates from Let's Encrypt that it gets and renews itself. The carrier's
+  `proxy: certificates:` names who serves the DNS zone, and `https: true` beside an environment's `port:` turns it on for that name
+  ([how](../../how/manifest/#certificates)). `proxy: {}`, `port:` and `https_port:` go on as they were. The next `deploy carrier` changes one
+  thing for all of them: the proxy no longer ends a request that takes longer than 60 seconds to arrive.
+- **One name leads to several ports of an environment** (si#1408): `proxy: paths: { /api: 8082 }`
+  ([how](../../how/manifest/#paths)).
+- **The proxy asks the product's login before each request** (si#1408): `proxy: login:` names the address that is asked, the paths
+  that need none and the headers it sets ([how](../../how/manifest/#login)). A product with a front end, a back end and a login of its own no longer
+  needs a proxy in its stack. While a login is introduced the name is shut until the deployment is green and
+  the login was seen refusing somebody who has not signed in. With the same login the name stays open, and the login is asked at the end.
+- **One Nexus for the network** (si#1393): the repository that describes the network writes `nexus` at a carrier, and
+  `deploy carrier` sets the server up behind that proxy: its database, the repositories, who may read, and the nightly cleanup
+  ([how](../../how/manifest/#nexus-on-a-carrier---the-networks-package-server)). A person accepts its licence in the browser;
+  simplon never does. `support nexus status` shows how much of the edition's limits is used and when its certificate ends. Nothing but
+  pip loads through it yet: the builds follow with si#1054.
+- **The carrier's firewall stands in the manifest** (si#1409): `proxmox: firewall: [{ ports: [80, 443], from: 192.0.2.0/24 }]`. Nobody else gets
+  in. A product that made its rules by hand writes them there. Then, in Proxmox, it switches the container's firewall off first, removes the
+  rules, and runs `deploy carrier`, which restarts the container once. In the other order nobody gets in meanwhile. Without `firewall:` nothing changes, and a switch set by hand now stays
+  ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)).
+- **`deploy carrier` knows whom it talks to** (si#1410). `proxmox: ca_file:` names the authority that signed Proxmox's certificate, in
+  place of `insecure: true`. The container's SSH host key is compared with the log of its creation, kept, and
+  checked in every run. A checkout without Pulumi's state file now stops when the container is there, instead of making a second one
+  ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)).
+- **pip loads through that server** (si#1053) on a machine whose `DELIVERY_NEXUS_URL` is an `https://` address, in the launcher on both routes and for the venvs of
+  the test suites. The server has to give a file first; otherwise one line says why and pip loads from the internet. When pip then
+  fails all the same, it runs once more without the server. **Nothing uses a server that only speaks HTTP for content that is not
+  checked**: pip installs without hashes, so with an `http://` address it loads from the internet.
+- **`layout: python_roots: [<directory>]`** (si#1053) puts further directories on the import path in both launchers.
+- **The launcher loads one fixed `get-pip.py`** (si#1399), checked by its sha256, on a host whose Python has no pip. It no longer
+  needs curl for it.
+- **Every action of a generated workflow is named by its commit** (si#1399), with the version beside it, and the images the kernel names itself
+  by their digest. Two are named by their tag, with the reason in the kernel. The versions are the ones the tags
+  named so far. The new task `support:pins` says which have a newer version and changes nothing.
+- **The builder for images runs one fixed BuildKit** (si#1399). It used to be a tag that moves. A builder on the machine with another image is made
+  again at the next build with several platforms, and its cache stays. While a build runs on it, it is named and left as it is. Two builds
+  that start at once on one host wait for each other here.
+- **A report that cannot be uploaded no longer turns a run red** (si#1402). The run warns, and its summary names what is missing. It stays red when
+  a later job needs the file, when a test is red, and when no report was written at all.
+- **`toolchain:run` runs only what has to run** (si#672): `inputs:` skips a command whose inputs, image and line are as at the last
+  green run, `prepare:` makes first what it needs, such as `node_modules`, when that is out of date, and `tools:` refuses an image
+  that lacks a program ([how](../../with-what/phases/#toolchain)). In a job that can publish nothing is skipped. An image named
+  by its `local:` name that is not on the machine is refused with the command that builds it.
+- **A hand-off that is gone names the way out** (si#1404): before a publication run the job that made it again, afterwards run nothing
+  again that would build other bytes. `support github workflows` changes that text in a workflow with `handoffs: cache`.
+- **The public table of workflows** (si#1405) gives the reason of an exception for a public repository only. Of a private one it
+  says that there is a reason, and a repository that holds an estate is counted and not named.
+- **The `.cmd` launcher can rewrite itself** (si#974): it reads nothing after the command has returned. Not measured on a real
+  Windows yet.
+- **`nexus cleanup` now frees the disk** (si#1393). It used to attach cleanup policies, and these only mark. It now creates two kinds of nightly
+  task on the server and takes its old policies off. It asks only the public interface of Nexus, as the licence demands. `nexus status`
+  also shows components and requests against the limits.
+
+**Also in this release:** the kernel pins its own 0.94.0 image (#1420). The batch was built on the library of 0.94.0 (si#1149).
+
 ## 0.94.0
 
 This is M3.5 (a product's commands as a published library).

@@ -71,6 +71,8 @@ def _compose(mark: str) -> str:
             f'    environment: {{ MARK: "{mark}" }}\n')
 
 
+BROKEN = "services:\n  app: [this is: not\n"
+JOB = _compose("job") + '  job:\n    image: alpine:3.20\n    command: [sleep, "100000"]\n'
 VOLUMES = """services:
   app:
     image: alpine:3.20
@@ -84,7 +86,7 @@ volumes: { named: {} }
 @pytest.fixture(scope="module")
 def repositories(tmp_path_factory):
     """The base URL of three repositories - `app`, `moved`, `private` - each with branches `main` and `next` and the
-    files `docker-compose.yml` and `other.yml`, every one marked with where it came from."""
+    files `docker-compose.yml` and `other.yml`, every one marked with where it came from. On `broken` the first does not parse."""
     root = tmp_path_factory.mktemp("git")
     for name in ("app", "moved", "private"):
         work = root / f"{name}.git"
@@ -102,6 +104,9 @@ def repositories(tmp_path_factory):
             (work / "volumes.yml").write_text(VOLUMES)
             git("add", ".")
             git("commit", "-q", "-m", branch)
+        git("checkout", "-q", "-b", "broken")
+        (work / "docker-compose.yml").write_text(BROKEN)
+        git("commit", "-q", "-a", "-m", "broken")
         git("checkout", "-q", "main")
     gateway = docker("network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}").strip()
     handler = type("Served", (_Git,), {"root": str(root)})
@@ -119,7 +124,7 @@ def repositories(tmp_path_factory):
 def lab(repositories):
     docker("pull", "-q", "alpine:3.20")
     prefix = f"si1337e2e{uuid.uuid4().hex[:6]}"
-    stacks = [f"{prefix}{which}" for which in ("ref", "moved", "private", "text")]
+    stacks = [f"{prefix}{which}" for which in ("ref", "moved", "private", "text", "job")]
     with running_portainer(prefix, stacks) as (url, token, endpoint):
         yield {name[len(prefix):]: portainer.PortainerTarget(url=url, token=token, endpoint_id=endpoint, stack_name=name)
                for name in stacks}
@@ -146,10 +151,53 @@ def test_a_changed_ref_is_what_an_existing_stack_runs_and_what_the_message_names
     assert "redeployed" in moved and "(refs/heads/next at " in moved
 
 
-def test_a_ref_that_does_not_exist_is_refused_with_portainers_reason(lab, repositories) -> None:
+def test_a_ref_that_does_not_exist_is_refused_with_portainers_reason_and_nothing_is_touched(lab, repositories) -> None:
+    # arrange
+    target = lab["ref"]
+    before = portainer._container_ids(target)
+
     # act / assert
-    with pytest.raises(portainer.PortainerError, match="reference not found"):
-        portainer.deploy_from_repository(lab["ref"], Repository(f"{repositories}/app.git", ref="nowhere"))
+    with pytest.raises(portainer.Refused, match="reference not found"):
+        portainer.deploy_from_repository(target, Repository(f"{repositories}/app.git", ref="nowhere"))
+    assert before and portainer._untouched(target, before)
+
+
+def test_a_job_that_ends_and_a_restart_change_nothing_and_a_container_that_is_gone_does(lab) -> None:
+    # arrange
+    target = lab["job"]
+    portainer.deploy(target, JOB, {})
+    portainer._settled(target, portainer.find_stack(target), "sent")
+    before = portainer._container_ids(target)
+
+    # act
+    docker("stop", "-t", "0", f"{target.stack_name}-job-1")
+    docker("restart", "-t", "0", f"{target.stack_name}-app-1")
+
+    # assert
+    assert before and len(before) == 2 and portainer._untouched(target, before)
+    docker("rm", f"{target.stack_name}-job-1")
+    assert not portainer._untouched(target, before)
+
+
+@pytest.mark.parametrize("way", ["repository", "text"])
+def test_a_file_that_does_not_parse_is_accepted_and_fails_with_the_same_containers(lab, repositories, way) -> None:
+    """Portainer answers 200 to it, so the end is the status and not the answer."""
+    # arrange
+    target, ended = lab["ref"], []  # type: ignore[var-annotated]
+    portainer.deploy_from_repository(target, Repository(f"{repositories}/app.git"))
+    before = portainer._container_ids(target)
+
+    # act
+    with pytest.raises(portainer.PortainerError, match="could not bring it up.*failed to parse") as red:
+        if way == "repository":
+            portainer.deploy_from_repository(target, Repository(f"{repositories}/app.git", ref="broken"), ended=ended.append)
+        else:
+            portainer.deploy(target, BROKEN, {})
+            portainer._settled(target, portainer.find_stack(target), "sent", ended=ended.append)
+
+    # assert
+    assert not isinstance(red.value, portainer.Refused) and ended == [portainer.STATUS_FAILED]
+    assert before and portainer._container_ids(target) == before
 
 
 def test_a_changed_url_and_compose_file_reach_an_existing_stack(lab, repositories) -> None:

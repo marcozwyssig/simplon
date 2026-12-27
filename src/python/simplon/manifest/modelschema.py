@@ -39,11 +39,13 @@ RECORDS: dict[str, Record] = {
         Field("portainer", "portainer", "one", "simplon.manifest.CarrierPortainer"),
         Field("runner", "runner", "one", "simplon.manifest.CarrierRunner"),
         Field("proxy", "proxy", "one", "simplon.manifest.CarrierProxy"),
+        Field("nexus", "nexus", "one", "simplon.manifest.CarrierNexus"),
     )),
     "simplon.manifest.CarrierProxmox": Record(False, "simplon.pipeline.Value", (
         Field("endpoint", "endpoint", "text", "firn.core.StringLiteral"),
         Field("token_from", "token_from", "text", "firn.core.StringLiteral"),
         Field("insecure", "insecure", "flag", "firn.core.BooleanLiteral"),
+        Field("ca_file", "ca_file", "text", "firn.core.StringLiteral"),
         Field("node", "node", "text", "firn.core.StringLiteral"),
         Field("kind", "kind", "text", "firn.core.StringLiteral"),
         Field("template", "template", "text", "firn.core.StringLiteral"),
@@ -52,6 +54,11 @@ RECORDS: dict[str, Record] = {
         Field("memory", "memory", "number", "firn.core.IntegerLiteral"),
         Field("disk", "disk", "number", "firn.core.IntegerLiteral"),
         Field("ssh_key", "ssh_key", "text", "firn.core.StringLiteral"),
+        Field("firewall", "firewall", "list", "simplon.manifest.CarrierFirewallRule"),
+    )),
+    "simplon.manifest.CarrierFirewallRule": Record(False, "simplon.pipeline.Value", (
+        Field("ports", "ports", "number", "firn.core.IntegerLiteral"),
+        Field("from", "from", "texts", "firn.core.StringLiteral"),
     )),
     "simplon.manifest.CarrierPortainer": Record(False, "simplon.pipeline.Value", (
         Field("url_from", "url_from", "text", "firn.core.StringLiteral"),
@@ -59,6 +66,24 @@ RECORDS: dict[str, Record] = {
         Field("insecure", "insecure", "flag", "firn.core.BooleanLiteral"),
     )),
     "simplon.manifest.CarrierProxy": Record(False, "simplon.pipeline.Value", (
+        Field("certificates", "certificates", "one", "simplon.manifest.CarrierCertificates"),
+    )),
+    "simplon.manifest.CarrierCertificates": Record(False, "simplon.pipeline.Value", (
+        Field("dns_provider", "dns_provider", "text", "firn.core.StringLiteral"),
+        Field("dns_variables", "dns_variables", "texts", "firn.core.StringLiteral"),
+        Field("staging", "staging", "flag", "firn.core.BooleanLiteral"),
+        Field("wait", "wait", "number", "firn.core.IntegerLiteral"),
+    )),
+    "simplon.manifest.CarrierNexus": Record(False, "simplon.pipeline.Value", (
+        Field("host", "host", "text", "firn.core.StringLiteral"),
+        Field("port", "port", "number", "firn.core.IntegerLiteral"),
+        Field("keep_days", "keep_days", "number", "firn.core.IntegerLiteral"),
+        Field("password_from", "password_from", "text", "firn.core.StringLiteral"),
+        Field("repositories", "repositories", "list", "simplon.manifest.CarrierNexusRepository"),
+    )),
+    "simplon.manifest.CarrierNexusRepository": Record(False, "simplon.pipeline.Value", (
+        Field("format", "format", "text", "firn.core.StringLiteral"),
+        Field("upstream", "upstream", "text", "firn.core.StringLiteral"),
     )),
     "simplon.manifest.CarrierRunner": Record(False, "simplon.pipeline.Value", (
         Field("repository", "repository", "text", "firn.core.StringLiteral"),
@@ -114,6 +139,7 @@ RECORDS: dict[str, Record] = {
         Field("build_root", "build_root", "text", "firn.core.StringLiteral"),
         Field("template", "template", "number", "firn.core.IntegerLiteral"),
         Field("tests", "tests", "text", "firn.core.StringLiteral"),
+        Field("python_roots", "python_roots", "texts", "firn.core.StringLiteral"),
     )),
     "simplon.manifest.Handoffs": Record(True, "simplon.pipeline.Value", (
     )),
@@ -359,8 +385,17 @@ RECORDS: dict[str, Record] = {
     "simplon.pipeline.EnvironmentProxy": Record(False, "simplon.pipeline.Value", (
         Field("host", "host", "text", "firn.core.StringLiteral"),
         Field("port", "port", "number", "firn.core.IntegerLiteral"),
+        Field("https", "https", "flag", "firn.core.BooleanLiteral"),
         Field("https_port", "https_port", "number", "firn.core.IntegerLiteral"),
         Field("networks", "networks", "texts", "firn.core.StringLiteral"),
+        Field("paths", "paths", "map", "simplon.pipeline.Value"),
+        Field("login", "login", "one", "simplon.pipeline.EnvironmentLogin"),
+    )),
+    "simplon.pipeline.EnvironmentLogin": Record(False, "simplon.pipeline.Value", (
+        Field("path", "path", "text", "firn.core.StringLiteral"),
+        Field("open", "open", "texts", "firn.core.StringLiteral"),
+        Field("headers", "headers", "texts", "firn.core.StringLiteral"),
+        Field("may_be_off", "may_be_off", "flag", "firn.core.BooleanLiteral"),
     )),
     "simplon.pipeline.Server": Record(False, "simplon.pipeline.Value", (
         Field("argv", "argv", "texts", "firn.core.StringLiteral"),
@@ -618,4 +653,4 @@ SECTIONS: tuple[Field, ...] = (
     Field("website", "website", "one", "simplon.manifest.Website"),
     Field("workflows", "workflows", "one", "simplon.manifest.Workflows"),
 )
-# Generated by firn, do not edit outside protected regions. id=[Writer:,231b50b450dcb4e9]
+# Generated by firn, do not edit outside protected regions. id=[Writer:,0363e59e02890b8e]

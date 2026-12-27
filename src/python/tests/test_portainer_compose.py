@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from simplon.adapters import portainer
+from simplon.adapters import carrierproxy, portainer
 from simplon.kernel import log
 from simplon.manifest import context, deployment, environments
 
@@ -66,6 +66,49 @@ def test_a_new_stack_is_created_from_the_text(product, calls):
     assert {"name": "SIMPLON_VERSION", "value": "v1.4.0"} in body["env"]
 
 
+@pytest.fixture
+def behind_the_proxy(product, calls, monkeypatch):
+    """The environment under a name with a login, and what is done with that name, among the requests that change something."""
+    document = _document(required=["SHOP_WORD"], proxy={"host": "shop.example.org", "port": 8081, "https": True, "paths": {"/api": 8082},
+                                                        "login": {"path": "/api/check"}})
+    document["carriers"]["box"]["proxy"] = {"certificates": {"dns_provider": "cloudflare"}}
+    done: list[str] = []
+    for word in ("check", "tighten", "closed", "register"):
+        monkeypatch.setattr(carrierproxy, word, lambda _, route, word=word: done.append(f"{word} {route.host}"))
+    asked = portainer._request
+
+    def request(target, method, path, body=None):
+        if method in ("POST", "PUT") and path.startswith("/stacks"):
+            done.append("stack")
+        return asked(target, method, path, body)
+    monkeypatch.setattr(portainer, "_request", request)
+    monkeypatch.setattr(portainer, "check_registry_access", lambda *_: done.append("registry"))
+    return product(document), done
+
+
+def test_the_route_is_tightened_before_the_text_is_sent(behind_the_proxy, monkeypatch):
+    # arrange
+    env, done = behind_the_proxy
+    monkeypatch.setenv("SHOP_WORD", "a word")
+    # act
+    rc = portainer.PortainerBackend().deploy(env, VERSION)
+    # assert
+    name = "shop.example.org"
+    assert rc == 0 and done == [f"check {name}", "registry", f"tighten {name}", "stack", f"closed {name}", f"register {name}"]
+
+
+@pytest.mark.parametrize("value", ["two\nlines", "a #b", "'quoted'"])
+def test_a_value_that_would_not_arrive_is_refused_before_the_route_is_touched(behind_the_proxy, monkeypatch, value):
+    # arrange
+    env, done = behind_the_proxy
+    monkeypatch.setenv("SHOP_WORD", value)
+    # act
+    with pytest.raises(portainer.PortainerError) as refused:
+        portainer.PortainerBackend().deploy(env, VERSION)
+    # assert
+    assert "SHOP_WORD" in str(refused.value) and value not in str(refused.value) and done == []
+
+
 @pytest.mark.parametrize("value", ["two\nlines", "a #b", "'quoted'"])
 def test_a_value_that_would_not_arrive_is_refused_before_anything_is_asked(product, calls, monkeypatch, value):
     # arrange
@@ -116,7 +159,7 @@ def test_a_stack_portainer_cloned_runs_the_text_afterwards(product, calls, monke
     stack = {"Id": 7, "Name": "shop", "Status": portainer.STATUS_UP, "Env": [{"name": "SIMPLON_VERSION", "value": "v1"}],
              "GitConfig": {"URL": "https://git.example.org/shop"}}
     calls[0].append(stack)
-    monkeypatch.setattr(portainer, "deploy", lambda *_: stack.pop("GitConfig") and "updated")
+    monkeypatch.setattr(portainer, "deploy", lambda *_, **__: stack.pop("GitConfig") and "updated")
     # act / assert
     assert portainer.PortainerBackend().deploy(env, VERSION) == 0
 

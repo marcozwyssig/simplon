@@ -247,7 +247,7 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     DOCKER_RUN+=(-e "LAUNCH_PRODUCT=$LAUNCH_PRODUCT" -e LAUNCH_ROOT=/src \
                  -e "LAUNCH_ORCH_DIR=$ORCH_IN_SRC" -e "LAUNCH_MODULE=$LAUNCH_MODULE" \
                  -e "LAUNCH_IMAGE_PIN=$PIN_IN_SRC")
-    DOCKER_RUN+=(-e "PYTHONPATH=$ORCH_IN_SRC{{ python_root }}")
+    DOCKER_RUN+=(-e "PYTHONPATH=$ORCH_IN_SRC{{ python_root }}{{ python_roots_src }}")
     DOCKER_RUN+=(-e PYTHONUSERBASE=/src/build/container/python -e HOME=/tmp)
     # The caller's git identity, read-only, because `release tag` and every commit the kernel makes want
     # a name and a mail and the image has neither. Only this one file: copying a whole home directory
@@ -436,6 +436,7 @@ if [ "$DELIVERY_ROUTE" = container ]; then
         # with SIGINT ignored, and the client forwards TERM to the container as it would INT.
         _stop=
         "${DOCKER_RUN[@]}" --name "$(_launch_name)" "$KERNEL_IMAGE" \
+            python -I -c "{{ pip_index }}" "$LAUNCH_PRODUCT" \
             pip install --user -q --disable-pip-version-check --root-user-action=ignore \
                 --no-warn-script-location -r "$ORCH_IN_SRC/requirements.txt" &
         _install=$!
@@ -563,12 +564,17 @@ if ! _venv_is_whole; then
         # Create the venv shell without pip, then fetch pip straight into it.
         # Unprivileged, and works on any host with network access.
         python3 -m venv --without-pip "$VENV"
-        curl -fsSL https://bootstrap.pypa.io/get-pip.py | "${PIP_ENV[@]}" "$PY" - -q || true
+        # ONE get-pip.py, at a fixed address and with its sha256 (si#1399): a file with another sum is
+        # refused by name and never run. Loaded by this host's python, so it needs no curl.
+        "${PIP_ENV[@]}" python3 -I -c "{{ get_pip }}" "$LAUNCH_PRODUCT" "$VENV/get-pip.py" \
+            && "${PIP_ENV[@]}" python3 -I -c "{{ pip_index }}" "$LAUNCH_PRODUCT" "$PY" "$VENV/get-pip.py" -q \
+            || [ $? != {{ bad_address }} ] || exit 1  # it said what is wrong, and it is nothing about pip
+        rm -f "$VENV/get-pip.py"
     else
         python3 -m venv "$VENV"
     fi
 
-    # Every path above can fail quietly (apt did nothing, no curl, no egress), so
+    # Every path above can fail quietly (apt did nothing, no egress), so
     # state the outcome rather than the attempt, and name the one command that fixes
     # it by hand.
     [ -x "$PIP" ] || {
@@ -593,7 +599,11 @@ fi
 # Reinstall only when requirements.txt is newer than the last successful
 # install. Without the stamp every invocation pays a pip resolve.
 if [ ! -f "$STAMP" ] || [ "$REQ" -nt "$STAMP" ]; then
-    "${PIP_ENV[@]}" "$PIP" install -q --disable-pip-version-check -r "$REQ"
+    # THE NETWORK'S PACKAGE SERVER FIRST (si#1053), when this machine names one in DELIVERY_NEXUS_URL: the
+    # wrapper loads one file from it as pip would, and starts pip with that index, or says why not and starts
+    # it as it is. A PIP_INDEX_URL of the caller's own wins and is not asked about.
+    "${PIP_ENV[@]}" python3 -I -c "{{ pip_index }}" "$LAUNCH_PRODUCT" \
+        "$PIP" install -q --disable-pip-version-check -r "$REQ"
     touch "$STAMP"
     # The environment was just set up, so the kernel installs the Claude Code plugins of the
     # `claude` toolchain before it runs the command (si#525), unless the manifest says
@@ -602,7 +612,7 @@ if [ ! -f "$STAMP" ] || [ "$REQ" -nt "$STAMP" ]; then
     export SIMPLON_PLUGIN_STEP=1
 fi
 
-export PYTHONPATH="$LAUNCH_ORCH_DIR{{ python_root }}${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH="$LAUNCH_ORCH_DIR{{ python_root }}{{ python_roots_sh }}${PYTHONPATH:+:$PYTHONPATH}"
 export LAUNCH_PRODUCT LAUNCH_ROOT LAUNCH_ORCH_DIR LAUNCH_MODULE
 # -u: unbuffered, so streamed output stays live and correctly ordered when piped
 # (CI, nohup, tee).

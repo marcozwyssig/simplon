@@ -10,7 +10,8 @@ measured.
 
 **The population is computed.** A product is every repository of the owner that carries a root
 `<stem>.sh`, the launcher, beside its manifest: a root `<stem>.yaml`, or a firn model below `src/firn/delivery/`
-(si#1346). A launcher without either, or a model without a launcher, is named below the table. A run that cannot
+(si#1346). A launcher without either, or a model without a launcher, is named below the table. A repository that holds an estate, so says where something runs and builds nothing, is counted below
+the table and not named. A run that cannot
 read every one of them writes nothing, so this page shows the last complete measurement, never a short one.
 It reads with the owner's own token, or with a GitHub App token minted for the owner (`token: app` with
 `owner:`, si#1026); which of the two it holds is asked of GitHub, and an App installed on selected
@@ -26,7 +27,7 @@ Each workflow file, and each entry of the product's `workflows:` section, is one
   so this class holds a product still on an older kernel.
 - **exception**: a `workflows:` entry that says why it is not derived, with `exception:` (si#864), or with
   `handwritten:`, the word si#864 retired, in a product still on an older kernel; the reason is shown with the
-  tickets it names.
+  tickets it names. Of a private repository the table only says that there is a reason (si#1405).
 - **foreign**: a file no entry declares and the kernel did not write.
 - **missing**: an entry whose file is not there.
 
@@ -51,7 +52,7 @@ Each workflow file, and each entry of the product's `workflows:` section, is one
 {{- end }}
 {{- range .workflows }}
 <tr><td><code>{{ $product.repository }}</code></td><td><code>{{ .path }}</code></td><td>{{ .cls }}</td>
-<td>{{ with .reason }}{{ . }}{{ end }}{{ if and (eq .cls "exception") (not .tickets) }} <em>(names no ticket)</em>{{ end }}</td></tr>
+<td>{{ with .reason }}{{ . }}{{ end }}{{ if .withheld }}<em>a reason in the private repository</em>{{ else if and (eq .cls "exception") (not .tickets) }} <em>(names no ticket)</em>{{ end }}</td></tr>
 {{- end }}
 {{- end }}
 </tbody>
@@ -63,5 +64,8 @@ Each workflow file, and each entry of the product's `workflows:` section, is one
 <li>{{ . }}</li>
 {{- end }}
 </ul>
+{{- end }}
+{{- with $census.estates }}
+<p>Repositories with an estate, not in the table: {{ . }}.</p>
 {{- end }}
 {{< /workflow-census.inline >}}

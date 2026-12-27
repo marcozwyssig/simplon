@@ -490,7 +490,7 @@ jobs:
       # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
       # by the generator rather than declared per job, so a workflow written later inherits the
       # rule instead of somebody having to remember it.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           # si#622: the job's token is not left in .git/config for every step, build and tests
@@ -538,13 +538,29 @@ jobs:
         run: exec ./netctl.sh test acceptance-dataplane
       - if: always()
         run: exec ./netctl.sh test report
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: upload_report
         if: always()
+        continue-on-error: true
         with:
           name: allure-report-test-lab
           path: tests/reports/*.html
           if-no-files-found: error
           retention-days: 90
+      - name: Say that the report was not uploaded
+        if: ${{ always() && steps.upload_report.outcome == 'failure' }}
+        shell: bash
+        env:
+          ARCHIVE: allure-report-test-lab
+          NEEDED: tests/reports/*.html
+        run: |
+          if [ -n "$NEEDED" ] && ! compgen -G "$NEEDED" > /dev/null; then
+            echo "::error title=There is no $ARCHIVE::Nothing was there to upload: no file matches $NEEDED. The step that writes it says why."
+            echo "There is no \`$ARCHIVE\`: no file matches \`$NEEDED\`." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "::warning title=$ARCHIVE was not uploaded::The upload failed; the step above says why. No job reads this file, so the run goes on, and the verdict of the tests is their own steps'."
+          echo "\`$ARCHIVE\` is missing: its upload failed, and the log of that step says why. The verdict of the tests is not affected." >> "$GITHUB_STEP_SUMMARY"
       - if: always()
         continue-on-error: true
         run: exec ./netctl.sh support runner disk-cleanup

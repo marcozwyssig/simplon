@@ -54,7 +54,7 @@ import yaml
 from simplon.manifest import catalogue, context, deliverymodel, launcherenv, layout, outputs, yamllines
 from simplon.adapters import cachedir, docker, hostpath, labinstance
 from simplon.kernel import log
-from simplon.tasks import buildcopy, launchers, profiles
+from simplon.tasks import buildcopy, launchers, profiles, uptodate
 
 
 @dataclass(frozen=True)
@@ -212,7 +212,8 @@ def run_toolchain(ctx: typer.Context, image: str = "", argv: list[str] | None = 
                   workdir: str = "/work", env: dict[str, str] | None = None,
                   caches: list[dict[str, str]] | None = None, network: str | None = None,
                   cwd: str | None = None, mounts: list[str] | None = None,
-                  extra: list[str] | None = None) -> int:
+                  extra: list[str] | None = None, inputs: list[str] | None = None,
+                  prepare: dict[str, list[str]] | None = None, tools: list[str] | None = None) -> int:
     """Run one toolchain invocation. Thin: `declared` decides what is legal, `docker_argv` decides the line.
 
     THE PARAMETERS ARE THE MANIFEST'S KEYS, one for one, and that is a correction rather than a style
@@ -265,25 +266,78 @@ def run_toolchain(ctx: typer.Context, image: str = "", argv: list[str] | None = 
 
     IN A JOB THAT CAN PUBLISH IT RUNS IN A THROWAWAY COPY (si#1311, `tasks.buildcopy`), and what comes back is what
     the command declares under `produces:`, after a red run too, so a report it wrote can be read. A green run whose
-    declared output is not there is red: the command said it writes it, and the next step would miss it.
+    declared output is not there is red: the command said it writes it, and the next step would miss it. That holds in every
+    other run too (si#672).
+
+    `inputs:`, `prepare:` AND `tools:` ARE si#672's (`tasks.uptodate`): run nothing when nothing changed, make first what the command needs
+    when that is out of date, and refuse an image that lacks a program. In a job that can publish nothing is skipped.
     """
     where = ctx.command_path or "toolchain:run"
     try:
-        with buildcopy.tree(where, buildcopy.outputs_of(where) if buildcopy.wanted() else ()) as tree:
-            got = invocation(where, image=image, argv=argv, workdir=workdir, env=env, caches=caches,
-                             network=network, cwd=cwd, mounts=mounts, extra=list(extra or []),
-                             uv_environment=_uv_environment(where), tree=tree.root)
-            if got is None:
+        publishes = buildcopy.wanted()
+        made = buildcopy.outputs_of(where) if publishes else buildcopy.declared_by(where)
+        reads = uptodate.paths(inputs, where, "inputs") if inputs is not None else ()
+        first = uptodate.prepare(prepare, where) if prepare is not None else None
+        needed = uptodate.tools(tools, where) if tools is not None else ()
+        if reads and not made:
+            raise ValueError(f"{where}: `inputs:` says when its output is up to date, and it declares none. "
+                             f"Declare what it writes as an artifact with a `path:` and bind it with `produces: {{ out: <artifact> }}`")
+        container = {"image": image, "workdir": workdir, "env": env, "cwd": cwd, "mounts": mounts, "network": network}
+        wanted = "" if publishes or not reads else uptodate.digest(
+            where, (*reads, *(first.inputs if first else ())), (*made, *(first.makes if first else ())),
+            {**container, "argv": argv, "extra": extra or [], "prepare": prepare})
+        if wanted and uptodate.current(made, wanted, image):
+            uptodate.say(where, made)
+            return 0
+        fault = uptodate.not_built(image) or (uptodate.lacking(_pinned(image, where), needed) if needed else "")
+        if fault:
+            raise ValueError(fault)
+        with buildcopy.tree(where, made if publishes else ()) as tree:
+            def contained(argv: list[str] | None, extra: list[str]) -> int:
+                got = invocation(where, image=image, argv=argv, workdir=workdir, env=env, caches=caches,
+                                 network=network, cwd=cwd, mounts=mounts, extra=extra,
+                                 uv_environment=_uv_environment(where), tree=tree.root)
+                return 1 if got is None else docker.run_container(*got).rc
+
+            if first is not None and not _prepared(where, first, container, publishes, contained):
                 return 1
-            rc = docker.run_container(*got).rc
-            missing = tree.bring_back()
+            if made and not publishes:  # also without `inputs:`: another command may have kept a record of the same output
+                uptodate.forget(made)
+            rc = contained(argv, list(extra or []))
+            missing = tree.bring_back() if publishes else uptodate.missing(made)
     except ValueError as refused:
         log.error(str(refused))
         return 1
     if rc == 0 and missing:
         log.error(f"{where}: exited 0 and wrote nothing at {', '.join(missing)}, which it declares as its output")
         return 1
+    if rc == 0 and wanted:
+        uptodate.remember(made, wanted, image)
     return rc
+
+
+def _prepared(where: str, first: uptodate.Prepare, container: Mapping[str, object], publishes: bool,
+              contained: Callable[[list[str] | None, list[str]], int]) -> bool:
+    """Whether what the command needs is there, made now when its inputs have changed. One process at a time makes it. In a job
+    that can publish it is made in the throwaway copy, whatever the tree holds, and nothing is kept about it."""
+    if publishes:
+        return contained(list(first.argv), []) == 0
+    with uptodate.alone(first.makes):
+        wanted = uptodate.digest(where, first.inputs, first.makes, {**container, "argv": first.argv})
+        image = str(container["image"])
+        if uptodate.current(first.makes, wanted, image):
+            return True
+        log.info(f"{where}: {', '.join(first.makes)} is out of date, so it is made first: {' '.join(first.argv)}")
+        uptodate.forget(first.makes)
+        if contained(list(first.argv), []) != 0:
+            log.error(f"{where}: its `prepare:` failed, so the command itself did not run")
+            return False
+        missing = uptodate.missing(first.makes)
+        if missing:
+            log.error(f"{where}: its `prepare:` exited 0 and made nothing at {', '.join(missing)}")
+            return False
+        uptodate.remember(first.makes, wanted, image)
+        return True
 
 
 def invocation(where: str, *, image: str, argv: list[str] | None, workdir: str, env: object, caches: object,

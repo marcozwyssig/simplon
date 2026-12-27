@@ -28,7 +28,7 @@ import shlex
 import shutil
 from pathlib import Path
 
-from simplon.adapters import fetch
+from simplon.adapters import fetch, nexusclient
 from simplon.kernel import log
 from simplon.kernel.run import run
 
@@ -173,7 +173,7 @@ def ensure_venv(venv: Path) -> Path:
             fetch.download(GET_PIP_URL, script, label="get-pip.py", sha256=GET_PIP_SHA256)
         except fetch.DownloadError as exc:
             log.die(f"could not provision pip into {venv}: {exc} Nothing was run.")
-        fetched = run([str(venv / "bin" / "python"), str(script), "-q"])
+        fetched = nexusclient.pip_through(lambda env: run([str(venv / "bin" / "python"), str(script), "-q"], env=env))
         script.unlink(missing_ok=True)
         if not fetched.ok:
             # get-pip.py fetches pip from the package index, so a runner without egress ends here; its own
@@ -204,7 +204,8 @@ def venv_python_pip(directory: str | Path, venv: Path | None = None) -> tuple[st
     py = str(venv / "bin" / "python")
     pip = str(venv / "bin" / "pip")
     requirements = directory / "requirements.txt"
-    installed = run([pip, "install", "-q", "--disable-pip-version-check", "-r", str(requirements)])
+    installed = nexusclient.pip_through(
+        lambda env: run([pip, "install", "-q", "--disable-pip-version-check", "-r", str(requirements)], env=env))
     if not installed.ok:
         # THE RC USED TO BE DROPPED, and si#202 measured what that costs. `run` captures, so pip's own
         # reason went nowhere; the venv came back without the suite's dependencies in it, and pytest was

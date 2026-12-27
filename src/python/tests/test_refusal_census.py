@@ -463,10 +463,49 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("carrierspec", "_carrier", "so no host is named"): DIAGNOSIS,
     ("carrierspec", "_carrier", "is a container on the node, a"): DIAGNOSIS,
     ("carrierspec", "_carrier", "so nothing says where the URL and the token are read from"): DIAGNOSIS,
+    # si#1410: one of the two is never read, and which one the author meant decides whether anybody checks Proxmox.
+    ("carrierspec", "_proxmox", "`insecure: true` and a `ca_file:`"): DIAGNOSIS,
+    # si#1409: a rule nothing could be let in by. Two are expression rules: a misspelt key would open more than was meant,
+    # and a carrier shut at 9443 would work where Portainer is reached some other way (owner: the machine that runs
+    # `deploy carrier` must not lock itself out). At 22 nothing could be installed.
+    ("carrierspec", "_firewall", "must be a list of rules"): DIAGNOSIS,
+    ("carrierspec", "_firewall", "does not take"): EXPRESSION,
+    ("carrierspec", "_firewall", "`ports:` must be a list of numbers"): DIAGNOSIS,
+    ("carrierspec", "_firewall", "names no `from:`"): DIAGNOSIS,
+    ("carrierspec", "_firewall", "is no network ("): DIAGNOSIS,
+    ("carrierspec", "_firewall", "is no network Proxmox knows"): DIAGNOSIS,
+    ("carrierspec", "_carrier", "lets nobody in at port"): EXPRESSION,
     ("carrierspec", "_carrier", "must be a number, got"): DIAGNOSIS,
     ("carrierspec", "_block", "so nothing says"): DIAGNOSIS,
     # si#1338: the proxy is a stack in the carrier's Portainer, so without one nothing could set it up.
     ("carrierspec", "_carrier", "declares a `proxy:` and no `portainer:`"): DIAGNOSIS,
+    # si#1393: the same for the package server, and then what a server could not be set up with. Two are expression
+    # rules: a misspelt key would leave a wrong word unread, and an upstream with a login would work, and show everybody
+    # in the network what that login may see.
+    ("carrierspec", "_carrier", "declares a `nexus:` and no `portainer:`"): DIAGNOSIS,
+    ("carrierspec", "_nexus", "declares no `host:`"): DIAGNOSIS,
+    ("carrierspec", "_nexus", "nobody makes a certificate for that"): DIAGNOSIS,
+    # si#1408: reached over HTTPS alone, so without a proxy that gets certificates nobody would reach it.
+    ("carrierspec", "_carrier", "declares a `nexus:` and no `proxy: certificates:`"): DIAGNOSIS,
+    ("carrierspec", "_certificates", "does not take"): EXPRESSION,
+    ("carrierspec", "_certificates", "must be a mapping with a `dns_provider:`"): DIAGNOSIS,
+    ("carrierspec", "_certificates", "`dns_provider:` must be the name"): DIAGNOSIS,
+    ("carrierspec", "_certificates", "`dns_variables:` must be a list"): DIAGNOSIS,
+    ("carrierspec", "_certificates", "`staging:` must be true or false"): DIAGNOSIS,
+    ("carrierspec", "_certificates", "`wait:` must be a whole number of seconds"): DIAGNOSIS,
+    ("carrierspec", "_nexus", "declares no `port:`"): DIAGNOSIS,
+    ("carrierspec", "_nexus", "a number from 1 to 65535"): DIAGNOSIS,
+    ("carrierspec", "_nexus", "declares no `keep_days:`"): DIAGNOSIS,
+    ("carrierspec", "_nexus", "a whole number of days, at least 1"): DIAGNOSIS,
+    ("carrierspec", "_nexus", "declares no `password_from:`"): DIAGNOSIS,
+    ("carrierspec", "_nexus", "`repositories:` must be a list of"): DIAGNOSIS,
+    ("carrierspec", "_nexus", "twice; the kernel's own are"): DIAGNOSIS,
+    ("carrierspec", "_nexus_repository", "does not take"): EXPRESSION,
+    ("carrierspec", "_nexus_repository", "names no `{key}:`"): DIAGNOSIS,
+    ("carrierspec", "_nexus_repository", "is no name Nexus accepts"): DIAGNOSIS,
+    ("carrierspec", "_nexus_repository", "does not know how to create it"): DIAGNOSIS,
+    ("carrierspec", "_nexus_repository", "is no http address"): DIAGNOSIS,
+    ("carrierspec", "_nexus_repository", "carries a login"): EXPRESSION,
     ("carrierspec", "_block", "must be a mapping, not"): DIAGNOSIS,
     ("carrierspec", "_block", "does not take"): EXPRESSION,
 
@@ -773,7 +812,20 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("environments", "_proxy", "`proxy:` does not take"): EXPRESSION,
     ("environments", "_proxy", "it is the name the environment is reached under"): DIAGNOSIS,
     ("environments", "_proxy", "takes exactly one of"): DIAGNOSIS,
-    ("environments", "_proxy", "a number from 1 to 65535"): DIAGNOSIS,
+    ("environments", "_published", "a number from 1 "): DIAGNOSIS,
+    # si#1408: paths of a name. What is refused would mean one thing to the proxy and another behind it, or nothing.
+    ("environments", "_proxy", "names `{inside[0]}:` and `https_port:`"): DIAGNOSIS,
+    ("environments", "_login", "must be a mapping with a `path:`"): DIAGNOSIS,
+    ("environments", "_login", "does not take"): EXPRESSION,
+    ("environments", "_login", "must be a list, not"): DIAGNOSIS,
+    ("environments", "_login", "which is no header"): DIAGNOSIS,
+    ("environments", "_login", "`may_be_off:` must be true or false"): DIAGNOSIS,
+    ("environments", "_path", "is no path such as"): DIAGNOSIS,
+    ("environments", "_paths", "must be a mapping such as"): DIAGNOSIS,
+    # si#1408: `https:` beside `port:`, with a certificate the proxy gets.
+    ("environments", "_proxy", "it is `true` when the proxy is to speak HTTPS"): DIAGNOSIS,
+    ("environments", "_proxy", "names `https: true` and `https_port:`"): DIAGNOSIS,
+    ("environments", "_proxy", "needs a public name"): DIAGNOSIS,
     ("environments", "_networks", "must be a list of networks"): DIAGNOSIS,
     ("environments", "_networks", "is no network"): DIAGNOSIS,
     ("environments", "_networks", "names an interface of one machine"): DIAGNOSIS,
@@ -895,6 +947,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("layout", "validate_relative_dir", "is the separator here"): DIAGNOSIS,
     ("layout", "validate_relative_dir", "it must be relative"): DIAGNOSIS,
     ("layout", "validate_relative_dir", "is not a directory name"): DIAGNOSIS,
+    # si#1053: a further import root both launchers have to write down.
+    ("layout", "_python_roots", "must be a list of directories"): DIAGNOSIS,
+    ("layout", "_python_roots", "cannot stand in a launcher"): DIAGNOSIS,
 
     # --- environments.py, the chain (si#5) ---------------------------------------------------------
     # Three, all diagnosis. An environment pointing at a carrier nobody declared has no target; a
@@ -2540,6 +2595,13 @@ REACH: dict[tuple[str, str, str], str] = {
     ("environments", "parse_data", "an environment takes"): REACH_MERGED,
     ("environments", "_container", "`container:` does not take"): REACH_MERGED,
     ("environments", "_proxy", "`proxy:` does not take"): REACH_MERGED,
+    ("environments", "_login", "does not take"): REACH_MERGED,
+    # si#1393: every carrier of a document, simplon's own if it declared one.
+    ("carrierspec", "_certificates", "does not take"): REACH_MERGED,
+    ("carrierspec", "_firewall", "does not take"): REACH_MERGED,
+    ("carrierspec", "_carrier", "lets nobody in at port"): REACH_MERGED,
+    ("carrierspec", "_nexus_repository", "does not take"): REACH_MERGED,
+    ("carrierspec", "_nexus_repository", "carries a login"): REACH_MERGED,
     # si#1313: the servers of any environment, simplon's own `cd:` too if it declared some.
     ("devservers", "_server", "unknown key"): REACH_MERGED,
     ("devservers", "_cwd", "must be a plain relative path under the product root"): REACH_MERGED,

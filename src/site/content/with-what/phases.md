@@ -1154,6 +1154,33 @@ with:
   the refusal, or `""` once both ends exist. `simplon.adapters.hostpath.mount_argv` spells one translated
   `-v` for anything else.
 
+**Run only what has to run: `inputs:`, `prepare:` and `tools:` (si#672).**
+
+```yaml
+test-frontend:
+  task: "toolchain:run"
+  produces: { out: frontend-report }        # an artifact with a `path:`
+  with:
+    image: node:24-bookworm
+    argv: [npm, run, test]
+    inputs: [src/frontend]                  # nothing runs while this is as it was at the last green run
+    prepare: { argv: [npm, ci], inputs: [package-lock.json], makes: [node_modules] }
+    tools: [npm, git]                       # refused by name when the image has no such program
+```
+
+- **`inputs:`** are files and directories. After a green run the kernel keeps a digest of their content, the image and the line
+  under `up-to-date/` in the output directory. With the same digest and the output still there the command says *"up to date, nothing was run"*
+  and is green. It needs a declared output. The kernel does not see that a variable from `env: pass:` has another value, or that somebody
+  edited the output; remove the output to run again. A symbolic link counts with what it leads to; one to a directory outside of the
+  product is refused by name, and so is one to what is built here, unless the link itself is the input.
+- **`prepare:`** runs its line first, in the same container settings, when its inputs changed or what it `makes:` is gone. Several commands
+  with the same `makes:` share it, and one process at a time makes it.
+- **In a job that can publish nothing is skipped**: what is published there is built there.
+- **A declared output that is not there after a green run is red**, in every run. "Not there" is all the kernel sees: a green command that wrote
+  nothing passes when the file of an earlier run is still there, and that counts as made from the new inputs. A tool that finds nothing to do, as
+  Gradle does, looks the same.
+- **An image named by its `local:` name that is not on this machine** is refused with the command that builds it.
+
 **A cache that outlives the tree: `caches:` (si#95, si#865).** Each entry is one of two forms:
 
 ```yaml

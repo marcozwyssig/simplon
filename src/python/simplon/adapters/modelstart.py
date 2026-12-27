@@ -41,8 +41,7 @@ from typing import NoReturn
 
 import yaml
 
-from simplon.adapters import docker, hostpath
-from simplon.adapters.firnrelease import FIRN_IMAGE_REPOSITORY
+from simplon.adapters import docker, hostpath, pins
 from simplon.kernel import limits
 from simplon.kernel.run import Result, run
 from simplon.manifest import context, modelfiles, outputs
@@ -50,7 +49,7 @@ from simplon.manifest import context, modelfiles, outputs
 #: The firn every product starts with: the version this kernel's own model is built and checked with
 #: (`src/firn/delivery/simplon.firn`; `test_modelstart` holds the two together). A product names another in
 #: `context.IMAGE_PIN`.
-FIRN_IMAGE = docker.pinned_image(f"{FIRN_IMAGE_REPOSITORY}:v0.30.0", "simplon.adapters.modelstart")
+FIRN_IMAGE = pins.image("firn")
 
 #: What a parent hands its children: JSON with `product`, `root` (the host's side), `path` below it, `sha256`.
 RESULT_ENV = "DELIVERY_MODEL_RESULT"

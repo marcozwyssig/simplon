@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from simplon.adapters import diskguard, docker, fetch
+from simplon.adapters import diskguard, docker, fetch, pins
 from simplon.kernel import log
 from simplon.adapters import host as host_mod     # module-level, so a test can monkeypatch the socket probe
 from simplon.adapters.host import Host
@@ -306,7 +306,7 @@ def _size_vm_for_up(install: Callable[[], object]) -> None:
 #: qemu-v10.2.3 is what ':latest' resolved to when the pin was written (both tags,
 #: sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0), so the pin changed the
 #: guarantee and not the bytes. Bump it deliberately.
-BINFMT_IMAGE = docker.pinned_image("tonistiigi/binfmt:qemu-v10.2.3", "simplon.adapters.labhost")
+BINFMT_IMAGE = pins.image("binfmt")
 
 
 def ensure_amd64_emulation(host: Host) -> None:

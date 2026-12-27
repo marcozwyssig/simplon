@@ -76,7 +76,7 @@ def test_the_producing_job_archives_and_uploads_after_its_producing_step():
     steps = _steps(doc, "test")
     assert steps[2]["run"] == "exec ./demo.sh test image"
     assert steps[3]["run"] == 'tar -cf "${{ runner.temp }}/simplon-handoff-app-checked.tar" build/test/app.json'
-    assert steps[4] == {"uses": "actions/upload-artifact@v4",
+    assert steps[4] == {"uses": workflowgen.UPLOAD_ACTION,
                         "with": {"name": "app-checked",
                                  "path": "${{ runner.temp }}/simplon-handoff-app-checked.tar",
                                  "if-no-files-found": "error",
@@ -115,7 +115,7 @@ def test_a_handoff_outlives_a_single_job_rerun():
     doc = yaml.safe_load(_render(SPLIT))
 
     # assert
-    (upload,) = [step for step in _steps(doc, "test") if step.get("uses") == "actions/upload-artifact@v4"]
+    (upload,) = [step for step in _steps(doc, "test") if step.get("uses") == workflowgen.UPLOAD_ACTION]
     assert upload["with"]["retention-days"] == 7
 
 
@@ -136,7 +136,7 @@ def test_a_dry_runs_handoff_is_kept_one_day(dry_run, kept):
                                             artifacts=ARTIFACTS))
 
     # assert
-    (upload,) = [step for step in _steps(doc, "test") if step.get("uses") == "actions/upload-artifact@v4"]
+    (upload,) = [step for step in _steps(doc, "test") if step.get("uses") == workflowgen.UPLOAD_ACTION]
     assert upload["with"]["retention-days"] == kept
 
 
@@ -572,8 +572,8 @@ def test_a_download_that_is_not_the_one_expected_archive_is_refused(tmp_path, ch
 
 
 def test_every_artifact_is_downloaded_into_a_directory_of_its_own():
-    """si#1311: at the action's current major, v8. Read another major's bundle before this line is changed."""
-    assert workflowgen.DOWNLOAD_ACTION == "actions/download-artifact@v8"
+    """si#1311: at v8.0.2. Read another version's bundle before this line is changed."""
+    assert workflowgen.DOWNLOAD_ACTION == "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
     seen = 0
     for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
         for name, job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].items():

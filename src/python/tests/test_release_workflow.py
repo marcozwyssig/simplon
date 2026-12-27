@@ -28,6 +28,7 @@ import tomllib
 import pytest
 import yaml
 
+from simplon.adapters import pins
 from simplon.tasks import site as site_task
 from simplon.tasks import cipipeline, releasepipeline, workflowgen, workflows
 
@@ -119,6 +120,12 @@ def _old_release_jobs() -> dict:
     reap = dict(workflowgen._reap_step("simplon").verbatim or {})
     reclaim = dict(workflowgen._reclaim_step().verbatim or {})
     for job in jobs.values():
+        for step in job["steps"]:  # si#1399: the fixture names actions by tag and the emulation image without a digest
+            name = str(step.get("uses", "")).partition("@")[0]
+            if name in pins.ACTIONS:
+                step["uses"] = pins.action(name)
+            if name == "docker/setup-qemu-action":
+                step["with"]["image"] = pins.IMAGES["binfmt"]
         at = next((i for i, step in enumerate(job["steps"]) if step.get("name") == REAP_STEP), None)
         if at is not None:
             job["steps"][at] = reap
@@ -278,7 +285,7 @@ def test_a_release_that_changes_no_documentation_still_rebuilds_the_site(workflo
     # the one command and uploaded from the build directory as its last step
     assert docs["needs"] == ["release", "pypi"]
     assert THE_ONE_COMMAND in _runs(docs)
-    assert docs["steps"][-1] == {"if": UNDER_THE_ANSWER, "uses": "actions/upload-pages-artifact@v3",
+    assert docs["steps"][-1] == {"if": UNDER_THE_ANSWER, "uses": workflowgen.UPLOAD_PAGES_ACTION,
                                  "with": {"path": "build/site"}}
 
 
@@ -307,8 +314,8 @@ def test_the_documentation_job_runs_unconditionally(docs_job, pages_job):
                   if "if" in step and step.get("name") not in opening]
 
     # Assert
-    assert conditions == [(None, UNDER_THE_ANSWER), ("actions/upload-pages-artifact@v3", UNDER_THE_ANSWER),
-                          ("actions/deploy-pages@v4", "${{ !inputs.dry_run }}")]
+    assert conditions == [(None, UNDER_THE_ANSWER), (workflowgen.UPLOAD_PAGES_ACTION, UNDER_THE_ANSWER),
+                          (workflowgen.DEPLOY_PAGES_ACTION, "${{ !inputs.dry_run }}")]
     assert docs_job["if"] == releasepipeline.NEWEST_IN_JOB
     assert pages_job["if"] == releasepipeline.NEWEST_IN_DOCS and pages_job["needs"] == "docs"
 

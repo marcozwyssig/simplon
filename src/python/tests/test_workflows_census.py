@@ -55,7 +55,8 @@ def _two_products() -> dict[str, object]:
     return {
         "/user": {"login": "me"},
         f"/user/repos?affiliation=owner&per_page={workflowscensus.PER_PAGE}&page=1": [
-            {"full_name": alpha}, {"full_name": "me/swi-repo"}, {"full_name": "me/notes"}],
+            {"full_name": alpha, "private": False}, {"full_name": "me/swi-repo", "private": False},
+            {"full_name": "me/notes", "private": False}],
         f"/repos/{alpha}/contents/": [{"name": "alpha.sh", "type": "file"}, {"name": "alpha.yaml", "type": "file"},
                                        {"name": ".github", "type": "dir"}],
         f"/repos/{alpha}/contents/.github": [{"name": "workflows", "type": "dir"}],
@@ -113,6 +114,52 @@ def test_every_workflow_and_every_entry_gets_its_class_and_an_exception_keeps_it
     assert products[1].rows == ()
     # a directory the root listing does not name is not asked for, so a 404 is never read as "absent"
     assert "/repos/me/swi-repo/contents/.github" not in get.asked  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("said", [{"private": True}, {}])
+def test_a_reason_written_in_a_private_repository_stays_there(said):
+    """The data file is published. A listing that does not say what a repository is counts as private."""
+    # arrange
+    answers = _two_products()
+    listing = next(path for path in answers if path.startswith("/user/repos"))
+    answers[listing] = [{"full_name": "me/alpha", **said}]
+
+    # act
+    found = workflowscensus.measure(_api(answers), "me")
+    data = workflowscensus.document(found, "me", datetime.date(2026, 12, 27))
+
+    # assert: the same classes, and that there is a reason
+    rows = {row["path"]: row for row in data["products"][0]["workflows"]}
+    assert data["counts"]["exception"] == 2 and rows[".github/workflows/pub.yml"]["withheld"] is True
+    assert rows[".github/workflows/ci.yml"]["withheld"] is False
+    for word in ("dispatch input", "promotion", "no ticket at all", "#277", "si#916"):
+        assert word not in json.dumps(data)
+
+
+@pytest.mark.parametrize(("manifest", "estate"), [
+    ("cd: { environments: { home: {} } }\nartifacts: { app: { kind: image, repository: app } }\n", True),
+    ("carriers: { packages: {} }\n", True),
+    ("cd: { environments: { home: {} } }\nartifacts: { app: { kind: image, dockerfile: Dockerfile } }\n", False),
+    ("cd: { environments: { home: {} } }\nsuites: { unit: {} }\n", False),
+    ("cd: { environments: { home: {} } }\ntasks: { lab: {} }\n", False),
+    ("cd: { environments: { home: {} } }\nci: { build: { commands: { app: { task: 'toolchain:run' } } } }\n", False),
+    ("cd: { environments: { home: {} } }\nci: { build: { commands: {} } }\n", True),
+    ("product: swi\n", False),
+])
+def test_an_estate_is_counted_and_not_named(monkeypatch, tmp_path, capsys, manifest, estate):
+    # arrange
+    answers = _two_products()
+    answers["/repos/me/swi-repo/contents/swi.yaml"] = _file(manifest)
+
+    # act
+    rc = _run(monkeypatch, tmp_path, answers)
+    data = json.loads((tmp_path / "site/data/census.json").read_text(encoding="utf-8"))
+
+    # assert
+    said = "".join(capsys.readouterr())
+    assert rc == 0 and data["estates"] == int(estate)
+    assert ("swi" in json.dumps(data)) is not estate
+    assert ("1 repository(ies) hold an estate" in said) is estate and (not estate or "swi" not in said)
 
 
 def _moved(answers: dict[str, object], *, launcher: str = "#!/usr/bin/env bash\nLAUNCH_PRODUCT=swi\n") -> None:
@@ -589,7 +636,7 @@ def test_the_probe_over_real_http_takes_the_installation_route_on_a_403_from_use
         names = workflowscensus.repositories(workflowscensus._http(api, TOKEN), "me")
 
     # assert
-    assert names == ["me/a"]
+    assert names == {"me/a": True}
 
 
 #: GitHub's own answers for the root listing, read 2026-12-24: a repository without a commit, and one that is not there.

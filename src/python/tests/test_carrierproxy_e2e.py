@@ -269,9 +269,9 @@ def test_deploy_up_and_down_of_the_shipped_backend(lab, monkeypatch, tmp_path) -
         (tmp_path / "q.yaml").write_text(json.dumps(document), encoding="utf-8")
         text = f"services: {{open: {{image: '{WHOAMI}', command: [--name, by-up], ports: {[f'{one}:80' for one in publish]}}}}}"
 
-        def brought_up(target, repository, credential, env_vars):
-            said = portainer.deploy(target, text, env_vars)
-            portainer._settled(target, portainer.find_stack(target), "created", timeout=180)
+        def brought_up(target, repository, credential, env_vars, sends, ended):
+            said = portainer.deploy(target, text, env_vars, sends=sends)
+            portainer._settled(target, portainer.find_stack(target), "created", timeout=180, ended=ended)
             return said
         monkeypatch.setattr(portainer, "deploy_from_repository", brought_up)
         return environments.parse_data(document).environments["prod"]

@@ -23,14 +23,15 @@ could not comply at all: cleon's shape is Eclipse's, and asbundle deploys rather
 CLAUDE.md's first question answered with a count rather than an opinion, and it is why nothing here
 refuses a tree. What the section does is let a product SAY what the kernel was otherwise guessing.
 
-WHY THESE SIX KEYS. Every key here has a reader, and a key with no reader is decoration that the next
+WHY THESE KEYS. Every key here has a reader, and a key with no reader is decoration that the next
 release has to keep working. `build_root` and `tests` are read by the toolchain runner and the test
 report today. `template`, `projects`, `project_tests` and `outputs` (si#936, the `src/<technology>/<project>`
 directory template) have these readers today: `template` is read by `testrun` (the reports default and the
 suite venvs), the docs task (its output directory) and `init`; `outputs` by `outputs.for_kind(kind, project)`
 (no kernel caller yet) and the layout report; `projects` and `project_tests` only by the layout report
 (`support layout`) for now. The generators (e.g. the build-file generator's `src/<name>/` assumption) do not
-read them yet. `sources:`,
+read them yet. `python_roots` (si#1053) is read by the renderer of the launchers: each goes on PYTHONPATH after the
+orchestrator's own root. `sources:`,
 `unit_tests:` and a `components:` flag stay struck: no reader, and si#48 is what happens when that rule is
 not kept.
 
@@ -61,7 +62,7 @@ SECTION = "layout"
 #: is not tidiness either. A manifest that writes `build-root:` for `build_root:` would be read as
 #: declaring nothing, the command would run at the product root, and the product would be back in exactly
 #: the silent wrongness si#250 was filed about. The refusal is what makes a typo loud.
-LAYOUT_KEYS = ("build_root", "tests", "template", "projects", "project_tests", "outputs")
+LAYOUT_KEYS = ("build_root", "tests", "template", "projects", "project_tests", "outputs", "python_roots")
 
 #: The technologies a map key may name: the tool that owns a project (si#1366), from the firn package `simplon.layout`.
 #: A closed list, because with free names every folder below `src/` would follow the template. A technology is not
@@ -98,6 +99,7 @@ class Layout(NamedTuple):
     projects: Mapping[str, str] = types.MappingProxyType({})
     project_tests: Mapping[str, str] = types.MappingProxyType({})
     outputs: Mapping[str, str] = types.MappingProxyType({})
+    python_roots: tuple[str, ...] = ()
 
     @property
     def templated(self) -> bool:
@@ -177,6 +179,26 @@ def _project_map(value: object, key: str, where: str) -> Mapping[str, str]:
     return types.MappingProxyType(out)
 
 
+#: What a path rendered into both launchers may not hold: bash and cmd.exe read these inside double quotes, and `:` and `;`
+#: separate the entries of a PYTHONPATH.
+_NOT_IN_A_LAUNCHER = frozenset("\"'$`!%^&|<>:;\n")
+
+
+def _python_roots(value: object, where: str) -> tuple[str, ...]:
+    """The further directories the launchers put on PYTHONPATH, in the order written (si#1053)."""
+    if not isinstance(value, list):
+        raise ValueError(f"{where}: `python_roots:` must be a list of directories, not {type(value).__name__}")
+    roots = tuple(validate_relative_dir(str(one) if one is not None else "", f"{where}: `python_roots:`",
+                                        "give a plain relative path under the product root", inside="the product root")
+                  for one in value)
+    for root in roots:
+        bad = sorted(_NOT_IN_A_LAUNCHER & set(root))
+        if bad:
+            raise ValueError(f"{where}: `python_roots:` names {root!r}, and {' '.join(bad)} cannot stand in a launcher's "
+                             f"PYTHONPATH")
+    return roots
+
+
 def declared(data: Mapping[str, object], source: str = "manifest") -> Layout:
     """The layout this document declares, or the defaults.
 
@@ -210,6 +232,7 @@ def declared(data: Mapping[str, object], source: str = "manifest") -> Layout:
         template=template,
         **{k: _project_map(section[k], k, where) for k in ("projects", "project_tests", "outputs")
            if k in section},
+        python_roots=_python_roots(section["python_roots"], where) if "python_roots" in section else (),
     )
 
 

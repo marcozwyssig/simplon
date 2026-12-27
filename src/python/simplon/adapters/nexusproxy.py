@@ -37,7 +37,7 @@ perfectly. It now reports the shell AND the build vantage point on their own lin
 answer that CAME BACK - preferring the build container's, because that is the vantage point that decides
 whether builds resolve. The body is kept on every path (`curl -o -`, not `-o /dev/null`): the EULA 403
 body IS the diagnosis, and a boolean reachability probe would throw it away. The third vantage point is
-what the ADMIN calls use (blob store, cleanup policies): it needs no reachable base URL at all, and it
+what the ADMIN calls use (blob store, cleanup): it needs no reachable base URL at all, and it
 exists exactly while the container runs.
 
 WHY THE BLOB-STORE VOLUME IS OBSERVED BUT NEVER RECLAIMED AUTOMATICALLY (netctl#994). The blob store grows
@@ -46,7 +46,7 @@ disk guard prunes dangling images + build cache (a build rebuilds both for free)
 touches volumes, and a product's `clean` leaves it because it is SERVICE state. That is correct and must
 stay correct - a pruned proxy re-downloads everything from Central, the exact failure the proxy exists to
 prevent. So the exposure is closed by MEASURING it (`status` reports the blob-store size and the free
-space under it) and by a FORMAT-AWARE reclaim (`cleanup` sets Nexus' own cleanup policies), never by a
+space under it) and by a FORMAT-AWARE reclaim (`cleanup` sets up Nexus' own nightly tasks), never by a
 blanket volume removal.
 
 WHY THE DOCKER CALLS ARE NOT ROUTED THROUGH `Host`. This is a HOST service like the containerised build
@@ -72,6 +72,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from simplon.adapters import carriernexus, nexusapi
 from simplon.manifest import context
 from simplon.kernel import log, secrets
 from simplon.kernel.run import run
@@ -136,19 +137,6 @@ BUILD_CONTAINER_GATEWAY = "172.17.0.1"
 # so it is not usable.
 BLOB_STORES_API_PATH = "/service/rest/v1/blobstores"
 
-# Cleanup policies (netctl#994). The CRUD lives on the INTERNAL API - the documented v1 surface has only
-# /v1/cleanup/run - and the attachment is NOT owned by the policy: a PUT carrying a `repositories` list
-# answers `400 The 'repositories' field is not supported for format 'maven2'`, so attaching is a repository
-# UPDATE. All verified against the live 3.94.1 instance on 2026-08-05.
-CLEANUP_POLICIES_API_PATH = "/service/rest/internal/cleanup-policies"
-CLEANUP_RUN_API_PATH = "/service/rest/v1/cleanup/run"
-
-# What RUNS the policies, and why nothing has to be scheduled here: a fresh 3.94.1 already ships an enabled
-# `repository.cleanup` task named "Cleanup service" on cron `0 0 1 * * ?` (verified via /v1/tasks, with
-# lastRunResult OK). Attaching a policy is therefore sufficient; creating a task would duplicate it.
-CLEANUP_TASK_TYPE = "repository.cleanup"
-CLEANUP_TASK_NAME = "Cleanup service"
-
 # The retention criterion: delete what has not been DOWNLOADED for this many days. Last-downloaded rather
 # than last-updated because this is a read-through proxy cache - what nothing has asked for in a month is
 # what nobody misses, whereas an old-but-hot artefact (a pinned plugin version) must stay.
@@ -157,17 +145,14 @@ DEFAULT_CLEANUP_DAYS = 30
 MIN_CLEANUP_DAYS = 1
 
 # The group members, in the order the bare group lists them. `repos` runs the product's repository script;
-# it is separate from `up` because creating repositories requires the EULA to be accepted first, which is
-# an operator action `up` cannot perform.
+# it is separate from `up` because `up` returns before the service answers.
 MEMBERS: tuple[tuple[str, str], ...] = (
     ("up", "start the Nexus service (docker compose up -d); long-lived, leave it running"),
     ("down", "stop the Nexus service (docker compose down); the nexus-data volume SURVIVES"),
     ("status", "container state + health, reachability from BOTH vantage points, the two manual steps, "
                "and the blob-store size"),
-    ("repos", "create the proxy repositories this product needs (create-repositories.sh); needs the EULA "
-              "accepted"),
-    ("cleanup", f"set Nexus cleanup policies (not downloaded for {DEFAULT_CLEANUP_DAYS} days) on the proxy "
-                f"repositories, so the blob store stops growing unbounded"),
+    ("repos", "create the proxy repositories this product needs (create-repositories.sh)"),
+    ("cleanup", f"have Nexus remove every night what nobody asked for in {DEFAULT_CLEANUP_DAYS} days, and free the disk"),
 )
 MEMBER_NAMES: tuple[str, ...] = tuple(name for name, _ in MEMBERS)
 
@@ -178,7 +163,7 @@ MEMBER_NAMES: tuple[str, ...] = tuple(name for name, _ in MEMBERS)
 class ProxyRepository:
     """One proxy repository `cleanup` configures, with the two DIFFERENT names Nexus uses for its format.
 
-    `fmt` is the format string a cleanup policy is scoped by (`maven2`), `api_segment` is the segment in
+    `fmt` is what Nexus calls the format (`maven2`), `api_segment` is the segment in
     the repository path (`/v1/repositories/maven/proxy/...`). They differ for maven only, which is exactly
     the kind of detail that makes a guessed URL 404 silently."""
 
@@ -256,7 +241,7 @@ def declared(data: Mapping[str, object], root: Path, source: str = "manifest") -
         api = str(entry.get("api", "")).strip()
         if not (name and fmt and api):
             raise ValueError(f"{source}: '{where}': '{name or entry}' must name 'name', 'format' and 'api' "
-                             f"(the format a policy is scoped by, and the path segment the API uses - they "
+                             f"(what Nexus calls the format, and the path segment the API uses - they "
                              f"differ for maven)")
         repositories.append(ProxyRepository(name=name, fmt=fmt, api_segment=api))
     if not repositories:
@@ -620,7 +605,7 @@ def volume_guard_note(cfg: NexusConfig, free_pct: int | None, min_free_pct: int,
             f"`{cfg.group_command} cleanup`, and see its size with `{cfg.group_command} status`.")
 
 
-# --- netctl#994: cleanup policies -------------------------------------------------------------------
+# --- netctl#994: the cleanup -------------------------------------------------------------------
 
 def cleanup_days(env: dict[str, str] | None = None) -> int:
     """PURE: the retention window in days, from NEXUS_CLEANUP_DAYS, defaulting to DEFAULT_CLEANUP_DAYS.
@@ -636,78 +621,23 @@ def cleanup_days(env: dict[str, str] | None = None) -> int:
 
 
 def policy_name(cfg: NexusConfig, fmt: str) -> str:
-    """PURE: the cleanup policy name for a Nexus format, namespaced by the product so an operator's own
-    policies are never touched. STABLE across retention changes on purpose - the days live in the policy's
-    criteria, so re-running with a different window UPDATES one policy instead of leaving a trail of
-    `netctl-maven2-30d`, `netctl-maven2-45d`, ... attached to the same repository."""
+    """PURE: the cleanup policy an older simplon attached for a Nexus format, which `cleanup` takes off again."""
     return f"{cfg.cli}-{fmt}-lastdownload"
 
 
-def cleanup_formats(cfg: NexusConfig) -> tuple[str, ...]:
-    """PURE: the distinct formats to create a policy for, in declaration order. A cleanup policy is
-    format-scoped, so two maven2 repositories share one policy rather than getting one each."""
-    seen: list[str] = []
-    for repo in cfg.proxy_repositories:
-        if repo.fmt not in seen:
-            seen.append(repo.fmt)
-    return tuple(seen)
-
-
-def policy_body(cfg: NexusConfig, fmt: str, days: int) -> str:
-    """PURE: the cleanup-policy body. `criteriaLastDownloaded` is in DAYS (verified: 30 in, 30 back out);
-    every other criterion stays null so the policy says exactly one thing."""
-    return json.dumps({"name": policy_name(cfg, fmt), "format": fmt,
-                       "notes": f"{cfg.cli}: proxy cache not downloaded for {days} days",
-                       "criteriaLastBlobUpdated": None, "criteriaLastDownloaded": days,
-                       "criteriaReleaseType": None, "criteriaAssetRegex": None},
-                      separators=(",", ":"))
-
-
-def policy_verdict(post_code: int | None, put_code: int | None = None) -> tuple[bool, str]:
-    """PURE: classify creating (and, when it already exists, updating) one cleanup policy.
-
-    Measured on the live 3.94.1 instance, 2026-08-05: a POST answers 200 with the created policy, and 400
-    `Name is already used, must be unique (ignoring case)` when the name is taken; a PUT on the existing
-    name answers 200 and really does change the criteria (30 -> 45 days, read back). So "exists" is an
-    UPDATE, not an error - a re-run with a different NEXUS_CLEANUP_DAYS has to be able to move the window."""
-    if post_code == 200:
-        return True, "created"
-    if post_code == 400:
-        if put_code == 200:
-            return True, "updated"
-        return False, f"already exists but the update failed (HTTP {put_code})" if put_code is not None \
-            else "already exists but the update got no answer"
-    if post_code is None:
-        return False, "no answer from the cleanup-policy API"
-    return False, f"failed (HTTP {post_code})"
-
-
-def cleanup_patch(repo_body: str, policy: str) -> tuple[str | None, str]:
-    """PURE: `(the body to PUT, outcome)` for attaching `policy` to a repository's configuration.
-
-    The attachment is a repository UPDATE, not a property of the policy: a policy PUT carrying a
-    `repositories` list answers `400 The 'repositories' field is not supported for format 'maven2'`
-    (verified 2026-08-05). Read-modify-write is therefore the only route, and the full GET body is what the
-    PUT wants - which is also why this is a PATCH of that body and not a re-render of the canonical
-    definition: an operator is told to raise `negativeCache.timeToLive` after the first fill, and a blind
-    re-render would silently undo that.
-
-    UNION, never replace: the product's policy is ADDED to `cleanup.policyNames`, so an operator's own
-    policy on the same repository survives. Outcomes: "attach" with a body, "already" (idempotent, and then
-    the caller performs NO PUT at all), "unreadable" for a body that is not the expected object."""
+def without_policy(repo_body: str, policy: str) -> str | None:
+    """PURE: a repository's configuration without `policy`, or None when it does not carry it or cannot be read.
+    Somebody else's policy stays."""
     try:
         parsed = json.loads(repo_body or "")
-    except (ValueError, TypeError):
-        return None, "unreadable"
-    if not isinstance(parsed, dict):
-        return None, "unreadable"
-    current = parsed.get("cleanup") or {}
-    existing = current.get("policyNames") if isinstance(current, dict) else None
-    names = [str(name) for name in existing] if isinstance(existing, list) else []
-    if policy in names:
-        return None, "already"
-    parsed["cleanup"] = {"policyNames": names + [policy]}
-    return json.dumps(parsed, separators=(",", ":")), "attach"
+        names = list(parsed["cleanup"]["policyNames"])
+    except (ValueError, TypeError, KeyError):
+        return None
+    if policy not in names:
+        return None
+    left = [name for name in names if name != policy]
+    parsed["cleanup"] = {"policyNames": left} if left else None
+    return json.dumps(parsed, separators=(",", ":"))
 
 
 def _curl_config_escape(value: str) -> str:
@@ -730,26 +660,6 @@ def curl_stdin_config(password: str, data: str | None = None) -> str:
         lines.append('header = "Content-Type: application/json"')
         lines.append(f'data = "{_curl_config_escape(data)}"')
     return "\n".join(lines) + "\n"
-
-
-def dry_run_line(repository: str, status_code: int | None, body: str) -> str:
-    """PURE: what a cleanup DRY RUN reports for one repository.
-
-    A dry run is the only honest answer to "did that policy do anything": `POST /v1/cleanup/run` with
-    `dryRun: true` evaluates the attached policies SYNCHRONOUSLY and returns `componentCount`, the number
-    of components a real run WOULD delete, deleting nothing (verified 2026-08-05: 200 with componentCount 0
-    on a freshly attached policy, and 404 for a repository that does not exist). Reported per repository
-    because that is the granularity the endpoint works at."""
-    if status_code == 404:
-        return f"{repository}: absent, nothing to evaluate"
-    if status_code != 200:
-        return f"{repository}: dry run gave " + (f"HTTP {status_code}" if status_code else "no answer")
-    try:
-        parsed = json.loads(body or "")
-        count = parsed["componentCount"]
-    except (ValueError, TypeError, KeyError, IndexError):
-        return f"{repository}: dry run answered 200 but carried no componentCount"
-    return f"{repository}: {count} component(s) would be deleted by the next `{CLEANUP_TASK_NAME}` run"
 
 
 def member_listing(cfg: NexusConfig) -> list[str]:
@@ -910,7 +820,7 @@ def _blob_store_report(cfg: NexusConfig, container_running: bool) -> list[str]:
     if not password:
         return blob_store_lines(cfg, None, credentials=False)
     code, body = _service_curl(cfg, password, BLOB_STORES_API_PATH)
-    return blob_store_lines(cfg, code, parse_blob_stores(body))
+    return blob_store_lines(cfg, code, parse_blob_stores(body)) + nexusapi.usage(_ask(cfg, password)).lines()
 
 
 def status(cfg: NexusConfig) -> int:
@@ -977,7 +887,7 @@ def repos(cfg: NexusConfig) -> int:
     The password is handed over through the ENVIRONMENT, never through argv: the script itself reads it
     via `curl -K -` on stdin for the same reason, and putting it on a command line would undo that. It is
     exported into this process so the child inherits it, which keeps it out of `ps` and out of history.
-    Requires the EULA to be accepted first - without it every create answers 403."""
+    It needs no accepted EULA (measured on 3.99.2, si#1393); downloading through the repositories does."""
     _require_docker()
     if not cfg.repositories_script.exists():
         log.die(f"no repository-provisioning script at {cfg.repositories_script}")
@@ -987,104 +897,78 @@ def repos(cfg: NexusConfig) -> int:
     os.environ[ADMIN_PASSWORD_ENV_VAR] = _admin_password(cfg)
     rc = run(["sh", str(cfg.repositories_script)], capture=False).rc
     if rc != 0:
-        log.die("create-repositories.sh failed (is the EULA accepted? without it every create answers 403)")
+        log.die(f"{cfg.repositories_script.name} exited {rc}; what it said is above")
     log.ok("repository provisioning finished (an existing repository reports `exists`, it is not overwritten)")
     return 0
 
 
-def _set_policy(cfg: NexusConfig, password: str, fmt: str, days: int) -> bool:
-    """Create the cleanup policy for one format, or UPDATE it when the name is already taken. Returns
-    whether the policy now says what it should."""
-    body = policy_body(cfg, fmt, days)
-    post_code, _ = _service_curl(cfg, password, CLEANUP_POLICIES_API_PATH, method="POST", data=body)
-    put_code: int | None = None
-    if post_code == 400:  # measured: "Name is already used" - an existing policy is an UPDATE, not an error
-        put_code, _ = _service_curl(cfg, password,
-                                    f"{CLEANUP_POLICIES_API_PATH}/{policy_name(cfg, fmt)}",
-                                    method="PUT", data=body)
-    ok, outcome = policy_verdict(post_code, put_code)
-    (log.ok if ok else log.warn)(f"policy {policy_name(cfg, fmt)} ({fmt}, {days} days): {outcome}")
-    return ok
-
-
-def _attach_policy(cfg: NexusConfig, password: str, repo: ProxyRepository) -> bool:
-    """Attach the format's policy to one proxy repository by read-modify-write, the only route Nexus offers
-    (a policy cannot claim its repositories). Returns whether the repository is now covered; a repository
-    that does not exist is SKIPPED rather than failed, so this command works on a partially provisioned
-    instance."""
-    path = f"{REPOSITORIES_API_PATH}/{repo.api_segment}/proxy/{repo.name}"
-    get_code, repo_body = _service_curl(cfg, password, path)
-    if get_code == 404:
-        log.info(f"repository {repo.name}: absent, skipped (create it with `{cfg.group_command} repos`)")
-        return True
-    if get_code != 200:
-        log.warn(f"repository {repo.name}: cannot read its configuration "
-                 f"({'HTTP ' + str(get_code) if get_code else 'no answer'}), left untouched")
-        return False
-    patched, outcome = cleanup_patch(repo_body, policy_name(cfg, repo.fmt))
-    if outcome == "already":
-        log.ok(f"repository {repo.name}: {policy_name(cfg, repo.fmt)} already attached")
-        return True
-    if patched is None:
-        log.warn(f"repository {repo.name}: its configuration did not read as JSON, left untouched rather "
-                 f"than PUT back a body nothing understood")
-        return False
-    put_code, put_body = _service_curl(cfg, password, path, method="PUT", data=patched)
-    if put_code == 204:  # measured: a repository update answers 204, not 200
-        log.ok(f"repository {repo.name}: {policy_name(cfg, repo.fmt)} attached")
-        return True
-    log.warn(f"repository {repo.name}: attaching {policy_name(cfg, repo.fmt)} failed "
-             f"({'HTTP ' + str(put_code) if put_code else 'no answer'}) {put_body[:200]}")
-    return False
+def _ask(cfg: NexusConfig, password: str) -> nexusapi.Ask:
+    """The administrator's requests to the running service."""
+    def ask(method: str, path: str, body: str | None, kind: str) -> nexusapi.Answer:
+        return nexusapi.Answer(*_service_curl(cfg, password, path, method=method, data=body))
+    return ask
 
 
 def cleanup(cfg: NexusConfig) -> int:
-    """Set Nexus' own cleanup policies on the product's proxy repositories, so the blob store stops growing
-    unbounded (netctl#994).
+    """Have the server remove what nobody asked for and give the disk back, every night (netctl#994, si#1393).
 
     THE FORMAT-AWARE RECLAIM, and deliberately the only one offered. The blob store sits on the same
     filesystem as the builds and the lab containers, nothing prunes it (the disk guard must not, `clean`
     must not), and the blunt alternative - removing the volume - throws away the entire cache and sends every
-    build back to the rate-limited origins. A last-downloaded policy drops what nobody has asked for in a
-    month and keeps everything still in use.
+    build back to the rate-limited origins.
 
-    IDEMPOTENT, and it does not fight the operator: an existing policy is updated (so the retention window
-    can be changed by re-running with NEXUS_CLEANUP_DAYS), an already attached policy performs no write at
-    all, and the attachment is a UNION so a policy someone else added survives. It CONFIGURES only - the
-    deletion is performed by the `Cleanup service` task Nexus already ships enabled, and the dry run at the
-    end reports what that task would actually delete, without deleting anything."""
+    TWO KINDS OF TASK, because one alone frees nothing: "delete unused components" marks what was not asked for in
+    N days, and "compact blob store" gives the disk back. Up to si#1393 this command attached cleanup policies and
+    created no task: the policies marked, and the disk never got smaller. Those policies are taken off again, because
+    each would go on with its own number of days. A second run writes nothing."""
     _require_docker()
     container = _inspect_container(cfg)
     if not container.running:
         log.die(f"container {cfg.container} is not running (start it with `{cfg.group_command} up`): the "
-                f"cleanup policies are configured through the service's own API")
-    password = _admin_password(cfg)
-    days = cleanup_days()
-    log.info(f"setting cleanup policies on the {cfg.cli} proxy repositories: delete what has not been "
-             f"DOWNLOADED for {days} days (override with {CLEANUP_DAYS_ENV_VAR})")
-    ok = True
-    for fmt in cleanup_formats(cfg):
-        ok = _set_policy(cfg, password, fmt, days) and ok
-    for repo in cfg.proxy_repositories:
-        ok = _attach_policy(cfg, password, repo) and ok
-    log.info(f"dry run: what the shipped `{CLEANUP_TASK_NAME}` task ({CLEANUP_TASK_TYPE}) would delete on "
-             f"its next run. It is already enabled, so nothing needs scheduling here")
-    for repo in cfg.proxy_repositories:
-        code, body = _service_curl(cfg, password, CLEANUP_RUN_API_PATH, method="POST",
-                                   data=json.dumps({"repository": repo.name, "dryRun": True},
-                                                   separators=(",", ":")))
-        print(f"  {dry_run_line(repo.name, code, body)}")
-    if not ok:
-        log.die("some cleanup policies could not be set (see the warnings above); the blob store is still "
-                "growing unobserved for those repositories")
-    log.ok(f"cleanup policies in place ({days} days since last download); check the blob-store size with "
-           f"`{cfg.group_command} status`")
+                f"cleanup is set up through the service's own API")
+    ask, days = _ask(cfg, _admin_password(cfg)), cleanup_days()
+    log.info(f"what nobody asked for in {days} days is removed every night (override with {CLEANUP_DAYS_ENV_VAR})")
+    there, failed = [], False
+    try:
+        for repo in cfg.proxy_repositories:
+            path = f"{REPOSITORIES_API_PATH}/{repo.api_segment}/proxy/{repo.name}"
+            answer = nexusapi.asked(ask, "GET", path)
+            if answer.code == 404:
+                log.info(f"repository {repo.name}: absent, skipped (create it with `{cfg.group_command} repos`)")
+                continue
+            if answer.code != 200:
+                raise nexusapi.NexusError(f"repository {repo.name} could not be read: {answer.said()}")
+            there.append(repo.name)
+            old = policy_name(cfg, repo.fmt)
+            body = without_policy(answer.body, old)
+            if body is not None:
+                put = nexusapi.asked(ask, "PUT", path, body)
+                failed = failed or put.code != 204
+                (log.ok if put.code == 204 else log.warn)(
+                    f"repository {repo.name}: the policy {old} of an older simplon "
+                    + ("taken off" if put.code == 204 else f"could not be taken off: {put.said()}"))
+        listed = nexusapi.asked(ask, "GET", BLOB_STORES_API_PATH)
+        stores = [store.name for store in parse_blob_stores(listed.body)] if listed.code == 200 else []
+        if not stores:
+            raise nexusapi.NexusError(f"the blob stores could not be read, so nothing would free the disk: {listed.said()}")
+        for item in nexusapi.cleanup(ask, there, stores, days):
+            failed = failed or item.failed
+            (log.warn if item.failed else log.ok)(item.line())
+    except nexusapi.NexusError as error:
+        log.die(str(error))
+    if failed:
+        log.die("the cleanup is not set up completely (see above), so the blob store can go on growing")
+    log.ok(f"the cleanup runs every night; see the blob store's size with `{cfg.group_command} status`")
     return 0
 
 
 def dispatch(member: str | None, cfg: NexusConfig | None = None) -> int:
     """Run one group member, or list them when called bare. Pure group logic: no bare-group default
-    action, and an unknown member fails loudly instead of falling back to one."""
+    action, and an unknown member fails loudly instead of falling back to one.
+
+    A product without a `nexus:` of its own asks about the network's package server (si#1393)."""
+    if cfg is None and config_if_declared() is None:
+        return carriernexus.dispatch(member)
     resolved = cfg or config()
     if not member:
         for line in member_listing(resolved):

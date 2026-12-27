@@ -45,7 +45,9 @@ general list stays the way out if a third arrives that it cannot carry.
 """
 from __future__ import annotations
 
+import ipaddress
 import re
+import urllib.parse
 from typing import Mapping, NamedTuple
 
 #: The manifest section this module owns.
@@ -69,13 +71,32 @@ KINDS = (LXC, VM)
 #: Docker daemon without both, and si#5 recorded the failure mode in one sentence: whoever sets them by
 #: hand once forgets them. They are therefore not a field a product may get wrong - they are what a
 #: carrier IS, set by the kernel on every container it creates.
-PROXMOX_KEYS = ("endpoint", "token_from", "insecure", "node", "kind",
-                "template", "storage", "cores", "memory", "disk", "ssh_key")
+PROXMOX_KEYS = ("endpoint", "token_from", "insecure", "ca_file", "node", "kind",
+                "template", "storage", "cores", "memory", "disk", "ssh_key", "firewall")
+FIREWALL_KEYS = ("ports", "from")
 PORTAINER_KEYS = ("url_from", "endpoint", "insecure", "from_estate")
 #: si#781. `token_from:` is a PREFIX like Proxmox's: `token_from: COCKPIT` reads `COCKPIT_RUNNER_TOKEN`.
 RUNNER_KEYS = ("repository", "labels", "token_from")
-#: si#1338. The block is the switch and takes no key: the proxy listens on 80 and 443, or it is not shared.
-PROXY_KEYS: tuple[str, ...] = ()
+#: si#1338. The block is the switch: the proxy listens on 80 and 443, or it is not shared. `certificates:` (si#1408) lets it
+#: get them for the names that ask for one.
+PROXY_KEYS = ("certificates",)
+CERTIFICATES_KEYS = ("dns_provider", "dns_variables", "staging", "wait")
+#: si#1393. `password_from:` is a PREFIX: `PACKAGES` reads `PACKAGES_PASSWORD`. No key names a login for an upstream,
+#: because everybody in the network may read what the server copies.
+NEXUS_KEYS = ("host", "port", "keep_days", "password_from", "repositories")
+NEXUS_REPOSITORY_KEYS = ("name", "format", "upstream")
+#: What `format:` may say: the formats the kernel knows how to create. apt is not among them, because an apt repository
+#: also needs a distribution, and every Dockerfile would have to be told about it.
+NEXUS_FORMATS = ("docker", "maven", "npm", "nuget", "pypi", "raw")
+
+#: A public name: the certificate is for it, and no authority makes one for a name without a dot.
+_PUBLIC_NAME = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])")
+#: A provider's name as Traefik writes it. The kernel has no list of them: Traefik says when it does not know one.
+_DNS_PROVIDER = re.compile(r"[A-Za-z0-9-]+")
+_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+#: Nexus' own rule for a repository's name.
+_NEXUS_NAME = re.compile(r"[A-Za-z0-9-][A-Za-z0-9._-]*")
 
 #: GitHub's own characters for `owner/name` (si#815): an owner is letters, digits and `-`, a repository's
 #: name adds `.` and `_`.
@@ -99,6 +120,29 @@ DEFAULT_DISK_GB = 4
 DEFAULT_ENDPOINT = 1
 
 
+#: Where the kernel itself reaches a carrier it installs something on: over SSH, and on the port Portainer's image listens on.
+SSH_PORT = 22
+PORTAINER_PORT = 9443
+
+#: How long the proxy waits between writing an entry into the zone and asking for the certificate, and the most it may.
+DEFAULT_WAIT_S = 60
+
+
+class Certificates(NamedTuple):
+    """How a carrier's proxy gets certificates (si#1408): from Let's Encrypt, for an entry in the name's DNS zone, so no name need
+    be reachable from the internet. `dns_provider` is Traefik's own name of whoever serves the zone, and `dns_variables` are the
+    environment variables Traefik documents for it: the names, never a value.
+
+    `wait` IS A WAIT AND NO LOOK. Some networks answer every DNS question from a cache of their own, also one meant for a public
+    server, and keep "there is no such entry" for half an hour: whoever looks a moment too early then waits in vain. So nobody
+    looks from here, and Let's Encrypt decides."""
+
+    dns_provider: str
+    dns_variables: tuple[str, ...] = ()
+    staging: bool = False
+    wait: int = DEFAULT_WAIT_S
+
+
 class Proxmox(NamedTuple):
     """The Proxmox half: where the API is, which node, and what to put on it.
 
@@ -109,6 +153,12 @@ class Proxmox(NamedTuple):
     self-signed certificate. It defaults to FALSE: a product that wants the weaker check has to say so
     in its own file, where a reviewer sees it, rather than inheriting it from a kernel that decided
     verification was inconvenient.
+
+    `ca_file` (si#1410) is the way without the weaker check: the certificate of the authority that signed Proxmox's, as a
+    path from the product's root. It is trusted beside the authorities the system knows.
+
+    `firewall` (si#1409) is who gets in: a TCP port and one network each, and nobody else. None is a carrier that says
+    nothing about its firewall, which the kernel then leaves alone; an empty one lets nobody in.
     """
 
     node: str
@@ -122,6 +172,8 @@ class Proxmox(NamedTuple):
     memory: int = DEFAULT_MEMORY_MB
     disk: int = DEFAULT_DISK_GB
     ssh_key: str = ""
+    ca_file: str = ""
+    firewall: "tuple[tuple[int, str], ...] | None" = None
 
 
 class Portainer(NamedTuple):
@@ -162,6 +214,41 @@ class Runner(NamedTuple):
     token_from: str
 
 
+class NexusRepository(NamedTuple):
+    """One repository of the package server: a copy of what `upstream` serves, filled as it is asked for."""
+
+    name: str
+    format: str
+    upstream: str
+
+
+#: The repositories every server the kernel sets up has. THE NAMES ARE FIXED, because everybody who loads through the
+#: server derives an address from them.
+NEXUS_REPOSITORIES: tuple[NexusRepository, ...] = (
+    NexusRepository("docker-hub", "docker", "https://registry-1.docker.io"),
+    NexusRepository("ghcr", "docker", "https://ghcr.io"),
+    NexusRepository("npm", "npm", "https://registry.npmjs.org/"),
+    NexusRepository("pypi", "pypi", "https://pypi.org/"),
+    NexusRepository("maven-central", "maven", "https://repo1.maven.org/maven2/"),
+    NexusRepository("gradle-plugins", "maven", "https://plugins.gradle.org/m2/"),
+    NexusRepository("nuget", "nuget", "https://api.nuget.org/v3/index.json"),
+    NexusRepository("files-github", "raw", "https://github.com/"),
+    NexusRepository("files-nodejs", "raw", "https://nodejs.org/dist/"),
+)
+
+
+class Nexus(NamedTuple):
+    """The package server's half (si#1393). `repositories` are the kernel's and then the added ones.
+
+    `host` is the public name the carrier's proxy has a certificate for, `port` where that proxy finds the server on the
+    carrier's 127.0.0.1."""
+    host: str
+    port: int
+    keep_days: int
+    password_from: str
+    repositories: tuple[NexusRepository, ...] = NEXUS_REPOSITORIES
+
+
 class Carrier(NamedTuple):
     """One named carrier: a machine, and what the kernel installs on it - and either half may be absent.
 
@@ -199,6 +286,10 @@ class Carrier(NamedTuple):
     runner: "Runner | None" = None
     #: Whether this carrier has the shared proxy (si#1338), so that its environments can be reached under names.
     proxy: bool = False
+    #: How that proxy gets certificates (si#1408), or None when it gets none.
+    certificates: "Certificates | None" = None
+    #: The network's package server, when it stands on this carrier (si#1393).
+    nexus: "Nexus | None" = None
 
 
 def _block(spec: Mapping, key: str, allowed: tuple[str, ...], where: str) -> Mapping:
@@ -225,7 +316,8 @@ def _what(key: str) -> str:
     return {"proxmox": "which node the carrier stands on",
             "portainer": "where the Portainer on it answers",
             "runner": "which repository the runner on it registers on",
-            "proxy": "whether it has the shared proxy (write `proxy: {}`)"}.get(key, f"the `{key}:` half")
+            "proxy": "whether it has the shared proxy (write `proxy: {}`)",
+            "nexus": "how the package server on it is set up"}.get(key, f"the `{key}:` half")
 
 
 def _carrier(name: str, spec: object, where: str) -> Carrier:
@@ -267,12 +359,35 @@ def _carrier(name: str, spec: object, where: str) -> Carrier:
                 f"on a machine you built yourself by hand")
         runner = _runner(_block(spec, "runner", RUNNER_KEYS, where), name, where)
 
+    if machine is not None and machine.firewall is not None:
+        needed = [SSH_PORT] * ("portainer" in spec or runner is not None) + [PORTAINER_PORT] * ("portainer" in spec)
+        shut = [port for port in needed if port not in {port for port, _ in machine.firewall}]
+        if shut:
+            raise ValueError(f"{where}'s `proxmox: firewall:` lets nobody in at port {', '.join(map(str, shut))}, where "
+                             f"`deploy carrier` reaches the carrier ({SSH_PORT} is SSH, {PORTAINER_PORT} Portainer). Add it, "
+                             f"`from:` the machine that runs the command")
+
+    certificates = None
     if "proxy" in spec:
-        _block(spec, "proxy", PROXY_KEYS, where)
+        proxy = _block(spec, "proxy", PROXY_KEYS, where)
+        if "certificates" in proxy:
+            certificates = _certificates(proxy["certificates"], f"{where}'s `proxy: certificates:`")
         if "portainer" not in spec:
             raise ValueError(
                 f"{where} declares a `proxy:` and no `portainer:`. The proxy is a stack in that Portainer, so nothing "
                 f"could set it up; add the `portainer:` half, or strike `proxy:`")
+
+    nexus = None
+    if "nexus" in spec:
+        nexus = _nexus(_block(spec, "nexus", NEXUS_KEYS, where), where)
+        if "portainer" not in spec:
+            raise ValueError(
+                f"{where} declares a `nexus:` and no `portainer:`. The package server is a stack in that Portainer, so "
+                f"nothing could set it up; add the `portainer:` half, or strike `nexus:`")
+        if certificates is None:
+            raise ValueError(
+                f"{where} declares a `nexus:` and no `proxy: certificates:`. The package server is reached over HTTPS alone, "
+                f"through the carrier's proxy, which needs a certificate for {nexus.host}")
 
     if "portainer" not in spec:
         if machine is None:
@@ -318,7 +433,98 @@ def _carrier(name: str, spec: object, where: str) -> Carrier:
                    portainer=Portainer(url_from=url_from, endpoint=endpoint,
                                        insecure=_insecure(portainer, "portainer", where),
                                        from_estate=from_estate),
-                   runner=runner, proxy="proxy" in spec)
+                   runner=runner, proxy="proxy" in spec, certificates=certificates, nexus=nexus)
+
+
+def _certificates(block: object, at: str) -> Certificates:
+    """How the shared proxy gets its certificates, validated (si#1408)."""
+    if not isinstance(block, Mapping):
+        raise ValueError(f"{at} must be a mapping with a `dns_provider:`, not {type(block).__name__}")
+    unknown = sorted(str(key) for key in block if key not in CERTIFICATES_KEYS)
+    if unknown:
+        raise ValueError(f"{at} does not take {', '.join(unknown)}, it takes {', '.join(CERTIFICATES_KEYS)}. A token is read "
+                         f"from the environment and never stands here")
+    provider = str(block.get("dns_provider") or "").strip()
+    if not _DNS_PROVIDER.fullmatch(provider):
+        raise ValueError(f"{at} `dns_provider:` must be the name Traefik gives whoever serves the zone of the names, such as "
+                         f"cloudflare, got {provider!r}")
+    names = block.get("dns_variables") or ()
+    if not isinstance(names, (list, tuple)) or not all(_VARIABLE.fullmatch(str(name)) for name in names):
+        raise ValueError(f"{at} `dns_variables:` must be a list with the names of the environment variables Traefik reads for "
+                         f"{provider}. A name, never the token itself")
+    staging = block.get("staging", False)
+    if not isinstance(staging, bool):
+        raise ValueError(f"{at} `staging:` must be true or false, got {staging!r}")
+    wait = block.get("wait", DEFAULT_WAIT_S)
+    if not isinstance(wait, int) or isinstance(wait, bool) or wait < 0:
+        raise ValueError(f"{at} `wait:` must be a whole number of seconds, got {wait!r}")
+    return Certificates(provider, tuple(str(name) for name in names), staging, wait)
+
+
+def _nexus(block: Mapping, where: str) -> Nexus:
+    """The package server's half, validated (si#1393). No default for the port and the days: the first is what everybody
+    else has to write down, the second decides what is deleted."""
+    at = f"{where}'s `nexus:`"
+    host = str(block.get("host") or "").strip().lower()
+    if not host:
+        raise ValueError(f"{at} declares no `host:`, the public name the server answers under. It is reached over HTTPS "
+                         f"alone, and its certificate is made for that name")
+    if not _PUBLIC_NAME.fullmatch(host):
+        raise ValueError(f"{at} `host:` is {host!r}, and nobody makes a certificate for that: it is a public name such as "
+                         f"packages.example.org, without a scheme and a port")
+    if block.get("port") is None:
+        raise ValueError(f"{at} declares no `port:`, so nothing says where on the carrier's 127.0.0.1 the "
+                         f"proxy finds the server")
+    port = block["port"]
+    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+        raise ValueError(f"{at} `port:` must be a number from 1 to 65535, got {port!r}")
+    if block.get("keep_days") is None:
+        raise ValueError(f"{at} declares no `keep_days:`, so nothing says after how many days without a request a "
+                         f"package is removed")
+    keep = block["keep_days"]
+    if not isinstance(keep, int) or isinstance(keep, bool) or keep < 1:
+        raise ValueError(f"{at} `keep_days:` must be a whole number of days, at least 1, got {keep!r}")
+    password_from = str(block.get("password_from") or "").strip()
+    if not password_from:
+        raise ValueError(f"{at} declares no `password_from:`, so nothing says where the administrator's password is read "
+                         f"from. It is a PREFIX, not a value: `password_from: PACKAGES` means PACKAGES_PASSWORD")
+    added = block.get("repositories") or ()
+    if not isinstance(added, (list, tuple)) or not all(isinstance(entry, Mapping) for entry in added):
+        raise ValueError(f"{at} `repositories:` must be a list of `{{name, format, upstream}}` entries")
+    repositories: tuple[NexusRepository, ...] = NEXUS_REPOSITORIES
+    for entry in added:
+        one = _nexus_repository(entry, at)
+        # Nexus compares names without their case
+        if any(one.name.lower() == known.name.lower() for known in repositories):
+            raise ValueError(f"{at} `repositories:` names {one.name} twice; the kernel's own are "
+                             f"{', '.join(known.name for known in NEXUS_REPOSITORIES)}")
+        repositories = (*repositories, one)
+    return Nexus(host, port, keep, password_from, repositories)
+
+
+def _nexus_repository(entry: Mapping, at: str) -> NexusRepository:
+    """One added repository."""
+    unknown = sorted(str(key) for key in entry if key not in NEXUS_REPOSITORY_KEYS)
+    if unknown:
+        raise ValueError(f"{at}: an entry of `repositories:` does not take {', '.join(unknown)}, it takes "
+                         f"{', '.join(NEXUS_REPOSITORY_KEYS)}")
+    said = {key: str(entry.get(key) or "").strip() for key in NEXUS_REPOSITORY_KEYS}
+    for key, value in said.items():
+        if not value:
+            raise ValueError(f"{at}: an entry of `repositories:` ({said['name'] or 'without a name'}) names no `{key}:`")
+    if not _NEXUS_NAME.fullmatch(said["name"]):
+        raise ValueError(f"{at}: {said['name']!r} is no name Nexus accepts for a repository: letters, digits, `-`, `_` "
+                         f"and `.`, not starting with `_` or `.`")
+    if said["format"] not in NEXUS_FORMATS:
+        raise ValueError(f"{at}: the repository {said['name']} has the format {said['format']!r}, and the kernel does not "
+                         f"know how to create it; it takes {', '.join(NEXUS_FORMATS)}")
+    address = urllib.parse.urlsplit(said["upstream"])
+    if address.scheme not in ("http", "https") or not address.hostname:
+        raise ValueError(f"{at}: the `upstream:` of {said['name']} is no http address")
+    if address.username is not None or address.password is not None:
+        raise ValueError(f"{at}: the `upstream:` of {said['name']} carries a login. Everybody in the network may read what "
+                         f"the server copies, so only public packages belong there")
+    return NexusRepository(said["name"], said["format"], said["upstream"])
 
 
 def _runner(block: Mapping, name: str, where: str) -> Runner:
@@ -465,6 +671,10 @@ def _proxmox(block: Mapping, node: str, kind: str, where: str) -> Proxmox:
     states what it wants differently and stays silent about the rest.
     """
     insecure = _insecure(block, "proxmox", where)
+    ca_file = str(block.get("ca_file") or "").strip()
+    if insecure and ca_file:
+        raise ValueError(f"{where}'s `proxmox:` declares `insecure: true` and a `ca_file:`. With the first nobody checks "
+                         f"Proxmox's certificate, so the second is never asked; strike `insecure:`")
     # NO RULE THAT THE PREFIX BE UPPER CASE, and it was written and then struck rather than never
     # considered. CLAUDE.md's first question is whether it forbids something a product might
     # legitimately want: a lower-case environment variable is perfectly legal on every platform this
@@ -485,7 +695,43 @@ def _proxmox(block: Mapping, node: str, kind: str, where: str) -> Proxmox:
         memory=_positive(block, "memory", DEFAULT_MEMORY_MB, where),
         disk=_positive(block, "disk", DEFAULT_DISK_GB, where),
         ssh_key=str(block.get("ssh_key", "")).strip(),
+        ca_file=ca_file,
+        firewall=_firewall(block["firewall"], f"{where}'s `proxmox: firewall:`") if "firewall" in block else None,
     )
+
+
+def _firewall(raw: object, at: str) -> tuple[tuple[int, str], ...]:
+    """Who gets in, as one port and one network each (si#1409): Proxmox takes no IPv4 beside IPv6 in one rule, and no more
+    than 15 ports."""
+    if not isinstance(raw, (list, tuple)) or not all(isinstance(rule, Mapping) for rule in raw):
+        raise ValueError(f"{at} must be a list of rules such as `{{ ports: [80, 443], from: 192.0.2.0/24 }}`, got {raw!r}. "
+                         f"Leave it out and the kernel leaves the firewall alone")
+    opened: dict[tuple[int, str], None] = {}
+    for rule in raw:
+        unknown = sorted(str(key) for key in rule if key not in FIREWALL_KEYS)
+        if unknown:
+            raise ValueError(f"{at}: a rule does not take {', '.join(unknown)}, it takes {', '.join(FIREWALL_KEYS)}. Every "
+                             f"rule is for TCP and lets in; everything else stays out")
+        ports, sources = rule.get("ports"), rule.get("from")
+        # "80" is what firn writes for `ports = 80, 443` in a model
+        if not isinstance(ports, (list, tuple)) or not ports or not all(
+                str(port).isdecimal() and 1 <= int(str(port)) <= 65535 for port in ports):
+            raise ValueError(f"{at}: `ports:` must be a list of numbers from 1 to 65535, got {ports!r}")
+        if not sources:
+            raise ValueError(f"{at}: the rule for {', '.join(map(str, ports))} names no `from:`, so nothing says who may "
+                             f"in. `from: 0.0.0.0/0` is everybody")
+        for source in sources if isinstance(sources, (list, tuple)) else [sources]:
+            try:
+                network = ipaddress.ip_network(str(source))
+            except ValueError as error:
+                raise ValueError(f"{at}: {source!r} is no network ({error}); write it as `192.0.2.0/24`, or `192.0.2.7` "
+                                 f"for one machine") from None
+            if "%" in str(source):
+                raise ValueError(f"{at}: {source!r} is no network Proxmox knows: what follows the `%` is an interface of one "
+                                 f"machine")
+            one = network.num_addresses == 1
+            opened.update({(int(str(port)), str(network.network_address if one else network)): None for port in ports})
+    return tuple(opened)
 
 
 def declared(data: Mapping[str, object], source: str = "manifest") -> dict[str, Carrier]:

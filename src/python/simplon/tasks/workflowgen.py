@@ -74,7 +74,7 @@ import yaml
 
 from simplon.manifest import artifactsection, context, launcherenv, results, runners, signatures, sources, treeform
 from simplon.model import task, workflowschema
-from simplon.adapters import disk, docker, estates
+from simplon.adapters import disk, docker, estates, pins
 from simplon.model.command import EnvValue, TaskCommand, param_value
 from simplon.manifest.load import Manifest
 from simplon.tasks import buildcopy, cachehandoff, handoff
@@ -105,15 +105,15 @@ EXTENSIONS = ("*.yml", "*.yaml")
 #: `checkout` carries si#3's `fetch-depth: 0` invariant, which must not be a thing a product remembers.
 #: `setup-python` is how the launcher gets an interpreter to build its venv with; a job that declares no
 #: `python:` gets neither the step nor an opinion.
-CHECKOUT_ACTION = "actions/checkout@v4"
-SETUP_PYTHON_ACTION = "actions/setup-python@v5"
+CHECKOUT_ACTION = pins.action("actions/checkout")
+SETUP_PYTHON_ACTION = pins.action("actions/setup-python")
 
-#: si#344 C.4: the two actions an artifact crosses a job boundary with. Pinned like the checkout.
+#: si#344 C.4: the two actions an artifact crosses a job boundary with.
 #: The download is at its current major, v8, held by `test_workflow_handoff` (si#1311). It fails on a digest that does
 #: not match and runs on node24, so it needs an Actions runner 2.327.1 or newer; an older one refuses the job by name
 #: before its first step. The upload stays: v4 writes what v8 reads.
-UPLOAD_ACTION = "actions/upload-artifact@v4"
-DOWNLOAD_ACTION = "actions/download-artifact@v8"
+UPLOAD_ACTION = pins.action("actions/upload-artifact")
+DOWNLOAD_ACTION = pins.action("actions/download-artifact")
 
 #: si#1265: the two halves of actions/cache a derived host job keeps its toolchain downloads across runs with
 #: (`dist_cache_steps`): the pair `cachehandoff` pins, and says why by commit.
@@ -121,22 +121,20 @@ CACHE_RESTORE_ACTION = cachehandoff.RESTORE_ACTION
 CACHE_SAVE_ACTION = cachehandoff.SAVE_ACTION
 
 #: si#862: the three actions the derived `docs` and `pages` jobs of release.yml deploy a website with (si#851's
-#: pair). Pinned by tag like the checkout, at the versions simplon's hand-written jobs ran green with.
-UPLOAD_PAGES_ACTION = "actions/upload-pages-artifact@v3"
-CONFIGURE_PAGES_ACTION = "actions/configure-pages@v5"
-DEPLOY_PAGES_ACTION = "actions/deploy-pages@v4"
+#: pair), at the versions simplon's hand-written jobs ran green with.
+UPLOAD_PAGES_ACTION = pins.action("actions/upload-pages-artifact")
+CONFIGURE_PAGES_ACTION = pins.action("actions/configure-pages")
+DEPLOY_PAGES_ACTION = pins.action("actions/deploy-pages")
 
-#: si#534: the action a `token: app` leaf's token is minted with, pinned by SHA because it handles a
-#: private key. Measured on 2026-10-24: that SHA is the v3.2.0 tag, whose `app-id` input is deprecated, so
+#: si#534: the action a `token: app` leaf's token is minted with. Measured on 2026-10-24 on v3.2.0, whose `app-id` input is deprecated, so
 #: the step names the app by `client-id`. The leaf reads the token from the env name below, never from a
 #: `run:` line.
-APP_TOKEN_ACTION = "actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1"
-APP_TOKEN_VERSION = "v3.2.0"
+APP_TOKEN_ACTION = pins.action("actions/create-github-app-token")
+APP_TOKEN_VERSION = pins.version_of(APP_TOKEN_ACTION)
 
-#: si#570: the action a release's `ci: emulates:` registers its platforms with, pinned by SHA like the app
-#: token's. It is the one simplon's own CI used for si#552 (#557); the image it runs is the kernel's own
+#: si#570: the action a release's `ci: emulates:` registers its platforms with. It is the one simplon's own CI used for si#552 (#557); the image it runs is the kernel's own
 #: binfmt pin, `labhost.BINFMT_IMAGE`, so `support runner arm64` and the workflow cannot drift apart.
-QEMU_ACTION = "docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1"
+QEMU_ACTION = pins.action("docker/setup-qemu-action")
 EMULATES_KEY = "emulates"
 #: The name the minted token reaches its leaf in, written once where the launcher derives it (si#1184).
 APP_TOKEN_ENV = launcherenv.APP_TOKEN
@@ -528,7 +526,10 @@ WINDOWS_GIT_NAME = "Configure git for a Windows checkout"
 PRE_CHECKOUT_NAMES = (REAP_NAME, RECLAIM_NAME)
 #: Every step the kernel puts ahead of the checkout, the fork refusal and the Windows git configuration included:
 #: what a reader of a job's own steps looks past.
-KERNEL_STEP_NAMES = (*PRE_CHECKOUT_NAMES, EMPTY_NAME, FORK_NAME, WINDOWS_GIT_NAME)
+#: si#1402: the step after an upload that only a person reads (`_upload_for_people`), for the report and the other files.
+REPORT_LOST_NAME = "Say that the report was not uploaded"
+EVIDENCE_LOST_NAME = "Say that the results beside the report were not uploaded"
+KERNEL_STEP_NAMES = (*PRE_CHECKOUT_NAMES, EMPTY_NAME, FORK_NAME, WINDOWS_GIT_NAME, REPORT_LOST_NAME, EVIDENCE_LOST_NAME)
 
 
 def _fork_step() -> Step:
@@ -1234,7 +1235,7 @@ def _note_of(spec: Mapping[str, object], runner: "runners.Runner | None") -> str
         # si#997: which interpreter the job gets is the job's `python:`, so the note says it per job. The kind's
         # line used to announce `setup-python` above every derived ci.yml, none of which ran it.
         python = spec.get("python")
-        said += (f" `{SETUP_PYTHON_ACTION}` puts Python {python} here, and the launcher builds its venv with it."
+        said += (f" `{SETUP_PYTHON_ACTION.partition('@')[0]}` puts Python {python} here, and the launcher builds its venv with it."
                  if python is not None else
                  " This job pins no Python, so the launcher builds its venv with the runner's own python3.")
     # WRAPPED, because the table's line is one sentence of prose and every other note in these files is
@@ -1317,7 +1318,7 @@ def refuse_a_pin_it_cannot_honour(runner: "runners.Runner", python: object, wher
     if not runner.setup_python:
         raise ValueError(
             f"{where}: '{runner.kind}' cannot be handed an interpreter by "
-            f"`{SETUP_PYTHON_ACTION}`, so `python: {python!r}` is a pin that cannot be honoured - "
+            f"`{SETUP_PYTHON_ACTION.partition('@')[0]}`, so `python: {python!r}` is a pin that cannot be honoured - "
             f"and a pin that cannot be honoured reads as a guarantee and is a wish. {runner.why} "
             f"Drop it, or put an interpreter where the runner can find it, which is a statement "
             f"about a machine and not about this product")
@@ -1806,7 +1807,7 @@ RELEASE_ARCHIVE = "allure-report"
 REPORT_TASK = "test:report"
 
 RELEASE_ARCHIVE_NOTE = """si#509 (si#248): the test results of THIS run, the one that gated the release, archived
-whether it went green or red. Kernel-owned: every derived release job ends with these two steps."""
+whether it went green or red. Kernel-owned: every derived release job ends with these steps."""
 
 
 def _release_archive(manifest: Manifest, reports: "str | None" = None) -> "tuple[tuple[Step, ...], str]":
@@ -1834,7 +1835,7 @@ def _release_archive(manifest: Manifest, reports: "str | None" = None) -> "tuple
     group, name = leaves[0]
     return (Step(command=f"{group.replace('.', ' ')} {name}", modifiers={"if": "always()"},
                  note=RELEASE_ARCHIVE_NOTE),
-            report_upload(reports)), ""
+            *report_upload(reports)), ""
 
 
 #: si#1279: the step that uploads one test phase's results, where a job runs several.
@@ -1845,25 +1846,44 @@ echo "The early upload of the results of \`$WORDS\` failed; the run went on." >>
 """
 
 
-def report_upload(reports: str, name: str = RELEASE_ARCHIVE) -> Step:
+#: si#1402: the step after an upload that no job of the run reads. The upload is tolerated, so this one decides: a failed
+#: upload is a warning, and a report that was never written is red. `$NEEDED` is the pattern one file has to match, empty
+#: where a missing file is no failure of the upload.
+UPLOAD_LOST_SCRIPT = r"""if [ -n "$NEEDED" ] && ! compgen -G "$NEEDED" > /dev/null; then
+  echo "::error title=There is no $ARCHIVE::Nothing was there to upload: no file matches $NEEDED. The step that writes it says why."
+  echo "There is no \`$ARCHIVE\`: no file matches \`$NEEDED\`." >> "$GITHUB_STEP_SUMMARY"
+  exit 1
+fi
+echo "::warning title=$ARCHIVE was not uploaded::The upload failed; the step above says why. No job reads this file, so the run goes on, and the verdict of the tests is their own steps'."
+echo "\`$ARCHIVE\` is missing: its upload failed, and the log of that step says why. The verdict of the tests is not affected." >> "$GITHUB_STEP_SUMMARY"
+"""
+
+
+def _upload_for_people(ident: str, lost: str, name: str, path: str, missing: str, needed: str = "") -> tuple[Step, Step]:
+    """si#1402 (the maintainer, 2026-12-27): the upload of files only a person downloads, and the step that says when it
+    failed. Storage that is full is no verdict about the product, so it turns no green run red."""
+    upload = {"uses": UPLOAD_ACTION, "id": ident, "if": "always()", "continue-on-error": True,
+              "with": {"name": name, "path": path, "if-no-files-found": missing, "retention-days": 90}}
+    said = {"name": lost, "if": f"${{{{ always() && steps.{ident}.outcome == 'failure' }}}}",
+            "shell": "bash", "env": {"ARCHIVE": name, "NEEDED": needed}, "run": UPLOAD_LOST_SCRIPT}
+    return Step(verbatim=upload), Step(verbatim=said)
+
+
+def report_upload(reports: str, name: str = RELEASE_ARCHIVE) -> tuple[Step, Step]:
     """The upload of the rendered test report under `reports` (si#509), shared by the release job and the
-    derived CI (si#858): `if: always()` and `if-no-files-found: error`, so "no archive" is never green. `name`
-    differs only where several jobs of one run upload a report (si#860, ci-scheduled.yml)."""
-    return Step(verbatim={"uses": UPLOAD_ACTION, "if": "always()",
-                          "with": {"name": name, "path": f"{reports.rstrip('/')}/*.html",
-                                   "if-no-files-found": "error", "retention-days": 90}})
+    derived CI (si#858): `if: always()`, and a run that rendered no report is red, so "no archive" is never green.
+    `name` differs only where several jobs of one run upload a report (si#860, ci-scheduled.yml)."""
+    path = f"{reports.rstrip('/')}/*.html"
+    return _upload_for_people("upload_report", REPORT_LOST_NAME, name, path, "error", needed=path)
 
 
-def evidence_upload(name: str, paths: "Sequence[str]") -> Step:
+def evidence_upload(name: str, paths: "Sequence[str]") -> tuple[Step, Step]:
     """si#1114: the second upload of a derived gate's file, after `report_upload`: the other files the run's
     declarations say it left (the junit, the failure list, the logs), one path per line, as `<name>-evidence`.
     Its own step, so the HTML stays required on its own (review of #1179): one upload over both would go green on a
     run that rendered no report as long as a junit was there. A file of these that is missing is a warning here, not
-    a red: `test:failures` already says NO VERDICT for a missing junit. A failed upload stays red (Marco 2026-12-12):
-    a lost report is a missing verdict."""
-    return Step(verbatim={"uses": UPLOAD_ACTION, "if": "always()",
-                          "with": {"name": f"{name}-evidence", "path": "\n".join(paths) + "\n",
-                                   "if-no-files-found": "warn", "retention-days": 90}})
+    a red: `test:failures` already says NO VERDICT for a missing junit."""
+    return _upload_for_people("upload_evidence", EVIDENCE_LOST_NAME, f"{name}-evidence", "\n".join(paths) + "\n", "warn")
 
 
 def phase_upload(words: str, name: str, paths: "Sequence[str]", phase: str, ident: str) -> tuple[Step, Step]:
@@ -1876,7 +1896,7 @@ def phase_upload(words: str, name: str, paths: "Sequence[str]", phase: str, iden
     results, so nothing is uploaded under its name. One that ran and left no file is a warning of this step, which
     names the phase and the paths, and never a red: the phase's own step carries its verdict.
 
-    A failed upload is a warning too, unlike the ones at the end: it is a copy made early, and red it would skip every
+    A failed upload is a warning, like the ones at the end (si#1402). Red it would skip every
     later step that waits for `success()`, a Deploy and what waits for it."""
     upload = {"name": PHASE_UPLOAD_NAME.format(words=words), "id": ident, "uses": UPLOAD_ACTION,
               "if": f"${{{{ always() && steps.{phase}.outcome != 'skipped' }}}}", "continue-on-error": True,
@@ -2982,7 +3002,7 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         # different checkout says `checkout: false` and writes its own, which is visible in the manifest
         # and therefore arguable; a defaulted-away one would not be.
         lines += _comment(CHECKOUT_NOTE, "      ", manifest)
-        lines.append(f"      - uses: {CHECKOUT_ACTION}")
+        lines.append(f"      - uses: {CHECKOUT_ACTION} # {pins.version_of(CHECKOUT_ACTION)}")
         lines.append("        with:")
         lines.append(f"          fetch-depth: {FETCH_DEPTH}")
         if job.checkout_ref:
@@ -2992,7 +3012,7 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         lines += _comment(NO_PERSIST_NOTE, "          ", manifest)
         lines.append("          persist-credentials: false")
     if job.python:
-        lines.append(f"      - uses: {SETUP_PYTHON_ACTION}")
+        lines.append(f"      - uses: {SETUP_PYTHON_ACTION} # {pins.version_of(SETUP_PYTHON_ACTION)}")
         lines.append("        with:")
         lines.append(f"          python-version: {_scalar(job.python)}")
 
@@ -3185,7 +3205,7 @@ def _dumped_step(step: Mapping[str, object], indent: str) -> list[str]:
                      allow_unicode=True, width=100)
     if anchor := cachehandoff.anchor(step.get("run")):
         text = text.replace("  run: |\n", f"  run: {_NAMED}{anchor} |\n", 1)
-    version = cachehandoff.PINNED_VERSIONS.get(str(step.get("uses")))
+    version = pins.version_of(str(step.get("uses")))
     if version:
         text = text.replace(f"uses: {step['uses']}\n", f"uses: {step['uses']} # {version}\n", 1)
     return [f"{indent}{line}".rstrip() for line in text.rstrip("\n").splitlines()]

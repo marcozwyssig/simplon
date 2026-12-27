@@ -754,7 +754,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `lab_egress:` | the lab egress helper | the host interface a lab reaches the outside through |
 | `layout:` | `build:toolchain`, `test:*`, `docs:acceptance` | where inside your tree a containerised command runs, and which directory holds the tests above the acceptance line, and (si#936) the `src/<technology>/<project>` template and its project maps |
 | `merge:` | the derived auto-merge workflow (si#874) | `auto`, the only value: the kernel derives `auto-merge.yml`, which merges a labelled pull request once every run for its commit is green |
-| `nexus:` | the `nexus` commands | the proxy repositories, the compose file and the container this product runs |
+| `nexus:` | the `nexus` commands of a product that runs a Nexus of its own | the proxy repositories, the compose file and the container this product runs |
 | `node:` | `support:install` | only with `node` in `toolchains:`, and then required (si#921): `version:`, the Node release (`x.y.z`) `support install` puts into `build/tools/node-v<version>/`, with `node`, `npm` and `npx` linked into `build/tools/bin`. The kernel pins no Node of its own, so `node` declared without a version is refused naming the section, and so is a version that is not `x.y.z` and a `node:` section without the toolchain |
 | `output:` | every producing coordinate | the one directory this product's build writes into, as `<output>/<kind>/`. Defaults to `build` |
 | `releases:` | `test:release-notes` | `page:`, `from:` and `complete_from:`, the three values that gate says what it measures against |
@@ -1239,7 +1239,7 @@ artifacts:
 ```
 
 **`platforms:`** sends the build through `docker buildx bake` with a builder called `simplon` (created
-with the docker-container driver the first time, and never made your current builder). `build:image`
+with the docker-container driver the first time, and never made your current builder; it runs the BuildKit the kernel names by digest, and one that runs another is made again with its cache, unless a build is using it). `build:image`
 loads each platform into the daemon under its own reference - `ghcr.io/example/app:1.0-linux-arm64` - and
 tags the host's own platform under the plain reference too, so anything that runs the image by name still
 does. `build:image` and `test:image` both take `platform:` to work on one declared platform only - pin
@@ -3614,15 +3614,15 @@ ci:
   pytest gate's `junit:` in the reports dir, the JUnit XML at the top of every `results_from:`, `failures.txt`
   where the job runs `test:failures`, and the directory `suites: logs:` names (netctl's container logs). The
   HTML keeps its own upload, where a missing report is red as before; a missing evidence file is a warning,
-  since `test:failures` already says NO VERDICT for a missing junit. A failed upload of either stays red
-  (si#509): a lost report is a missing verdict. ci.yml gets the HTML upload alone, as before. **Each test member's
+  since `test:failures` already says NO VERDICT for a missing junit. A failed upload of either is a
+  warning that names it, in the log and in the run's summary (si#1402): no job reads it, and the verdict is the tests' own. ci.yml gets the HTML upload alone, as before. **Each test member's
   results are also uploaded as it finishes** (si#1279), where the job runs more than one: right after its step, unless
   that step was skipped, as `<report name>-<command>` (`allure-report-test-lab-test-system`), with the gate's `junit:`,
   the JUnit XML of its `results_from:` and its own record. A job that meets its time limit in a step the runner does not
   end starts no later step, `always()` or not, so what is uploaded only at the end is lost. A member's gate is the one
   its `test:gate` runs, the one whose `command:` it is, or the one it is named after as `test <gate>`. A member that ran
   and left no file is a warning at the step named after it. A failed early upload is a warning too and decides nothing
-  about the steps after it; the uploads at the end stay red on failure. The job's comment names every test member with
+  about the steps after it. The job's comment names every test member with
   no early upload, or only part of one, and why: it is no gate, it is `test:accept` (every gate in one step), its gate
   names no file it leaves, or another member may write the same path, so nothing says whose file it is. The failure list
   is written after the tests, so it is in the evidence upload alone. **The logs join the early uploads with `suites:
@@ -3826,7 +3826,12 @@ result.
   when the file is missing or is not that file. What crosses holds exactly the one expected file and is refused otherwise;
   nothing of it is written into the checkout before that is known. The run's summary names each file with its size, sha256 and job.
 - **Re-running only the failed jobs works** as long as GitHub holds the files. It removes what nobody read for 7 days. The
-  red job then says so, and the way out is to re-run all jobs.
+  red job then says so, with the job that built the file. **The way out depends on whether one of those jobs has published** (si#1404):
+  - **None of the jobs that depend on it has published:** re-run the job that built it, alone. GitHub then also re-runs every job that depends on it,
+    those that were green included. The others keep their results.
+  - **One of those jobs has published already:** do not re-run. The build gives other bytes, and the jobs that published would run again: a
+    registry that keeps a version refuses them or stays with the old ones, and an image's tag is overwritten. Release the
+    next version.
 - **When no job failed or was cancelled**, the last job, `handoff-cleanup`, removes the run's files. Otherwise they stay, so
   that the failed jobs can be run again. Its own red never turns the run red.
 - **It needs zstd**, because an entry is found again only with the same compression. GitHub's machines have it. On a
@@ -4143,6 +4148,17 @@ six products have six layouts - one is an Eclipse plugin tree, one has no `src/`
 stated one layout and held products to it would refuse five of the six. So this section lets a product
 *say* what the kernel was otherwise guessing; it never rules on a tree.
 
+**`python_roots:` puts further directories on the import path** (si#1053), after the orchestrator's own and before the caller's
+`PYTHONPATH`, on the venv route and in the container:
+
+```yaml
+layout:
+  python_roots: [deploy/provision/labgen/src/python]
+```
+
+Both launchers carry the list, so run `support launchers` after a change. A directory that is not there is refused then,
+because Python itself passes over it in silence.
+
 **An absent section is the normal case**, and its defaults are exactly what the kernel assumed before it
 existed - so a manifest that says nothing runs the line it ran yesterday. The cost is stated rather than
 left to be found: a section name mistyped as `layotu:` is silent, and only a key mistyped *inside* a
@@ -4304,7 +4320,7 @@ carriers:
     proxmox:
       endpoint: https://10.0.0.6:8006/
       token_from: PROXMOX       # a PREFIX -> PROXMOX_API_TOKEN; never the token itself
-      insecure: true            # only for a self-signed certificate; the default verifies
+      ca_file: deploy/pve-root-ca.pem   # who signed Proxmox's certificate; see below
       node: pve1
       kind: lxc                 # or vm - the choice is per environment
       template: local:vztmpl/debian-13-standard_amd64.tar.zst
@@ -4313,6 +4329,9 @@ carriers:
       memory: 2048
       disk: 4
       ssh_key: "ssh-ed25519 AAAAC3Nz... you@host"
+      firewall:                 # who gets in; left out, the kernel leaves the firewall alone
+        - { ports: [80, 443], from: 192.0.2.0/24 }
+        - { ports: [22, 9443], from: [192.0.2.10, 192.0.2.11] }
     portainer:
       url_from: PORTAINER       # a PREFIX, never a value
       endpoint: 1               # Portainer's own id; 1 is what a single-host install has
@@ -4402,6 +4421,73 @@ either: on Debian 13 with kernel 7.0, overlay2 and cgroup v2, `docker run hello-
 **`insecure:` must be `true` or `false`, never a string.** Every non-empty string is truthy, so
 `insecure: "no"` would mean the opposite of what it says. It is the one value here that is refused
 rather than read leniently.
+
+**`ca_file:` names the certificate authority that signed Proxmox's certificate** (si#1410), as a PEM file, by its path from
+the product's root. A certificate is public, so commit it. Proxmox makes an authority of its own at its installation, and that one
+is `/etc/pve/pve-root-ca.pem` on the node. The kernel and Pulumi trust it beside the authorities the system knows, and refuse a
+server signed by anybody else, before anything is made. The name in `endpoint:` has to be one the certificate is for. Without
+`ca_file:` and with a certificate no known authority signed, `insecure: true` goes on as before, and nobody checks whom the kernel
+talks to. The two together are refused. Measured with the pinned Pulumi image and its provider against a local TLS server.
+
+**A container deleted by hand in Proxmox** is named by the run, with the one file of Pulumi's state to delete. The run after that makes a
+new container. A container that was moved to another node, or that the token may not see, looks the same to the run, so look in Proxmox
+before you delete the file.
+
+**A container that has the carrier's name and is not in Pulumi's state** stops the run before anything is made, with its number and node,
+because Proxmox would take a second one of the same name. If it is this carrier, bring the state file back. Otherwise rename or remove
+the container. A run that was cut off while Proxmox made the container leaves one too: remove it. The run finds it on every node, as far as
+the token sees it. Once the state holds the carrier, the run uses that one by its number, and warns about another one of the same name on the node.
+
+**The container is recognised by its SSH host key** (si#1410). Proxmox makes new keys in each container it creates and writes their
+fingerprints into the log of that task. The first `deploy carrier` compares the key the container shows with that log, and keeps
+it in `deploy/carriers/<carrier>.known_hosts`. **Commit that file** beside the state: from then on only this key is accepted. It is
+kept under the carrier's name, so a new address from DHCP changes nothing. When the keys differ, nothing is sent to the machine and
+the run is red.
+
+- **When `deploy carrier` itself builds the container anew**, after another `template:` for example, it compares the new key with the log
+  of that creation and replaces the file. Commit it again. When Proxmox shows no such log, the run is red.
+- For a container that somebody else rebuilt on purpose, delete the file and run again. The same holds when the file has no line
+  `# built`, because then the run cannot tell its own rebuild from another one.
+- A carrier whose creation log is gone is taken as it is. The run says that its key is unchecked, and prints the command
+  that shows the right one in the container's console. That happens once only when the file is committed: a checkout without it takes
+  the key unchecked again. Proxmox removes old logs, and a token without `Sys.Audit` on the node sees
+  only the tasks it started itself. When Proxmox refuses the log to the token, that counts as no log; when it does not answer, the run
+  is red.
+- Measured with a real SSH server and the pinned Ansible image. The log was read off Proxmox's source, and its form is not measured
+  against a real Proxmox.
+
+**`firewall:` says who gets in, and nobody else does** (si#1409). Each rule lets the networks under `from:` in at the TCP ports under
+`ports:`. `from: 0.0.0.0/0` is everybody, for IPv4; `from: ::/0` for IPv6. `deploy carrier` writes the rules into the container's
+firewall in Proxmox, sets what comes in to DROP, and switches the firewall on for the container and its interface. What goes out stays
+free. A second run changes nothing, and one after somebody changed a declared rule in Proxmox puts it back. A run is
+red when the switch is off at an interface, also at a second one the kernel did not make: everybody gets in there. It names the
+interface, and you switch it on in Proxmox.
+
+- **Left out, the firewall is not touched**, also a switch set by hand. Until 0.95.0 the kernel could switch that off again: in the run
+  after one that had changed the container.
+- **The first run with `firewall:` restarts the container**, because its interface changes. Where the switch was set by hand it can restart
+  too: Pulumi compares with its own state, which may not know the switch.
+- **Rules made by hand are never replaced.** The run stops before it changes anything and names them, and options such as an outgoing
+  DROP too. Write what is to stay into `firewall:`. Then, in Proxmox, **switch the container's firewall off first** and only then remove the
+  rules, because a firewall without rules lets nobody in. Run again right away: until then nothing is filtered.
+- **The machine that runs the command has to get in**, at 22 for SSH and at 9443 for Portainer. A `firewall:` that opens one of them to
+  nobody is refused at load. After the change the run connects to both. When it gets no answer, it switches a firewall that was off
+  before the run off again. One that was on stays on: correct the rule and run again, which goes through Proxmox and not through the
+  container. A run that is stopped while it connects leaves the new firewall on, and the next one takes it for one that was on before.
+- **The switch for the datacenter is yours.** Without it Proxmox applies no rule at all, and with it the firewall of every guest that has
+  one. The kernel never sets it. When it is off, the run warns as soon as the container has its address, goes on, and is red at its end.
+  A run that stops before that, at the proxy or the package server for example, has only the warning. When the token may not see the switch,
+  the run warns. Nothing is filtered while it is off, so such a run has not shown that this machine gets in. **Run the command again right
+  after the switch is on.**
+- **Striking `firewall:` leaves it as it is in Proxmox**, rules and switch. To declare it again later, switch the container's firewall off
+  there first, then remove the rules, then run.
+- The shared proxy answers at 80 and 443. When a carrier with `proxy:` opens one of them to nobody, the run warns as soon as the container
+  has its address. Nexus stands behind that
+  proxy and needs no port of its own.
+- **What the token needs:** `VM.Audit` and `VM.Config.Network` on the container, and `Sys.Audit` on `/` to see the datacenter's switch.
+
+Measured with the pinned Pulumi image against a stand-in for Proxmox's API that keeps what it is sent. The rights and the 10 seconds
+Proxmox takes to apply a change were read off its source. **Not measured:** a real Proxmox, and so whether a packet is dropped.
 
 **A lower-case prefix is accepted.** `token_from: proxmox` reading `proxmox_API_TOKEN` is legal on every
 platform the kernel runs on, and a rule against it was written and struck: it would have refused a
@@ -4769,7 +4855,7 @@ environment that wants one names itself:
 carriers:
   hausportainer:
     portainer: { url_from: PORTAINER }
-    proxy: {}                      # the block is the switch and takes no key
+    proxy: {}                      # the block is the switch; `certificates:` below is its one key
 
 cd:
   environments:
@@ -4781,6 +4867,7 @@ cd:
       proxy:
         host: myctl.lan
         port: 8081                 # the stack speaks HTTP on the carrier's 127.0.0.1:8081
+        # https: true              # and the proxy HTTPS, with a certificate it gets itself
         # https_port: 8443         # instead: it speaks HTTPS there, with its own certificate
         networks: [10.0.0.0/24]    # who may reach the name
 ```
@@ -4790,8 +4877,11 @@ cd:
 | key | meaning |
 | --- | --- |
 | `host:` | the name, as DNS knows it. The DNS entry that leads to the carrier is made by hand |
-| `port:` | exactly one of the two: the stack speaks HTTP there |
+| `port:` | exactly one of the two ports: the stack speaks HTTP there |
+| `https:` | `true` beside `port:`: the name answers over HTTPS, with a certificate the proxy gets and renews (see below). Left out, it answers over HTTP |
 | `https_port:` | the stack speaks HTTPS there. The proxy passes the connection through by its name and never opens it, so the certificate stays the product's; `http://` on that name is sent on to `https://` |
+| `paths:` | parts of the name that lead to another port than `port:`, see [Paths](#paths) |
+| `login:` | who may pass: the proxy asks an address of the environment before each request, see [Login](#login) |
 | `networks:` | the networks a client may come from; every other one is turned away. Left out, every client gets in, and `deploy up` says so |
 
 **The compose document publishes the port on loopback only**, as `127.0.0.1:8081:80`, so that the name is the one way
@@ -4826,7 +4916,235 @@ What to know before using it:
 - The product sees the proxy as its client and not the caller's address. Over HTTP the caller stands in
   `X-Forwarded-For`; over `https_port:` it does not reach the product.
 - `networks:` judges the address that reaches the carrier. Behind another proxy or NAT that is the other machine's.
+- Host, `Origin` and the cookies pass unchanged. The proxy replaces or removes what a caller sends as `X-Forwarded-For`, `-Proto`, `-Host`, `-Port`,
+  `-Server`, `-Method`, `-Uri`, `-Prefix`, `-Tls-Client-Cert` and `-Tls-Client-Cert-Info`, and `X-Real-Ip`. **Every other header arrives as the caller wrote it**, `X-Forwarded-User` and
+  `Forwarded` too, unless the name has a [`login:`](#login).
+- The proxy puts a path into its plain form before it looks for a route, and the product gets that form: `//a` becomes `/a`, `/a/../b` becomes `/b`, and `%61`
+  becomes `a`.
+- The proxy speaks HTTP/1.1, and HTTP/2 over HTTPS, both on TCP. It limits neither the size of an upload nor how long a request takes to arrive;
+  Traefik itself would end one after 60 seconds.
 - Not measured: a proxy inside an unprivileged LXC, and a client on another machine.
+
+#### Paths
+
+One name can lead to several ports of an environment (si#1408), so a front end and a back end need no proxy of their own in front of them:
+
+```yaml
+      proxy:
+        host: myctl.example.org
+        port: 8081                 # everything else
+        paths:
+          /api: 8082
+```
+
+A path means itself and everything below it: `/api` and `/api/users`, not `/apis`. The longest one that fits wins, in whatever order they
+stand. Apart from the plain form named above, it arrives as it is. Every port is published on loopback only and checked like the first one. A name with
+`https_port:` takes no paths, because the proxy does not open what it passes through.
+
+#### Login
+
+The proxy can ask the product before each request whether it may pass (si#1408). The login itself stays the product's.
+
+```yaml
+      proxy:
+        host: myctl.example.org
+        port: 8081
+        https: true
+        paths: { /api: 8082, /oauth2: 8082 }
+        login:
+          path: /api/auth/check    # asked before each request, on the port this path leads to
+          open: [/oauth2]          # what must work before somebody has signed in
+          headers: [X-Auth-User]   # what the answer tells the product about who is asking
+          # may_be_off: true       # the product has a setting that lets everybody in, and that is meant
+```
+
+- **The address gets a GET with the headers of the request**, cookies included, without its body. Method, host and path with its query stand in
+  `X-Forwarded-Method`, `X-Forwarded-Host` and `X-Forwarded-Uri`. The proxy sets these; what a caller sends under these names is dropped.
+- **Only an answer of 200 to 299 lets the request pass.** Every other one goes to the browser as it is, for example a 302 to the sign-in page,
+  whose address may be a relative one, or a 401 with its text. Cookies that come with a 2xx are not passed on.
+- **When the address does not answer, nobody passes** and the browser gets an error.
+- **`open:` takes paths out of it**, each with everything below it, and works together with `paths:`. A path in its plain form that still has a `%`, a `;`, a
+  backslash or a sign outside of ASCII in it is asked for all the same; a blank, `%20`, is not one of them.
+- **Every path the login lives on needs its place in `paths:`** when it is not on `port:`. Many a front end answers any path with its page and a 200, and a
+  login asked there would let everybody in.
+- **A name that is shut, or new, opens only after the login was seen refusing** somebody who has not signed in, with a 3xx, a 401 or a 403. `deploy up` asks the address
+  itself and gives a product five minutes to start. A 2xx, another answer or none is red, and nobody passes; the next `deploy up` asks again. A product
+  that can switch its login off says `may_be_off: true`; then the name opens, and every deployment and `monitor status` warn instead.
+- **A login that is new or changed shuts the name while the stack is deployed**, with a 403 for everybody, and narrower `networks:` hold from before the stack is
+  touched. Another `port:` or other `paths:` on a name with a login count as a changed one. When the deployment ends red, that stays, and the message says what the name does. The next green one opens it.
+- **A name that is open with the same login stays open while the stack is deployed**, since every deployment would be an outage otherwise. The login is
+  asked at the end, also when the deployment ends red, and the name is shut unless it refuses. When the run did not see Portainer end the deployment (it is still deploying, the request timed out, the stack is not there or has no known status), the login
+  that answers may be that of the version before, so the name is shut without asking it. A deployment that Portainer refused, for example because the branch
+  does not exist, takes no working product away: when the stack still has the same containers, the login is asked. Until then a new version whose login says yes to everybody
+  lets everybody in. A run that is killed in between, or a CI job that is cancelled, can leave it so until the next one; `monitor status` shows it.
+- **A login needs a Portainer that says how a deployment ended.** Measured with 2.45.0, the version `deploy carrier` installs. When the status of the stack is
+  neither up nor failed at the end, the run is red, the message names the status and the version, and the name is shut (`may_be_off: true`: a warning).
+  Deployments without a login do not ask for that.
+- **Do not deploy one environment twice at the same time.** The run that ends later can open a name for a moment that the other one shut.
+- **`headers:` are taken from the answer of the login only.** What a caller sends under such a name reaches the product on no path, the open ones
+  included, and neither does the same name with `_` in place of `-`. A header the product relies on and that does not stand here comes from the caller. `Authorization` and `Cookie` may stand here: the login
+  still gets the caller's, and the product what the login sets.
+- **These are always taken from the caller** on a name with a login, on every path: `X-Forwarded-User`, `-Email`, `-Groups`, `-Preferred-Username`,
+  `-Access-Token` and `-Ssl`, `Forwarded`, `X-Original-Url` and `X-Rewrite-Url`.
+
+A container of the stack that is reached past the proxy asks nobody, which is why every port has to be on loopback. A name with `https_port:` takes no `login:`.
+
+#### Certificates
+
+The proxy gets a certificate for every name that asks for one (si#1408). The product then needs no proxy of its own for HTTPS. **Two things turn
+it on, and nothing changes without both:** the carrier says how certificates are got, and the environment says `https: true`.
+
+```yaml
+carriers:
+  hausportainer:
+    portainer: { url_from: PORTAINER }
+    proxy:
+      certificates:
+        dns_provider: cloudflare            # Traefik's own name for whoever serves the zone
+        dns_variables: [CF_DNS_API_TOKEN]   # and the variables Traefik documents for it
+
+cd:
+  environments:
+    prod:
+      proxy: { host: myctl.example.org, port: 8081, https: true, networks: [10.0.0.0/24] }
+```
+
+| key of `certificates:` | meaning |
+| --- | --- |
+| `dns_provider` | who serves the zone, as [Traefik calls it](https://doc.traefik.io/traefik/https/acme/#providers). Required |
+| `dns_variables` | the names of the variables Traefik reads for that provider; the values stay in your environment |
+| `wait` | how many seconds lie between the entry in the zone and the check, 60 when left out |
+| `staging` | `true` for a trial: certificates no machine trusts, from an authority with much higher limits |
+
+**What to prepare**, once:
+
+1. A domain whose DNS provider is on Traefik's list.
+2. A token for that one zone and no other. At Cloudflare it needs two permissions, *Zone / Zone / Read* and *Zone / DNS / Edit*.
+3. For each name a DNS entry that leads to the carrier's address in the network. That may be a private one; at Cloudflare the entry is then
+   "DNS only". Some routers hide a private address in such an answer until the name is allowed there.
+
+The token is set where `deploy carrier` runs. simplon writes it into no file of the product, no route and no log. **On the carrier it can be read:** it is a
+value of the proxy's stack in Portainer and stands in the environment of the proxy's container, so every administrator of that Portainer sees it,
+and whoever may use docker there. `deploy carrier` warns when the stack is open to more than the administrators. That is why the token should be able to do
+nothing but change that one zone. A value that starts with a quote, or has a line break or a ` #` in it, is refused, because it would not arrive as it is.
+
+The certificates come from Let's Encrypt, which checks an entry that the proxy writes into the zone, so nothing has to be reachable from the internet.
+A name appears in public lists of certificates; choose one that says nothing.
+
+**The proxy waits and does not look itself.** Traefik would ask for the entry until it sees it. In a network whose DNS server answers every query from
+its own memory, a look that comes too early makes that server remember "does not exist", for half an hour in one case, and the certificate never
+comes. So the proxy waits for `wait:` and lets Let's Encrypt decide. Raise it when the authority did not see the entry.
+
+- **Without a certificate the name leads nowhere.** `deploy up` is red and names the step that failed: the provider, its variables,
+  the zone, the entry, or the authority. The name's route is taken out again. Nothing falls back to HTTP.
+- **`http://` on the name is sent on to `https://`** with an answer no browser remembers (302, and 307 for anything but GET and HEAD), and the
+  proxy sets no HSTS: a remembered one would lock people out when a version without HTTPS is back.
+- **Traefik renews a certificate by itself**, 30 days before it ends. They are on a volume of their own and survive a new version of the proxy.
+  `monitor status` shows the day each one ends, and says so when fewer than 14 days are left.
+- **A new `host:`** serves once it has its certificate. The name before goes on until then, and stays when there is none, unless the new route
+  lets in fewer people or the environment has another `port:` too. Then the name before ends at once.
+- **Who runs `deploy carrier` without `certificates:` leaves them as they are.** Several manifests can name one carrier, and one of them
+  has to say it. Two that say different things are refused while names of the other product have a certificate there. simplon before 0.95.0 does not know this: do not run its `deploy carrier` on such a carrier.
+- **A container on the carrier reaches a name as everybody does**, over its public name on port 443, when its DNS knows the name. A product
+  can read its own certificate that way. The proxy sees the container's address then: `networks:` answers its requests with 403 unless that
+  one is allowed, and the certificate is shown all the same.
+- **simplon is no running service, so nobody is told when a renewal fails** unless somebody looks at `monitor status`.
+- Not measured: Let's Encrypt itself, an entry written with a real token, and a renewal. The tests use Pebble, Let's Encrypt's own test
+  server, and ask Cloudflare with a token that is not valid.
+
+### `nexus:` on a carrier - the network's package server
+
+One server in the network keeps a copy of every public package and image the builds load (si#1393): Sonatype Nexus Repository,
+Community Edition, with a PostgreSQL beside it. **One repository declares it**, the one that describes the network; a
+product declares nothing.
+
+```yaml
+carriers:
+  packages:
+    portainer: { url_from: PACKAGES }
+    proxy:                                  # its HTTPS: see "Certificates" above
+      certificates: { dns_provider: cloudflare, dns_variables: [CF_DNS_API_TOKEN] }
+    nexus:
+      host: packages.example.org
+      port: 8081
+      keep_days: 30
+      password_from: PACKAGES_NEXUS
+
+cd:
+  default: network
+  environments:
+    network: { backend: portainer, carrier: packages, stack: packages }   # `deploy carrier` finds the carrier through it
+```
+
+A `proxmox:` block beside them makes the machine too. **Give it a machine of its own:** Nexus only warns when it is full, so
+the disk is the one limit that holds. 4 CPUs, 6 GB of memory and 200 GB of disk are a reasonable start.
+
+| key | meaning |
+| --- | --- |
+| `host` | the public name the server answers under, over HTTPS through the carrier's proxy. Required |
+| `port` | where the proxy finds it on the carrier's `127.0.0.1`. Any free one. Required |
+| `keep_days` | after how many days without a request a package is removed. Required |
+| `password_from` | a PREFIX: `PACKAGES_NEXUS` reads the administrator's password from `PACKAGES_NEXUS_PASSWORD`. Required |
+| `repositories` | further ones, each with `name`, `format` (docker, maven, npm, nuget, pypi, raw) and `upstream` |
+
+**What to prepare** is the list under [Certificates](#certificates): a domain, a token for its zone, and the DNS entry for `host`. The
+server's port is open on the carrier's `127.0.0.1` only, so its administrator's page is not reachable over plain HTTP either.
+
+**What has to be set** where `deploy carrier` runs, for the example above:
+
+| variable | what it is |
+| --- | --- |
+| `PACKAGES_URL`, `PACKAGES_TOKEN` | the carrier's Portainer |
+| `PACKAGES_NEXUS_PASSWORD` | the administrator's password, which the first run sets |
+| `CF_DNS_API_TOKEN` | the token for the zone. It is kept as a value of the proxy's stack in Portainer |
+
+With a `proxmox:` block come `PACKAGES_PASSWORD` and what that block asks for.
+
+Every server has `docker-hub`, `ghcr`, `npm`, `pypi`, `maven-central`, `gradle-plugins`, `nuget`, `files-github` and
+`files-nodejs`. The names are fixed, because everybody who loads through the server derives an address from them.
+
+**`deploy carrier` does all of it, except agreeing**, in two runs:
+
+1. The first sets the proxy and the server up, waits for the certificate, sets the password, creates the repositories, lets everybody read
+   them and sets up the nightly cleanup. It ends red with *"it waits for a person"*: Nexus gives out no file before somebody has accepted
+   its licence and the notice that it sends usage data to Sonatype. simplon does neither. Open the address, sign in as `admin` and decide.
+2. The second is green when every repository of the kernel has given a file.
+
+With `proxmox:` there is one more before them. It makes the machine and its Portainer, and `PACKAGES_URL` and `PACKAGES_TOKEN` come from
+there. A run after that writes only what differs from the model, and says so when nothing does. What somebody added by hand is
+named and stays.
+
+**Without a certificate the server answers nobody**, and `deploy carrier` is red with the step that failed.
+
+**On each machine that should use it**, set `DELIVERY_NEXUS_URL` to its address, `https://<name>`. Without it a machine loads from the
+internet, as before. The first thing that uses it is pip (si#1053): the launcher on both routes, and the venvs of the test
+suites. Each asks for one file first. When the server gives none, one line says why, and pip loads from the internet. When pip
+fails although that file came, a line names the server and pip runs once more without it. A `PIP_INDEX_URL` of your own wins.
+
+**Over plain `http://` nothing that is not checked is loaded from a server.** That is for a server simplon did not set up. pip installs
+without hashes, so with such an address it loads from the internet and says "needs HTTPS or hashes". With an authority of your own,
+`SSL_CERT_FILE` names its certificate. Use a name in the address, not a number: pip cannot do HTTPS on a number. An address with a
+login in it is refused and not shown.
+
+**`support nexus status`** (the task `support:nexus`) says how the server is doing: licence, components and requests
+against the limits of the edition (40,000 and 100,000 a day; above either it stores nothing new), the disk, and a file of each
+repository, and the day the certificate ends. It is red when one of them is not well, and also when one could not be read. In a product it says what this machine gets from the address it was given.
+
+What to know before using it:
+
+- **It holds copies of public packages only, and no upstream gets a login.** Everybody in the network may read the declared
+  repositories and see their upstream addresses, and Nexus cannot tell a public package from one that only an account may read. A login somebody sets
+  in the web page is taken out by the next `deploy carrier`. Private images and packages are loaded from where they are, with the job's own token.
+- **Docker Hub counts the whole network as one address**, 100 pulls in 6 hours without a login. A copy the server has does not count.
+- **The database has a password of its own**, made at the first run and kept as a value of the stack in Portainer. A run that finds the
+  database and no password says so and changes nothing.
+- **No backup is needed.** After a loss run `deploy carrier` again and accept the licence again.
+- **A newer Nexus** comes with a newer kernel. `deploy carrier` loads its image first, then stops the server and dumps the database into the
+  volume `simplon-nexus-dumps`. When the new one cannot be started, the version before runs again. Once the new one has started, Nexus
+  has no way back but that dump.
+- **It needs the internet, also for itself.** After 30 days in which it could not report its usage it stores nothing new.
+- A repository added with `repositories` is not checked with a file, because the kernel knows none.
+- Not measured: everything behind the licence, and a server inside an unprivileged LXC.
 
 ### `deploy:` - which version a deployment is deploying
 

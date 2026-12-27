@@ -144,10 +144,8 @@ def tree(where: str, returns: Sequence[str]) -> Iterator[Tree]:
         held.discard()
 
 
-def outputs_of(command: str) -> tuple[str, ...]:
-    """The paths of the artifacts the command typed as `command` declares under `produces:`, which is what comes back
-    for a task that takes no output path itself (`toolchain:run`). A ValueError where the command is not found or
-    declares none: its work would be thrown away with the copy, and the run would be green."""
+def _spec(command: str) -> TaskCommand | None:
+    """The command typed as `command`, when the manifest has it and it runs a task."""
     ctx = context.current()
     words = tuple(command.split())
     if words and words[0] == context.launcher(ctx.name):
@@ -155,7 +153,24 @@ def outputs_of(command: str) -> tuple[str, ...]:
     manifest = ctx.manifest()
     spec = next((spec for group, members in manifest.commands.items() for name, spec in members.items()
                  if words in ((*group.split("."), name), manifest.cli_words(group, name))), None)
-    if not isinstance(spec, TaskCommand):
+    return spec if isinstance(spec, TaskCommand) else None
+
+
+def declared_by(command: str) -> tuple[str, ...]:
+    """The paths `command` declares under `produces:`, or none: outside a job that can publish a command need not say what it
+    writes, and a product's own code may start a toolchain without being a command."""
+    ctx = context.current()
+    spec = _spec(command) if ctx.manifest_path.is_file() else None
+    return produced(spec, artifactsection.declared(ctx.manifest_data())) if spec is not None else ()
+
+
+def outputs_of(command: str) -> tuple[str, ...]:
+    """The paths of the artifacts the command typed as `command` declares under `produces:`, which is what comes back
+    for a task that takes no output path itself (`toolchain:run`). A ValueError where the command is not found or
+    declares none: its work would be thrown away with the copy, and the run would be green."""
+    ctx = context.current()
+    spec = _spec(command)
+    if spec is None:
         raise ValueError(f"'{command}' is no command of {ctx.manifest_path.name} that runs a task, so what it writes is "
                          f"not known, and in this job a build runs in a throwaway copy of the tree ({ENV})")
     found = produced(spec, artifactsection.declared(ctx.manifest_data()))

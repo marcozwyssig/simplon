@@ -458,7 +458,7 @@ def test_the_forbidden_characters_are_upload_artifacts_own_as_read_at_v4_on_2026
     `UPLOAD_ACTION` turns this red until the list is read again; v4 moving on to a new commit is NOT detected."""
     from simplon.tasks import workflowgen
 
-    assert workflowgen.UPLOAD_ACTION == "actions/upload-artifact@v4"
+    assert workflowgen.UPLOAD_ACTION == "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
     assert handoff.UPLOAD_ARTIFACT_REFUSES == ('"', ":", "<", ">", "|", "*", "?", "\r", "\n", "\\", "/")
 
 

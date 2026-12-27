@@ -6,7 +6,7 @@ import types
 
 import pytest
 
-from simplon.adapters import instancerecord, portainer
+from simplon.adapters import carrierproxy, instancerecord, portainer
 from simplon.kernel import log
 from simplon.manifest import context
 from simplon.tasks import deploy, dockercontainer
@@ -64,6 +64,28 @@ def test_a_stack_of_another_deployment_is_left_alone(stack, word, change, said):
         WORDS[word]()
     # assert
     assert said in str(refused.value) and "shop" in str(refused.value) and sent == []
+
+
+@pytest.mark.parametrize("word", ["up", "down"])
+@pytest.mark.parametrize("held", [{"OTHER": "x"}, {**RECORD, "SIMPLON_DEPLOYMENT_ESTATE": "cabin"}])
+def test_the_name_of_a_stack_that_is_left_alone_is_left_alone_too(stack, monkeypatch, word, held):
+    # arrange: this product's name on the shared proxy, with a login the standing route may not have
+    sent = stack(held)
+    path = context.current().manifest_path
+    document = json.loads(path.read_text())
+    document["carriers"]["box"]["proxy"] = {}
+    document["cd"]["environments"]["prod"]["proxy"] = {"host": "shop.example.org", "port": 8081, "login": {"path": "/check"}}
+    path.write_text(json.dumps(document))
+    monkeypatch.setattr(context, "_current", None)
+    context.bootstrap("shop", path.parent)
+    touched: list[str] = []
+    for name in ("check", "tighten", "register", "withdraw"):
+        monkeypatch.setattr(carrierproxy, name, lambda *_, name=name: touched.append(name))
+    # act
+    with pytest.raises(context.TaskRefused, match="left alone"):
+        WORDS[word]()
+    # assert
+    assert sent == [] and touched == []
 
 
 @pytest.mark.parametrize("word", ["up", "down", "stop"])

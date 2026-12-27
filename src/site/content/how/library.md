@@ -205,7 +205,7 @@ cache of the machine, so going back is the same command.
 
 **What the machine needs:** docker, and curl for the first start, which downloads the pinned `oras`. The first start of
 a version also pulls its kernel image and, for commands of the product's own, installs their packages from PyPI. Later
-starts fetch nothing. The launcher is a bash script,
+starts fetch nothing. `DELIVERY_NEXUS_URL` has no effect here: this launcher does not read it, and those packages come from PyPI. The launcher is a bash script,
 without a counterpart for Windows yet, and was run on Linux only so far.
 
 **Where things lie:** the library in `~/.cache/simplon/libraries`, mounted read-only. What a command writes, its record

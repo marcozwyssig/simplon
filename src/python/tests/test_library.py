@@ -154,6 +154,8 @@ def test_pip_installs_the_wheel_with_a_product_command_and_its_files(product, tm
     ({"requirements": "simplon==0.93.0\nrequests>=2\n"}, {"commands": ["deploy greet"]}, "requests>=2"),
     ({"pin": "ghcr.io/marcozwyssig/simplon:v0.92.0\n"}, {}, "0.92.0"),
     ({"data": document(proxy={"host": "shop.example.org"})}, {}, "proxy"),
+    ({"data": document(proxy={"host": "shop.example.org", "port": 8081, "https": True, "paths": {"/api": 8082},
+                              "login": {"path": "/api/check"}})}, {}, "proxy"),
     ({"data": document(compose=None, repository={"url": "github.com/example/shop"})}, {}, "compose"),
     ({"data": document(backend="own")}, {}, "backend"),
     ({"compose": "services: {app: {image: x, environment: {A: '${SHOP_COLOUR:-blue}'}}}"}, {}, "SHOP_COLOUR"),

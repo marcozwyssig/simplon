@@ -494,7 +494,7 @@ def test_the_resolved_version_reaches_the_stack(monkeypatch) -> None:
     monkeypatch.setattr(portainer, "_target_for",
                         lambda env: (portainer.PortainerTarget("u", "t", 1, "s"), REPOSITORY))
     monkeypatch.setattr(portainer, "deploy_from_repository",
-                        lambda t, r, c, env_vars: sent.update(env_vars) or "created")
+                        lambda t, r, c, env_vars, sends, ended: sent.update(env_vars) or "created")
     monkeypatch.setattr(portainer, "check_registry_access", lambda *args: None)  # si#785, tested below
 
     # act
@@ -690,7 +690,7 @@ def test_the_values_and_the_version_travel_together(monkeypatch) -> None:
     monkeypatch.setattr(portainer, "_target_for",
                         lambda env: (portainer.PortainerTarget("u", "t", 1, "s"), REPOSITORY))
     monkeypatch.setattr(portainer, "deploy_from_repository",
-                        lambda t, r, c, env_vars: sent.update(env_vars) or "created")
+                        lambda t, r, c, env_vars, sends, ended: sent.update(env_vars) or "created")
     monkeypatch.setattr(portainer, "check_registry_access", lambda *args: None)  # si#785, tested below
     monkeypatch.setenv("HTTP_BIND", "127.0.0.1")
 

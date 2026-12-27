@@ -23,6 +23,8 @@ AAA throughout.
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from simplon.adapters import docker
@@ -324,9 +326,11 @@ def _stub(monkeypatch, tmp_path, carrier_, seen: list) -> None:
     monkeypatch.setattr(carrier, "_token", lambda *a, **k: "tok")
     monkeypatch.setattr(carrier, "_pulumi", lambda *a, **k: 0)
     monkeypatch.setattr(carrier, "_address", lambda *a, **k: "10.0.0.9")
+    monkeypatch.setattr(carrier, "_recognise", lambda *a, **k: 0)  # si#1410, tested on its own
     monkeypatch.setattr(carrier, "_ansible", lambda *a, **k: seen.append("ansible") or 0)
     monkeypatch.setattr(carrier, "directories_on", lambda name: [])  # si#782, tested on its own
     monkeypatch.setattr(carrier.proxmoxapi, "check_storage", lambda *a, **k: None)
+    monkeypatch.setattr(carrier.proxmoxapi, "named", lambda *a, **k: [])
     monkeypatch.setattr(context, "_current",
                         context.ProductContext("p", tmp_path, tmp_path / "p.yaml"))
     # si#928: `up` fetches the document and hands it to `_carrier_of`, which is stubbed above.
@@ -1073,3 +1077,507 @@ def test_the_key_crosses_by_name_into_a_tmpfs_and_reaches_no_file_and_no_command
     assert argv[argv.index("--tmpfs") + 1] == f"{carrier.KEY_DIR}:mode=0700"
     assert argv[argv.index("--private-key") + 1] == f"{carrier.KEY_DIR}/key"
     assert not any(arg.endswith(":/key:ro") for arg in argv), "no host file is mounted as the key any more"
+
+
+# --- si#1410: Proxmox's authority, and the container's own key ------------------------------------------------
+
+OURS, THEIRS = "ssh-ed25519 AAAAb3Vycw==", "ssh-ed25519 AAAAdGhlaXJz"
+
+
+def _of(key: str) -> tuple[str, str]:
+    kind, _, body = key.partition(" ")
+    return kind, body
+
+
+@pytest.fixture
+def _carrier_keys(monkeypatch, tmp_path):
+    """What the container answers with and what Proxmox' log says, settable; returns the recogniser and the record."""
+    state = {"presented": [OURS], "log": {carrier.fingerprint(_of(OURS)[1])}}
+    monkeypatch.setattr(carrier, "_presented_keys", lambda address: {_of(key) for key in state["presented"]})
+    monkeypatch.setattr(carrier, "_vmid", lambda *a, **k: 100)
+    monkeypatch.setattr(carrier.proxmoxapi, "created_keys", lambda *a, **k: frozenset(state["log"]))
+    work = tmp_path / "work"
+    work.mkdir()
+    return state, lambda: carrier._recognise(MACHINE, MACHINE.proxmox, "tok", "", "192.0.2.50", work, tmp_path)
+
+
+def test_a_new_container_is_recognised_by_the_key_in_proxmox_log_and_remembered(_carrier_keys, tmp_path, capsys):
+    _state, recognise = _carrier_keys
+
+    assert recognise() == 0
+    record = tmp_path / carrier.STATE_DIR / "lab.known_hosts"
+    assert f"lab {OURS}" in record.read_text(encoding="utf-8")
+    assert (tmp_path / "work" / carrier.KNOWN_HOSTS).read_text(encoding="utf-8") == record.read_text(encoding="utf-8")
+    assert "unchecked" not in capsys.readouterr().out
+
+
+def test_a_container_that_shows_another_key_than_the_log_is_refused_and_not_remembered(_carrier_keys, tmp_path, capsys):
+    state, recognise = _carrier_keys
+    state["presented"] = [THEIRS]
+
+    assert recognise() == 1
+    assert not (tmp_path / carrier.STATE_DIR / "lab.known_hosts").exists()
+    said = capsys.readouterr()
+    assert carrier.fingerprint(_of(THEIRS)[1]) in said.out + said.err
+
+
+def test_a_second_run_asks_nothing_and_a_changed_key_is_refused_with_the_way_out(_carrier_keys, tmp_path, capsys):
+    state, recognise = _carrier_keys
+    assert recognise() == 0
+    state["log"] = set()    # Proxmox keeps its logs for a time only
+
+    assert recognise() == 0
+    state["presented"] = [THEIRS]
+    assert recognise() == 1
+
+    said = capsys.readouterr()
+    assert "deploy/carriers/lab.known_hosts" in said.out + said.err
+    assert OURS in (tmp_path / carrier.STATE_DIR / "lab.known_hosts").read_text(encoding="utf-8")
+
+
+def test_a_carrier_whose_log_is_gone_goes_on_and_the_run_says_the_key_is_unchecked(_carrier_keys, tmp_path, capsys):
+    state, recognise = _carrier_keys
+    state["log"] = set()
+
+    assert recognise() == 0
+    said = capsys.readouterr()
+    assert "unchecked" in said.out + said.err
+    assert (tmp_path / carrier.STATE_DIR / "lab.known_hosts").is_file()
+
+
+def test_a_container_that_shows_no_key_is_red(_carrier_keys):
+    state, recognise = _carrier_keys
+    state["presented"] = []
+
+    assert recognise() == 1
+
+
+def test_the_play_accepts_only_the_remembered_key(_lines, tmp_path):
+    carrier._ansible(CARRIER, "192.0.2.50", tmp_path, 9443)
+
+    line = " ".join(_lines[0])
+    assert "ANSIBLE_HOST_KEY_CHECKING=False" not in line
+    assert "StrictHostKeyChecking=yes" in line and "HostKeyAlias=hausportainer" in line
+
+
+def test_pulumi_trusts_the_named_authority_beside_the_systems_and_only_when_one_is_named(_lines, tmp_path):
+    (tmp_path / "ca.pem").write_text("the authority", encoding="utf-8")
+
+    carrier._pulumi(MACHINE, MACHINE.proxmox, "tok", tmp_path, tmp_path / "state", "h")
+    carrier._pulumi(MACHINE, MACHINE.proxmox, "tok", tmp_path, tmp_path / "state", "h", ca=str(tmp_path / "ca.pem"))
+
+    assert not [word for word in _lines[0] if "SSL_CERT" in word]
+    assert "SSL_CERT_DIR=/etc/ssl/certs:/work/authority" in _lines[1]
+    assert (tmp_path / "authority" / "ca.pem").read_text(encoding="utf-8") == "the authority"
+
+
+def test_an_authority_file_that_is_none_is_refused_before_anything_runs(monkeypatch, tmp_path, capsys):
+    seen: list = []
+    named = MACHINE._replace(proxmox=MACHINE.proxmox._replace(ca_file="pve.pem", insecure=False))
+    _stub(monkeypatch, tmp_path, named, seen)
+    monkeypatch.setattr(carrier, "_pulumi", lambda *a, **k: seen.append("pulumi") or 0)
+
+    with pytest.raises(SystemExit):
+        carrier.up("prod")
+
+    said = capsys.readouterr()
+    assert "ca_file" in said.out + said.err and seen == []
+
+
+# --- si#1409: the firewall on the carrier -------------------------------------------------------------------
+
+DECLARED = ((22, "192.0.2.10"), (9443, "192.0.2.10"))
+WALLED = CARRIER._replace(proxmox=CARRIER.proxmox._replace(firewall=DECLARED))
+
+
+def _rule(port: int, source: str, **more) -> dict:
+    return {"type": "in", "action": "ACCEPT", "proto": "tcp", "dport": str(port), "source": source, "enable": 1,
+            "comment": carrier.FIREWALL_MARK, **more}
+
+
+def _wall(*rules: dict, interface: bool = True, **options) -> proxmoxapi.Firewall:
+    return proxmoxapi.Firewall({"enable": "1", "policy_in": "DROP", **options}, {"net0": interface}, rules)
+
+
+RULES_IN_STATE = {"type": "proxmoxve:firewall/rulesLegacy:RulesLegacy"}
+
+
+def _state(where, name: str, *resources: dict, pending: tuple = ()) -> None:
+    """Pulumi's state of a carrier, in the form it writes."""
+    file = where / ".pulumi/stacks/simplon-carrier" / f"{name}.json"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    latest = {"resources": list(resources), "pending_operations": [{"resource": one, "type": "creating"} for one in pending]}
+    file.write_text(json.dumps({"version": 3, "checkpoint": {"latest": latest}}), encoding="utf-8")
+
+
+AS_DECLARED = _wall(*(_rule(*one) for one in DECLARED), **carrier.FIREWALL_OPTIONS)
+NONE = proxmoxapi.Firewall({}, {"net0": False}, ())
+
+
+def _environment_of(line: list[str]) -> dict[str, str]:
+    return dict(word.partition("=")[::2] for before, word in zip(line, line[1:]) if before == "-e")
+
+
+def test_a_carrier_without_a_firewall_runs_pulumi_as_before(_lines, tmp_path):
+    carrier._pulumi(CARRIER, CARRIER.proxmox, "tok", tmp_path, tmp_path / "state", "h")
+
+    assert "CARRIER_FIREWALL" not in _environment_of(_lines[0])
+    assert "refresh" not in _lines[0][-1]
+    assert 'ignore_changes=None if firewall else ["networkInterfaces[0].firewall"]' in carrier.PROGRAM
+
+
+def test_a_declared_firewall_reaches_pulumi_and_is_compared_with_proxmox_once_pulumi_knows_it(_lines, tmp_path):
+    state = tmp_path / "state"
+    carrier._pulumi(WALLED, WALLED.proxmox, "tok", tmp_path, state, "h")
+    _state(state, "hausportainer", RULES_IN_STATE)
+    carrier._pulumi(WALLED, WALLED.proxmox, "tok", tmp_path, state, "h", enforced=False)
+
+    first, second = (json.loads(_environment_of(line)["CARRIER_FIREWALL"]) for line in _lines)
+    assert first == {"rules": [[22, "192.0.2.10"], [9443, "192.0.2.10"]], "on": True, "mark": carrier.FIREWALL_MARK}
+    assert second["on"] is False
+    assert "refresh" not in _lines[0][-1]
+    # with the program, because without it pulumi asks with the token of the run before (measured)
+    assert "pulumi refresh --run-program" in _lines[1][-1] and "exec pulumi up" in _lines[1][-1]
+
+
+@pytest.mark.parametrize(("found", "managed", "says"), [
+    (NONE, False, ""),
+    (AS_DECLARED, True, ""),
+    (AS_DECLARED, False, "tcp 22 from 192.0.2.10 (left by an earlier run of this command, safe to remove)"),
+    (_wall(_rule(22, "192.0.2.10"), _rule(8080, "", comment="")), True, "tcp 8080 from anywhere"),
+    (_wall(policy_out="DROP"), False, "policy_out DROP"),
+])
+def test_what_was_set_by_hand_is_named_and_not_replaced(found, managed, says):
+    said = ", ".join(carrier._by_hand(found, managed))
+
+    assert says in said if says else said == ""
+
+
+@pytest.mark.parametrize(("found", "says"), [
+    (AS_DECLARED, ""),
+    (AS_DECLARED._replace(rules=AS_DECLARED.rules[:1]), "tcp 9443 from 192.0.2.10 is missing"),
+    (AS_DECLARED._replace(rules=(*AS_DECLARED.rules, _rule(80, "192.0.2.1"))), "tcp 80 from 192.0.2.1 is not declared"),
+    (AS_DECLARED._replace(rules=(_rule(22, "192.0.2.10", enable=0), AS_DECLARED.rules[1])), "tcp 22 from 192.0.2.10 is missing"),
+    (AS_DECLARED._replace(interfaces={"net0": False}), "off at the interface net0"),
+    (AS_DECLARED._replace(interfaces={"net0": True, "net1": False}), "off at the interface net1"),
+    (AS_DECLARED._replace(options={**AS_DECLARED.options, "enable": "0"}), "enable is 0"),
+    (AS_DECLARED._replace(options={**AS_DECLARED.options, "policy_in": "ACCEPT"}), "policy_in is ACCEPT"),
+])
+def test_a_firewall_that_is_not_as_declared_is_named(found, says):
+    said = ", ".join(carrier._differs(found, DECLARED))
+
+    assert says in said if says else said == ""
+
+
+@pytest.fixture
+def _walled(monkeypatch, tmp_path):
+    """`up` for a carrier with a firewall, everything outside replaced: what Proxmox answers is settable."""
+    seen: list = []
+    _stub(monkeypatch, tmp_path, WALLED, seen)
+    monkeypatch.setenv("PORTAINER_PASSWORD", "a-long-enough-password")
+    monkeypatch.setenv(carrier.SSH_PRIVATE_KEY_ENV, KEY)
+    state = {"before": NONE, "after": AS_DECLARED, "datacenter": True, "blocked": []}
+
+    def pulumi(*a, enforced=True, **k):
+        seen.append("on" if enforced else "off")
+        return 0
+
+    def datacenter(*a, **k):
+        if isinstance(state["datacenter"], Exception):
+            raise state["datacenter"]
+        return state["datacenter"]
+
+    monkeypatch.setattr(carrier, "_pulumi", pulumi)
+    monkeypatch.setattr(carrier, "_managed", lambda *a: state["before"] is not NONE)
+    monkeypatch.setattr(carrier, "_blocked", lambda address, ports: state["blocked"])
+    monkeypatch.setattr(carrier.time, "sleep", lambda s: seen.append("waited"))
+    monkeypatch.setattr(carrier, "_vmid", lambda *a, **k: 100)
+    monkeypatch.setattr(carrier.proxmoxapi, "firewall",
+                        lambda *a, **k: state["after"] if "on" in seen else state["before"])
+    monkeypatch.setattr(carrier.proxmoxapi, "datacenter_firewall", datacenter)
+    return state, seen
+
+
+def test_a_firewall_is_switched_on_and_a_second_run_waits_for_nothing(_walled):
+    state, seen = _walled
+
+    assert carrier.up("prod") == 0
+    assert seen == ["on", "waited", "ansible"]
+    seen.clear()
+    state["before"] = AS_DECLARED
+    assert carrier.up("prod") == 0
+    assert seen == ["on", "ansible"]
+
+
+def test_rules_made_by_hand_stop_the_run_before_anything_is_changed(_walled, capsys):
+    state, seen = _walled
+    state["before"] = _wall(_rule(8080, "192.0.2.7", comment="mine"))
+
+    assert carrier.up("prod") == 1
+    assert seen == []
+    said = capsys.readouterr()
+    assert "tcp 8080 from 192.0.2.7" in said.out + said.err
+    assert "switch the container's firewall off first" in said.out + said.err, "without rules its DROP shuts everybody out"
+
+
+@pytest.mark.parametrize(("before", "calls"), [(NONE, ["on", "waited", "off"]), (AS_DECLARED, ["on"])])
+def test_a_firewall_that_shuts_this_machine_out_is_switched_off_again_unless_it_was_on_before(_walled, before, calls):
+    state, seen = _walled
+    state.update(before=before, blocked=[22])
+
+    assert carrier.up("prod") == 1
+    assert seen == calls, "what was protected before the run stays so"
+
+
+@pytest.mark.parametrize(("datacenter", "rc", "says"), [
+    (False, 1, "datacenter"), (proxmoxapi.ProxmoxError("answered 403"), 0, "Sys.Audit"), (True, 0, "")])
+def test_the_datacenters_switch_is_reported_and_never_set(_walled, capsys, datacenter, rc, says):
+    state, seen = _walled
+    state["datacenter"] = datacenter
+
+    assert carrier.up("prod") == rc
+    assert "ansible" in seen, "what the carrier declares is set up before the run says so"
+    said = capsys.readouterr()
+    assert says in said.out + said.err
+    assert ("lets this machine in" in said.out + said.err) == (datacenter is not True), "nothing was filtered, so nothing was proven"
+
+
+def test_a_closed_port_is_told_from_one_nothing_listens_on(monkeypatch):
+    answers = {22: None, 80: ConnectionRefusedError(), 9443: TimeoutError()}
+
+    class Taken:
+        def __enter__(self): return self
+        def __exit__(self, *_): return False
+
+    def connect(target, timeout):
+        if answers[target[1]] is not None:
+            raise answers[target[1]]
+        return Taken()
+
+    monkeypatch.setattr(carrier.socket, "create_connection", connect)
+    monkeypatch.setattr(carrier, "SSH_START_S", 0.0)
+
+    assert carrier._blocked("192.0.2.50", [22, 80, 9443]) == [9443]
+
+
+# --- the review of si#1409 and si#1410 -------------------------------------------------------------------------
+
+def test_a_rebuilt_container_gets_a_firewall_of_its_own():
+    """Measured: the provider looks for the old container's rules in the new one, fails, and leaves both containers."""
+    assert carrier.PROGRAM.count('replace_on_changes=["containerId"]') == 2
+
+
+def test_an_operation_that_was_broken_off_is_no_resource(tmp_path):
+    assert not carrier._managed(tmp_path, "lab")
+    _state(tmp_path, "lab", pending=(RULES_IN_STATE,))
+    assert not carrier._managed(tmp_path, "lab")
+    _state(tmp_path, "lab", RULES_IN_STATE)
+    assert carrier._managed(tmp_path, "lab")
+
+
+def _container(created: str, **more) -> dict:
+    return {"type": "proxmoxve:index/containerLegacy:ContainerLegacy", "id": "100", "created": created, **more}
+
+
+def test_a_container_this_command_built_anew_is_recognised_by_its_own_creation(_carrier_keys, tmp_path, capsys):
+    # arrange
+    state, recognise = _carrier_keys
+    _state(tmp_path / carrier.STATE_DIR, "lab", _container("2026-01-01T00:00:00Z"))
+    assert recognise() == 0
+    record = tmp_path / carrier.STATE_DIR / "lab.known_hosts"
+
+    # act: a new one, the old one still to be deleted, and first without a log that says so
+    _state(tmp_path / carrier.STATE_DIR, "lab", _container("2026-02-02T00:00:00Z"),
+           _container("2026-01-01T00:00:00Z", delete=True))
+    state["presented"] = [THEIRS]
+    state["log"] = set()
+    assert recognise() == 1
+    assert OURS in record.read_text(encoding="utf-8")
+    state["log"] = {carrier.fingerprint(_of(THEIRS)[1])}
+
+    # assert
+    assert recognise() == 0
+    assert THEIRS in record.read_text(encoding="utf-8") and OURS not in record.read_text(encoding="utf-8")
+    assert "commit it" in capsys.readouterr().out
+    state["presented"] = [OURS]
+    assert recognise() == 1
+
+
+def test_only_lines_of_the_carrier_itself_are_its_keys():
+    text = f"lab {OURS}\n# lab {THEIRS}\nother {THEIRS}\nLab ssh-rsa AAAA\nlab broken\n"
+
+    assert carrier._keys_in(text, "Lab") == {_of(OURS), ("ssh-rsa", "AAAA")}
+
+
+def test_an_unchecked_key_is_asked_again_unless_the_file_is_committed(_carrier_keys, capsys):
+    state, recognise = _carrier_keys
+    state["log"] = set()
+
+    recognise()
+
+    said = capsys.readouterr()
+    assert "until that file is committed" in said.out + said.err
+
+
+@pytest.mark.parametrize("pulumi", [0, 1])
+@pytest.mark.parametrize("declared", [CARRIER, WALLED, MACHINE])
+def test_a_container_deleted_by_hand_is_named_with_the_way_out(_walled, monkeypatch, tmp_path, capsys, declared, pulumi):
+    _others, seen = _walled
+    _stub(monkeypatch, tmp_path, declared, seen)
+    monkeypatch.setattr(carrier, "_pulumi", lambda *a, **k: pulumi)
+    monkeypatch.setattr(carrier.proxmoxapi, "container_ids", lambda *a, **k: [])
+    _state(tmp_path / carrier.STATE_DIR, declared.name, _container("2026-01-01T00:00:00Z"))
+
+    assert carrier.up("prod") == 1
+
+    said = capsys.readouterr()
+    assert "is gone from" in said.out + said.err and "moved to another node" in said.out + said.err
+    assert f"deploy/carriers/.pulumi/stacks/simplon-carrier/{declared.name}.json" in said.out + said.err
+
+
+@pytest.mark.parametrize("walled", [False, True])
+def test_a_container_of_this_name_the_state_does_not_know_stops_the_run_before_pulumi(
+        _walled, monkeypatch, tmp_path, capsys, walled):
+    _others, seen = _walled
+    _stub(monkeypatch, tmp_path, WALLED if walled else CARRIER, seen)
+    monkeypatch.setattr(carrier, "_pulumi", lambda *a, **k: seen.append("pulumi") or 0)
+    monkeypatch.setattr(carrier.proxmoxapi, "named", lambda *a, **k: [(107, "pve-3")])
+
+    assert carrier.up("prod") == 1
+
+    said = capsys.readouterr()
+    assert "cut off while it made it" in said.out + said.err
+    assert "107 on pve-3" in said.out + said.err and "hausportainer.json" in said.out + said.err
+    assert "pulumi" not in seen
+
+    _state(tmp_path / carrier.STATE_DIR, "hausportainer", _container("2026-01-01T00:00:00Z"))
+    monkeypatch.setattr(carrier.proxmoxapi, "container_ids", lambda *a, **k: [100])
+    carrier.up("prod")
+    assert "pulumi" in seen, "a container the state knows is this product's own"
+
+
+def test_a_list_proxmox_does_not_give_is_no_proof_that_the_name_is_free(monkeypatch, tmp_path):
+    seen: list = []
+    _stub(monkeypatch, tmp_path, MACHINE, seen)
+    monkeypatch.setattr(carrier, "_pulumi", lambda *a, **k: seen.append("pulumi") or 0)
+
+    def silent(*a, **k):
+        raise carrier.proxmoxapi.ProxmoxError("no answer")
+    monkeypatch.setattr(carrier.proxmoxapi, "named", silent)
+
+    assert carrier.up("prod") == 1
+    assert seen == []
+
+
+@pytest.mark.parametrize("text", ["<<<<<<< HEAD\n{}\n=======\n{}\n>>>>>>> x\n", "[]"])
+def test_a_state_that_cannot_be_read_is_named_and_stops_the_run(monkeypatch, tmp_path, capsys, text):
+    seen: list = []
+    _stub(monkeypatch, tmp_path, MACHINE, seen)
+    monkeypatch.setattr(carrier, "_pulumi", lambda *a, **k: seen.append("pulumi") or 0)
+    _state(tmp_path / carrier.STATE_DIR, "lab")
+    stack = carrier._stack(tmp_path / carrier.STATE_DIR, "lab")
+    stack.write_text(text, encoding="utf-8")
+
+    with pytest.raises(SystemExit):
+        carrier.up("prod")
+
+    said = capsys.readouterr()
+    assert str(stack) in said.out + said.err and "cannot be read" in said.out + said.err and seen == []
+
+
+def test_the_message_about_other_keys_names_the_one_line_that_then_works(_carrier_keys, tmp_path, capsys):
+    # arrange: built anew, and the machine shows other keys than the log
+    state, recognise = _carrier_keys
+    _state(tmp_path / carrier.STATE_DIR, "lab", _container("2026-01-01T00:00:00Z"))
+    assert recognise() == 0
+    _state(tmp_path / carrier.STATE_DIR, "lab", _container("2026-02-02T00:00:00Z"))
+    state["presented"] = [THEIRS]
+    assert recognise() == 1
+    said = capsys.readouterr()
+
+    # act
+    assert "replace the whole content of deploy/carriers/lab.known_hosts with this one line" in said.out + said.err
+    (tmp_path / carrier.STATE_DIR / "lab.known_hosts").write_text(f"lab {THEIRS}\n", encoding="utf-8")
+
+    # assert
+    assert recognise() == 0
+
+
+def test_a_kept_key_without_the_time_of_its_container_may_be_of_one_this_command_rebuilt(_carrier_keys, tmp_path, capsys):
+    state, recognise = _carrier_keys
+    record = tmp_path / carrier.STATE_DIR / "lab.known_hosts"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(f"lab {THEIRS}\n", encoding="utf-8")
+
+    assert recognise() == 1
+
+    said = capsys.readouterr()
+    assert "by this command or by somebody else" in said.out + said.err
+
+
+def test_a_run_that_was_cut_off_left_a_container_and_the_one_in_the_state_is_used(monkeypatch, tmp_path, capsys):
+    # arrange: Proxmox lists the left one first
+    asked: list = []
+    real = carrier._address
+    _stub(monkeypatch, tmp_path, CARRIER, [])
+    monkeypatch.setenv("PORTAINER_PASSWORD", "a-long-enough-password")
+    monkeypatch.setenv(carrier.SSH_PRIVATE_KEY_ENV, KEY)
+    monkeypatch.setattr(carrier, "_address", real)
+    monkeypatch.setattr(carrier.proxmoxapi, "container_ids", lambda *a, **k: [101, 102])
+    monkeypatch.setattr(carrier.proxmoxapi, "address", lambda e, t, n, vmid, **k: asked.append(vmid) or "192.0.2.50")
+    _state(tmp_path / carrier.STATE_DIR, "hausportainer", _container("2026-01-01T00:00:00Z", id="102"))
+
+    # act
+    rc = carrier.up("prod")
+
+    # assert
+    assert rc == 0 and asked == [102]
+    said = capsys.readouterr()
+    assert "101 on pve-2" in said.out + said.err and "left over" in said.out + said.err
+
+
+def test_the_number_of_a_carrier_is_the_one_in_the_state_and_only_while_proxmox_lists_it(monkeypatch, tmp_path):
+    there = [101, 102]
+    monkeypatch.setattr(carrier.proxmoxapi, "container_ids", lambda *a, **k: there)
+
+    def number():
+        return carrier._vmid(MACHINE, MACHINE.proxmox, "tok", "", tmp_path)
+
+    assert number() == 0
+    _state(tmp_path, "lab", _container("2026-01-01T00:00:00Z", id="102"))
+    assert number() == 102
+    there.remove(102)
+    assert number() == 0
+
+
+@pytest.mark.parametrize("pulumi", [0, 7])
+def test_a_container_nobody_confirmed_is_not_reported_as_there(monkeypatch, tmp_path, capsys, pulumi):
+    _stub(monkeypatch, tmp_path, MACHINE, [])
+    monkeypatch.setattr(carrier, "_pulumi", lambda *a, **k: pulumi)
+    _state(tmp_path / carrier.STATE_DIR, "lab", _container("2026-01-01T00:00:00Z"))
+
+    def silent(*a, **k):
+        raise carrier.proxmoxapi.ProxmoxError("no answer")
+    monkeypatch.setattr(carrier.proxmoxapi, "container_ids", silent)
+
+    assert carrier.up("prod") == (pulumi or 1)
+    said = capsys.readouterr()
+    assert "no answer" in said.out + said.err and "exists on" not in said.out + said.err
+
+
+def test_a_run_that_stops_before_its_end_has_said_what_the_firewall_lacks(_walled, monkeypatch, capsys):
+    # arrange
+    state, seen = _walled
+    behind = WALLED._replace(proxy=True)
+    monkeypatch.setattr(carrier, "_carrier_of",
+                        lambda document, env: (environments.Environment("prod", "portainer", ""), behind, behind.proxmox))
+    monkeypatch.setattr(carrier, "_ansible", lambda *a, **k: 3)
+    state["datacenter"] = False
+
+    # act
+    rc = carrier.up("prod")
+
+    # assert
+    assert rc == 3
+    said = capsys.readouterr()
+    assert "off for the datacenter" in said.out + said.err and "port 80 and 443" in said.out + said.err

@@ -47,7 +47,7 @@ import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
-from simplon.adapters import checksum, docker, githubpackages, hostpath
+from simplon.adapters import checksum, docker, githubpackages, hostpath, pins
 from simplon.kernel import limits, log
 from simplon.kernel.run import run
 from simplon.manifest import artifactsection, context
@@ -88,9 +88,7 @@ CHECK_COORDINATE = "test:file"
 
 #: What `test:file` runs a bare file in: a shell and nothing else, no glibc. The index digest, so every platform
 #: resolves to its own manifest (measured with `docker pull` on 2026-10-28).
-FILE_TEST_IMAGE = docker.pinned_image(
-    "busybox:1.37.0-musl@sha256:5cec3fc171c87218698e85a52af7087de727372aae264a787b8112901a5b0092",
-    "simplon.tasks.imagefile")
+FILE_TEST_IMAGE = pins.image("busybox")
 
 #: Seconds the warm-up pull of `FILE_TEST_IMAGE` may take: a pull is a download, not the file's answer, so it is
 #: outside `timeout`, and bounded so a hung registry cannot hang the test. Shorter than the class default

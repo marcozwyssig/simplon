@@ -415,6 +415,7 @@ PLAIN: dict[str, str] = {
     "SUDO": "the command that escalates, `sudo` by default",
     "XDG_CACHE_HOME": _PATH,
     "XDG_CONFIG_HOME": _PATH,
+    "SSL_CERT_FILE": _PATH,
 }
 
 #: Reads whose name the walk cannot resolve, by (module, function), with what the name is and why its
@@ -607,6 +608,7 @@ _PANE = ("the TUI's details pane, whose `_SelectableLog.write` redacts every lin
 #: Every output primitive whose own call does not redact, by (module, function), with why its text cannot
 #: carry a secret value - or where it is redacted instead.
 UNREDACTED: dict[tuple[str, str], str] = {
+    ("simplon.tasks.uptodate", "remember"): "two digests: of the inputs with the line, and the image's id (si#672)",
     ("simplon.cli.bootstrap", "_init_estate"): "si#1149: the launcher's template and the library named on the line",
     ("simplon.cli.library", "log_in"):
         "si#1149: the login itself, into the docker config `oras` and `docker` read it from, in a container that is "
@@ -662,6 +664,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.carrier", "_ansible"):
         "the plays, the inventory and the `!unsafe` vars file: names and manifest values (`manifest_values`); "
         "the secrets cross by `docker run -e NAME` (si#819)",
+    ("simplon.tasks.carrier", "_recognise"): "the container's SSH host key: a public one (si#1410)",
     ("simplon.tasks.carrier", "render"): _GENERATED,
     ("simplon.tasks.ciarm64", "_write_if_changed"): _HOST,
     ("simplon.tasks.cidisk", "_write_if_changed"): _HOST,

@@ -47,7 +47,7 @@ from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
-from simplon.adapters import githubpackages
+from simplon.adapters import githubpackages, pins
 from simplon.adapters.github import CI_EVENTS, CI_WORKFLOW
 from simplon.manifest import artifactsection, handoffs, runners, signatures, sources, vsixregistry
 from simplon.manifest import load as manifest_load
@@ -172,8 +172,8 @@ PYPI_UPLOAD = "pypi-upload"
 UPLOADS: Mapping[str, str] = {"release:pypi": PYPI_UPLOAD}
 PYPI_ENVIRONMENT = "pypi"
 ENVIRONMENTS: Mapping[str, str] = {"release:pypi": PYPI_ENVIRONMENT}
-#: The action the old hand-written `publish` job used, at the same ref.
-PYPI_PUBLISH_ACTION = "pypa/gh-action-pypi-publish@release/v1"
+#: The action the old hand-written `publish` job used.
+PYPI_PUBLISH_ACTION = pins.action("pypa/gh-action-pypi-publish")
 #: The upload step's one parameter: the directory the consumed `wheel` artifact declares.
 PACKAGES_PARAM = "packages-dir"
 #: The port of `release:pypi` whose artifact's path the upload publishes.

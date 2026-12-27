@@ -23,6 +23,9 @@ WHAT EACH FILE IS. Every `*.yml`/`*.yaml` under `.github/workflows/` of a produc
   * `foreign` - a file no entry declares and the kernel did not write: an undeclared foreign file.
   * `missing` - an entry whose file is not there, the mirror image of a foreign file.
 
+AN ESTATE IS NO PRODUCT (si#1405). A repository that says where something runs and builds nothing itself is not in the
+table; the log and the data file say how many there are and never which.
+
 READ-ONLY, AND NO PRODUCT CODE RUNS. Only GET requests leave this module, and a fetched manifest is parsed with
 `yaml.safe_load` as data; nothing of another product is imported or executed. A fetched MODEL becomes that manifest
 in firn's container as at a start (`adapters.modelstart`): no network, no mount, the model on stdin. It is always THIS
@@ -61,7 +64,7 @@ import json
 import re
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
@@ -111,6 +114,8 @@ class Row:
     key: str = ""
     reason: str = ""
     tickets: tuple[str, ...] = ()
+    #: There is a reason, and it stays in the private repository it was written in.
+    withheld: bool = False
 
 
 @dataclass(frozen=True)
@@ -125,6 +130,7 @@ class Census:
     """What `measure` found: the products, and in words each half of one that is not in the table."""
     products: tuple[Product, ...]
     left_out: tuple[str, ...] = ()
+    estates: int = 0
 
 
 def stems(names: Sequence[str]) -> list[str]:
@@ -171,6 +177,22 @@ def classify(manifest: str, workflows: Mapping[str, str], where: str) -> tuple[R
     return tuple(sorted(rows, key=lambda row: row.path))
 
 
+def published(row: Row, private: bool) -> Row:
+    """The row as everybody may read it."""
+    return replace(row, reason="", tickets=(), withheld=True) if private and row.reason else row
+
+
+def is_estate(manifest: str) -> bool:
+    """Whether a manifest `classify` took says where something runs and nothing of its own: environments or carriers, and no
+    artifact built here, no suite, no task and no command under `ci:`."""
+    data = yaml.safe_load(manifest)
+    artifacts = data.get("artifacts") or {}
+    built = [one for one in artifacts.values()
+             if not (isinstance(one, Mapping) and one.get("kind") == "image" and "dockerfile" not in one)]
+    commands = [phase for phase in (data.get("ci") or {}).values() if isinstance(phase, Mapping) and phase.get("commands")]
+    return bool(data.get("cd") or data.get("carriers")) and not (built or commands or data.get("suites") or data.get("tasks"))
+
+
 def _listing(get: Get, repository: str, path: str) -> list[Mapping[str, object]]:
     answer = get(f"/repos/{repository}/contents/{path}")
     if not isinstance(answer, list):
@@ -203,8 +225,9 @@ def _workflow_files(get: Get, repository: str, root: Sequence[Mapping[str, objec
             for name in sorted(files)}
 
 
-def repositories(get: Get, owner: str) -> list[str]:
-    """Every repository `owner` owns, private ones included, as `owner/name`, sorted.
+def repositories(get: Get, owner: str) -> dict[str, bool]:
+    """Every repository `owner` owns, as `owner/name`, sorted, with whether it is private. An answer that does not say so
+    counts as private.
 
     The token's kind decides the route, probed and never guessed: `GET /user` answers a user's token, and an App
     installation's goes to `installed`. With a user's token the list is read through `/user/repos`, which lists
@@ -221,25 +244,30 @@ def repositories(get: Get, owner: str) -> list[str]:
             f"the token answers as '{holder or '?'}', not as '{owner}', the owner of this repository: GitHub lists "
             f"a user's private repositories to that user alone, so the population would be short by every private "
             f"product. Run it with {owner}'s own token")
-    names: list[str] = []
+    names: dict[str, bool] = {}
     page = 1
     while True:
         answer = get(f"/user/repos?affiliation=owner&per_page={PER_PAGE}&page={page}")
         if not isinstance(answer, list):
             raise github.Unanswered(f"/user/repos page {page} did not answer a list")
-        names += [str(repo["full_name"]) for repo in answer if isinstance(repo, Mapping) and "full_name" in repo]
+        names |= _visibility(answer)
         if len(answer) < PER_PAGE:
-            return sorted(names)
+            return dict(sorted(names.items()))
         page += 1
 
 
-def installed(get: Get, owner: str, as_user: github.Unanswered) -> list[str]:
-    """si#1026: every repository `owner` owns, through an App installation token, as `owner/name`, sorted.
+def _visibility(listed: Sequence[object]) -> dict[str, bool]:
+    return {str(repo["full_name"]): repo.get("private") is not False
+            for repo in listed if isinstance(repo, Mapping) and "full_name" in repo}
+
+
+def installed(get: Get, owner: str, as_user: github.Unanswered) -> dict[str, bool]:
+    """si#1026: every repository `owner` owns, through an App installation token, as `repositories` answers.
 
     `as_user` is what `GET /user` answered; it is said with the installation's own answer when this token is not
     an installation's either. Red, never short: a selection other than `all`, a page that ends before
     `total_count` is reached, and a repository of another owner each raise with the reason."""
-    names: list[str] = []
+    names: dict[str, bool] = {}
     selections: set[str] = set()
     page = 1
     while True:
@@ -258,7 +286,7 @@ def installed(get: Get, owner: str, as_user: github.Unanswered) -> list[str]:
         if not isinstance(listed, list) or not isinstance(total, int):
             raise github.Unanswered(f"{path} did not answer `total_count` and a `repositories` list")
         selections.add(str(answer.get("repository_selection") or "(absent)"))
-        names += [str(repo["full_name"]) for repo in listed if isinstance(repo, Mapping) and "full_name" in repo]
+        names |= _visibility(listed)
         if len(names) >= total:
             break
         if not listed:
@@ -284,7 +312,7 @@ def installed(get: Get, owner: str, as_user: github.Unanswered) -> list[str]:
             f"{owner} outside it is invisible to its token and the population would be short by it without a word; "
             f"{seen}, and which private ones it lacks this token cannot see. Install the App on all of {owner}'s "
             f"repositories")
-    return sorted(names)
+    return dict(sorted(names.items()))
 
 
 def _public(get: Get, owner: str) -> list[str]:
@@ -341,7 +369,8 @@ def measure(get: Get, owner: str) -> Census:
     """The products of `owner` and each one's workflows, classified."""
     products: list[Product] = []
     left_out: list[str] = []
-    for repository in repositories(get, owner):
+    estates = 0
+    for repository, private in repositories(get, owner).items():
         try:
             root = _listing(get, repository, "")
         except EmptyRepository:
@@ -367,8 +396,12 @@ def measure(get: Get, owner: str) -> Census:
                          for stem in launchers]
         for manifest, text in found:
             rows = classify(text, _workflow_files(get, repository, root), f"{repository}/{manifest}")
-            products.append(Product(repository=repository, manifest=manifest, rows=rows))
-    return Census(tuple(products), tuple(left_out))
+            if is_estate(text):
+                estates += 1
+                continue
+            products.append(Product(repository=repository, manifest=manifest,
+                                    rows=tuple(published(row, private) for row in rows)))
+    return Census(tuple(products), tuple(left_out), estates)
 
 
 def document(found: Census, owner: str, measured: datetime.date) -> dict[str, object]:
@@ -388,6 +421,7 @@ def document(found: Census, owner: str, measured: datetime.date) -> dict[str, ob
                       "workflows": [{**asdict(row), "tickets": list(row.tickets)} for row in product.rows]}
                      for product in found.products],
         "left_out": list(found.left_out),
+        "estates": found.estates,
     }
 
 
@@ -447,6 +481,8 @@ def census(output: str, owner: str = "") -> int:
         return 1
     for half in found.left_out:
         log.warn(f"workflow census: {half}, so it is not in the table")
+    if found.estates:
+        log.info(f"workflow census: {found.estates} repository(ies) hold an estate and build nothing, so they are not in the table")
     if not found.products:
         log.error(f"workflow census: no repository of {owner} carries a root `<stem>.sh` beside its manifest, "
                   f"not even this one - nothing written, {relative} keeps its last measurement")

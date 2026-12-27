@@ -559,3 +559,74 @@ def test_a_prefix_without_whitespace_is_read(prefix):
 
     # assert
     assert (carrier.portainer.url_from, carrier.runner.token_from) == (prefix, prefix)
+
+
+# --- si#1410: Proxmox's own authority -----------------------------------------------------------------
+
+def test_a_carrier_names_the_file_of_proxmoxs_authority():
+    spec = {"proxmox": {"node": "pve", "kind": "lxc", "ca_file": "deploy/pve-root-ca.pem"}}
+
+    assert carrierspec.declared({"carriers": {"c": spec}})["c"].proxmox.ca_file == "deploy/pve-root-ca.pem"
+
+
+def test_an_authority_beside_insecure_is_refused_since_nobody_would_ask_it():
+    spec = {"proxmox": {"node": "pve", "kind": "lxc", "ca_file": "pve.pem", "insecure": True}}
+
+    with pytest.raises(ValueError, match="`insecure: true` and a `ca_file:`"):
+        carrierspec.declared({"carriers": {"c": spec}})
+
+
+# --- si#1409: the carrier's firewall -------------------------------------------------------------------
+
+def _with_firewall(rules, **halves) -> carrierspec.Carrier:
+    spec = {"proxmox": {"node": "pve", "kind": "lxc", "firewall": rules}, **halves}
+    return carrierspec.declared({"carriers": {"c": spec}})["c"]
+
+
+def test_a_carrier_without_a_firewall_says_nothing_and_an_empty_one_lets_nobody_in():
+    quiet = carrierspec.declared({"carriers": {"c": {"proxmox": {"node": "pve", "kind": "lxc"}}}})["c"]
+
+    assert quiet.proxmox.firewall is None
+    assert _with_firewall([]).proxmox.firewall == ()
+
+
+def test_a_firewall_is_read_as_one_port_and_one_network_each():
+    rules = [{"ports": ["80", 443], "from": "192.0.2.0/24"}, {"ports": [22, 80], "from": ["192.0.2.0/24", "2001:DB8::1"]}]
+
+    assert _with_firewall(rules).proxmox.firewall == (
+        (80, "192.0.2.0/24"), (443, "192.0.2.0/24"), (22, "192.0.2.0/24"), (22, "2001:db8::1"), (80, "2001:db8::1"))
+
+
+@pytest.mark.parametrize(("rules", "why"), [
+    ({"ports": [22]}, "must be a list"),
+    ([22], "must be a list"),
+    ([{"ports": [22], "from": "192.0.2.1", "proto": "udp"}], "does not take proto"),
+    ([{"ports": [], "from": "192.0.2.1"}], "`ports:` must be a list of numbers"),
+    ([{"ports": [70000], "from": "192.0.2.1"}], "`ports:` must be a list of numbers"),
+    ([{"ports": [True], "from": "192.0.2.1"}], "`ports:` must be a list of numbers"),
+    ([{"ports": [22]}], "names no `from:`"),
+    ([{"ports": [22], "from": "example.org"}], "is no network"),
+    ([{"ports": [22], "from": "192.0.2.10/24"}], "is no network"),
+    ([{"ports": [22], "from": "fe80::1%eth0"}], "is no network"),
+])
+def test_a_rule_proxmox_could_not_apply_is_refused(rules, why):
+    with pytest.raises(ValueError, match=why):
+        _with_firewall(rules)
+
+
+PORTAINER_HALF = {"portainer": {"url_from": "P"}}
+RUNNER_HALF = {"runner": {"repository": "o/r", "token_from": "R"}}
+
+
+@pytest.mark.parametrize(("halves", "ports", "missing"), [
+    (PORTAINER_HALF, [22], "9443"), (PORTAINER_HALF, [9443], "22"), (RUNNER_HALF, [9443], "22"),
+    (PORTAINER_HALF, [22, 9443], ""), (RUNNER_HALF, [22], ""), ({}, [443], ""),
+])
+def test_a_firewall_that_would_shut_deploy_carrier_out_is_refused(halves, ports, missing):
+    rules = [{"ports": ports, "from": "192.0.2.0/24"}]
+
+    if not missing:
+        assert _with_firewall(rules, **halves).proxmox.firewall
+        return
+    with pytest.raises(ValueError, match=f"lets nobody in at port {missing}"):
+        _with_firewall(rules, **halves)

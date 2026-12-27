@@ -145,7 +145,7 @@ take.
 The line that does hold inside `simplon/tasks/` is **named versus unnamed**: a module some catalogue
 coordinate points its body at is reachable, by coordinate first and by import where a composition
 root has reason to. A module in there that **no** coordinate names is innards (`allure`, `automerge`, `binary`, `buildcopy`, `cachehandoff`, `cipipeline`, `dockercontainer`, `firneditor`, `gitops`,
-`handoff`, `homebrewclosure`, `librarycode`, `profiles`, `proxmoxapi`, `releasecells`, `releasepipeline`, `runreport` and `surfacediff` today), and nothing outside the directory imports any of them, except that the CLI imports `runreport`.
+`handoff`, `homebrewclosure`, `librarycode`, `profiles`, `proxmoxapi`, `releasecells`, `releasepipeline`, `runreport`, `surfacediff` and `uptodate` today), and nothing outside the directory imports any of them, except that the CLI imports `runreport`.
 `runreport` makes the one test report of a run (si#1368); the CLI, `testrun`, `unittests` and `cipipeline` call it.
 `cipipeline` decides what a product's derived CI workflow contains (si#858); only `tasks.workflows`, the body of `support github workflows`, calls it.
 `dockercontainer` is the kernel's `backend: docker` (si#880); only `deploy.drivable_backends` names it.
@@ -157,15 +157,16 @@ root has reason to. A module in there that **no** coordinate names is innards (`
 `handoff` works out which artifacts cross a job boundary of a generated workflow; `workflowgen` calls it, and `buildcopy` asks it which paths cover what a job runs.
 `cachehandoff` writes the steps that hand a file on through the Actions cache (si#1389); `workflowgen`, `cipipeline` and `releasepipeline` call it.
 `buildcopy` gives a container build a throwaway copy of the product tree in a job that can publish, and brings its declared output back (si#1311); the bodies that start such a build call it, and `workflowgen` for the rule that goes with it.
+`uptodate` says what a `toolchain:run` command need not do again and what has to be there first (si#672); only `toolchain` calls it.
 `binary` reads a `kind: binary` entry and the platform a file's header names (si#447); `hostnative`, the body of `build:compile` since si#1233, and `testrun`, the body of `test:gate`, call it.
 `librarycode` finds the files `build:library` packs: those git tracks, and of the code the modules a command imports (si#1149);
 only `library` calls it.
 `homebrewclosure` measures a wheel's install closure in the pinned brew image; only `build:homebrew-formula`'s
 body calls it.
 `proxmoxapi` arrived as a demotion rather than as a new module: it was written beside `cli.py`, where
-a library lives, and this rule moved it. It asks Proxmox one question — can this node really put a
-container on this storage — so that a carrier's mistake is a refusal naming a line instead of an HTTP
-500 three minutes into a provider run. Only `deploy:carrier`'s body calls it. `profiles` is the clearest
+a library lives, and this rule moved it. It only reads: whether this node can put a container on this storage,
+so that a carrier's mistake is a refusal naming a line instead of an HTTP 500 three minutes into a provider
+run, and the container's address, host keys (si#1410) and firewall (si#1409). Only `deploy:carrier`'s body calls it. `profiles` is the clearest
 case of the rule: it is the language table `support:toolchain` reads while
 writing a ready-made configuration into a product's manifest, so it is reached through that coordinate
 and never named by one of its own. That split is derived from `catalogue.yaml`, not declared, so it
@@ -215,7 +216,7 @@ no product manifest, command or import is affected either way.
 
 Short enough to state, and the half you most need, because everything else is yours:
 
-`adapters.brew` · `adapters.carrierproxy` · `adapters.diskguard` · `adapters.firnrelease` · `adapters.gh` · `adapters.github` · `adapters.hostinstall` · `adapters.library` · `adapters.modelstart` · `adapters.nodetool` · `adapters.openvsx` · `adapters.oras` · `adapters.pypi` · `adapters.repofile` · `adapters.systempackages` · `adapters.treearchive` · `adapters.uvtool` · `cli.bootstrap` · `cli.library` · `cli.placeholder` · `cli.product` ·
+`adapters.brew` · `adapters.carriernexus` · `adapters.carrierproxy` · `adapters.diskguard` · `adapters.firnrelease` · `adapters.gh` · `adapters.github` · `adapters.hostinstall` · `adapters.library` · `adapters.modelstart` · `adapters.nexusapi` · `adapters.nexusclient` · `adapters.nodetool` · `adapters.openvsx` · `adapters.oras` · `adapters.pins` · `adapters.pypi` · `adapters.repofile` · `adapters.systempackages` · `adapters.treearchive` · `adapters.uvtool` · `cli.bootstrap` · `cli.library` · `cli.placeholder` · `cli.product` ·
 `manifest.catalogue` · `manifest.clitaxonomy` · `manifest.deliverymodel` · `manifest.handoffs` · `manifest.launcherenv` · `manifest.manifestmodel` · `manifest.merge` · `manifest.modelfiles` · `manifest.modelschema` · `manifest.ports` · `manifest.runners` · `manifest.signatures` · `manifest.sources` · `manifest.starter` · `manifest.taskkeys` · `manifest.vsixregistry` · `manifest.yamlkeys` · `manifest.yamllines` ·
 `model.automerge` · `model.layouttemplate` · `model.workflowschema` · `kernel.limits` · `kernel.moved` · `kernel.provenance` ·
 `kernel.runhost` · `kernel.secrets` · `kernel.steplog` · `test_impls` · `ui.clipboard`

@@ -3129,7 +3129,7 @@ def test_every_derived_release_job_ends_with_the_kernels_archive(tmp_path, monke
 
     # assert
     assert report == {"if": "always()", "run": "exec ./app.sh test report"}
-    assert upload == {"uses": workflowgen.UPLOAD_ACTION, "if": "always()",
+    assert upload == {"uses": workflowgen.UPLOAD_ACTION, "id": "upload_report", "if": "always()", "continue-on-error": True,
                       "with": {"name": "allure-report", "path": "build/reports/*.html",
                                "if-no-files-found": "error", "retention-days": 90}}
 

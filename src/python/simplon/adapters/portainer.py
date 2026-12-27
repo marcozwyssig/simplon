@@ -51,7 +51,7 @@ from typing import IO, TYPE_CHECKING, Callable, Iterable, Mapping
 
 import yaml
 
-from simplon.adapters import docker, instancerecord
+from simplon.adapters import instancerecord, pins
 from simplon.manifest import context, environments
 
 if TYPE_CHECKING:  # local: keeps the module head free of the manifest layer, the way `backend` does
@@ -120,6 +120,11 @@ def target_variables(url_from: str) -> "tuple[str, str]":
 
 class PortainerError(RuntimeError):
     """A failure the caller can print as a sentence, not as a traceback."""
+
+
+class Refused(PortainerError):
+    """A request to change something that did not begin: Portainer itself answered it with an error, or the kernel did not send it. An
+    answer that did not come, or came from a gateway in between, is none: Portainer may still begin."""
 
 
 @dataclass(frozen=True)
@@ -248,8 +253,9 @@ def _request(target: PortainerTarget, method: str, path: str, body: dict | None 
                 request, timeout=_TIMEOUT_S, context=_context(target)) as response:
             payload = response.read()
     except urllib.error.HTTPError as error:
-        detail = _shown(error.read().decode(errors="replace"))[:400]
-        raise PortainerError(f"Portainer answered {error.code} to {method} {path}: {detail}")
+        answer = error.read().decode(errors="replace")
+        said = f"Portainer answered {error.code} to {method} {path}: {_shown(answer)[:400]}"
+        raise Refused(said) if method != "GET" and _portainers_own(answer) else PortainerError(said)
     except (OSError, http.client.HTTPException, ValueError) as error:    # ValueError: the address has no scheme
         raise PortainerError(f"Portainer unreachable at {target.url}: {error}") from error
     try:
@@ -257,6 +263,15 @@ def _request(target: PortainerTarget, method: str, path: str, body: dict | None 
     except ValueError as error:
         raise PortainerError(f"{target.url} answered {method} {path} with something that is not Portainer's, so another "
                              f"service may stand at that address") from error
+
+
+def _portainers_own(answer: str) -> bool:
+    """Whether an error is Portainer's, by its two keys (measured on 2.45.0). A gateway that gave up waiting says something else."""
+    try:
+        said = json.loads(answer)
+    except ValueError:
+        return False
+    return isinstance(said, dict) and {"message", "details"} <= said.keys()
 
 
 def find_stack(target: PortainerTarget) -> dict | None:
@@ -603,15 +618,22 @@ def written(values: "Mapping[str, str]") -> dict[str, str]:
     return {name: value.replace("$", "$$") for name, value in values.items()}
 
 
-def deploy(target: PortainerTarget, compose_yaml: str, env_vars: dict[str, str]) -> str:
-    """Create or update the stack. Returns what happened.
+def deploy(target: PortainerTarget, compose_yaml: str, env_vars: dict[str, str], *, pull: bool = True,
+           sends: "Callable[[], None] | None" = None) -> str:
+    """Create or update the stack. Returns what happened. `sends` is called right before the first request that changes something.
 
     On update `pullImage` is set: the whole point of this path is that Portainer fetches the NEW image.
     Without it, it cheerfully keeps running the old one and the failure looks like "the deployment did
     nothing".
+
+    `pull=False` is for a document whose images are all named by their digest. What is missing is loaded all the same, and an image
+    that is there needs no registry. Pulled again, a registry that does not answer stops the deployment (measured, si#1393), and
+    would stop the way back to a server's older version too.
     """
     payload_env = [{"name": name, "value": value} for name, value in sorted(written(env_vars).items())]
     existing = find_stack(target)
+    if sends is not None:
+        sends()
     if existing is None:
         _request(
             target,
@@ -633,10 +655,10 @@ def deploy(target: PortainerTarget, compose_yaml: str, env_vars: dict[str, str])
             "stackFileContent": compose_yaml,
             "env": payload_env,
             "prune": True,
-            "pullImage": True,
+            "pullImage": pull,
         },
     )
-    return f"stack {target.stack_name} updated (images pulled again)"
+    return f"stack {target.stack_name} updated" + (" (images pulled again)" if pull else "")
 
 
 # --- the git route: Portainer holds the repository and re-clones it (si#5) ---------------------------
@@ -701,8 +723,10 @@ def _authentication(credential: "tuple[str, str] | None") -> dict:
 
 def deploy_from_repository(target: PortainerTarget, repository: "Repository",
                            credential: "tuple[str, str] | None" = None,
-                           env_vars: "dict[str, str] | None" = None) -> str:
-    """Create the stack from its repository, or redeploy the one that is there. Returns what happened.
+                           env_vars: "dict[str, str] | None" = None, *, sends: "Callable[[], None] | None" = None,
+                           ended: "Callable[[object], None] | None" = None) -> str:
+    """Create the stack from its repository, or redeploy the one that is there. Returns what happened. `sends` is called right before
+    the first request that changes something.
 
     THE TWO CALLS ARE NOT THE SAME CALL with a different verb, which is why this is not `deploy`'s shape
     with a URL swapped in. Creating takes the whole description - where the repository is, which reference,
@@ -720,6 +744,8 @@ def deploy_from_repository(target: PortainerTarget, repository: "Repository",
     payload_env = [{"name": name, "value": value}
                    for name, value in sorted((env_vars or {}).items())]
     existing = find_stack(target)
+    if sends is not None:
+        sends()
     if existing is None:
         _request(
             target,
@@ -734,7 +760,7 @@ def deploy_from_repository(target: PortainerTarget, repository: "Repository",
                 **_authentication(credential),
             },
         )
-        return _deployed(target, repository, "created")
+        return _deployed(target, repository, "created", ended)
     _described(target, existing, repository)
     _request(
         target,
@@ -748,7 +774,7 @@ def deploy_from_repository(target: PortainerTarget, repository: "Repository",
             **_authentication(credential),
         },
     )
-    return _deployed(target, repository, "redeployed")
+    return _deployed(target, repository, "redeployed", ended)
 
 
 def _same_url(one: str, other: str) -> bool:
@@ -812,7 +838,7 @@ def _described(target: PortainerTarget, stack: dict, repository: "Repository") -
     )
     still = _held_elsewhere(find_stack(target) or {}, repository)
     if still:
-        raise PortainerError(
+        raise Refused(
             f"stack {target.stack_name} exists with {still}, and this Portainer does not change that on an "
             f"existing stack (2.45.0 does, 2.33.0 does not). Nothing was deployed. Update Portainer, or remove "
             f"the stack (the command bound to `deploy:down`) and deploy it again")
@@ -850,9 +876,9 @@ def _say_what_ended(target: PortainerTarget, environment: str) -> None:
                  + (f"`{logs}` writes their logs" if logs else "Portainer shows their logs"))
 
 
-def _deployed(target: PortainerTarget, repository: "Repository", verb: str) -> str:
+def _deployed(target: PortainerTarget, repository: "Repository", verb: str, ended: "Callable[[object], None] | None") -> str:
     """What Portainer reports it deployed, once the stack has settled; red where that is not the manifest's."""
-    stack = _settled(target, find_stack(target), verb)
+    stack = _settled(target, find_stack(target), verb, ended=ended)
     used = stack.get("GitConfig") or {}
     if not used:
         raise PortainerError(f"stack {target.stack_name} was {verb}, and Portainer reports no repository for it, so "
@@ -879,8 +905,9 @@ def _message(stack: dict) -> str:
 
 def _settled(target: PortainerTarget, stack: "dict | None", what: str,
              timeout: float = SETTLE_TIMEOUT_S, now: "Callable[[], float]" = time.monotonic,
-             sleep: "Callable[[float], None]" = time.sleep) -> dict:
-    """Wait until the stack has stopped deploying, and refuse if it failed.
+             sleep: "Callable[[float], None]" = time.sleep, *, ended: "Callable[[object], None] | None" = None) -> dict:
+    """Wait until the stack has stopped deploying, and refuse if it failed. `ended` is given the
+    status it stopped with. One that is neither up nor failed is no proof that nothing comes after it, and is not refused here.
 
     WHY THIS EXISTS AT ALL, since the create call already answered 200. It answered 200 for accepting the
     stack. Against the real carrier a stack whose compose file did not exist was accepted with a 200 and
@@ -905,6 +932,8 @@ def _settled(target: PortainerTarget, stack: "dict | None", what: str,
         raise PortainerError(
             f"stack {target.stack_name} was {what} and is not there any more, so nothing of this "
             f"deployment survived to be reported on")
+    if ended is not None:
+        ended(stack.get("Status"))
     if stack.get("Status") == STATUS_FAILED:
         raise PortainerError(
             f"stack {target.stack_name} was {what}, and Portainer could not bring it up: "
@@ -1075,19 +1104,52 @@ def _docker_json(target: PortainerTarget, method: str, path: str, body: "dict | 
                              f"{_said(error)}") from error
 
 
-def running_services(target: PortainerTarget) -> set[str]:
-    """The services of the stack that have a running container now (one-offs of `compose run` excluded).
+def _containers(target: PortainerTarget, *, running: bool) -> "list[dict]":
+    """The containers of the stack, only the `running` ones or all (one-offs of `compose run` excluded).
 
     An answer that could not be had RAISES: "could not tell" read as "nothing runs" would let a restore
     replace a database under a running service.
     """
-    filters = json.dumps({"label": [f"{_PROJECT_LABEL}={target.stack_name}"], "status": ["running"]})
-    listed = _docker_json(target, "GET", "/containers/json?filters=" + urllib.parse.quote(filters))
+    filters = json.dumps({"label": [f"{_PROJECT_LABEL}={target.stack_name}"], **({"status": ["running"]} if running else {})})
+    listed = _docker_json(target, "GET", f"/containers/json?{'' if running else 'all=true&'}filters=" + urllib.parse.quote(filters))
     if not isinstance(listed, list):
         raise PortainerError(f"Docker on endpoint {target.endpoint_id} did not list the containers of "
                              f"stack {target.stack_name}, so whether a service runs cannot be told")
-    return {str(labels[_SERVICE_LABEL]) for labels in (c.get("Labels") or {} for c in listed)
-            if labels.get(_SERVICE_LABEL) and labels.get(_ONEOFF_LABEL, "False") != "True"}
+    return [one for one in listed if (one.get("Labels") or {}).get(_ONEOFF_LABEL, "False") != "True"]
+
+
+def running_services(target: PortainerTarget) -> set[str]:
+    """The services of the stack that have a running container now."""
+    return {str(labels[_SERVICE_LABEL]) for labels in (one.get("Labels") or {} for one in _containers(target, running=True))
+            if labels.get(_SERVICE_LABEL)}
+
+
+def _container_ids(target: PortainerTarget) -> "frozenset[str] | None":
+    """The ids of all containers of the stack, running or not, or None when they could not be read. Docker gives an id when it makes
+    a container, so one that ends or restarts keeps it, and a deployment that replaces one shows."""
+    try:
+        return frozenset(str(one["Id"]) for one in _containers(target, running=False))
+    except PortainerError:
+        return None
+
+
+def _untouched(target: PortainerTarget, before: "frozenset[str] | None") -> bool:
+    """Whether a request that Portainer refused left the stack as it was: it says what the stack is and not that it deploys, and it
+    has the containers of `before`. What could not be read is no proof."""
+    try:
+        status = (find_stack(target) or {}).get("Status")
+    except PortainerError:
+        return False
+    return status in (STATUS_UP, STATUS_FAILED) and before is not None and _container_ids(target) == before
+
+
+def _server_version(target: PortainerTarget) -> str:
+    """Portainer and its version, for a message."""
+    try:
+        said = _request(target, "GET", "/system/status")
+    except PortainerError:
+        said = None
+    return f"Portainer {said['Version']}" if isinstance(said, dict) and said.get("Version") else "Portainer (its version could not be read)"
 
 
 def stack_services(content: object) -> "set[str]":
@@ -1280,6 +1342,67 @@ def _demuxed(raw: bytes) -> str:
     return out.decode(errors="replace")
 
 
+def run_inside(target: PortainerTarget, container: str, argv: "list[str]") -> "tuple[int, str]":
+    """Run one command inside a running container: its exit code and what it said on either stream."""
+    made = _docker_json(target, "POST", f"/containers/{container}/exec",
+                        {"AttachStdout": True, "AttachStderr": True, "Cmd": argv})
+    ident = str(made["Id"]) if isinstance(made, dict) else ""
+    try:
+        with _docker(target, "POST", f"/exec/{ident}/start", b'{"Detach": false, "Tty": false}') as answer:
+            said = _demuxed(answer.read())
+    except (urllib.error.HTTPError, OSError) as error:
+        raise PortainerError(f"{argv[0]} could not be run in container {container[:12]}: {_said(error)}") from error
+    ended = _docker_json(target, "GET", f"/exec/{ident}/json")
+    code = ended.get("ExitCode") if isinstance(ended, dict) else None
+    if not isinstance(code, int):
+        raise PortainerError(f"{argv[0]} was started in container {container[:12]}, and Docker does not say how it ended")
+    return code, said
+
+
+def run_detached(target: PortainerTarget, container: str, argv: "list[str]", seconds: float) -> int:
+    """Run one command inside a running container that may be silent for longer than one request lasts: its exit code. What
+    it says is lost. A question that gets no answer is asked again, since the command goes on without it."""
+    made = _docker_json(target, "POST", f"/containers/{container}/exec", {"Cmd": argv})
+    ident = str(made["Id"]) if isinstance(made, dict) else ""
+    _docker_json(target, "POST", f"/exec/{ident}/start", {"Detach": True, "Tty": False})
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            now = _docker_json(target, "GET", f"/exec/{ident}/json")
+        except PortainerError:
+            now = None
+        if isinstance(now, dict) and now.get("Running") is False and isinstance(now.get("ExitCode"), int):
+            return int(now["ExitCode"])
+        if time.monotonic() >= deadline:
+            raise PortainerError(f"{argv[0]} in container {container[:12]} did not end within {seconds:.0f} s")
+        time.sleep(_POLL_S)
+
+
+def write_inside(target: PortainerTarget, container: str, directory: str, name: str, text: str, *, mode: int = 0o644,
+                 owner: int = 0) -> None:
+    """Put one file into a directory of a container."""
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w") as archive:
+        entry = tarfile.TarInfo(name)
+        entry.size, entry.mode, entry.uid, entry.gid = len(text.encode()), mode, owner, owner
+        archive.addfile(entry, io.BytesIO(text.encode()))
+    try:
+        with _docker(target, "PUT", f"/containers/{container}/archive?path={directory}", packed.getvalue(),
+                     "application/x-tar") as answer:
+            answer.read()
+    except (urllib.error.HTTPError, OSError) as error:
+        raise PortainerError(f"{directory}/{name} could not be written: {_said(error)}") from error
+
+
+def stack_text(target: PortainerTarget) -> "str | None":
+    """The compose document the stack was made from, or None when there is no such stack."""
+    stack = find_stack(target)
+    if stack is None:
+        return None
+    content = _request(target, "GET", f"/stacks/{stack['Id']}/file")
+    return str(content.get("StackFileContent") or "") if isinstance(content, dict) else ""
+
+
 def stack_instance(target: PortainerTarget, secret: "Iterable[str]" = ()) -> instancerecord.Found:
     """What the stack runs: its record, and its containers, stopped ones too and one-offs not (si#1015).
 
@@ -1446,14 +1569,41 @@ class PortainerBackend:
         def directories() -> None:
             check_directories(target, env, create=not _built_by_kernel(env), values=values)
 
-        def stack() -> None:
+        touched = ended = False
+        stopped_with: object = None
+
+        def end(status: object) -> None:
+            nonlocal ended, stopped_with
+            ended, stopped_with = status in (STATUS_UP, STATUS_FAILED), status
+
+        def sends() -> None:
+            nonlocal touched
+            touched = True
+
+        def sent() -> str:
             if repository:
                 log.info(f"{env.stack} <- {_shown(repository.url)} ({repository.ref}), {repository.compose}")
-                message = deploy_from_repository(target, repository, credential, env_vars=values)
-            else:
-                log.info(f"{env.stack} <- {env.compose}, sent as text")
-                message = deploy(target, document, values)
-                _names_no_repository(target, _settled(target, find_stack(target), "sent"))
+                return deploy_from_repository(target, repository, credential, env_vars=values, sends=sends, ended=end)
+            log.info(f"{env.stack} <- {env.compose}, sent as text")
+            message = deploy(target, document, values, sends=sends)
+            _names_no_repository(target, _settled(target, find_stack(target), "sent", ended=end))
+            return message
+
+        def stack() -> None:
+            nonlocal ended
+            login = route.login if route is not None else None
+            before = _container_ids(target) if login is not None else None
+            try:
+                message = sent()
+            except Refused:
+                ended = login is not None and _untouched(target, before)
+                raise
+            if login is not None and not ended:
+                unproven = (f"{_server_version(target)} reports status {stopped_with!r} for stack {env.stack}, which is neither up "
+                            f"({STATUS_UP}) nor failed ({STATUS_FAILED}), so this run cannot say that the version before is gone")
+                if not login.may_be_off:
+                    raise PortainerError(f"{unproven}, and {route.host if route else ''} needs that for its `login:`")
+                log.warn(unproven)
             log.ok(f"{message}, {len(values)} value(s) incl. {VERSION_VAR}={version.tag}")
             _say_what_ended(target, env.name)
             check_stack_access(target, env)
@@ -1473,7 +1623,14 @@ class PortainerBackend:
                 return
             carrierproxy.closed(target, route)
             carrierproxy.register(proxy, route)
+            if not route.networks:
+                log.warn(f"{route.host} names no `networks:`, so every client that reaches the carrier reaches it")
             log.ok(route.said())
+
+        def closed_first() -> None:
+            assert proxy is not None and route is not None
+            if carrierproxy.tighten(proxy, route):
+                log.info(f"{route.host}: what the manifest does not let in is kept out from now on")
 
         before = [Phase("name", lambda: carrierproxy.check(proxy, route), f"The name {route.host} is free on the carrier")
                   ] if proxy is not None and route is not None else []
@@ -1481,11 +1638,19 @@ class PortainerBackend:
         # si#782, si#808 - the carrier is only asked about when there is something to check
         phases = [Phase("directories", directories, "The directories the stack mounts are on the carrier")
                   ] if env.directories else []
-        return run_phases("deploy:up", [
-            *before, *phases,
-            Phase("registry", lambda: check_registry_access(target, repository, values, document),
-                  "Portainer may pull the stack's images"),
-            Phase("stack", stack, f"Portainer brings {env.stack} up from {'its repository' if repository else env.compose}"), *after])
+        tight = [Phase("close", closed_first, "Nobody gets in meanwhile whom the manifest would not let in")
+                 ] if proxy is not None and route is not None else []
+        rc = 1
+        try:
+            rc = run_phases("deploy:up", [
+                *before, *phases,
+                Phase("registry", lambda: check_registry_access(target, repository, values, document),
+                      "Portainer may pull the stack's images"),
+                *tight, Phase("stack", stack, f"Portainer brings {env.stack} up from {'its repository' if repository else env.compose}"), *after])
+        finally:
+            if rc != 0 and proxy is not None and route is not None:
+                log.error(f"what the name does now: {carrierproxy.after_red(proxy, route, touched=touched, ended=ended)}")
+        return rc
 
     def destroy(self, env: "Environment") -> int:
         from simplon.adapters import carrierproxy
@@ -1546,11 +1711,16 @@ def check_stack_access(target: PortainerTarget, env: "Environment") -> None:
 
     THREE OUTCOMES, never two: administrators-only is silent, opened is a warning that says to whom, and a
     GET that could not answer says it could not tell - it is not read as "fine"."""
+    warn_of_readers(target, env.secret)
+
+
+def warn_of_readers(target: PortainerTarget, names: "Iterable[str]") -> None:
+    """`check_stack_access` for the values with these names."""
     from simplon.kernel import log
 
-    if not env.secret:
+    if not names:
         return
-    held = f"the value(s) of {', '.join(env.secret)}"
+    held = f"the value(s) of {', '.join(names)}"
     try:
         stack = find_stack(target)
     except PortainerError as error:
@@ -1948,9 +2118,7 @@ def _install(directory: "Directory") -> str:
 #: What the directories are made with: `install` and nothing it needs from outside. The same pin as
 #: `tasks.imagefile.FILE_TEST_IMAGE` (an adapter does not import a task); the index digest, so each
 #: platform resolves to its own manifest.
-INSTALL_IMAGE = docker.pinned_image(
-    "busybox:1.37.0-musl@sha256:5cec3fc171c87218698e85a52af7087de727372aae264a787b8112901a5b0092",
-    "simplon.adapters.portainer")
+INSTALL_IMAGE = pins.image("busybox")
 
 #: The reference Docker's API is given: name and digest. The tag is for the reader; the digest is the pin.
 _INSTALL_REFERENCE = INSTALL_IMAGE.split(":", 1)[0] + "@" + INSTALL_IMAGE.split("@", 1)[1]

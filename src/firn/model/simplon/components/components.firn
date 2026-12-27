@@ -268,6 +268,15 @@ adapters typeOf simplon.architecture.Component {
   module m_adapters_carrierproxy typeOf simplon.architecture.Module {
     path = "adapters.carrierproxy"
   }
+  module m_adapters_carriernexus typeOf simplon.architecture.Module {
+    path = "adapters.carriernexus"
+  }
+  module m_adapters_nexusapi typeOf simplon.architecture.Module {
+    path = "adapters.nexusapi"
+  }
+  module m_adapters_nexusclient typeOf simplon.architecture.Module {
+    path = "adapters.nexusclient"
+  }
   module m_adapters_instancerecord typeOf simplon.architecture.Module {
     path = "adapters.instancerecord"
   }
@@ -285,6 +294,9 @@ adapters typeOf simplon.architecture.Component {
   }
   module m_adapters_nexusproxy typeOf simplon.architecture.Module {
     path = "adapters.nexusproxy"
+  }
+  module m_adapters_pins typeOf simplon.architecture.Module {
+    path = "adapters.pins"
   }
   module m_adapters_oras typeOf simplon.architecture.Module {
     path = "adapters.oras"
@@ -454,6 +466,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_layoutreport typeOf simplon.architecture.Module {
     path = "tasks.layoutreport"
   }
+  module m_tasks_pinreport typeOf simplon.architecture.Module {
+    path = "tasks.pinreport"
+  }
   module m_tasks_generated typeOf simplon.architecture.Module {
     path = "tasks.generated"
   }
@@ -468,6 +483,9 @@ tasks typeOf simplon.architecture.Component {
   }
   module m_tasks_buildcopy typeOf simplon.architecture.Module {
     path = "tasks.buildcopy"
+  }
+  module m_tasks_uptodate typeOf simplon.architecture.Module {
+    path = "tasks.uptodate"
   }
   module m_tasks_cachehandoff typeOf simplon.architecture.Module {
     path = "tasks.cachehandoff"

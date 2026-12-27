@@ -261,7 +261,8 @@ Carriers typeOf firn.core.Class extends simplon.manifest.KernelSection {
 }
 
 // One carrier: the Proxmox host it is created on, the Portainer that drives it, the runner registered on it.
-// Each block's keys are `carrierspec`'s PROXMOX_KEYS, PORTAINER_KEYS, RUNNER_KEYS and PROXY_KEYS, refused when unknown.
+// Each block's keys are `carrierspec`'s PROXMOX_KEYS, PORTAINER_KEYS, RUNNER_KEYS, PROXY_KEYS and NEXUS_KEYS, refused when
+// unknown.
 Carrier typeOf firn.core.Class extends simplon.pipeline.Value {
   property proxmox typeOf firn.core.Composition {
     range = simplon.manifest.CarrierProxmox
@@ -284,6 +285,12 @@ Carrier typeOf firn.core.Class extends simplon.pipeline.Value {
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
+  // si#1393: the network's package server, a stack in the carrier's Portainer.
+  property nexus typeOf firn.core.Composition {
+    range = simplon.manifest.CarrierNexus
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
 }
 
 // `carriers: <name>: proxmox:`.
@@ -298,6 +305,11 @@ CarrierProxmox typeOf firn.core.Class extends simplon.pipeline.Keyed {
   }
   property insecure typeOf firn.core.Attribute {
     range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+  // si#1410: the certificate authority that signed Proxmox's certificate.
+  property ca_file typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
     subjectCardinality = 0..1
   }
   property node typeOf firn.core.Attribute {
@@ -332,6 +344,24 @@ CarrierProxmox typeOf firn.core.Class extends simplon.pipeline.Keyed {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
   }
+  // si#1409: who gets in; left out, the kernel leaves the firewall alone.
+  property firewall typeOf firn.core.Composition {
+    range = simplon.manifest.CarrierFirewallRule
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+}
+
+// One `proxmox: firewall:` rule (si#1409): the TCP ports, and the networks that get in at them.
+CarrierFirewallRule typeOf firn.core.Class extends simplon.pipeline.ListEntry {
+  property ports typeOf firn.core.Attribute {
+    range = firn.core.IntegerLiteral
+    subjectCardinality = 0..N
+  }
+  property from typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
 }
 
 // `carriers: <name>: portainer:`.
@@ -351,7 +381,73 @@ CarrierPortainer typeOf firn.core.Class extends simplon.pipeline.Keyed {
 }
 
 // `carriers: <name>: proxy:` (si#1338): the block is the switch and takes no key.
-CarrierProxy typeOf firn.core.Class extends simplon.pipeline.Keyed {}
+CarrierProxy typeOf firn.core.Class extends simplon.pipeline.Keyed {
+  // si#1408: how it gets certificates for the names that ask for one.
+  property certificates typeOf firn.core.Composition {
+    range = simplon.manifest.CarrierCertificates
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
+}
+
+// `carriers: <name>: proxy: certificates:` (si#1408): who serves the names' zone, the variables that one is told with, whether
+// the certificates are for a trial, and how many seconds to wait after an entry was written.
+CarrierCertificates typeOf firn.core.Class extends simplon.pipeline.Keyed {
+  property dns_provider typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property dns_variables typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property staging typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+  property wait typeOf firn.core.Attribute {
+    range = firn.core.IntegerLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// `carriers: <name>: nexus:` (si#1393): the public name and the port of the package server, how long an unused
+// package stays, the prefix its administrator's password is read from, and further repositories.
+CarrierNexus typeOf firn.core.Class extends simplon.pipeline.Keyed {
+  property host typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property port typeOf firn.core.Attribute {
+    range = firn.core.IntegerLiteral
+    subjectCardinality = 0..1
+  }
+  property keep_days typeOf firn.core.Attribute {
+    range = firn.core.IntegerLiteral
+    subjectCardinality = 0..1
+  }
+  property password_from typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property repositories typeOf firn.core.Composition {
+    range = simplon.manifest.CarrierNexusRepository
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+}
+
+// One further repository of that server: its name, its format and the public address it copies from.
+CarrierNexusRepository typeOf firn.core.Class extends simplon.pipeline.ListEntry {
+  property format typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+  property upstream typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
+}
 
 // `carriers: <name>: runner:` (si#781): the repository its runner registers on.
 CarrierRunner typeOf firn.core.Class extends simplon.pipeline.Keyed {
@@ -518,6 +614,11 @@ Layout typeOf firn.core.Class extends simplon.manifest.KernelSection {
   property tests typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
+  }
+  // si#1053: further directories the launchers put on PYTHONPATH, after the orchestrator's own.
+  property python_roots typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
   }
 }
 

@@ -213,5 +213,6 @@ def test_the_cmd_launcher_installs_under_the_python_it_checked(tmp_path):
     # arrange: pip.exe names its interpreter inside the binary, which the probe does not read
     lines = _route(_cmd(tmp_path))
     # assert
-    assert '"%VPY%" -m pip install -q --disable-pip-version-check -r "%REQ%" || exit /b 1' in lines
+    assert any(line.endswith(' "%VPY%" -m pip install -q --disable-pip-version-check -r "%REQ%" || exit /b 1')
+               for line in lines)
     assert not any(line.startswith('"%VPIP%"') for line in lines)

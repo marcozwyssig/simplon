@@ -503,6 +503,9 @@ template Manifest {
     for v : x.proxy {
       |${@pairCarrierProxy("proxy", v)}
     }
+    for v : x.nexus {
+      |${@pairCarrierNexus("nexus", v)}
+    }
     for v : x.entry {
       |${@pairValue("", v)}
     }
@@ -512,11 +515,11 @@ template Manifest {
     if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
       |${@plain(k, x)}
     }
-    if (x.entry union x.proxmox union x.portainer union x.runner union x.proxy).count() > 0 {
+    if (x.entry union x.proxmox union x.portainer union x.runner union x.proxy union x.nexus).count() > 0 {
       |${@label(k, x)}:
       |  ${@recordCarrier(x)}
     }
-    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.proxmox union x.portainer union x.runner union x.proxy).count() == 0 {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.proxmox union x.portainer union x.runner union x.proxy union x.nexus).count() == 0 {
       |${@label(k, x)}: {}
     }
   }
@@ -530,6 +533,9 @@ template Manifest {
     }
     for v : x.insecure {
       |insecure: ${v}
+    }
+    for v : x.ca_file {
+      |ca_file: ${@quoted(v)}
     }
     for v : x.node {
       |node: ${@quoted(v)}
@@ -555,18 +561,57 @@ template Manifest {
     for v : x.ssh_key {
       |ssh_key: ${@quoted(v)}
     }
+    if x.firewall {
+      |firewall:
+      for v : x.firewall {
+        |  - ${@itemCarrierFirewallRule(v)}
+      }
+    }
     for v : x.entry {
       |${@pairValue("", v)}
     }
   }
 
   function pairCarrierProxmox(k, x) {
-    if (x.entry union x.endpoint union x.token_from union x.insecure union x.node union x.kind union x.template union x.storage union x.cores union x.memory union x.disk union x.ssh_key).count() > 0 {
+    if (x.entry union x.endpoint union x.token_from union x.insecure union x.ca_file union x.node union x.kind union x.template union x.storage union x.cores union x.memory union x.disk union x.ssh_key union x.firewall).count() > 0 {
       |${@label(k, x)}:
       |  ${@recordCarrierProxmox(x)}
     }
-    if (x.entry union x.endpoint union x.token_from union x.insecure union x.node union x.kind union x.template union x.storage union x.cores union x.memory union x.disk union x.ssh_key).count() == 0 {
+    if (x.entry union x.endpoint union x.token_from union x.insecure union x.ca_file union x.node union x.kind union x.template union x.storage union x.cores union x.memory union x.disk union x.ssh_key union x.firewall).count() == 0 {
       |${@label(k, x)}: {}
+    }
+  }
+
+  function recordCarrierFirewallRule(x) {
+    if x.ports {
+      |ports:
+      for v : x.ports {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.from {
+      |from:
+      for v : x.from {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function itemCarrierFirewallRule(x) {
+    for v : x.name {
+      |name: ${@quoted(v)}
+    }
+    if not x.name and x.name().contains("$") == false {
+      |name: ${@quoted(x.name())}
+    }
+    if (x.entry union x.ports union x.from).count() > 0 {
+      |${@recordCarrierFirewallRule(x)}
+    }
+    if (x.entry union x.ports union x.from).count() == 0 and not x.name and x.name().contains("$") == true {
+      |{}
     }
   }
 
@@ -596,18 +641,113 @@ template Manifest {
   }
 
   function recordCarrierProxy(x) {
+    for v : x.certificates {
+      |${@pairCarrierCertificates("certificates", v)}
+    }
     for v : x.entry {
       |${@pairValue("", v)}
     }
   }
 
   function pairCarrierProxy(k, x) {
-    if (x.entry).count() > 0 {
+    if (x.entry union x.certificates).count() > 0 {
       |${@label(k, x)}:
       |  ${@recordCarrierProxy(x)}
     }
-    if (x.entry).count() == 0 {
+    if (x.entry union x.certificates).count() == 0 {
       |${@label(k, x)}: {}
+    }
+  }
+
+  function recordCarrierCertificates(x) {
+    for v : x.dns_provider {
+      |dns_provider: ${@quoted(v)}
+    }
+    if x.dns_variables {
+      |dns_variables:
+      for v : x.dns_variables {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.staging {
+      |staging: ${v}
+    }
+    for v : x.wait {
+      |wait: ${v}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairCarrierCertificates(k, x) {
+    if (x.entry union x.dns_provider union x.dns_variables union x.staging union x.wait).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordCarrierCertificates(x)}
+    }
+    if (x.entry union x.dns_provider union x.dns_variables union x.staging union x.wait).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordCarrierNexus(x) {
+    for v : x.host {
+      |host: ${@quoted(v)}
+    }
+    for v : x.port {
+      |port: ${v}
+    }
+    for v : x.keep_days {
+      |keep_days: ${v}
+    }
+    for v : x.password_from {
+      |password_from: ${@quoted(v)}
+    }
+    if x.repositories {
+      |repositories:
+      for v : x.repositories {
+        |  - ${@itemCarrierNexusRepository(v)}
+      }
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairCarrierNexus(k, x) {
+    if (x.entry union x.host union x.port union x.keep_days union x.password_from union x.repositories).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordCarrierNexus(x)}
+    }
+    if (x.entry union x.host union x.port union x.keep_days union x.password_from union x.repositories).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordCarrierNexusRepository(x) {
+    for v : x.format {
+      |format: ${@quoted(v)}
+    }
+    for v : x.upstream {
+      |upstream: ${@quoted(v)}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function itemCarrierNexusRepository(x) {
+    for v : x.name {
+      |name: ${@quoted(v)}
+    }
+    if not x.name and x.name().contains("$") == false {
+      |name: ${@quoted(x.name())}
+    }
+    if (x.entry union x.format union x.upstream).count() > 0 {
+      |${@recordCarrierNexusRepository(x)}
+    }
+    if (x.entry union x.format union x.upstream).count() == 0 and not x.name and x.name().contains("$") == true {
+      |{}
     }
   }
 
@@ -952,6 +1092,12 @@ template Manifest {
     for v : x.tests {
       |tests: ${@quoted(v)}
     }
+    if x.python_roots {
+      |python_roots:
+      for v : x.python_roots {
+        |  - ${@quoted(v)}
+      }
+    }
     for v : x.entry {
       |${@pairValue("", v)}
     }
@@ -961,11 +1107,11 @@ template Manifest {
     if (x.text union x.number union x.flag union x.texts union x.item union x.empty).count() > 0 {
       |${@plain(k, x)}
     }
-    if (x.entry union x.build_root union x.template union x.tests).count() > 0 {
+    if (x.entry union x.build_root union x.template union x.tests union x.python_roots).count() > 0 {
       |${@label(k, x)}:
       |  ${@recordLayout(x)}
     }
-    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.build_root union x.template union x.tests).count() == 0 {
+    if (x.text union x.number union x.flag union x.texts union x.item union x.empty union x.entry union x.build_root union x.template union x.tests union x.python_roots).count() == 0 {
       |${@label(k, x)}: {}
     }
   }
@@ -2329,6 +2475,9 @@ template Manifest {
     for v : x.port {
       |port: ${v}
     }
+    for v : x.https {
+      |https: ${v}
+    }
     for v : x.https_port {
       |https_port: ${v}
     }
@@ -2338,17 +2487,60 @@ template Manifest {
         |  - ${@quoted(v)}
       }
     }
+    if x.paths {
+      |paths:
+      for v : x.paths {
+        |  ${@pairValue("", v)}
+      }
+    }
+    for v : x.login {
+      |${@pairEnvironmentLogin("login", v)}
+    }
     for v : x.entry {
       |${@pairValue("", v)}
     }
   }
 
   function pairEnvironmentProxy(k, x) {
-    if (x.entry union x.host union x.port union x.https_port union x.networks).count() > 0 {
+    if (x.entry union x.host union x.port union x.https union x.https_port union x.networks union x.paths union x.login).count() > 0 {
       |${@label(k, x)}:
       |  ${@recordEnvironmentProxy(x)}
     }
-    if (x.entry union x.host union x.port union x.https_port union x.networks).count() == 0 {
+    if (x.entry union x.host union x.port union x.https union x.https_port union x.networks union x.paths union x.login).count() == 0 {
+      |${@label(k, x)}: {}
+    }
+  }
+
+  function recordEnvironmentLogin(x) {
+    for v : x.path {
+      |path: ${@quoted(v)}
+    }
+    if x.open {
+      |open:
+      for v : x.open {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.headers {
+      |headers:
+      for v : x.headers {
+        |  - ${@quoted(v)}
+      }
+    }
+    for v : x.may_be_off {
+      |may_be_off: ${v}
+    }
+    for v : x.entry {
+      |${@pairValue("", v)}
+    }
+  }
+
+  function pairEnvironmentLogin(k, x) {
+    if (x.entry union x.path union x.open union x.headers union x.may_be_off).count() > 0 {
+      |${@label(k, x)}:
+      |  ${@recordEnvironmentLogin(x)}
+    }
+    if (x.entry union x.path union x.open union x.headers union x.may_be_off).count() == 0 {
       |${@label(k, x)}: {}
     }
   }
@@ -2693,4 +2885,4 @@ template Manifest {
     }
   }
 }
-// Generated by firn, do not edit outside protected regions. id=[Writer:,9f5fa4fbc8505779]
+// Generated by firn, do not edit outside protected regions. id=[Writer:,4a56115b46301331]

@@ -71,9 +71,28 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 696 | nothing - the declaration had no working meaning |
-| expression rule | 100 | something it could otherwise have said |
-| **all load-time refusals** | **796** | |
+| diagnosis | 734 | nothing - the declaration had no working meaning |
+| expression rule | 106 | something it could otherwise have said |
+| **all load-time refusals** | **840** | |
+
+si#1409 added five diagnoses and two expression rules around a carrier's `proxmox: firewall:`. The diagnoses: a rule without ports or without a network
+Proxmox takes. The expression rules: a key a rule does not take, and a firewall that lets nobody in at port 22 or 9443 of a carrier the
+kernel installs something on. At 22 it could install nothing; one shut at 9443 would work where Portainer is reached some
+other way, and opens that port for one machine. **Rejected:** working out this machine's own address and refusing rules without it. A
+router on the way changes the address, so it would refuse firewalls that work; the run asks the container instead.
+
+si#1410 added one diagnosis: `insecure: true` beside a `ca_file:` on a carrier's `proxmox:`, where nobody would ever ask the authority.
+
+si#1408 added three diagnoses around the paths of a name: a path that is none, a mapping that is none, and paths or a login beside an `https_port:`, where the proxy
+sees no request. It added four diagnoses and one expression rule around `login:`: one without an address, a list that is none, a header that is none, a flag that is none, and a
+key it does not take, since `login:` with a misspelt exception would lock people out silently. It added nine diagnoses and one expression rule around the certificates of a carrier's shared proxy: what could get none, a name nobody
+makes one for, a package server without them, and a key `certificates:` does not take.
+
+si#1393 added fourteen diagnoses and two expression rules around `nexus:`, the network's package server on a carrier. The
+diagnoses: a server nothing could be set up from. The expression rules: a key an added repository does not take, and an
+upstream address with a login in it, since everybody in the network may read what the server copies.
+
+si#1053 added two diagnoses around `layout: python_roots:`: a value that is no list, and a directory whose name a launcher cannot write.
 
 si#1149 added six diagnoses and six expression rules around `build:library`. The diagnoses: a name nothing declares, a
 manifest without a deployment to pack, and a release that pushes the library before the image it deploys. The rules: a
@@ -742,7 +761,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 86 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 92 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 14 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
@@ -766,7 +785,7 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **125** coordinates and its own tree places
+rule is asked what it was actually handed. The catalogue holds **126** coordinates and its own tree places
 **20** of them; those 20 are the platform's half - in the merged tree because the catalogue put them there,
 not because this product asked - and all 20 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown
