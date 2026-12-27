@@ -46,17 +46,17 @@ it. No client is ever told to trust a host or to skip a certificate.
 |---|---|---|
 | `build:fetch` | yes | the sha256 in the manifest, which is required |
 | pip | no | hashes for every package; no install of the kernel has them. si#1403 opens this |
-| npm | `npm ci` only | a lock file in which every package from a registry has `integrity`. `npm install` may change the lock file: no |
-| Gradle | when the file is there | `gradle/verification-metadata.xml` with checksums and `verify-metadata` on. The distribution itself needs `distributionSha256Sum` |
+| npm | no (changed with si#1054) | a lock file with `integrity` would do for `npm ci`, but not for an install script or a git dependency |
+| Gradle | no (changed with si#1054) | `gradle/verification-metadata.xml` would do, but options, properties and trusted entries can take its check away |
 | Maven | no | the project has no such file for the kernel to read; the checksums Maven compares come from the same server |
 | NuGet | no (changed with si#1054) | `packages.lock.json` holds a `contentHash` for each package and nothing about the packs the SDK loads by itself |
 | An image the kernel pulls | by digest only | the digest beside the name |
 | BuildKit `mirrors`, dockerd `registry-mirrors` | no | nothing would do: the setting holds for a whole registry, so a name with a tag would be asked there too |
 | uv | not decided | `uv.lock` holds hashes; how it reacts to another index is not measured |
 
-pip is built this way, and npm, Maven, Gradle and NuGet since si#1054 (`tasks/packageserver.py`). npm and Gradle were seen red with one wrong byte from the
-server (`test_packageserver_e2e.py`), Gradle also with a package its file has no sum of, in `buildSrc` too. That the SDK's packs stand in no lock file is
-read from the format and not measured.
+pip is built this way, and npm, Maven, Gradle and NuGet since si#1054 (`tasks/packageserver.py`). A first form of si#1054 let `npm ci` and Gradle through over
+HTTP when the checkout held a hash of everything. It was taken out again: the exceptions were more than the rule, and the network's server speaks HTTPS. What
+would reopen it: a server that cannot have a certificate.
 
 ### HTTPS from the start: decided on 2026-12-27
 

@@ -28,14 +28,16 @@ it is the one section held only to existing.
 This is M4.4.
 
 **What a product has to do:** nothing. On a machine with `DELIVERY_NEXUS_URL`, a command that writes the server's address into a file git holds is now
-red; `npm install` does that when it adds a package. Run such a line with `DELIVERY_NEXUS_URL=` in front.
+red; `npm install` does that when it adds a package. Run such a line with `DELIVERY_NEXUS_URL=` in front. A script that publishes to npm needs that too, or
+`publishConfig.registry` in its `package.json`. An image that brings settings of its own for npm, Maven or NuGet:
+[what is not seen](../../how/manifest/#npm-maven-gradle-and-nuget-through-the-server).
 
 **What a product can use now:**
 
 - **npm, Maven, Gradle and NuGet load through the network's Nexus** (si#1054) in every `toolchain:run` command, on a machine whose `DELIVERY_NEXUS_URL` names it.
-  The product changes nothing, and its own repositories stay
+  The product changes nothing, and its own repositories stay. Where a setting of its own speaks against the server, the tool loads as before and one line says why
   ([how](../../how/manifest/#npm-maven-gradle-and-nuget-through-the-server)). A server that does not answer costs one line, and the command loads from
-  the internet. Over plain `http://` only `npm ci` and Gradle are led there, and only when the checkout holds a hash of everything they load.
+  the internet. Over plain `http://` none of them is led there. Offline, a command finds what was loaded through the server and what was not.
 - **An image build loads through it, too** (si#1054), when its Dockerfile mounts one of the files `build:image` offers: `simplon-npm`, `simplon-maven`,
   `simplon-gradle` or `simplon-nuget`.
 - **The end of a run says once more what it loaded past the server** (si#1054), pip included.
