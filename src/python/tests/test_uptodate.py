@@ -226,7 +226,7 @@ def test_an_image_only_this_machine_builds_is_refused_with_the_command_that_buil
     # assert
     said = "".join(capsys.readouterr())
     assert rc == 1 and daemon.ran == []
-    assert "demo-gate:1 is not built on this machine" in said and "`./demo.sh build gate-image`" in said
+    assert "demo-gate:1 is not on this machine" in said and "`./demo.sh build gate-image`" in said
 
 
 def test_an_image_without_a_needed_program_is_refused_by_name(product, daemon, monkeypatch, capsys):
@@ -255,3 +255,83 @@ def test_what_the_preparation_reads_is_an_input_too_and_what_it_makes_is_none(pr
 
     # assert
     assert unchanged == ["npm", "make"] and daemon.ran == ["npm", "make", "npm", "make"]
+
+
+def _link(at: Path, to: str) -> None:
+    at.parent.mkdir(parents=True, exist_ok=True)
+    at.symlink_to(to)
+
+
+@pytest.mark.parametrize(("links", "changed", "inputs"), [
+    ({"src/shared": "../lib"}, "lib/deep/a", ["src"]), ({"src/one": "../lib/deep/a"}, "lib/deep/a", ["src"]),
+    ({"src/first": "second", "src/second": "../lib"}, "lib/deep/a", ["src"]), ({"entry": "lib"}, "lib/deep/a", ["entry"]),
+    ({"src/back": "..", "lib/again": "../src"}, "lib/deep/a", ["src"]), ({"src/away": "../../outside.txt"}, "../outside.txt", ["src"]),
+])
+def test_a_change_behind_a_link_makes_it_run_again(product, daemon, links, changed, inputs):
+    # arrange
+    (product / "lib" / "deep").mkdir(parents=True)
+    (product / "lib" / "deep" / "a").write_text("1", encoding="utf-8")
+    (product.parent / "outside.txt").write_text("1", encoding="utf-8")
+    for at, to in links.items():
+        _link(product / at, to)
+
+    # act
+    first = [_run(inputs=inputs), _run(inputs=inputs)]
+    before = len(daemon.ran)
+    (product / changed).write_text("2", encoding="utf-8")
+    again = _run(inputs=inputs)
+
+    # assert
+    assert first == [0, 0] and before == 1 and again == 0 and len(daemon.ran) == 2
+
+
+def test_a_link_that_leads_nowhere_in_a_circle_or_to_the_output_ends(product, daemon):
+    # arrange
+    for at, to in {"src/none": "gone", "src/round": "round", "src/self": ".", "src/made": "../gen"}.items():
+        _link(product / at, to)
+
+    # act / assert
+    assert [_run(inputs=["src"]), _run(inputs=["src"])] == [0, 0] and daemon.ran == ["make"]
+
+
+def test_an_input_nobody_can_say_the_content_of_is_refused_by_name(product, daemon, monkeypatch, capsys):
+    # arrange: a directory outside of the product, and a file this user may not read
+    (product.parent / "outside").mkdir()
+    _link(product / "src" / "away", "../../outside")
+    linked = _run(inputs=["src"])
+    (product / "src" / "away").unlink()
+
+    def denied(self):
+        raise PermissionError(13, "Permission denied", str(self))
+    monkeypatch.setattr(Path, "read_bytes", denied)
+    unreadable = _run(inputs=["src"])
+
+    # act / assert
+    said = "".join(capsys.readouterr())
+    assert (linked, unreadable) == (1, 1) and daemon.ran == []
+    assert "src/away" in said and "outside of the product" in said and "Permission denied" in said
+
+
+def test_a_command_without_inputs_that_writes_the_same_output_ends_what_was_known_of_it(product, daemon):
+    # arrange
+    _run(inputs=["src"])
+
+    # act
+    _run(argv=["other"])
+    _run(inputs=["src"])
+
+    # assert
+    assert daemon.ran == ["make", "other", "make"]
+
+
+def test_an_image_with_a_registry_too_is_not_said_to_be_in_none(product, daemon, capsys):
+    # arrange
+    (product / "demo.yaml").write_text(TEXT.replace('local: "demo-gate:1"', 'local: "demo-gate:1", registry: ghcr.io, repository: a/b'),
+                                       encoding="utf-8")
+
+    # act
+    rc = _run(image="demo-gate:1")
+
+    # assert
+    said = "".join(capsys.readouterr())
+    assert rc == 1 and "is not on this machine" in said and "build gate-image" in said and "registry" not in said

@@ -68,7 +68,8 @@ def tools(raw: object, where: str) -> tuple[str, ...]:
 
 def digest(where: str, inputs: Sequence[str], made: Sequence[str], line: object) -> str:
     """One word for the content of `inputs` and for `line`, which holds whatever else decides the result. What the command makes itself is no
-    input, nor is anything below the output root unless it is named."""
+    input, nor is anything below the output root unless it is named. A LINK COUNTS WITH WHAT IT LEADS TO: its own text stays the same when
+    that changes."""
     root = context.current().root
     left_out = {root / path for path in made} | {outputs.root(), root / ".git"}
     total = hashlib.sha256(json.dumps(line, sort_keys=True, default=str).encode())
@@ -76,22 +77,51 @@ def digest(where: str, inputs: Sequence[str], made: Sequence[str], line: object)
         at = root / path
         if not os.path.lexists(at):
             raise ValueError(f"{where}: its input '{path}' is not there, so nothing can say whether the output is up to date")
-        for one in _files(at, left_out - {at}):
-            content = os.readlink(one).encode() if one.is_symlink() else one.read_bytes()
-            name = one.relative_to(root).as_posix().encode(errors="surrogateescape")
-            total.update(b"%d:%s%d:" % (len(name), name, one.lstat().st_mode & 0o111 != 0))
-            total.update(hashlib.sha256(content).digest())
+        try:
+            for one, content, runs in _files(at, left_out - {at}, set()):
+                name = one.relative_to(root).as_posix().encode(errors="surrogateescape")
+                total.update(b"%d:%s%d:" % (len(name), name, runs))
+                total.update(hashlib.sha256(content).digest())
+        except OSError as error:
+            raise ValueError(f"{where}: its input '{path}' could not be read, so nothing can say whether the output is up to date: "
+                             f"{error}") from error
+        except _Unseen as link:
+            raise ValueError(f"{where}: its input '{path}' holds the link {link}, which leads to a directory outside of the product. "
+                             f"Nothing says when that changes; name inputs without it") from link
     return total.hexdigest()
 
 
-def _files(at: Path, left_out: "set[Path]") -> Iterator[Path]:
+class _Unseen(Exception):
+    """A link to a directory outside of the product, by its path."""
+
+
+def _files(at: Path, left_out: "set[Path]", entered: "set[Path]") -> "Iterator[tuple[Path, bytes, bool]]":
+    """Each file with its content and whether it can be run, a link by its text and by what it leads to. `entered` are the directories a link
+    has led to: each is read once, which also ends a circle."""
     if at in left_out:
         return
-    if at.is_dir() and not at.is_symlink():
+    if at.is_symlink():
+        yield at, os.readlink(at).encode(errors="surrogateescape"), False
+        if not at.exists():  # it leads nowhere, or to itself
+            return
+        root = context.current().root
+        real, inside = at.resolve(), root.resolve()
+        if not real.is_relative_to(inside):
+            if real.is_dir():
+                raise _Unseen(at.relative_to(root).as_posix())
+            if real.is_file():
+                yield at, real.read_bytes(), os.access(real, os.X_OK)
+            return
+        there = root / real.relative_to(inside)
+        if there in entered or any(one in left_out for one in (there, *there.parents)):
+            return
+        entered.add(there)
+        yield from _files(there, left_out, entered)
+    elif at.is_dir():
         for below in sorted(at.iterdir()):
-            yield from _files(below, left_out)
-    elif at.is_file() or at.is_symlink():  # a socket or a pipe has no content to read
-        yield at
+            yield from _files(below, left_out, entered)
+    elif at.is_file():  # a socket or a pipe has no content to read
+        yield at, at.read_bytes(), at.stat().st_mode & 0o111 != 0
 
 
 def missing(made: Sequence[str]) -> tuple[str, ...]:
@@ -139,8 +169,8 @@ def _image_id(image: str) -> str:
 
 
 def not_built(image: str) -> str:
-    """Why `image` cannot run here, or "": it is an image this product builds under a name of this machine (`local:`), and no
-    registry has it. The words name the command that builds it."""
+    """Why `image` cannot run here, or "": it is the name an image of this product gets on the machine that builds it (`local:`), and it is
+    not here. No registry is asked for such a name, whatever others the image has. The words name the command that builds it."""
     ctx = context.current()
     if not ctx.manifest_path.is_file():
         return ""
@@ -148,7 +178,7 @@ def not_built(image: str) -> str:
     if built is None or _image_id(image):
         return ""
     from simplon.tasks import image as image_task  # imports `toolchain`, which imports this module
-    return f"the image {image} is not built on this machine, and no registry has it: {image_task.run_first(built, 'build:image')}"
+    return f"the image {image} is not on this machine. It is the name '{built}' gets where it is built: {image_task.run_first(built, 'build:image')}"
 
 
 def _built_as(document: Mapping[str, object], image: str) -> str | None:

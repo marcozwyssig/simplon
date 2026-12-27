@@ -301,7 +301,7 @@ def run_toolchain(ctx: typer.Context, image: str = "", argv: list[str] | None = 
 
             if first is not None and not _prepared(where, first, container, publishes, contained):
                 return 1
-            if reads and not publishes:
+            if made and not publishes:  # also without `inputs:`: another command may have kept a record of the same output
                 uptodate.forget(made)
             rc = contained(argv, list(extra or []))
             missing = tree.bring_back() if publishes else uptodate.missing(made)
