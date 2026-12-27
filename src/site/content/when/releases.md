@@ -23,6 +23,28 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.96.0
+
+This is M4.4 (a fresh CI machine per job).
+
+**What a product has to do:** only a product whose environment has `backend: portainer` with a `repository:` looks at the values it hands
+over (si#1412). A `$` in one now arrives. **Where somebody doubled it by hand (`a$$b` for `a$b`), or put the value in quotes, take that
+back before the next `deploy up`**: the doubled one would now arrive as `a$$b`, and the quoted one is refused by its name. Every
+other value that arrived right still does. A carrier with `proxmox: kind: vm` is refused now: write `kind: lxc`, which is what `deploy carrier` made of it all along
+(si#1423).
+
+**What a product can use now:**
+
+- **A value arrives through Portainer as it was given, or is refused** (si#1412), also for a stack that Portainer clones. It used to
+  arrive changed, and nothing said so: `a$b$$c` as `a$c`, and `x #y` as `x`. What cannot arrive is refused before anything is changed, with the name of
+  the variable and never its value: a line break, a ` #`, a quote at the start, a blank at an end
+  ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)). With `compose:`, a value with a `#` at its start is no longer refused.
+- **`deploy carrier` no longer fails at GitHub's request limit** (si#1413). Pulumi's Proxmox provider is loaded once per machine, from an
+  address that the limit does not count, checked against a sha256 the kernel pins, and kept. When it cannot be loaded, the run says so
+  before anything is changed.
+- **A failed Allure report through docker says why** (si#1415): the last lines of what docker and Allure said, with secrets blackened. An
+  image that could not be loaded is named as such.
+
 ## 0.95.0
 
 This is M4.3 (one package server for the network).
