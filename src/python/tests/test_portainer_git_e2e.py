@@ -82,6 +82,13 @@ VOLUMES = """services:
 volumes: { named: {} }
 """
 
+#: Values that compose reads as something else, or could (si#1412), each in a variable of its own.
+VALUES = {f"V{at}": value for at, value in enumerate((
+    "a$b$$c", "$", "a$", "${x} $(y)", "a\\$b", "#a", "a#b", "a\t#b", "it's", 'say "hi"', "a b  c", "a\\b\\n", "\\", "C:\\new\\",
+    "a=b: {c}", "`d` !e %s", "\u00e9\u2028"))}
+READS = ('services:\n  app:\n    image: alpine:3.20\n    command: [sleep, "100000"]\n    environment:\n'
+         + "".join(f'      {name}: "${{{name}?}}"\n' for name in VALUES))
+
 
 @pytest.fixture(scope="module")
 def repositories(tmp_path_factory):
@@ -102,6 +109,7 @@ def repositories(tmp_path_factory):
             for file in ("docker-compose.yml", "other.yml"):
                 (work / file).write_text(_compose(f"{name}/{branch}/{file}"))
             (work / "volumes.yml").write_text(VOLUMES)
+            (work / "values.yml").write_text(READS)
             git("add", ".")
             git("commit", "-q", "-m", branch)
         git("checkout", "-q", "-b", "broken")
@@ -124,7 +132,7 @@ def repositories(tmp_path_factory):
 def lab(repositories):
     docker("pull", "-q", "alpine:3.20")
     prefix = f"si1337e2e{uuid.uuid4().hex[:6]}"
-    stacks = [f"{prefix}{which}" for which in ("ref", "moved", "private", "text", "job")]
+    stacks = [f"{prefix}{which}" for which in ("ref", "moved", "private", "text", "job", "values")]
     with running_portainer(prefix, stacks) as (url, token, endpoint):
         yield {name[len(prefix):]: portainer.PortainerTarget(url=url, token=token, endpoint_id=endpoint, stack_name=name)
                for name in stacks}
@@ -177,6 +185,28 @@ def test_a_job_that_ends_and_a_restart_change_nothing_and_a_container_that_is_go
     assert before and len(before) == 2 and portainer._untouched(target, before)
     docker("rm", f"{target.stack_name}-job-1")
     assert not portainer._untouched(target, before)
+
+
+@pytest.mark.parametrize("way", ["repository", "repository again", "text"])
+def test_a_value_arrives_as_it_was_given(lab, repositories, way) -> None:
+    # arrange: the second and the third find the stack of the first
+    target = lab["values"]
+
+    # act
+    if way == "text":
+        portainer.deploy(target, READS, VALUES)
+        portainer._settled(target, portainer.find_stack(target), "sent")
+    else:
+        portainer.deploy_from_repository(target, Repository(f"{repositories}/app.git", compose="values.yml"), env_vars=VALUES)
+
+    # assert: in the container, in what the kernel reads back, and in a command beside it
+    [running] = docker("ps", "-q", "--filter", f"label=com.docker.compose.project={target.stack_name}").split()
+    held = dict(entry.partition("=")[::2] for entry in json.loads(docker("inspect", running, "--format", "{{json .Config.Env}}")))
+    assert {name: held[name] for name in VALUES} == VALUES
+    assert portainer.stack_env(portainer.find_stack(target)) == VALUES
+    once: list[str] = []
+    portainer.run_once(target, "app", ["printenv", "V0"], write=once.append)
+    assert "".join(once).strip() == VALUES["V0"]
 
 
 @pytest.mark.parametrize("way", ["repository", "text"])
