@@ -603,9 +603,14 @@ CiRunner typeOf firn.core.Class extends simplon.pipeline.Keyed {
 
 // A release aggregate's `ci:` (si#862): the one job a derived release runs in, its emulators, its time limit and its
 // machine. `artifacts_timeout_minutes` (si#1084) is the time limit of the `artifacts` job the release derives after it,
-// which runs on the same machine; unwritten, that job takes `timeout_minutes`.
+// which runs on the same machine; unwritten, that job takes `timeout_minutes`. `native` (si#1321) names the platforms
+// that job leaves to a job of their own on a GitHub-hosted machine of that platform, instead of emulating them.
 CiRelease typeOf firn.core.Class extends simplon.pipeline.CiSection {
   property emulates typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property native typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..N
   }

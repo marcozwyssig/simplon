@@ -2470,7 +2470,7 @@ ci:
 
 - **`runner:`** the release job's machine, a kind with its labels as the top-level `runner:` takes it.
   Without it the job runs on the product's top-level `runner:`.
-- **`emulates:`**, **`timeout_minutes:`** and **`artifacts_timeout_minutes:`**, below.
+- **`emulates:`**, **`native:`**, **`timeout_minutes:`** and **`artifacts_timeout_minutes:`**, below.
 
 **`workflows: release:` adds jobs** to the derived release.yml, beside the `release` job (they can `needs:
 release` and read `inputs.version` and `inputs.dry_run`), with the workflow's `permissions:`, `env:`, `name:`
@@ -2516,6 +2516,27 @@ What the kernel writes:
   so the job would fail in its first step. Register the emulator once on the LXC runner itself with the
   `runner:arm64` task, as si#358 describes, and drop `emulates:`, or name a kind that can with
   `ci: { runner: }` on the release aggregate, as simplon does with `github-ubuntu`.
+- **A native machine instead of emulation** (si#1321). `ci: { native: [linux/arm64] }` on the release aggregate builds and
+  tests that platform of your images in a job of its own, `artifacts-linux-arm64`, on a GitHub-hosted machine of that
+  platform. `artifacts` keeps the platform left over and runs beside it. That is all a product writes:
+
+  ```yaml
+  all: { depends_on: [check, notes, tag], passes: [tag], produces: { release: app-release },
+         ci: { native: [linux/arm64] } }
+  ```
+
+  - **What moves:** `build:image` and `test:image` of every image that declares the platform, for that platform, and
+    `build:image-file` and `test:file` of a file entry whose `platform:` names it. Everything else runs in `artifacts`
+    alone. What the native job needs of it is handed over, and then it starts after `artifacts`, not beside it.
+  - **One tag over all of them.** Each job hands on its archive and its test record. `release:image` checks each archive
+    against its own record, puts them together into one index, holds every platform against its test, pushes, and reads
+    the index back. A platform that is missing, or that was built twice, is red before the push, in a dry run too. The image
+    has to cross as an archive: `archive:` on the build and on the push.
+  - **Machines and cost.** `linux/arm64` runs on `ubuntu-24.04-arm`, `linux/amd64` on `ubuntu-24.04`. They are free for a
+    public repository; a private one pays for the minutes, which is why the kernel does not choose it for you. Name all
+    but one platform of the image. A base image has to exist for the platform, as under emulation.
+  - The key works the same with `handoffs: cache`. A platform with no hosted Linux machine, or one nothing in the release is
+    built for, is refused when the workflows are generated.
 - **A time limit** (si#720). The job carries `timeout-minutes`, by default the kernel's
   `RELEASE_TIMEOUT_MINUTES` (the source of its value is named where it is set, in `workflowgen.py`), so a
   hung release does not hold its runner for GitHub's default of 360 minutes. `ci: { timeout_minutes: <n> }`
@@ -2528,7 +2549,8 @@ What the kernel writes:
   declares `unattended: false`, or no release.yml is derived, and no publish aggregate plans it) is refused
   when the workflows are generated, because it would shape nothing.
   The `artifacts` job (si#789) takes the release job's limit too, unless the release aggregate writes
-  `ci: { artifacts_timeout_minutes: <n> }` (si#1084), that job's limit over every step of it. Where no
+  `ci: { artifacts_timeout_minutes: <n> }` (si#1084), that job's limit over every step of it, and the limit of
+  each `native:` job. Where no
   `artifacts` job is derived, because no CI leaf is rebuilt on the tag, the key is refused when the workflows
   are generated, because it would shape nothing.
 

@@ -62,6 +62,20 @@ def _newest(path: Path) -> "int | None":
     return None
 
 
+#: si#1286, si#1321: where a job that takes one artifact from several cells or jobs finds each one's, as
+#: `build/cells/<cell or job>/<the artifact's path:>`. `workflowgen` lays them down there.
+CELLS_DIRECTORY = "build/cells"
+
+
+def copies(path: Path) -> dict[str, Path]:
+    """What several jobs handed on for the artifact at `path`: job -> its copy, {} for none (si#1321)."""
+    root = context.current().root
+    if not path.is_relative_to(root) or not (root / CELLS_DIRECTORY).is_dir():
+        return {}
+    return {job.name: job / path.relative_to(root) for job in sorted((root / CELLS_DIRECTORY).iterdir())
+            if (job / path.relative_to(root)).exists()}
+
+
 def before(produced: Sequence[str]) -> Snapshot:
     """Each produced artifact that is a test result, with its state before the body runs."""
     section = _section()
@@ -173,12 +187,15 @@ def _read(evidence: Sequence[str]) -> "tuple[Subject, ...] | None":
     Every record is read before answering, because which of them failed is the whole content of the
     answer. A record with no subject is refused rather than read for its verdict alone (si#439, Marco's
     choice): a green verdict about something unnamed is the stale record this check exists to stop.
+
+    si#1321: where several jobs ran one test, each on its platform, every job's copy is read. One that is absent is
+    not seen here: the body holds every platform it publishes against what the records name.
     """
     root = context.current().root
     reasons: list[str] = []
     subjects: list[Subject] = []
-    for name in evidence:
-        path = path_of(name)
+    for name, path in ((name, path) for name in evidence for own in (path_of(name),)
+                       for path in ([own] if own.exists() else []) + list(copies(own).values()) or [own]):
         shown = f"'{name}' ({path.relative_to(root) if path.is_relative_to(root) else path})"
         if not path.exists():
             reasons.append(f"{shown} has not been written - the test that produces it has not run here")

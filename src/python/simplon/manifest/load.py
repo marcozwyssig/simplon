@@ -1202,7 +1202,7 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
         # si#862: a release aggregate's `ci:` shapes the one job a derived release runs in: its machine, the
         # emulators it registers and its time limit. Any other key would shape nothing there.
         # si#1084: `artifacts_timeout_minutes:` is the time limit of the `artifacts` job the release derives after it.
-        held: tuple[str, ...] = ("emulates", "timeout_minutes", "artifacts_timeout_minutes", "runner")
+        held: tuple[str, ...] = ("emulates", "native", "timeout_minutes", "artifacts_timeout_minutes", "runner")
         offending = [str(key) for key in raw if key not in held] if isinstance(raw, Mapping) else [written]
         if not isinstance(raw, Mapping):
             said = f"`ci: {json.dumps(raw, default=str)}`"
@@ -1215,7 +1215,8 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
                 f"release aggregate '{where}' declares {said}, and a release aggregate's `ci:` holds "
                 f"`emulates:`, `timeout_minutes:` and `runner:`, the machine, emulation and time limit of the "
                 f"one job a derived release runs in, and `artifacts_timeout_minutes:`, the time limit of the "
-                f"`artifacts` job it derives after it - any other key would shape nothing there")
+                f"`artifacts` job it derives after it, and `native:`, the platforms that job leaves to a machine of "
+                f"their own - any other key would shape nothing there")
         return ""
     if aggregate:
         # si#861, si#993: an aggregate's `ci:` holds `gate:` or a matrix axis, with `cadence:` and `timeout_minutes:`
@@ -1424,6 +1425,7 @@ def _ci_release(spec: "_CommandSpecModel", where: str) -> CiRelease:
         return CiRelease()
     runner = _ci_runner(raw, where)
     return CiRelease(emulates=_ci_emulates(raw.get("emulates"), where),
+                     native=_ci_emulates(raw.get("native"), where, "native"),
                      timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where),
                      artifacts_timeout_minutes=_ci_timeout(raw.get("artifacts_timeout_minutes"), where,
                                                            "artifacts_timeout_minutes"),
@@ -1765,14 +1767,15 @@ def _ci_timeout(value: object, where: str, key: str = "timeout_minutes") -> int 
     return value
 
 
-def _ci_emulates(value: object, where: str) -> tuple[str, ...]:
+def _ci_emulates(value: object, where: str, key: str = "emulates") -> tuple[str, ...]:
     """si#860: the platforms a job registers an emulator for before this leaf, () when unwritten. The spelling
-    is `runners.spelt_for_buildx`, the one a workflow's `emulates:` took (si#570) until si#862 moved it here."""
+    is `runners.spelt_for_buildx`, the one a workflow's `emulates:` took (si#570) until si#862 moved it here.
+    si#1321: `key: native` is read the same way."""
     if value is None:
         return ()
     if not runners.spelt_for_buildx(value):
         raise ValueError(
-            f"'{where}' declares `ci: emulates: {json.dumps(value, default=str)}`. `ci: emulates:` is a "
+            f"'{where}' declares `ci: {key}: {json.dumps(value, default=str)}`. `ci: {key}:` is a "
             f"non-empty list of platforms as buildx spells them, e.g. `[linux/arm64]`")
     return tuple(value)
 

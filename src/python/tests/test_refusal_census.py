@@ -1002,7 +1002,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_python", "`ci: python:` is a non-empty list of distinct versions"): DIAGNOSIS,
     # si#1084: the same reader takes a release aggregate's `artifacts_timeout_minutes:`, naming the key as written.
     ("load", "_ci_timeout", ":` is a positive whole number of minutes"): DIAGNOSIS,
-    ("load", "_ci_emulates", "`ci: emulates:` is a non-empty list of platforms as buildx spells them"): DIAGNOSIS,
+    ("load", "_ci_emulates", "is a non-empty list of platforms as buildx spells them"): DIAGNOSIS,
     # si#863: `ci: params:` that is no mapping, or an empty one, hands a derived step nothing it could name. Its
     # values are read by `command.param_value`, counted above with a declared step's `params:`.
     ("load", "_ci_params", "`ci: params:` is a non-empty mapping of parameter names to values"): DIAGNOSIS,
@@ -1930,6 +1930,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("releasepipeline", "_artifacts", "no CI leaf builds on the tag what release.yml consumes"): DIAGNOSIS,
     # si#1093: what the release consumes, nothing on the tag builds and no registry holds - the consuming step would
     # fail on a missing file; `handoff.plan` refused the same input later, without why each producer is left out.
+    # si#1321: `ci: native:`. No machine, no producer, or two platforms in one job whose archive and record hold one.
+    ("releasepipeline", "_on_machines", "GitHub has no hosted Linux machine for"): DIAGNOSIS,
+    ("releasepipeline", "_on_machines", "one job builds one platform"): DIAGNOSIS,
+    ("releasepipeline", "_on_machines", "so the key would shape nothing - it names platforms"): DIAGNOSIS,
     ("releasepipeline", "_refuse_unbuilt_on_tag", "and no `registry:` holds"): DIAGNOSIS,
     # si#1098: a leaf on the tag alone (`ci: { skip: <reason>, cadence: tag }`) that nothing on the tag runs - the
     # release consumes nothing it produces, it is attended, or no release.yml is derived - would run nowhere while

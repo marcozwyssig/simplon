@@ -1,27 +1,36 @@
-"""Images per platform against a real docker, a real buildx and real servers on loopback (si#1360, si#1056, si#675).
+"""Images per platform against a real docker, a real buildx and real servers on loopback (si#1321, si#1360, si#1056,
+si#675).
 
 What this does not cover, said where the next reader looks: an arm64 machine (linux/arm64 is emulated here), GitHub's
-runners and their secrets, and a registry with a login of its own.
+runners, their secrets and their artifact store, and a registry with a login of its own.
 """
 from __future__ import annotations
 
+import base64
 import gzip
 import io
 import json
+import os
+import shlex
 import subprocess
 import tarfile
 import threading
+import urllib.error
+import urllib.request
 import uuid
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
+import yaml
 
+import test_release_native_platforms as derived
 from conftest import docker_is_usable
 from simplon.manifest import context
 from simplon.manifest.context import ProductContext
-from simplon.tasks import image, imageprovenance
+from simplon.tasks import image, imagefile, imageprovenance
+from test_image_archive_push_e2e import _invoke, _run_steps, registry  # noqa: F401  (a fixture)
 
 pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to build an image in")
 
@@ -95,7 +104,6 @@ artifacts:
     build_args: {{ FROM_WHERE: "{address}" }}
     secrets: [DEMO_LIBRARY_TOKEN]
 """, encoding="utf-8")
-    from simplon.tasks import imagefile
     (product / "Dockerfile").write_text(f"""FROM {imagefile.FILE_TEST_IMAGE}
 ARG FROM_WHERE
 RUN --mount=type=secret,id=DEMO_LIBRARY_TOKEN wget -q -O /library --header "Authorization: Bearer $(cat /run/secrets/DEMO_LIBRARY_TOKEN)" "http://$FROM_WHERE/lib"
@@ -149,3 +157,101 @@ artifacts:
     assert imageprovenance.check(name="lab", revision="demo.revision") == 0
     git("commit", "-q", "--allow-empty", "-m", "two")
     assert imageprovenance.check(name="lab", revision="demo.revision") == 1
+
+
+VERSION = "v0.0.1"
+
+
+def _machine(root: Path, name: str, text: str) -> ProductContext:
+    """One job's fresh checkout: the manifest and the Dockerfile, nothing built."""
+    root.mkdir()
+    (root / "demo.yaml").write_text(text, encoding="utf-8")
+    (root / "Dockerfile").write_text(f"FROM {imagefile.FILE_TEST_IMAGE}\nRUN uname -m > /machine\nCMD [\"cat\", \"/machine\"]\n",
+                                     encoding="utf-8")
+    return ProductContext(name, root, root / "demo.yaml")
+
+
+def _run_the_producers(job: dict, ctx: ProductContext, temp: Path) -> None:
+    """The commands and the packing steps of a derived job, as release.yml writes them."""
+    for step in job["steps"]:
+        line = str(step.get("run", ""))
+        if line.startswith("exec ./demo.sh "):
+            _invoke(ctx, *(VERSION if word == "$RELEASE_VERSION" else word for word in shlex.split(line)[2:]))
+        elif line.startswith("tar "):
+            _run_steps([step], ctx.root, temp)
+
+
+def test_two_machines_parts_become_one_index_in_a_registry_and_a_missing_one_is_red(registry, product, tmp_path,  # noqa: F811
+                                                                                   monkeypatch):
+    # arrange: the release the manifest derives, cut to the image with the native platform
+    verdict, said = image.host_runs(FOREIGN)
+    if not verdict:
+        pytest.skip(f"this host does not run {FOREIGN}: {said}")
+    text = (derived.DEMO.replace("registry: ghcr.io/owner", f"registry: {registry}/si1321-{RUN}")
+            .replace(", source: lib", "").replace(
+                'produces: { test-result: app-check }', 'produces: { test-result: app-check }, with: { user: false }'))
+    lines = [line for line in text.splitlines() if not line.strip().startswith(("push-one:", "bin-arm", "lib:"))]
+    text = "\n".join(lines) + "\n"
+    jobs = yaml.safe_load(derived._text(text))["jobs"]
+    config = tmp_path / "docker-config"
+    config.mkdir()
+    (config / "config.json").write_text(json.dumps(
+        {"auths": {registry: {"auth": base64.b64encode(b"any:any").decode()}}}), encoding="utf-8")
+    monkeypatch.setenv("PATH", os.environ.get("PATH", ""))
+
+    # arrange: each job on a machine of its own, and what it hands on in a store of its own
+    stores = {}
+    for job in ("artifacts", derived.NATIVE):
+        stores[job] = tmp_path / f"store-{job}"
+        stores[job].mkdir()
+        _run_the_producers(jobs[job], _machine(tmp_path / job, "demo", text), stores[job])
+    monkeypatch.setenv("DOCKER_CONFIG", str(config))
+    push = _machine(tmp_path / "push", "demo", text)
+    monkeypatch.setattr(context, "_current", push)
+
+    def take(source: str) -> None:
+        """GitHub's download, played: the packed file into the directory the step after it reads; then that step."""
+        for step in jobs["push-app"]["steps"]:
+            env = step.get("env") or {}
+            if step.get("working-directory") != f"build/cells/{source}":
+                continue
+            received = tmp_path / env["HANDOFF_FROM"]
+            received.mkdir()
+            (stores[source] / env["HANDOFF_ARCHIVE"]).rename(received / env["HANDOFF_ARCHIVE"])
+            into = push.root / step["working-directory"]
+            into.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["bash", "-ec", step["run"]], cwd=into, check=True,
+                           env={**os.environ, "RUNNER_TEMP": str(tmp_path), **env})
+
+    # act / assert: with one part alone nothing is pushed, and the missing platform is named
+    take("artifacts")
+    with pytest.raises(AssertionError, match="exited 1") as red:
+        _invoke(push, "release", "push-app", "--tag", VERSION)
+    assert f"no job built {FOREIGN}" in str(red.value)
+    where = f"http://{registry}/v2/si1321-{RUN}/app"
+    with pytest.raises(urllib.error.HTTPError):
+        urllib.request.urlopen(f"{where}/tags/list", timeout=10)
+
+    # act: both parts, a rehearsal and the real push
+    take(derived.NATIVE)
+    _invoke(push, "release", "push-app", "--tag", VERSION, "--dry-run")
+    _invoke(push, "release", "push-app", "--tag", VERSION)
+
+    # assert: one tag, one index over both platforms, and each manifest is the one its machine recorded
+    with urllib.request.urlopen(f"{where}/tags/list", timeout=10) as answer:
+        assert json.load(answer)["tags"] == [VERSION]
+    asked = urllib.request.Request(f"{where}/manifests/{VERSION}",
+                                   headers={"Accept": "application/vnd.oci.image.index.v1+json"})
+    with urllib.request.urlopen(asked, timeout=10) as answer:
+        index = json.load(answer)
+    served = {f"{each['platform']['os']}/{each['platform']['architecture']}": each["digest"]
+              for each in index["manifests"] if each["platform"]["os"] != "unknown"}
+    recorded = {}
+    for job in stores:
+        recorded |= json.loads((tmp_path / job / "build/oci/app/app.digests.json").read_text())["platforms"]
+    assert served == recorded and set(served) == {"linux/amd64", FOREIGN}
+    # assert: docker pulls each platform by the one tag, and it is that platform's own build
+    for platform, machine in (("linux/amd64", "x86_64"), (FOREIGN, "aarch64")):
+        ref = f"{registry}/si1321-{RUN}/app@{served[platform]}"
+        assert _docker("run", "--rm", "--platform", platform, ref).strip() == machine
+        subprocess.run(["docker", "image", "rm", "-f", ref], capture_output=True)

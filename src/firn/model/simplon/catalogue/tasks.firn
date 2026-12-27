@@ -1321,6 +1321,10 @@ build_image typeOf simplon.pipeline.CatalogueTask {
     key = "archive"
     help = "the directory artifact an un-narrowed build writes the image's OCI archive and its digests into (normally bound with `produces:`)"
   }
+  params p_part typeOf simplon.pipeline.TaskParam {
+    key = "part"
+    help = "with one `platform:`, write the archive of that platform alone, for a release that puts the platforms of several machines together (a derived release.yml passes it)"
+  }
   output image typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.Image
     param = "name"

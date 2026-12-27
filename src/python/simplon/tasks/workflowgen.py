@@ -71,7 +71,7 @@ from typing import NamedTuple, cast
 
 import yaml
 
-from simplon.manifest import artifactsection, context, launcherenv, runners, signatures, sources, treeform
+from simplon.manifest import artifactsection, context, launcherenv, results, runners, signatures, sources, treeform
 from simplon.model import task, workflowschema
 from simplon.adapters import disk, docker, estates
 from simplon.model.command import EnvValue, TaskCommand, param_value
@@ -685,6 +685,8 @@ class Job:
     windows_cells: bool = False
     #: si#1286: the platform cells of the matrix job this one needs whose files it takes (`handoff.Run.takes`).
     takes_cells: tuple[str, ...] = ()
+    #: si#1321: one of the jobs that run a release's producers, each for its platforms (`handoff.Run.part`).
+    part: bool = False
 
 
 @dataclass(frozen=True)
@@ -2258,7 +2260,7 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
                         tuple(_leaves(manifest, step, f"workflow '{workflow.key}', job '{job.name}', step {at + 1}")
                               for at, step in enumerate(expanded[job.name])),
                         matrix="strategy" in job.extras, needs=_declared_needs(job.extras), condition=str(job.extras.get("if") or ""),
-                        takes=job.takes_cells)
+                        takes=job.takes_cells, part=job.part)
             for job in jobs]
     binds = any(spec.produces or spec.consumes for run in runs for leaves in run.steps for _, spec in leaves)
     # si#1265: the toolchain files each job on a platform cell fetches, whose download cache it restores and saves.
@@ -2502,11 +2504,16 @@ def _handoff_note(artifact: str, condition: str) -> str:
 
 #: si#1286: where a job that takes one artifact from several cells finds each cell's, as
 #: `build/cells/<cell>/<the artifact's path:>`; from one cell it lies at its `path:`, as every hand-off does.
-CELLS_DIRECTORY = "build/cells"
+CELLS_DIRECTORY = results.CELLS_DIRECTORY
 
 CELLS_SENT_NOTE = """
 
 si#1286: only {cells} hand{s} it on, each under the artifact's name and its own."""
+
+PARTS_NOTE = """
+
+si#1321: several jobs make one part each, for their platforms. Each part crosses under the artifact's name and its
+job's, and lands in {directory}/<job>/<the artifact's path>, where the kernel puts them together."""
 
 CELLS_TAKEN_NOTE = """si#1286: one artifact from several cells would land on one path, so each cell's files go into a directory
 of their own: {directory}/<cell>/<the artifact's path>."""
@@ -2522,7 +2529,7 @@ def _bare(condition: str) -> str:
 
 
 def _send(artifact: str, path: str, condition: str = "", cells: Sequence[str] = (), *,
-          rehearsing: bool = False) -> tuple[Step, Step]:
+          rehearsing: bool = False, part: str = "") -> tuple[Step, Step]:
     if cells:
         # si#1286: every cell runs these steps, and only the cells some job takes the file from upload it.
         chosen = f"contains(fromJSON('{json.dumps(list(cells))}'), matrix.cell)"
@@ -2536,9 +2543,9 @@ def _send(artifact: str, path: str, condition: str = "", cells: Sequence[str] = 
     archive = archive_name(artifact)
     when = {"if": condition} if condition else {}
     return (Step(verbatim={**when, "run": f'tar -cf "{archive}" {shlex.quote(path)}'},
-                 note=_handoff_note(artifact, condition)),
+                 note=_handoff_note(artifact, condition) + (PARTS_NOTE.format(directory=CELLS_DIRECTORY) if part else "")),
             Step(verbatim={**when, "uses": UPLOAD_ACTION,
-                           "with": {"name": artifact, "path": archive, "if-no-files-found": "error",
+                           "with": {"name": _of_cell(artifact, part) if part else artifact, "path": archive, "if-no-files-found": "error",
                                     "retention-days": retention(rehearsing), "overwrite": True}}))
 
 
@@ -2578,7 +2585,8 @@ def _steps_of(made: "Sequence[cachehandoff.Made]") -> list[Step]:
     return [Step(verbatim=each.body, note=each.note) for each in made]
 
 
-def _send_cached(artifact: str, path: str, condition: str, cells: Sequence[str], workflow: str) -> list[Step]:
+def _send_cached(artifact: str, path: str, condition: str, cells: Sequence[str], workflow: str, *,
+                 part: str = "") -> list[Step]:
     """si#1389: `_send` through the Actions cache."""
     note = cachehandoff.SEND_NOTE.format(artifact=artifact)
     if condition:
@@ -2587,13 +2595,15 @@ def _send_cached(artifact: str, path: str, condition: str, cells: Sequence[str],
         chosen, inner = f"contains(fromJSON('{json.dumps(list(cells))}'), matrix.cell)", _bare(condition)
         condition = f"${{{{ {chosen}{f' && {inner}' if inner else ''} }}}}"
         note += CELLS_SENT_NOTE.format(cells=", ".join(cells), s="s" if len(cells) == 1 else "")
+    if part:
+        note += PARTS_NOTE.format(directory=CELLS_DIRECTORY)
     return _steps_of(cachehandoff.send(artifact, path, workflow=workflow, condition=condition,
-                                       cell="${{ matrix.cell }}" if cells else "", note=note))
+                                       cell="${{ matrix.cell }}" if cells else part, note=note))
 
 
 def _receive_cached(artifact: str, path: str, condition: str, cells: Sequence[str], job: str, *,
-                    first: bool) -> list[Step]:
-    """si#1389: `_receive` and `_receive_cells` through the Actions cache, from `job`."""
+                    first: bool, into: str = "") -> list[Step]:
+    """si#1389: `_receive` and `_receive_cells` through the Actions cache, from `job`; `into` as `_receive` takes it."""
     steps: list[Step] = []
     for cell in cells or ("",):
         note = cachehandoff.RECEIVE_NOTE.format(artifact=artifact, job=job)
@@ -2603,7 +2613,7 @@ def _receive_cached(artifact: str, path: str, condition: str, cells: Sequence[st
             note += "\n\n" + CELLS_TAKEN_NOTE.format(directory=CELLS_DIRECTORY)
         made = _steps_of(cachehandoff.receive(
             artifact, path, job=job, unpack=UNPACK_SCRIPT, condition=condition, cell=cell,
-            into=f"{CELLS_DIRECTORY}/{cell}" if len(cells) > 1 else "", note=note))
+            into=f"{CELLS_DIRECTORY}/{cell}" if len(cells) > 1 else into, note=note))
         if first and not steps:
             made[-1] = made[-1]._replace(note=UNPACK_NOTE)
         steps += made
@@ -2661,7 +2671,8 @@ def _feeding(jobs: Sequence[Job], expanded: Mapping[str, Sequence[Step]], handof
     todo = [*reached, *found]
     while todo:
         name = todo.pop()
-        sources = {makers[artifact] for names in handoffs[name].downloads.values() for artifact in names}
+        sources = {source for names in handoffs[name].downloads.values() for artifact in names
+                   for source in handoffs[name].parts.get(artifact, (makers[artifact],))}
         said = " ".join((named[name].checkout_ref, *(str(step.verbatim) for step in expanded[name] if step.verbatim)))
         sources |= {source for source in _COMMIT_OF.findall(said) if source in named}
         todo += sources - found
@@ -2813,25 +2824,33 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         for artifact in crossing.downloads.get(at, ()):
             first = not any(UNPACK_NOTE == each.note for each in steps)
             lands, when = artifacts[artifact].path, conditions.get(artifact, "")
+            split = crossing.parts.get(artifact, ())
+            if cached and split:
+                for nth, source in enumerate(split):
+                    steps.extend(_receive_cached(artifact, lands, when, (), source, first=first and nth == 0,
+                                                 into=f"{CELLS_DIRECTORY}/{source}"))
+                continue
             if cached:
                 steps.extend(_receive_cached(artifact, lands, when, crossing.cells.get(artifact, ()),
                                              (makers or {})[artifact], first=first))
                 continue
-            steps.extend(_receive_cells(artifact, lands, when, crossing.cells[artifact], first=first)
-                         if artifact in crossing.cells else _receive(artifact, lands, when, first=first))
+            steps.extend(_receive_cells(artifact, lands, when, split or crossing.cells[artifact], first=first)
+                         if split or artifact in crossing.cells else _receive(artifact, lands, when, first=first))
         minted = _app_token(step, _leaves(manifest, step, f"{where}, step {at + 1}"), at, f"{where}, step {at + 1}")
         steps.extend(minted or (step,))
         pending += crossing.uploads.get(at, ())
         if at + 1 < len(expanded) and expanded[at + 1].holds_handoff:
             continue
         for artifact in pending:
+            part = job.name if artifact in crossing.parts else ""
             if cached:
                 cells = crossing.cells.get(artifact, ())
-                steps.extend(_send_cached(artifact, artifacts[artifact].path, conditions.get(artifact, ""), cells, workflow))
+                steps.extend(_send_cached(artifact, artifacts[artifact].path, conditions.get(artifact, ""), cells, workflow,
+                                          part=part))
                 extras = cachehandoff.handed_over(extras, cachehandoff.outputs(artifact, cells))
                 continue
             steps.extend(_send(artifact, artifacts[artifact].path, conditions.get(artifact, ""),
-                               crossing.cells.get(artifact, ()), rehearsing=rehearsing))
+                               crossing.cells.get(artifact, ()), rehearsing=rehearsing, part=part))
         pending = []
     # si#1265: the download cache restored right after the arch check (`on_host` puts it first), saved last of all.
     restores, saves = dist_cache_steps(toolchains, artifacts)

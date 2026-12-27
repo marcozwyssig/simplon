@@ -21,6 +21,8 @@ accident.
   manifest's and is not changed here.
 - An artifact produced in more than one job, or in a matrix job, and consumed in a job that does not produce
   it: GitHub refuses a second upload under one name in one run, and which one to take would be a guess.
+  si#1321: not so for the jobs that run a release's producers per platform: an archive and a test record that several of
+  them made cross as parts, each under a name of its own, because their readers put them together.
 - An artifact with no `path:` that crosses: there is no file to hand over. An image lives in one job's docker
   daemon, and the next job's daemon has it only when the runner happens to be shared. Unless the consuming step
   also takes an artifact WITH a path on a port that verifies it against the evidence
@@ -60,7 +62,8 @@ class Run(NamedTuple):
     one for a leaf, the plan for an aggregate, none for a verbatim step. `matrix` is true for a job with a
     `strategy:`, which runs once per entry. `needs` is what the product declared; `condition` is the
     job-level `if:` as text, empty for none. `takes` (si#1286) names the platform cells of the matrix job it needs whose
-    files this job takes, each cell's under a name of its own."""
+    files this job takes, each cell's under a name of its own. `part` (si#1321): one of the jobs that run the release's
+    producers, each for its platforms, so what two of them make are the parts of one artifact."""
 
     job: str
     steps: "tuple[tuple[tuple[str, TaskCommand], ...], ...]"
@@ -68,6 +71,7 @@ class Run(NamedTuple):
     needs: tuple[str, ...] = ()
     condition: str = ""
     takes: tuple[str, ...] = ()
+    part: bool = False
 
 
 class Handoff(NamedTuple):
@@ -79,6 +83,9 @@ class Handoff(NamedTuple):
     uploads: Mapping[int, tuple[str, ...]] = {}
     downloads: Mapping[int, tuple[str, ...]] = {}
     cells: Mapping[str, tuple[str, ...]] = {}
+    #: si#1321: an artifact several jobs made a part of -> the jobs whose part crosses: every one on the job that takes
+    #: them, its own on the job that made it.
+    parts: Mapping[str, tuple[str, ...]] = {}
 
 
 def _bound(sides: Mapping[str, tuple[str, ...]]) -> tuple[str, ...]:
@@ -230,6 +237,8 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
     uploads: dict[str, dict[int, list[str]]] = {run.job: {} for run in runs}
     downloads: dict[str, dict[int, list[str]]] = {run.job: {} for run in runs}
     cells: dict[str, dict[str, tuple[str, ...]]] = {run.job: {} for run in runs}
+    parts: dict[str, dict[str, tuple[str, ...]]] = {run.job: {} for run in runs}
+    partial = {run.job for run in runs if run.part}
     for run in runs:
         fetched: set[str] = set()
         for at, leaves in enumerate(run.steps):
@@ -251,72 +260,78 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
                         raise ValueError(
                             f"{where}: '{path}' consumes '{artifact}', and no job in this workflow produces it - "
                             f"run its producer in a job here, or give '{artifact}' a `registry:` it is fetched from")
-                    if len(makers) > 1:
+                    pathless = declared is None or not declared.path
+                    split = len(makers) > 1 and makers.keys() <= partial and (
+                        pathless or artifact in _verified(spec) or artifact in _evidence(spec))
+                    if len(makers) > 1 and not split:
                         raise ValueError(
                             f"{where}: '{path}' consumes '{artifact}', which is produced in more than one job: "
                             f"{', '.join(repr(job) for job in makers)} - one run uploads an artifact once, so "
                             f"produce it in one job, or run '{path}' in a job that produces it itself")
-                    (source, after), = makers.items()
-                    taken = matrix[source] and source in run.needs and bool(run.takes)
-                    if matrix[source] and not taken:
-                        raise ValueError(
-                            f"{where}: '{path}' consumes '{artifact}', which job '{source}' produces, and '{source}' "
-                            f"runs once per matrix entry - one run uploads an artifact once, so produce it in a "
-                            f"job without `strategy:`, or run '{path}' in '{source}'")
-                    if declared is None or not declared.path:
-                        _refuse_untested_archive(where, path, spec, artifact, source, made, artifacts, specs)
-                        continue
-                    if "${{" in artifact:
-                        raise ValueError(
-                            f"{where}: '{path}' consumes {artifact!r} from job '{source}', so it would be "
-                            f"uploaded under that name, and the name holds a `${{{{` expression. GitHub would "
-                            f"evaluate it in `with: name:`, so the artifact would be uploaded under a name other "
-                            f"than the one written, and a job rerun alone could look for another - name the "
-                            f"artifact as it is spelt, or run its producer and '{path}' in one job")
-                    refused = [repr(c) for c in UPLOAD_ARTIFACT_REFUSES if c in artifact]
-                    if refused:
-                        raise ValueError(
-                            f"{where}: '{path}' consumes {artifact!r} from job '{source}', so it would be "
-                            f"uploaded under that name, and upload-artifact rejects {', '.join(refused)} in an "
-                            f"artifact name - rename it without "
-                            f"{'that character' if len(refused) == 1 else 'those characters'}, or run its "
-                            f"producer and '{path}' in one job")
-                    if _relocated(declared.path):
-                        raise ValueError(
-                            f"{where}: '{path}' consumes '{artifact}' from job '{source}', and its `path:` "
-                            f"'{declared.path}' is absolute or leaves the checkout, so tar would store it somewhere "
-                            f"else and '{path}' would find nothing there - give '{artifact}' a path inside the "
-                            f"checkout")
-                    if covers_what_runs(declared.path):
-                        raise ValueError(
-                            f"{where}: '{path}' consumes '{artifact}' from job '{source}', and its `path:` "
-                            f"'{declared.path}' covers what this job runs: the checkout itself, `.git`, or `{BIN_DIR}`, "
-                            f"where the kernel keeps the programs it fetched (si#1311) - give '{artifact}' the path "
-                            f"of what '{path}' reads, a directory or a file of its own")
-                    if condition[source] and condition[source] != condition[run.job]:
-                        # A skipped producer skips its consumer through `needs:`, and a skipped job is not red.
-                        # Before C.4 the consumer failed on the missing file; now the run would be green with
-                        # nothing done.
-                        raise ValueError(
-                            f"{where}: '{path}' consumes '{artifact}' from job '{source}', which runs only "
-                            f"`if: {condition[source]}`, and job '{run.job}' does not - when '{source}' is skipped "
-                            f"GitHub skips '{run.job}' with it, and a skipped job is not a red one; give both jobs "
-                            f"the same `if:`, or run '{path}' in '{source}'")
-                    if taken:
-                        cells[run.job][artifact] = run.takes
-                        cells[source][artifact] = tuple(dict.fromkeys((*cells[source].get(artifact, ()), *run.takes)))
-                    if artifact not in fetched:
-                        fetched.add(artifact)
-                        downloads[run.job].setdefault(0, []).append(artifact)
-                    if artifact not in uploads[source].get(after, []):
-                        uploads[source].setdefault(after, []).append(artifact)
-                    if source not in needs[run.job] and source not in run.needs:
-                        needs[run.job].append(source)
-                        added[run.job].add(source)
+                    for source, after in makers.items():
+                        taken = matrix[source] and source in run.needs and bool(run.takes)
+                        if matrix[source] and not taken:
+                            raise ValueError(
+                                f"{where}: '{path}' consumes '{artifact}', which job '{source}' produces, and '{source}' "
+                                f"runs once per matrix entry - one run uploads an artifact once, so produce it in a "
+                                f"job without `strategy:`, or run '{path}' in '{source}'")
+                        if declared is None or not declared.path:
+                            _refuse_untested_archive(where, path, spec, artifact, source, made, artifacts, specs)
+                            continue
+                        if "${{" in artifact:
+                            raise ValueError(
+                                f"{where}: '{path}' consumes {artifact!r} from job '{source}', so it would be "
+                                f"uploaded under that name, and the name holds a `${{{{` expression. GitHub would "
+                                f"evaluate it in `with: name:`, so the artifact would be uploaded under a name other "
+                                f"than the one written, and a job rerun alone could look for another - name the "
+                                f"artifact as it is spelt, or run its producer and '{path}' in one job")
+                        refused = [repr(c) for c in UPLOAD_ARTIFACT_REFUSES if c in artifact]
+                        if refused:
+                            raise ValueError(
+                                f"{where}: '{path}' consumes {artifact!r} from job '{source}', so it would be "
+                                f"uploaded under that name, and upload-artifact rejects {', '.join(refused)} in an "
+                                f"artifact name - rename it without "
+                                f"{'that character' if len(refused) == 1 else 'those characters'}, or run its "
+                                f"producer and '{path}' in one job")
+                        if _relocated(declared.path):
+                            raise ValueError(
+                                f"{where}: '{path}' consumes '{artifact}' from job '{source}', and its `path:` "
+                                f"'{declared.path}' is absolute or leaves the checkout, so tar would store it somewhere "
+                                f"else and '{path}' would find nothing there - give '{artifact}' a path inside the "
+                                f"checkout")
+                        if covers_what_runs(declared.path):
+                            raise ValueError(
+                                f"{where}: '{path}' consumes '{artifact}' from job '{source}', and its `path:` "
+                                f"'{declared.path}' covers what this job runs: the checkout itself, `.git`, or `{BIN_DIR}`, "
+                                f"where the kernel keeps the programs it fetched (si#1311) - give '{artifact}' the path "
+                                f"of what '{path}' reads, a directory or a file of its own")
+                        if condition[source] and condition[source] != condition[run.job]:
+                            # A skipped producer skips its consumer through `needs:`, and a skipped job is not red.
+                            # Before C.4 the consumer failed on the missing file; now the run would be green with
+                            # nothing done.
+                            raise ValueError(
+                                f"{where}: '{path}' consumes '{artifact}' from job '{source}', which runs only "
+                                f"`if: {condition[source]}`, and job '{run.job}' does not - when '{source}' is skipped "
+                                f"GitHub skips '{run.job}' with it, and a skipped job is not a red one; give both jobs "
+                                f"the same `if:`, or run '{path}' in '{source}'")
+                        if split:
+                            parts[run.job][artifact] = tuple(makers)
+                            parts[source][artifact] = (source,)
+                        if taken:
+                            cells[run.job][artifact] = run.takes
+                            cells[source][artifact] = tuple(dict.fromkeys((*cells[source].get(artifact, ()), *run.takes)))
+                        if artifact not in fetched:
+                            fetched.add(artifact)
+                            downloads[run.job].setdefault(0, []).append(artifact)
+                        if artifact not in uploads[source].get(after, []):
+                            uploads[source].setdefault(after, []).append(artifact)
+                        if source not in needs[run.job] and source not in run.needs:
+                            needs[run.job].append(source)
+                            added[run.job].add(source)
     _acyclic(workflow, {run.job: (*run.needs, *needs[run.job]) for run in runs}, added)
     return {run.job: Handoff(tuple(needs[run.job]),
                              {at: tuple(names) for at, names in uploads[run.job].items()},
-                             {at: tuple(names) for at, names in downloads[run.job].items()}, cells[run.job])
+                             {at: tuple(names) for at, names in downloads[run.job].items()}, cells[run.job], parts[run.job])
             for run in runs}
 
 

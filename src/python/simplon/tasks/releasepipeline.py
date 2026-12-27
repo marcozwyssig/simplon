@@ -117,6 +117,16 @@ waits for this job."""
 
 #: si#789: the job that runs the release's producers once more, on the tag (design 4.3).
 ARTIFACTS_JOB = "artifacts"
+#: si#1321: `ci: native:` as buildx spells a platform -> the platform cell whose GitHub-hosted machine is that platform.
+#: A machine with docker, so Linux alone. Prices and availability were read on 2026-12-27; the design holds them.
+NATIVE_CELLS: Mapping[str, str] = {"linux/amd64": "linux-x64", "linux/arm64": "linux-arm64"}
+
+
+def native_job(platform: str) -> str:
+    """The name of the job that runs the release's producers for `platform` (si#1321)."""
+    return f"{ARTIFACTS_JOB}-{platform.replace('/', '-')}"
+
+
 
 #: si#686: where a release has members on a machine of their own (`hosted`), the commit is fixed in a job of its own
 #: first, so the host jobs and `release` build the same commit: the release job's own commit step names the commit
@@ -798,6 +808,11 @@ one consumes. The suite and the other gates do not run again: the green `main` r
 required is their evidence. With the release's parameters, not `ci: params:`, so what is built and
 tested here is what the release publishes; on the release's machine and emulation."""
 
+NATIVE_NOTE = """si#1321: the release aggregate's `ci: { native: }`. What the `artifacts` job builds and tests for this
+platform is built and tested here instead, on a GitHub-hosted machine that is this platform, so nothing is emulated. Each of
+the two jobs hands on its part; the job that publishes puts them together and is red when a platform is missing. On a
+private repository GitHub bills the minutes of this machine."""
+
 PROMOTION_NOTE = """si#916: `{words}` promotes what this run built, in a job of its own: a publishing command of the
 release group that `{release}` does not plan. It waits for {waits}, so its checkout is one no build ran in, what
 it publishes is handed over, and a rerun publishes the same bytes. Its token scopes are its task's (the
@@ -1016,7 +1031,8 @@ def refuse_a_second_shape(entry: workflowgen.Workflow, words: str, *, started: s
             f"without its own block; got '{declared}'")
 
 
-def _refuse_beside_the_release(entry: workflowgen.Workflow, words: str, rollouts: Sequence[str] = ()) -> None:
+def _refuse_beside_the_release(entry: workflowgen.Workflow, words: str, rollouts: Sequence[str] = (),
+                               native: Sequence[str] = ()) -> None:
     """What `workflows: release:` may not say beside the derived release, because the derivation says it.
 
     Two are EXPRESSION rules (si#490 decision 1, kept by si#862): a second trigger would start a release with no
@@ -1032,11 +1048,12 @@ def _refuse_beside_the_release(entry: workflowgen.Workflow, words: str, rollouts
         raise ValueError(
             f"{where}: declares a job '{workflowgen.RELEASE_JOB}', and the derived job is named "
             f"'{workflowgen.RELEASE_JOB}' - rename yours; it can still `needs: {workflowgen.RELEASE_JOB}`")
-    if any(job.name == ARTIFACTS_JOB for job in entry.jobs):
-        # si#789: refused whether or not `producers_on_tag` selects anything, so the rule does not depend on it.
-        raise ValueError(
-            f"{where}: declares a job '{ARTIFACTS_JOB}', the name of the derived job that runs the release's "
-            f"producers on the tag (si#789) - rename yours; it can still `needs: {ARTIFACTS_JOB}`")
+    for taken in (ARTIFACTS_JOB, *map(native_job, native)):
+        if any(job.name == taken for job in entry.jobs):
+            # si#789: refused whether or not `producers_on_tag` selects anything, so the rule does not depend on it.
+            raise ValueError(
+                f"{where}: declares a job '{taken}', the name of the derived job that runs the release's "
+                f"producers on the tag (si#789) - rename yours; it can still `needs: {taken}`")
     if rollouts and any(job.name == ROLLOUT_JOB for job in entry.jobs):
         # si#786: only where the job is derived, so the name stays free for a product without a rollout.
         raise ValueError(
@@ -1068,6 +1085,7 @@ def refuse_ci_where_declined(manifest: Manifest, entry: workflowgen.Workflow) ->
     `ci:` key would shape nothing. A DIAGNOSIS, as `cipipeline._refuse_variants_nobody_derives` is for a CI leaf."""
     for words, spec in release_commands(manifest):
         written = [key for key, value in (("runner", spec.ci.runner), ("emulates", spec.ci.emulates),
+                                          ("native", spec.ci.native),
                                           ("timeout_minutes", spec.ci.timeout_minutes),
                                           ("artifacts_timeout_minutes", spec.ci.artifacts_timeout_minutes))
                    if value not in ("", (), None)]
@@ -1267,7 +1285,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     (#722). `_the_release` and `_refuse_beside_the_release` say their own kinds."""
     words, spec = _the_release(manifest)
     if entry is not None:
-        _refuse_beside_the_release(entry, words, rollouts)
+        _refuse_beside_the_release(entry, words, rollouts, spec.ci.native)
     where = f"release aggregate '{words}'"
     if "tag" not in spec.passes:
         raise ValueError(
@@ -1831,6 +1849,65 @@ def _manual_note(left: Sequence[cipipeline.Leaf]) -> str:
                                                break_on_hyphens=False)) for leaf in left)
 
 
+#: The two tasks an image with `platforms:` is built and tested by, which take one of them in `platform`.
+_PER_PLATFORM = ("build:image", "test:image")
+
+
+def _on_machines(selected: Sequence[cipipeline.Leaf], native: Sequence[str],
+                 artifacts: Mapping[str, artifactsection.Declared], where: str
+                 ) -> dict[str, list[tuple[cipipeline.Leaf, tuple[workflowschema.StepParam, ...]]]]:
+    """si#1321: which of the release's producers run on which machine: a platform of `native` -> its leaves, "" -> those
+    of the `artifacts` job, each with the parameters that narrow it.
+
+    `build:image` and `test:image` of an image that declares the platform run on both, each for its own; one whose
+    `with: platform:` names it, and what copies or runs a file of that platform, on the native machine alone. All else
+    stays in `artifacts`, and what a native job takes of it is handed over like any other artifact, so a toolchain needs
+    no image for the other platform.
+
+    The refusals are DIAGNOSES: a platform GitHub hosts no Linux machine for; one no producer is for, where the key would
+    shape nothing; and an image with more platforms left than the one a job builds."""
+    placed: dict[str, list[tuple[cipipeline.Leaf, tuple[workflowschema.StepParam, ...]]]] = {
+        "": [], **{platform: [] for platform in native}}
+    for platform in native:
+        if platform not in NATIVE_CELLS:
+            raise ValueError(f"{where} declares `ci: native: [{platform}]`, and GitHub has no hosted Linux machine for "
+                             f"{platform} - it has them for {', '.join(NATIVE_CELLS)}. Register it with `ci: emulates:`")
+    for leaf in selected:
+        bound = [name for names in (*leaf.spec.produces.values(), *leaf.spec.consumes.values()) for name in names]
+        pinned = str(leaf.spec.with_.get("platform") or "")
+        if leaf.spec.task not in _PER_PLATFORM:
+            files = {artifacts[name].platform for name in bound if name in artifacts and artifacts[name].platform}
+            only = [platform for platform in native if files == {platform}] if leaf.spec.task in (
+                "build:image-file", "test:file") else []
+            placed[only[0] if only else ""].append((leaf, ()))
+            continue
+        # The image it is about is bound, or named in `with:`; the archive and the record beside it have no platforms.
+        named = [*bound, str(leaf.spec.with_.get("name") or "")]
+        platforms = next((artifacts[name].platforms for name in named if name in artifacts and artifacts[name].platforms), ())
+        mine = [platform for platform in native if platform in platforms]
+        if pinned or not mine:
+            placed[pinned if pinned in mine else ""].append((leaf, ()))
+            continue
+        rest = [platform for platform in platforms if platform not in mine]
+        if len(rest) > 1:
+            raise ValueError(
+                f"{where} declares `ci: native: [{', '.join(native)}]`, and '{leaf.words}' would be left with "
+                f"{', '.join(rest)} for the `{ARTIFACTS_JOB}` job, but beside a native job one job builds one platform "
+                f"of it. Name all but one platform of the image in `native:`, or take the key off")
+        for platform in (*mine, *rest):
+            narrowed = [workflowschema.StepParam(param_name="platform", param_value=platform)]
+            if leaf.spec.produces.get("archive"):
+                narrowed.append(workflowschema.StepParam(param_name="part", param_value="true"))
+            placed[platform if platform in mine else ""].append((leaf, tuple(narrowed)))
+    idle = [platform for platform in native if not placed[platform]]
+    if idle:
+        raise ValueError(f"{where} declares `ci: native: [{', '.join(idle)}]`, and nothing the `{ARTIFACTS_JOB}` job builds "
+                         f"is for {', '.join(idle)}, so the key would shape nothing - it names platforms of an image that "
+                         f"ci.yml builds and the release publishes. Take it off, or add the platform to the image's "
+                         f"`platforms:`")
+    return placed
+
+
 def _artifacts(manifest: Manifest, data: Mapping[str, object], aggregate: tuple[str, ReleaseCommand],
                release: workflowschema.Job) -> tuple[workflowschema.Job, ...]:
     """si#789: the `artifacts` job, or none when `producers_on_tag` selects nothing.
@@ -1842,7 +1919,10 @@ def _artifacts(manifest: Manifest, data: Mapping[str, object], aggregate: tuple[
 
     That key where no `artifacts` job is derived would shape nothing and say nothing, so it is refused here: a
     DIAGNOSIS, as `refuse_promotion_limits_nobody_reads` is for a promotion's limit (si#1064). So is, derived or not,
-    what the release consumes and nothing on the tag builds or a registry holds (si#1093, `_refuse_unbuilt_on_tag`)."""
+    what the release consumes and nothing on the tag builds or a registry holds (si#1093, `_refuse_unbuilt_on_tag`).
+
+    si#1321: beside it, one job per platform of the aggregate's `ci: { native: }`, on a GitHub-hosted machine of that
+    platform, with the leaves `_on_machines` places there and otherwise the same steps and the same time limit."""
     words, spec = aggregate
     selected, left_out = _on_tag(manifest, data)
     if not selected:
@@ -1859,30 +1939,42 @@ def _artifacts(manifest: Manifest, data: Mapping[str, object], aggregate: tuple[
                 f"true`, or one whose skip says `cadence: tag` beside it (si#1098). Take the key off, or let such a "
                 f"producer build what the release consumes")
     _refuse_unbuilt_on_tag(left_out, selected)
-    if not selected:
-        return ()
-    where = f"release job '{ARTIFACTS_JOB}'"
-    leaves = [_leaf_step(leaf.spec, leaf.words, where) for leaf in selected]
+    placed = _on_machines(selected, spec.ci.native, artifactsection.declared(data), f"the release aggregate '{words}'")
+    return tuple(_artifacts_job(manifest, spec, release, platform, leaves)
+                 for platform, leaves in placed.items() if leaves)
+
+
+def _artifacts_job(manifest: Manifest, spec: ReleaseCommand, release: workflowschema.Job, platform: str,
+                   placed: Sequence[tuple[cipipeline.Leaf, tuple[workflowschema.StepParam, ...]]]) -> workflowschema.Job:
+    """One job of `_artifacts`: the `artifacts` job on the release's machine, or `platform`'s own (si#1321)."""
+    selected = [leaf for leaf, _ in placed]
+    key = native_job(platform) if platform else ARTIFACTS_JOB
+    runner = release.runner if not platform else workflowschema.Runner(
+        kind=workflowschema.RUNNER_KINDS["github-ubuntu"],
+        labels=(workflowschema.PLATFORMS[NATIVE_CELLS[platform]].label,))
+    where = f"release job '{key}'"
+    leaves = [replace(step, params=(*step.params, *narrowed)) for leaf, narrowed in placed
+              for step in (_leaf_step(leaf.spec, leaf.words, where),)]
     ran = [each for leaf, step in zip(selected, leaves)
            for each in _rehearsed_without_the_asset(step, leaf.spec, leaf.words)]
     for leaf, step in zip(selected, leaves):
         _refuse_unbound_on_tag(leaf, step, where)
     steps = [workflowschema.Step(kernel_step=PROVISION)]
-    if spec.ci.emulates:
+    if spec.ci.emulates and not platform:
         steps.append(workflowschema.Step(kernel_step=EMULATION))
-    steps += _prepare(manifest, release.runner.kind.platform)
+    steps += _prepare(manifest, runner.kind.platform)
     if any(_passes_secrets(step) for step in leaves):
         steps.insert(0, workflowschema.Step(kernel_step=PASS_SECRETS_CHECK))
     steps += [workflowschema.Step(kernel_step=RELEASE_CUT, condition=_DRY_RUN),
               workflowschema.Step(kernel_step=RELEASE_ON_ORIGIN, condition=_NOT_DRY_RUN),
               workflowschema.Step(kernel_step=RELEASE_STAMP), *ran]
-    return (workflowschema.Job(key=ARTIFACTS_JOB, runner=release.runner, needs=(release,), step=tuple(steps),
-                               timeout_minutes=spec.ci.artifacts_timeout_minutes or release.timeout_minutes,
-                               # si#1235: the scopes the catalogue gives the leaves it runs - `build:image`
-                               # resolves a base image on GitHub Packages with the run's token (`packages: read`).
-                               permission=_permissions(_raised({"contents": "read"}, *(
-                                   cipipeline.scopes_of(leaf.spec) for leaf in selected))),
-                               env=(_VERSION_ENV,)),)
+    return workflowschema.Job(key=key, runner=runner, needs=(release,), step=tuple(steps),
+                              timeout_minutes=spec.ci.artifacts_timeout_minutes or release.timeout_minutes,
+                              # si#1235: the scopes the catalogue gives the leaves it runs - `build:image`
+                              # resolves a base image on GitHub Packages with the run's token (`packages: read`).
+                              permission=_permissions(_raised({"contents": "read"}, *(
+                                  cipipeline.scopes_of(leaf.spec) for leaf in selected))),
+                              env=(_VERSION_ENV,))
 
 
 def _refuse_unbound_on_tag(leaf: cipipeline.Leaf, step: workflowschema.Step, where: str) -> None:
@@ -2192,9 +2284,10 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
     made: dict[str, list[workflowschema.Job]] = {}
     for artifact in (a for _, spec in planned for names in spec.produces.values() for a in names):
         made.setdefault(artifact, []).append(release)
-    for artifact in (a for on_tag in (producers_on_tag(manifest, data) if built else ())
-                     for names in on_tag.spec.produces.values() for a in names):
-        made.setdefault(artifact, []).append(built[0])
+    for on_tag in built:
+        for artifact in dict.fromkeys(a for step in on_tag.step if isinstance(step.command, TaskCommand)
+                                      for names in step.command.produces.values() for a in names):
+            made.setdefault(artifact, []).append(on_tag)
     made_declared: dict[str, list[str]] = {}
     for written, step in _declared_steps(manifest, entry):
         name = written.name
@@ -2693,10 +2786,11 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
     calls = tuple(_call_job(job) for job in model.job[1:] if job.call is not None)
     if not calls:
         release = replace(release, note="\n\n".join(p for p in (release.note, NO_NIGHTLY_NOTE) if p))
-    rest = [_to_job(job, manifest, data, spec, product=product, promotion=job.key in promotions)
+    on_tag = frozenset((ARTIFACTS_JOB, *map(native_job, spec.ci.native)))
+    rest = [_to_job(job, manifest, data, spec, product=product, promotion=job.key in promotions, on_tag=on_tag)
             for job in model.job[1:] if job.call is None]
     fixed = [job for job in rest if job.name not in promotions]
-    artifacts = tuple(job for job in fixed if job.name == ARTIFACTS_JOB)
+    artifacts = tuple(job for job in fixed if job.name in on_tag)
     promoting = tuple(replace(job, note=_promotion_note(derived, words))
                       for job, derived in zip(rest, (job for job in model.job[1:] if job.call is None))
                       if job.name in promotions)
@@ -2711,7 +2805,7 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
     # no `artifacts` job is derived, so "nothing to build" and "cannot build" do not look alike.
     left = _left_out_note(left_off_the_tag(manifest, data))
     if left and artifacts:
-        artifacts = (replace(artifacts[0], note="\n\n".join(p for p in (artifacts[0].note, left) if p)),)
+        artifacts = (replace(artifacts[0], note="\n\n".join(p for p in (artifacts[0].note, left) if p)), *artifacts[1:])
     elif left:
         release = replace(release, note="\n\n".join(p for p in (release.note, left) if p))
     manual = _manual_note(left_to_a_person(manifest, data))
@@ -2770,7 +2864,8 @@ def _needing(extras: Mapping[str, object], listed: Sequence[str]) -> dict[str, o
 
 def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, object], spec: ReleaseCommand | None, *,
             product: str, checked: Sequence[workflowschema.Job] = (), promotion: bool = False,
-            emulates: Sequence[str] = (), gated: Mapping[str, tuple[str, str, str]] | None = None) -> workflowgen.Job:
+            emulates: Sequence[str] = (), gated: Mapping[str, tuple[str, str, str]] | None = None,
+            on_tag: Set[str] = frozenset((ARTIFACTS_JOB,))) -> workflowgen.Job:
     """One model job as the renderer's job. The kernel steps are written here, and the command steps carry the
     model's `if:`, `env:` and `id:` in the order GitHub's own documentation writes them. The machine is the
     model's runner: its labels, and the kind's own `env:` beside the job's. `spec` is the release aggregate
@@ -2779,7 +2874,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
     covers the command steps of the `checked` jobs (si#916: the promotions, checked in `release`). `promotion`
     says the job is one of those, whatever its name. `gated` (si#1122, `gates`) are the checked jobs skipped while
     a variable is unset: what only they need is checked only while it is set, and the job's outputs carry each
-    variable's verdict to their `if:`."""
+    variable's verdict to their `if:`. `on_tag` (si#1321) are the jobs that run the release's producers."""
     gated = gated or {}
     reporting = any(step.kernel_step == REPORT for step in job.step)
     # The test archive is the release job's alone (si#509); `docs` and `pages` ask nothing of it.
@@ -2833,7 +2928,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                                              else "")))
         elif step.kernel_step == RELEASE_CUT:
             # The release job cuts on every run; the docs job only on a rehearsal (si#862), with the note.
-            cut_note = (PROMOTION_CUT_NOTE if promotion else ARTIFACTS_CUT_NOTE if job.key == ARTIFACTS_JOB
+            cut_note = (PROMOTION_CUT_NOTE if promotion else ARTIFACTS_CUT_NOTE if job.key in on_tag
                         else CUT_NOTE)
             steps.append(workflowgen.Step(verbatim={"name": "Cut the tag in this checkout",
                                                     **({"if": step.condition} if step.condition else {}), **bash,
@@ -2843,7 +2938,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
             steps.append(workflowgen.Step(verbatim={"name": "The tag is on origin at this commit",
                                                     "if": step.condition, "run": workflowgen.RELEASE_ON_ORIGIN},
                                           note=PROMOTION_ON_ORIGIN_NOTE if promotion
-                                          else ARTIFACTS_ON_ORIGIN_NOTE if job.key == ARTIFACTS_JOB
+                                          else ARTIFACTS_ON_ORIGIN_NOTE if job.key in on_tag
                                           else ON_ORIGIN_NOTE))
         elif step.kernel_step == PAGES_UPLOAD:
             path = next(p.param_value for p in step.params if p.param_name == PATH_PARAM)
@@ -3021,7 +3116,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
                                                                               "the docs job's machine"),
             REFRESH_JOB: "\n".join((REFRESH_NOTE, *((REFRESH_REHEARSED,) if "inputs.dry_run" in job.condition else ()),
                                     *((REFRESH_NEWEST,) if NEWEST_IN_JOB in job.condition else ()))),
-            ROLLOUT_JOB: ROLLOUT_NOTE}
+            ROLLOUT_JOB: ROLLOUT_NOTE,
+            **dict.fromkeys(on_tag - {ARTIFACTS_JOB}, NATIVE_NOTE)}
     # si#997: the product runner's interpreter, for a job that checks out the launcher it builds the venv for.
     said = note.get(job.key, "") or (HOST_JOB_NOTE.format(kind=kind, words=job.key) if cell is not None else "")
     if job.matrix is not None:
@@ -3033,7 +3129,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         name=job.key, runs_on=labels[0] if len(labels) == 1 else labels, steps=tuple(steps),
         python="" if job.no_checkout else job.runner.python, runner=runner, note=said, checkout=not job.no_checkout,
         extras=extras, reap=not job.starts_no_container, checkout_ref=job.checkout_ref,
-        takes_cells=job.takes_cells), product)
+        takes_cells=job.takes_cells, part=len(on_tag) > 1 and job.key in on_tag), product)
 
 
 def _advisory_name(job: str, artifact: str) -> str:

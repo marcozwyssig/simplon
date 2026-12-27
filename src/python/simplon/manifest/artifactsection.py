@@ -155,6 +155,8 @@ class Declared(NamedTuple):
     #: si#1299: a `kind: file` entry's `mirrors:` as written, () for none: a cache entry one of them delivered is
     #: recorded for it, so they are part of the cache key as the url is.
     mirrors: tuple[str, ...] = ()
+    #: si#1321: the `platform:` a file entry says its bytes are for, "" for none.
+    platform: str = ""
 
 
 def _texts(kind: str, body: Mapping[str, object], key: str) -> tuple[str, ...]:
@@ -176,7 +178,8 @@ def declared(document: Mapping[str, object]) -> dict[str, Declared]:
     return {str(name): Declared(str(body["kind"]), bool(body.get("registry")), str(body.get("path") or ""),
                                 _texts(str(body["kind"]), body, "platforms"),
                                 str(body.get("sha256") or "").strip().lower(),
-                                str(body.get("url") or "").strip(), _texts(str(body["kind"]), body, "mirrors"))
+                                str(body.get("url") or "").strip(), _texts(str(body["kind"]), body, "mirrors"),
+                                str(body.get("platform") or "").strip())
             for name, body in section.items() if isinstance(body, Mapping) and "kind" in body}
 
 

@@ -71,9 +71,13 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 676 | nothing - the declaration had no working meaning |
+| diagnosis | 679 | nothing - the declaration had no working meaning |
 | expression rule | 93 | something it could otherwise have said |
-| **all load-time refusals** | **769** | |
+| **all load-time refusals** | **772** | |
+
+si#1321 added three diagnoses around a release aggregate's `ci: { native: }`: a platform GitHub hosts no Linux machine for,
+a platform nothing in the release is built for, and an image with more than one platform left for the `artifacts` job,
+whose archive and test record would then hold two builds under one name.
 
 si#1360 added one diagnosis around an image's `secrets:`: a value that is no variable's name, a token written there
 included (the message does not repeat it).
@@ -495,7 +499,7 @@ release plan resolves its aggregate's words against the command tree (`_leaves`)
 the tree, so they always resolve; the same walk reached from `website: by:` refuses a line that names no
 group and command, or one the manifest does not declare.
 A release aggregate's `ci:` holds `emulates`, `timeout_minutes` and `runner`, the emulation, time limit and
-machine of the one job the derived release runs in; any other key there is a diagnosis, since it would shape
+machine of the one job the derived release runs in, and `artifacts_timeout_minutes` and `native` for the jobs after it; any other key there is a diagnosis, since it would shape
 nothing in that job.
 The refusal to overwrite a file at a derived path that the kernel did not generate is not counted here:
 it is decided by the file on disk, not by the manifest.

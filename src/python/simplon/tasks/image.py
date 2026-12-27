@@ -200,8 +200,11 @@ class Image:
         return bool(self.local) and not self.registry
 
 
-#: si#1056: the tasks an image with only a `local:` name is for. `release:image` has nowhere to push it.
-LOCAL_READERS = ("build:image", "test:image", "test:image-provenance")
+def _for_a_local_image(coordinate: str) -> bool:
+    """si#1056: whether the task is one an image with only a `local:` name is for: its build and its two tests.
+    `release:image` has nowhere to push it."""
+    return coordinate == "build:image" or coordinate.startswith("test:image")
+
 
 #: si#1127: the one registry whose packages have a linked repository and a visibility to ask about.
 GHCR = "ghcr.io"
@@ -400,7 +403,7 @@ def declared_image(section: Mapping, name: str, source: str, chain: tuple[str, .
     # needs neither, nor does an image built from it (`chain`), whatever is done with that one.
     body = section[name]
     local = (isinstance(body, Mapping) and bool(body.get("local")) and "registry" not in body
-             and "repository" not in body and (coordinate in LOCAL_READERS or bool(chain)))
+             and "repository" not in body and (_for_a_local_image(coordinate) or bool(chain)))
     entry = artifactsection.entry(section, name, ENTRY, source, coordinate,
                                   spared=("registry", "repository") if local else ())
     where = f"{source}: '{SECTION}.{name}'"
@@ -1104,7 +1107,7 @@ def _platform_lines(platforms: Mapping[str, tuple[str, str]]) -> str:
     return "".join(lines)
 
 
-def build(name: str = "", tag: str = "", platform: str = "", archive: str = "") -> int:
+def build(name: str = "", tag: str = "", platform: str = "", archive: str = "", part: bool = False) -> int:
     """Build the container image `name` declares, tagged with the reference it will be published under.
 
     `name` is normally pinned per command with `with: { name: ... }`, the shape `test:gate` and
@@ -1120,6 +1123,9 @@ def build(name: str = "", tag: str = "", platform: str = "", archive: str = "") 
     `archive` names the `directory` artifact (bound with `produces: { archive: ... }`) a build of every
     declared platform also writes the OCI archive of the index into, with its digests (si#789). A
     `platform:` build writes none, and an image without `platforms:` has no index to archive.
+
+    `part` (si#1321) is a `platform:` build that does write one, of its platform alone: one of the parts
+    `release:image` puts together when each platform was built on a machine of its own.
     """
     cfg, root = _declared_for(name, "build:image")
     archive_dir = _archive_directory(context.current().manifest_data(), archive, root) if archive else None
@@ -1129,6 +1135,10 @@ def build(name: str = "", tag: str = "", platform: str = "", archive: str = "") 
         log.error(f"`archive: {archive}` was bound, but image '{name}' declares no `platforms:` - a "
                   f"single-platform build makes no index to archive. Declare `platforms:` on "
                   f"`{SECTION}.{name}`, or drop the `archive` binding")
+        return 1
+    if part and not (platform and archive):
+        log.error(f"`part` is one platform's archive, so it needs `platform:` and a bound `archive`; image '{name}' was "
+                  f"asked for one without")
         return 1
     # si#74, and the order is the point: the manifest's own paths are checked BEFORE the tool is demanded,
     # so a declaration that points at nothing is answered as itself on a host that has no docker either.
@@ -1188,7 +1198,7 @@ def build(name: str = "", tag: str = "", platform: str = "", archive: str = "") 
     if cfg.platforms:
         if not _runnable_where_it_is_run(cfg, name, (platform,) if platform else cfg.platforms):
             return 1
-        return _build_platforms(cfg, name, tag, root, platform, archive_dir)
+        return _build_platforms(cfg, name, tag, root, platform, archive_dir, part=part)
     args = build_arguments(cfg, root, tag)
     if not _contexts_in_the_daemon(cfg, name, args.get(VERSION_ARG, "")):
         return 1
@@ -1968,7 +1978,7 @@ def archive_target(name: str) -> str:
 
 
 def bake_definition(cfg: Image, name: str, ref: str, derived: Mapping[str, str], root: Path,
-                    platform: str = "", archive: Path | None = None, *, staging: Path) -> dict:
+                    platform: str = "", archive: Path | None = None, *, staging: Path, part: bool = False) -> dict:
     """The bake file for `cfg`: its dependencies, the pushing target `name`, and one loading target per
     platform. Pure.
 
@@ -1984,7 +1994,7 @@ def bake_definition(cfg: Image, name: str, ref: str, derived: Mapping[str, str],
     `archive` is the directory an un-narrowed build writes `<name>.oci.tar` into (si#789): one more target,
     every platform, `type=oci`, baked in the same invocation as the loading targets so the archive and the
     images `test image` runs are one build. A narrowed build writes none - it is not the image a release
-    publishes.
+    publishes - unless it is a `part` of it (si#1321), and then of its own platform.
 
     `staging` is the directory `stage` wrote each target's Dockerfile copy into (si#964): every target bakes
     from its copy, whose sibling `.dockerignore` keeps the declared outputs out of its context.
@@ -2007,7 +2017,7 @@ def bake_definition(cfg: Image, name: str, ref: str, derived: Mapping[str, str],
         targets[platform_target(name, each)] = {
             **target(name, cfg), "platforms": [each],
             "output": [f"type=docker,name={platform_reference(ref, each)}"]}
-    if archive is not None and not platform:
+    if archive is not None and (part or not platform):
         targets[archive_target(name)] = {**target(name, cfg), "tags": [ref],
                                          "output": [f"type=oci,dest={archive / ARCHIVE.format(name=name)}"]}
     return {"target": targets}
@@ -2552,6 +2562,98 @@ def archive_problems(tar: Path, held: Mapping[str, object]) -> tuple[list[str], 
     return problems, children
 
 
+def _assembled(name: str, directory: Path, parts: Mapping[str, Path], platforms: Sequence[str],
+               root: Path) -> Path | None:
+    """The directory of ONE archive and record made of the archives several jobs wrote, a platform or more each
+    (si#1321), or None after saying why there is none. The path of si#789 then runs over it as over any other.
+
+    Offline, before any push, so a dry run proves it. Each part is held against its OWN record first. The parts'
+    blobs are taken as they are and only the index is new: every platform's manifest, and the attestation beside it,
+    keeps the digest its test ran. A platform no part holds is red, and so is one that two hold, because which of the
+    two would be published is a guess."""
+    if directory.exists() and any(directory.iterdir()):
+        log.error(f"{directory} holds an archive, and {', '.join(str(each) for each in parts.values())} hold parts of "
+                  f"one, so which of them is released is not said and nothing was pushed. Remove the one that is left "
+                  f"over: `{results_mod.CELLS_DIRECTORY}/` is where a workflow lays down what several jobs built")
+        return None
+    tars, owner = {job: part / ARCHIVE.format(name=name) for job, part in parts.items()}, dict[str, str]()
+    digests: dict[str, str] = {}
+    problems: list[str] = []
+    for job, part in parts.items():
+        try:
+            held = json.loads((part / DIGESTS.format(name=name)).read_text(encoding="utf-8"))
+            recorded = {str(each): str(digest) for each, digest in held["platforms"].items()}
+            index = str(held["index"])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as broken:
+            problems.append(f"job '{job}' handed on no readable record of its archive: {broken}")
+            continue
+        problems += [f"job '{job}': {line}" for line in archive_problems(tars[job], {"index": index, "platforms": recorded})[0]]
+        for platform in recorded:
+            if platform not in platforms:
+                problems.append(f"job '{job}' built {platform}, which image '{name}' does not declare")
+            elif platform in owner:
+                problems.append(f"{platform} was built by '{owner[platform]}' and '{job}'")
+            owner.setdefault(platform, job)
+        digests.update(recorded)
+    absent = [platform for platform in platforms if platform not in owner]
+    if absent and not problems:
+        problems.append(f"no job built {', '.join(absent)}; the jobs {', '.join(parts)} built {', '.join(owner)}")
+    if problems:
+        log.error(f"image '{name}' cannot be put together, so nothing was pushed:\n  " + "\n  ".join(problems))
+        return None
+    into = outputs.for_kind("docker") / "assembled"
+    try:
+        into.mkdir(parents=True, exist_ok=True)
+        index = _merge([tars[job] for job in dict.fromkeys(owner[platform] for platform in platforms)],
+                       into / ARCHIVE.format(name=name))
+    except (OSError, ValueError, KeyError) as broken:
+        log.error(f"image '{name}' could not be put together under {into}, so nothing was pushed: {broken}")
+        return None
+    log.info(f"put {name} together from {', '.join(f'{platform} ({owner[platform]})' for platform in platforms)}")
+    return into if _write_archive_digests(into, name, {"index": index, "platforms": digests}) else None
+
+
+def _merge(tars: Sequence[Path], target: Path) -> str:
+    """Write the OCI archive `target`: every blob of `tars` once, and one index over what each `index.json` names; that
+    index's digest. The same archives in the same order make the same index."""
+    import hashlib
+    import io
+    import tarfile
+
+    media = "application/vnd.oci.image.index.v1+json"
+    children: list[dict] = []
+    with tarfile.open(target, "w") as out:
+        def add(path: str, raw: bytes) -> None:
+            member = tarfile.TarInfo(path)
+            member.size = len(raw)
+            out.addfile(member, io.BytesIO(raw))
+
+        written: set[str] = set()
+        for tar in tars:
+            with tarfile.open(tar) as archive:
+                def read(path: str, archive: "tarfile.TarFile" = archive) -> dict:
+                    held = archive.extractfile(path)
+                    return json.loads(held.read()) if held is not None else {}
+
+                top = read("index.json")["manifests"][0]
+                under = read(f"blobs/{top['digest'].replace(':', '/', 1)}").get("manifests")
+                # si#1168: a one-platform archive may name the manifest itself, and then its platform stands there.
+                children += under if under else [{key: top[key] for key in ("mediaType", "digest", "size", "platform")}]
+                for each in archive:
+                    if each.isfile() and each.name.startswith("blobs/") and each.name not in written:
+                        written.add(each.name)
+                        member = tarfile.TarInfo(each.name)
+                        member.size = each.size
+                        out.addfile(member, archive.extractfile(each))
+        raw = json.dumps({"schemaVersion": 2, "mediaType": media, "manifests": children}, separators=(",", ":")).encode()
+        digest = "sha256:" + hashlib.sha256(raw).hexdigest()
+        add(f"blobs/{digest.replace(':', '/', 1)}", raw)
+        add("oci-layout", b'{"imageLayoutVersion":"1.0.0"}')
+        add("index.json", json.dumps({"schemaVersion": 2, "mediaType": media, "manifests": [
+            {"mediaType": media, "digest": digest, "size": len(raw)}]}).encode())
+    return digest
+
+
 def _is_manifest(raw: bytes) -> bool:
     """True when `raw` is an image manifest (it names a config), not an index. Pure."""
     try:
@@ -2591,6 +2693,12 @@ def _release_archive(cfg: Image, name: str, root: Path, tag: str, directory: Pat
     ref = reference(cfg, resolved)
     if not aliases_hold("release:image", name, resolved, aliases):
         return 1
+    parts = results_mod.copies(directory)
+    if parts:
+        assembled = _assembled(name, directory, parts, cfg.platforms, root)
+        if assembled is None:
+            return 1
+        directory = assembled
     tar, record = directory / ARCHIVE.format(name=name), directory / DIGESTS.format(name=name)
     held = _held_record(record, tar, cfg.platforms)
     if held is None:
@@ -2700,7 +2808,7 @@ def _push_archive(cfg: Image, ref: str, tar: Path, index: str) -> int:
 
 
 def _build_platforms(cfg: Image, name: str, tag: str, root: Path, platform: str = "",
-                     archive: Path | None = None) -> int:
+                     archive: Path | None = None, *, part: bool = False) -> int:
     """`build` for an image with `platforms:` - see the block above for the shape and why. `platform`
     narrows it to one declared platform; `archive` is where an un-narrowed build writes the OCI archive.
     si#1094: a `platform` that IS every declared platform narrows nothing, so it builds - and archives - as
@@ -2714,7 +2822,7 @@ def _build_platforms(cfg: Image, name: str, tag: str, root: Path, platform: str 
     ready, unrunnable = prepare_builder(chosen)
     if not ready:
         return 1
-    if archive is not None and platform:
+    if archive is not None and platform and not part:
         log.info(f"built for {platform} alone, so no OCI archive is written to {archive}: only a build of every "
                  f"declared platform is the image a release publishes")
         archive = None
@@ -2729,7 +2837,7 @@ def _build_platforms(cfg: Image, name: str, tag: str, root: Path, platform: str 
     staging = stage([(name, cfg), *dependencies(cfg)], root)
     if staging is None:
         return 1
-    path = write_bake(bake_definition(cfg, name, ref, derived, root, platform, archive, staging=staging), name)
+    path = write_bake(bake_definition(cfg, name, ref, derived, root, platform, archive, staging=staging, part=part), name)
     if path is None:
         return 1
     metadata = path.parent / f"bake-{name}.metadata.json"

@@ -23,6 +23,34 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.94.0
+
+This is M4.2 (images for every platform).
+
+**What a product has to do:** nothing. Each key below is opt-in, and a product that writes none of them generates the
+workflows it had.
+
+**What a product can use now:**
+
+- **A release builds each platform on a machine that is it** (si#1321): `ci: { native: [linux/arm64] }` on the release
+  aggregate, in place of `emulates:` for that platform. The derived release.yml builds and tests it in a job of its own on
+  GitHub's arm64 machine, and publishes one tag over all platforms
+  ([how](../../how/manifest/#workflows---the-ci-files-generated-from-this-same-manifest)). On a private repository those minutes are billed.
+- **An image's build can read a private registry** (si#1360): `secrets: [MAVEN_TOKEN]` on the image, and
+  `RUN --mount=type=secret` in the Dockerfile, for every platform. The value stands in no layer, argument or bake file. A
+  variable that is not set is red before the build
+  ([how](../../how/manifest/#kind-image---the-container-image)).
+- **`platform: native`** (si#675) on `build:image` and `test:image` is the docker daemon's own platform, so one command
+  serves an amd64 and an arm64 machine.
+- **New task `test:image-provenance`** (si#675) compares labels of a built image with the checkout, and says which commit the
+  image was built from when it is another one.
+- **`build:image` also sets the image's `local:` name** (si#1056), and an entry with `local:` and no `registry:` and
+  `repository:` is built under that name alone. A product that has `local:` beside its registry keys gets one more tag in its
+  daemon.
+
+**Also in this release:** the kernel pins its own 0.93.0 image (TODO-PIN-PR: the number of the pin pull request that
+follows v0.93.0).
+
 ## 0.93.0
 
 This is M4.1 (the gaps the products work around).

@@ -33,8 +33,10 @@ release ─┬─ artifacts               builds and tests linux/amd64 on the pr
 ```
 
 - **Which steps run where.** From the producers of the `artifacts` job (`producers_on_tag`): `build:image` and `test:image` of an
-  image that declares the platform, narrowed with `--platform`; a `build:image-file` whose file entry names the
-  platform; and what these consume. A command whose `with: platform:` names a platform runs only there. Everything
+  image that declares the platform, narrowed with `--platform`; a `build:image-file` or `test:file` whose file entry names
+  the platform. What these consume of another command is handed over from `artifacts`, not made twice: a toolchain image
+  need not exist for the other platform, and both machines test the same bytes. The native job then waits for
+  `artifacts`; without such an input the two run side by side. A command whose `with: platform:` names a platform runs only there. Everything
   else stays in `artifacts`, narrowed to the platform left over.
 - **The hand-off.** Two jobs make one artifact, so each hands its copy on under `<artifact>@<job>` and the consumer
   finds it under `build/cells/<job>/<path>`, the place and the names si#1286 gave a matrix. It works through artifact
