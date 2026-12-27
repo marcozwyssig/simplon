@@ -25,7 +25,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         _, _, name, path = self.path.split("/", 3)
         mode = (HERE / "mode").read_text() if (HERE / "mode").exists() else ""
         own = f"{ADDRESS}/repository/{name}/"
-        url = UPSTREAM[name] + (path.replace("v3/content/", "v3-flatcontainer/") if name == "nuget" else path)
+        url = UPSTREAM[name] + (path.replace("v3/content/0/", "v3-flatcontainer/") if name == "nuget" else path)
         if name == "nuget" and path == "index.json":
             url = UPSTREAM[name] + "v3/index.json"
         code, body, kind = 500, b"stopped here", "text/plain"
@@ -41,12 +41,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif code == 200 and name == "npm" and not path.endswith(PACKAGES):
             body = body.replace(UPSTREAM[name].encode(), own.encode())
         elif code == 200 and name == "nuget" and path == "index.json":
-            body = body.replace(b"https://api.nuget.org/v3-flatcontainer/", f"{own}v3/content/".encode())
+            body = body.replace(b"https://api.nuget.org/v3-flatcontainer/", f"{own}v3/content/0/".encode())
         self.send_response(code)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    do_HEAD = do_GET
 
     def log_message(self, *_):
         pass

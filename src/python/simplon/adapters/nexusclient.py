@@ -36,7 +36,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Callable, Mapping, NamedTuple
 
-from simplon.kernel import log
+from simplon.kernel import log, secrets
 from simplon.kernel.run import Result
 
 VARIABLE = "DELIVERY_NEXUS_URL"
@@ -171,7 +171,7 @@ def went_past(line: str) -> None:
     log.warn(line)
     if os.environ.get(PAST_ENV):
         with suppress(OSError), open(os.environ[PAST_ENV], "a", encoding="utf-8") as kept:
-            kept.write(line + "\n")
+            kept.write(secrets.redact(line) + "\n")
 
 
 @contextmanager

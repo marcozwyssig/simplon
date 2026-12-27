@@ -359,6 +359,7 @@ PLAIN: dict[str, str] = {
     "DELIVERY_ESTATES_MOUNT": _PATH,
     "DELIVERY_PLANNED": "si#1126: the command words a plan marks a planning leaf's step with; never a secret",
     "DELIVERY_PLAN_DEPTH": "si#1126: how many plans deep a process runs, a count; never a secret",
+    "DELIVERY_NEXUS_PAST": "si#1054: the path of the file in which a run keeps what it loaded past the package server",
     "DELIVERY_RUN": "si#1368: the id of a run, `<epoch second>-<random>`, which its steps inherit",
     "DELIVERY_TEST_JOB": "si#1368: the name of a derived workflow's test job, a matrix cell's included",
     "DELIVERY_TEST_ATTEMPT": "si#1368: the run id and attempt GitHub gives a job",
@@ -658,6 +659,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.allure", "merge_results"): "the test tools' own result files, merged into one directory",
     ("simplon.tasks.allure", "write_environment"): _RECORD,
     # si#1368: the report's input; the kernel's own words in it are redacted where they are written (`HandIn._write`, `_say`)
+    ("simplon.tasks.packageserver", "_put"): "the public registries' address and the product's own nuget.config as it is checked in",
     ("simplon.tasks.runreport", "_grouped"): "the test tools' own result files, copied under their level's name",
     ("simplon.tasks.runreport", "_rendered"): _RECORD,
     ("simplon.tasks.buildfiles", "_written"): _GENERATED,

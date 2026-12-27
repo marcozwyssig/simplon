@@ -114,6 +114,7 @@ LOCK = {"name": "demo", "version": "1.0.0", "lockfileVersion": 3, "requires": Tr
 
 def _npm(root: Path, lock: bool = True) -> None:
     (root / "package.json").write_text(json.dumps({"name": "demo", "version": "1.0.0", "dependencies": {"is-odd": "3.0.1"}}))
+    (root / ".npmrc").write_text("fetch-retries=0\n")  # npm waits up to a minute between two tries
     if lock:
         (root / "package-lock.json").write_text(json.dumps(LOCK))
 
@@ -181,7 +182,7 @@ def test_a_certificate_nobody_trusts_is_no_server(lab, monkeypatch, capfd):
 
     # assert
     said = capfd.readouterr().out
-    assert rc == 0 and _asked(lab) == "" and "certificate" in said and "so npm loads from the internet" in said
+    assert rc == 0 and _asked(lab) == "" and "SSL certificate problem" in said and "could not be asked" not in said and "so npm loads from the internet" in said
 
 
 def test_a_server_that_is_gone_costs_one_line(lab, monkeypatch, capfd):
@@ -194,7 +195,7 @@ def test_a_server_that_is_gone_costs_one_line(lab, monkeypatch, capfd):
 
     # assert
     said = capfd.readouterr().out
-    assert rc == 0 and said.count("so npm loads from the internet") == 1 and "resolve host" in said
+    assert rc == 0 and said.count("so npm loads from the internet") == 1 and "(curl: (6) Could not resolve host: no-such-server.invalid)" in said
 
 
 def test_a_server_that_gives_its_one_file_and_no_more_stops_the_command_and_not_a_preparation(lab, capfd):
@@ -202,14 +203,13 @@ def test_a_server_that_gives_its_one_file_and_no_more_stops_the_command_and_not_
     _npm(lab.root)
     lab.http()
     lab.mode.write_text("probe")
-    npm = ["npm", "ci", "--no-audit", "--fetch-retries=0"]
+    npm = ["npm", "ci", "--no-audit"]
     direct = types.SimpleNamespace(command_path="./demo.sh build made")
-    lab.root.joinpath(".npmrc").write_text("fetch-retries=0\n")
 
     # act
-    red = toolchain.run_toolchain(direct, image=NODE, argv=npm[:3])
+    red = toolchain.run_toolchain(direct, image=NODE, argv=npm)
     green = toolchain.run_toolchain(direct, image=NODE, argv=["node", "-e", "require('is-odd')"], prepare={
-        "argv": npm[:3], "inputs": ["package-lock.json"], "makes": ["node_modules"]})
+        "argv": npm, "inputs": ["package-lock.json"], "makes": ["node_modules"]})
 
     # assert
     said = capfd.readouterr()
@@ -286,7 +286,7 @@ def _sums(lab) -> None:
 
 
 @pytest.mark.parametrize("case", ["as it is", "a wrong byte", "a package without a sum", "a build of its own without a sum"])
-def test_gradle_over_http_takes_only_what_its_file_has_a_sum_of(lab, case):
+def test_gradle_over_http_takes_only_what_its_file_has_a_sum_of(lab, capfd, case):
     # arrange
     _gradle(lab, PLUGIN)
     _sums(lab)
@@ -308,8 +308,10 @@ def test_gradle_over_http_takes_only_what_its_file_has_a_sum_of(lab, case):
     rc = _run(GRADLE, "gradle", "-q", "--no-daemon", "load", GRADLE_USER_HOME="/tmp/g")
 
     # assert
-    assert (rc == 0) is (case == "as it is")
-    assert "/repository/maven-central/org/hamcrest/hamcrest/" in _asked(lab)
+    said = "".join(capfd.readouterr())
+    assert (rc == 0) is (case == "as it is") and ("Dependency verification failed" in said) is (rc != 0)
+    # a wrong byte is met in the plugin already, which is loaded first
+    assert ("/repository/gradle-plugins/" if case == "a wrong byte" else "/repository/maven-central/org/hamcrest/hamcrest/") in _asked(lab)
 
 
 # --- NuGet ------------------------------------------------------------------------------------------------------
@@ -334,11 +336,31 @@ def test_nuget_loads_through_the_server_and_the_products_file_stays(lab, config)
     rc = _run(DOTNET, "dotnet", "restore", SSL_CERT_FILE="/work/all.pem", NUGET_PACKAGES="/tmp/n")
 
     # assert
-    assert rc == 0 and "/repository/nuget/v3/content/newtonsoft.json/13.0.3/newtonsoft.json.13.0.3.nupkg" in _asked(lab)
+    assert rc == 0 and "/repository/nuget/v3/content/0/newtonsoft.json/13.0.3/newtonsoft.json.13.0.3.nupkg" in _asked(lab)
     assert not config or (lab.root / "nuget.config").read_text() == config
 
 
 # --- build:image ------------------------------------------------------------------------------------------------
+
+
+def test_a_build_on_the_kernels_builder_loads_through_the_server_too(lab, monkeypatch):
+    # arrange: its RUN lines are on the machine's network, and so is the question
+    _npm(lab.root)
+    text = (lab.root / "demo.yaml").read_text(encoding="utf-8")
+    (lab.root / "demo.yaml").write_text(text.replace(f'local: "{lab.tag}"', 'registry: "example.invalid", repository: demo, tag: "1.0", '
+                                                     f'platforms: ["{image._native_platform()}"]'), encoding="utf-8")
+    monkeypatch.setattr(context, "_current", ProductContext("demo", lab.root, lab.root / "demo.yaml"))
+    (lab.root / "Dockerfile").write_text(
+        f"FROM {NODE}\nWORKDIR /app\nCOPY ca.pem package.json package-lock.json ./\n"
+        f"RUN --mount=type=secret,id=simplon-npm,target=/usr/local/etc/npmrc NODE_EXTRA_CA_CERTS=/app/ca.pem npm ci --no-audit # {lab.tag}\n")
+
+    # act
+    rc = image.build(name="app")
+
+    # assert
+    held = _docker("images", "--format", "{{.Repository}}:{{.Tag}}", "example.invalid/demo").split()
+    subprocess.run(["docker", "rmi", "-f", *held], capture_output=True)
+    assert rc == 0 and "/repository/npm/is-odd/-/is-odd-3.0.1.tgz" in _asked(lab)
 
 
 @pytest.mark.parametrize("answers", [True, False])

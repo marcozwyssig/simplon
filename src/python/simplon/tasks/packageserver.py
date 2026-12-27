@@ -40,7 +40,7 @@ from simplon.tasks import gitops
 INSIDE = "/simplon-packages"
 #: The one question, for a shell with curl: the status on the first line, and behind it what was said when it is no 200.
 _ASK = ('code=$(curl -sS --max-time "$2" -o /tmp/body -w "%{http_code}" "$1" 2>/tmp/why); echo "$code"; '
-        '[ "$code" = 200 ] || head -c 2000 /tmp/body /tmp/why 2>/dev/null')
+        '[ "$code" = 200 ] || head -qc 2000 /tmp/body /tmp/why 2>/dev/null; exit 0')
 #: The start of the container is not the server's time. The first question on a machine pulls the image, too.
 _ASK_LIMIT = 120.0
 
@@ -150,7 +150,7 @@ def _asked(network: "str | None") -> nexusclient.Fetch:
         code, _, said = done.out.partition("\n")
         if not done.ok or not code.strip().isdigit():
             return None, f"it could not be asked from a container: {(done.err or done.out).strip()[-200:] or 'no answer'}"
-        return int(code) or None, said.strip()
+        return (int(code), said) if int(code) else (None, said.strip().partition("\n")[0])  # curl's reason, without its advice
     return fetch
 
 
