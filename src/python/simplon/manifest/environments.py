@@ -83,13 +83,24 @@ class Directory(NamedTuple):
 
 
 #: What an environment's `proxy:` accepts (si#1338).
-PROXY_KEYS = ("host", "port", "https", "https_port", "networks", "paths")
+PROXY_KEYS = ("host", "port", "https", "https_port", "networks", "paths", "login")
+LOGIN_KEYS = ("path", "open", "headers")
+_HEADER = re.compile(r"[A-Za-z0-9]+(-[A-Za-z0-9]+)*")
 
 #: One path of a name (si#1408): plain segments, so that it means the same to the proxy and to what stands behind it.
 _PATH = re.compile(r"(/(?!\.{1,2}(/|$))[A-Za-z0-9._~-]+)+")
 
 _HOST_LABEL = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
 _HOST = re.compile(rf"{_HOST_LABEL}(\.{_HOST_LABEL})*")
+
+
+class Login(NamedTuple):
+    """Who may pass a name (si#1408): the proxy asks `path` of the environment before each request, except below `open`.
+    `headers` are those of its answer that tell the product who is asking."""
+
+    path: str
+    open: tuple[str, ...] = ()
+    headers: tuple[str, ...] = ()
 
 
 class Proxy(NamedTuple):
@@ -106,6 +117,7 @@ class Proxy(NamedTuple):
     networks: tuple[str, ...] = ()
     certified: bool = False
     paths: tuple[tuple[str, int], ...] = ()
+    login: "Login | None" = None
 
 
 class Environment(NamedTuple):
@@ -360,12 +372,33 @@ def _proxy(spec: Mapping, where: str) -> "Proxy | None":
                          f"certificate, the second the product; write `port:` for the first, or strike `https:`")
     if certified and "." not in host:
         raise ValueError(f"{where}: `proxy: https: true` needs a public name, and nobody makes a certificate for {host!r}")
-    if "paths" in raw and key == "https_port":
-        raise ValueError(f"{where}: `proxy:` names `paths:` and `https_port:`. The proxy does not open what it passes on to "
-                         f"an `https_port:`, so it sees no path there; write `port:`, with `https: true` for HTTPS")
+    inside = [one for one in ("paths", "login") if one in raw]
+    if inside and key == "https_port":
+        raise ValueError(f"{where}: `proxy:` names `{inside[0]}:` and `https_port:`. The proxy does not open what it passes on to "
+                         f"an `https_port:`, so it sees no request there; write `port:`, with `https: true` for HTTPS")
     return Proxy(host=host, port=port, https=key == "https_port",
                  networks=_networks(raw["networks"], where) if "networks" in raw else (), certified=certified,
-                 paths=_paths(raw["paths"], where) if "paths" in raw else ())
+                 paths=_paths(raw["paths"], where) if "paths" in raw else (),
+                 login=_login(raw["login"], f"{where}: `proxy: login:`") if "login" in raw else None)
+
+
+def _login(raw: object, key: str) -> Login:
+    """`proxy: login:` (si#1408). An empty one is refused: it reads as a login and would be none."""
+    if not isinstance(raw, Mapping) or "path" not in raw:
+        raise ValueError(f"{key} must be a mapping with a `path:`, the address of the environment that says whether a request may "
+                         f"pass")
+    unknown = sorted(str(one) for one in raw if one not in LOGIN_KEYS)
+    if unknown:
+        raise ValueError(f"{key} does not take {', '.join(unknown)} - it takes {', '.join(LOGIN_KEYS)}")
+    lists = {one: raw.get(one, []) for one in ("open", "headers")}
+    for one, value in lists.items():
+        if not isinstance(value, list):
+            raise ValueError(f"{key} `{one}:` must be a list, not {value!r}")
+    for header in lists["headers"]:
+        if not _HEADER.fullmatch(str(header)):
+            raise ValueError(f"{key} `headers:` names {header!r}, which is no header such as `X-User`")
+    return Login(_path(raw["path"], f"{key} `path:`"), tuple(_path(one, f"{key} `open:`") for one in lists["open"]),
+                 tuple(str(header) for header in lists["headers"]))
 
 
 def _published(port: object, key: str) -> int:

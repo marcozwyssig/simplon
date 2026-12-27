@@ -67,7 +67,14 @@ def test_an_environment_and_a_carrier_without_the_block_have_no_proxy() -> None:
     ({**NAMED, "https": "yes"}, "proxy: https:"), ({"host": "app.lan", "https_port": 1, "https": True}, "`https_port:`"),
     ({"host": "app", "port": 1, "https": True}, "needs a public name"),
     ({**NAMED, "paths": {}}, "such as `{/api: 8082}`"), ({**NAMED, "paths": ["/api"]}, "such as `{/api: 8082}`"),
-    ({"host": "app.lan", "https_port": 1, "paths": {"/api": 2}}, "it sees no path there"),
+    ({"host": "app.lan", "https_port": 1, "paths": {"/api": 2}}, "names `paths:` and `https_port:`"),
+    ({"host": "app.lan", "https_port": 1, "login": {"path": "/a"}}, "names `login:` and `https_port:`"),
+    ({**NAMED, "login": {}}, "with a `path:`"), ({**NAMED, "login": None}, "with a `path:`"),
+    ({**NAMED, "login": {"path": "/a", "except": ["/b"]}}, "does not take except"),
+    ({**NAMED, "login": {"path": "a"}}, "is no path such as"), ({**NAMED, "login": {"path": "/a", "open": ["/"]}}, "is no path"),
+    ({**NAMED, "login": {"path": "/a", "open": "/b"}}, "must be a list"),
+    ({**NAMED, "login": {"path": "/a", "open": None}}, "must be a list"),
+    ({**NAMED, "login": {"path": "/a", "headers": ["X_User"]}}, "is no header such as"),
     ({**NAMED, "paths": {"/api": 0}}, "from 1 to 65535"),
     *(({**NAMED, "paths": {path: 1}}, "is no path such as") for path in (
         "/", "api", "/api/", "/api/*", "/a//b", "/a/../b", "/./a", "/a`) || Path(`/b", "/a%2fb", "/a b", 7)),
@@ -206,11 +213,37 @@ def test_each_path_leads_to_its_port_and_the_longest_one_wins() -> None:
     assert carrierproxy.claimed(carrierproxy.rendered(route)) == route
 
 
+def test_a_login_is_asked_on_every_router_but_the_open_ones() -> None:
+    # arrange
+    proxy = _prod({**NAMED, "paths": {"/api": 8082, "/open/docs": 8083}, "login": {
+        "path": "/api/check", "open": ["/open"], "headers": ["X-User-Id"]}}).proxy
+    assert proxy is not None
+    route = ROUTE._replace(paths=proxy.paths, login=proxy.login)
+
+    # act
+    config = yaml.safe_load(carrierproxy.rendered(route))["http"]
+
+    # assert: the caller's own headers go on each of them, before the login is asked
+    kinds = {one["rule"].removeprefix("Host(`app.lan`)"): [name.rsplit("-", 1)[1] for name in one["middlewares"]]
+             for one in sorted(config["routers"].values(), key=lambda one: one["priority"])}
+    plain = " && !PathRegexp(`[%;\\\\]`)"
+    assert kinds == {
+        "": ["networks", "clean", "login"],
+        " && (Path(`/api`) || PathPrefix(`/api/`))": ["networks", "clean", "login"],
+        " && (Path(`/open`) || PathPrefix(`/open/`))" + plain: ["networks", "clean"],
+        " && (Path(`/open/docs`) || PathPrefix(`/open/docs/`))": ["networks", "clean", "login"],
+        " && (Path(`/open/docs`) || PathPrefix(`/open/docs/`))" + plain: ["networks", "clean"]}
+    assert config["middlewares"][f"{route.router}-login"]["forwardAuth"]["address"] == "http://127.0.0.1:8082/api/check"
+    assert set(config["middlewares"][f"{route.router}-clean"]["headers"]["customRequestHeaders"]) == {
+        "X-User-Id", "X_User-Id", "X-User_Id", "X_User_Id"}
+    assert carrierproxy.claimed(carrierproxy.rendered(route)) == route
+
+
 def test_a_claim_of_an_earlier_kernel_is_read_and_is_the_same_route() -> None:
     # arrange: what 0.89.0 to 0.94.0 wrote
     first, _, rest = carrierproxy.rendered(ROUTE).partition("\n")
     old = json.loads(first.removeprefix("# simplon: "))
-    del old["certified"], old["paths"]
+    del old["certified"], old["paths"], old["login"]
 
     # act / assert
     assert carrierproxy.claimed(f"# simplon: {json.dumps(old)}\n{rest}") == ROUTE

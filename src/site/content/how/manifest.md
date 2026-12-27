@@ -4800,6 +4800,7 @@ cd:
 | `https:` | `true` beside `port:`: the name answers over HTTPS, with a certificate the proxy gets and renews (see below). Left out, it answers over HTTP |
 | `https_port:` | the stack speaks HTTPS there. The proxy passes the connection through by its name and never opens it, so the certificate stays the product's; `http://` on that name is sent on to `https://` |
 | `paths:` | parts of the name that lead to another port than `port:`, see [Paths](#paths) |
+| `login:` | who may pass: the proxy asks an address of the environment before each request, see [Login](#login) |
 | `networks:` | the networks a client may come from; every other one is turned away. Left out, every client gets in, and `deploy up` says so |
 
 **The compose document publishes the port on loopback only**, as `127.0.0.1:8081:80`, so that the name is the one way
@@ -4855,6 +4856,34 @@ A path means itself and everything below it: `/api` and `/api/users`, not `/apis
 stand. The path arrives unchanged. Every port is published on loopback only and checked like the first one. A name with
 `https_port:` takes no paths, because the proxy does not open what it passes through.
 
+#### Login
+
+The proxy can ask the product before each request whether it may pass (si#1408). The login itself stays the product's.
+
+```yaml
+      proxy:
+        host: myctl.example.org
+        port: 8081
+        https: true
+        paths: { /api: 8082, /oauth2: 8082 }
+        login:
+          path: /api/auth/check    # asked before each request, on the port this path leads to
+          open: [/oauth2]          # what must work before somebody has signed in
+          headers: [X-Auth-User]   # what the answer tells the product about who is asking
+```
+
+- **The address gets a GET with the headers of the request**, cookies included, without its body. Method, host and path with its query stand in
+  `X-Forwarded-Method`, `X-Forwarded-Host` and `X-Forwarded-Uri`. The proxy sets these; what a caller sends under these names is dropped.
+- **Only an answer of 200 to 299 lets the request pass.** Every other one goes to the browser as it is, for example a 302 to the sign-in page,
+  whose address may be a relative one, or a 401 with its text. Cookies that come with a 2xx are not passed on.
+- **When the address does not answer, nobody passes** and the browser gets an error.
+- **`open:` takes paths out of it**, each with everything below it, and works together with `paths:`. A path that is written with `%`, `;` or a backslash is
+  asked for all the same.
+- **`headers:` are taken from the answer of the login only.** What a caller sends under such a name reaches the product on no path, the open ones
+  included, and neither does the same name with `_` in place of `-`. A header the product relies on and that does not stand here comes from the caller.
+
+A container of the stack that is reached past the proxy asks nobody, which is why every port has to be on loopback. A name with `https_port:` takes no `login:`.
+
 #### Certificates
 
 The proxy gets a certificate for every name that asks for one (si#1408). The product then needs no proxy of its own for HTTPS. **Two things turn
@@ -4906,7 +4935,10 @@ comes. So the proxy waits for `wait:` and lets Let's Encrypt decide. Raise it wh
   `monitor status` shows the day each one ends, and says so when fewer than 14 days are left.
 - **Who runs `deploy carrier` without `certificates:` leaves them as they are.** Several manifests can name one carrier, and one of them
   has to say it. simplon before 0.95.0 does not know this: do not run its `deploy carrier` on such a carrier.
-- **A container on the carrier reaches a name as everybody does**, over its public name on port 443, when its DNS knows the name.
+- **A container on the carrier reaches a name as everybody does**, over its public name on port 443, when its DNS knows the name. A product
+  can read its own certificate that way. The proxy sees the container's address then: `networks:` answers its requests with 403 unless that
+  one is allowed, and the certificate is shown all the same.
+- **simplon is no running service, so nobody is told when a renewal fails** unless somebody looks at `monitor status`.
 - Not measured: Let's Encrypt itself, an entry written with a real token, and a renewal. The tests use Pebble, Let's Encrypt's own test
   server, and ask Cloudflare with a token that is not valid.
 

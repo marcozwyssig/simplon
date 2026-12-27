@@ -28,6 +28,7 @@ from conftest import docker_is_usable
 from portainerlab import docker, running_portainer
 from simplon.adapters import carrierproxy, portainer
 from simplon.adapters.carrierproxy import Route
+from simplon.manifest.environments import Login
 from simplon.model.carrierspec import Certificates
 
 pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run Portainer on")
@@ -65,6 +66,34 @@ class Backend(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *_: object) -> None:
         pass
+
+
+class Guarded(Backend):
+    """A back end with the login of the product: `/api/auth/check` says who may pass, by the cookie, and keeps what it was asked."""
+
+    asked: "list[tuple[str, dict[str, str]]]" = []
+
+    def _answer(self) -> None:
+        if self.path != "/api/auth/check":
+            return super()._answer()
+        headers = {key.lower(): value for key, value in self.headers.items()}
+        self.asked.append((self.command, headers))
+        page = headers.get("sec-fetch-dest") == "document"
+        if "session=good" in headers.get("cookie", ""):
+            self.send_response(204)
+            self.send_header("X-Auth-User", "somebody")
+        elif page:
+            self.send_response(302)
+            self.send_header("Location", "/oauth2/start?rd=%2Fa%3Fb")
+            self.send_header("Set-Cookie", "__Host-csrf=1; Path=/; Secure")
+        else:
+            self.send_response(401)
+        said = b"" if page or "session=good" in headers.get("cookie", "") else b"sign in first"
+        self.send_header("Content-Length", str(len(said)))
+        self.end_headers()
+        self.wfile.write(said)
+
+    do_GET = do_POST = do_HEAD = do_OPTIONS = _answer  # noqa: N815
 
 
 def serving(name: str, handler: type = Backend) -> "http.server.ThreadingHTTPServer":
@@ -262,7 +291,97 @@ def test_a_path_leads_to_its_port_and_the_longest_one_wins(lab) -> None:
     assert [path for path, one in said.items() if one["path"] != path] == []
 
 
-def test_a_request_that_takes_longer_than_a_minute_and_a_late_answer_arrive(lab) -> None:
+@pytest.fixture(scope="module")
+def guarded(lab):
+    """The name with a front end, a back end and its login, as a product without a proxy of its own has them."""
+    proxy, route, _ = lab
+    back = serving("back", Guarded)
+    asked = route._replace(paths=(("/api", back.server_port), ("/oauth2", back.server_port)),
+                           login=Login("/api/auth/check", ("/oauth2", "/health"), ("X-Auth-User",)))
+    carrierproxy.register(proxy, asked)
+    yield asked, back
+    carrierproxy.register(proxy, route)
+
+
+GOOD = {"Cookie": "session=good"}
+
+
+def test_who_is_signed_in_passes_and_the_login_is_asked_as_a_get(lab, guarded) -> None:
+    # arrange
+    Guarded.asked.clear()
+
+    # act
+    status, _, said = ask(lab, "POST", "/api/x?y=1&z=%2F", {
+        **GOOD, "Sec-Fetch-Dest": "empty", "Content-Length": "5", "X-Forwarded-Method": "GET", "X-Forwarded-Uri": "/oauth2/x",
+        "X-Forwarded-Host": "evil.example"}, [b"hello"])
+
+    # assert: what the caller says about the request does not reach the login, and the product gets the body
+    ((method, came),) = Guarded.asked
+    assert status == 200 and json.loads(said)["name"] == "back" and json.loads(said)["size"] == 5
+    assert method == "GET" and came["cookie"] == GOOD["Cookie"] and came["sec-fetch-dest"] == "empty"
+    assert (came["x-forwarded-method"], came["x-forwarded-uri"]) == ("POST", "/api/x?y=1&z=%2F")
+    assert came["x-forwarded-host"] == HOST and came["x-forwarded-proto"] == "https"
+    behind = reached(said)
+    assert not {"evil.example", "/oauth2/x"} & {value for values in behind.values() for value in values}
+
+
+def test_any_other_answer_of_the_login_goes_to_the_browser_as_it_is(lab, guarded) -> None:
+    # act
+    page = ask(lab, path="/", headers={"Sec-Fetch-Dest": "document"})
+    call = ask(lab, path="/api/x")
+
+    # assert: the relative address stays one
+    assert (page[0], page[1]["location"], page[1]["set-cookie"]) == (
+        302, "/oauth2/start?rd=%2Fa%3Fb", "__Host-csrf=1; Path=/; Secure")
+    assert (call[0], call[2]) == (401, "sign in first")
+
+
+def test_a_path_without_a_login_leads_to_its_own_port(lab, guarded) -> None:
+    # arrange
+    Guarded.asked.clear()
+
+    # act
+    said = {path: json.loads(ask(lab, path=path)[2])["name"] for path in ("/oauth2/callback?code=1", "/oauth2", "/health")}
+
+    # assert
+    assert said == {"/oauth2/callback?code=1": "back", "/oauth2": "back", "/health": "app"} and Guarded.asked == []
+
+
+@pytest.mark.parametrize("path", [
+    "/oauth2x", "/OAUTH2", "/oauth2/../api/x", "/oauth2/%2e%2e/api/x", "/oauth2/..%2fapi/x", "/oauth2/%2e%2e%2fapi/x",
+    "/oauth2/..;/api/x", "/oauth2/..\\api/x", "/oauth2/..%5capi/x", "/oauth2/%252e%252e/api/x", "//oauth2/../api/x",
+    "/health/../../api/x", "/oauth2%2f..%2fapi", "/./oauth2/./../api"])
+def test_no_way_of_writing_a_path_gets_past_the_login(lab, guarded, path) -> None:
+    # act / assert
+    assert ask(lab, path=path)[0] in (400, 401)
+
+
+@pytest.mark.parametrize("header", ["X-Auth-User", "x-auth-user", "X_Auth_User", "X-Auth_User", "X_AUTH-USER"])
+def test_nobody_says_who_they_are_but_the_login(lab, guarded, header) -> None:
+    # act: signed in, and on a path without a login
+    behind = [reached(ask(lab, path=path, headers={**GOOD, header: "admin"})[2]) for path in ("/", "/oauth2/x")]
+
+    # assert
+    assert [{key: value for key, value in one.items() if key.replace("_", "-") == "x-auth-user"} for one in behind] == [
+        {"x-auth-user": ["somebody"]}, {}]
+
+
+def test_a_login_that_does_not_answer_lets_nobody_in(lab, guarded) -> None:
+    # arrange
+    proxy, _, _ = lab
+    asked, _ = guarded
+    nobody = free()
+    carrierproxy.register(proxy, asked._replace(paths=(("/api/auth", nobody), *asked.paths)))
+
+    # act
+    closed, opened = ask(lab, headers=GOOD), ask(lab, path="/health", headers=GOOD)
+    carrierproxy.register(proxy, asked)
+
+    # assert
+    assert closed[0] >= 500 and "app" not in closed[2] and opened[0] == 200
+
+
+def test_a_request_that_takes_longer_than_a_minute_and_a_late_answer_arrive(lab, guarded) -> None:
     # arrange: Traefik's own limit for reading a request is 60 s
     def dripping():
         for _ in range(14):
@@ -271,32 +390,35 @@ def test_a_request_that_takes_longer_than_a_minute_and_a_late_answer_arrive(lab)
         yield b"0\r\n\r\n"
 
     # act
-    status, _, said = ask(lab, "POST", "/slow", {"Transfer-Encoding": "chunked"}, dripping(), seconds=120)
+    status, _, said = ask(lab, "POST", "/slow", {**GOOD, "Transfer-Encoding": "chunked"}, dripping(), seconds=120)
 
     # assert
     assert status == 200 and json.loads(said)["size"] == 70
 
 
-def test_a_big_upload_arrives(lab) -> None:
+def test_a_big_upload_arrives(lab, guarded) -> None:
     # act
     piece = b"x" * (1 << 20)
-    status, _, said = ask(lab, "POST", "/", {"Content-Length": str(300 << 20)}, (piece for _ in range(300)), seconds=120)
+    status, _, said = ask(lab, "POST", "/", {**GOOD, "Content-Length": str(300 << 20)}, (piece for _ in range(300)), seconds=120)
 
     # assert
     assert status == 200 and json.loads(said)["size"] == 300 << 20
 
 
 def test_a_container_reaches_the_public_name_of_its_own_carrier(lab) -> None:
-    # arrange: the name leads to the machine's address in the network, as its DNS entry does
-    url = f"https://{HOST}:{carrierproxy.HTTPS_PORT}/"
+    # arrange: the name leads to the machine's address in the network, as its DNS entry does, and not every client gets in
+    proxy, route, _ = lab
+    carrierproxy.register(proxy, route._replace(networks=("192.0.2.0/24",)))
+    url = f"https://{HOST}:{carrierproxy.HTTPS_PORT}/health"
 
     # act
     asked = subprocess.run(["docker", "run", "--rm", "--add-host", f"{HOST}:{machine()}", "-v", f"{lab[2]}:/root.pem:ro", CURL,
                             "-sS", "-m", "20", "--cacert", "/root.pem", "-w", "%{http_code}", "-o", "/dev/null", url],
                            capture_output=True, text=True, timeout=90)
+    carrierproxy.register(proxy, route)
 
-    # assert
-    assert asked.stdout == "200", asked.stderr
+    # assert: turned away by its address, and with a certificate that was checked before that
+    assert (asked.stdout, asked.returncode) == ("403", 0), asked.stderr
 
 
 def test_what_the_provider_is_told_is_in_no_document_route_or_log(lab) -> None:

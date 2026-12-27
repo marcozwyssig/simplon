@@ -775,7 +775,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("environments", "_proxy", "takes exactly one of"): DIAGNOSIS,
     ("environments", "_published", "a number from 1 "): DIAGNOSIS,
     # si#1408: paths of a name. What is refused would mean one thing to the proxy and another behind it, or nothing.
-    ("environments", "_proxy", "names `paths:` and `https_port:`"): DIAGNOSIS,
+    ("environments", "_proxy", "names `{inside[0]}:` and `https_port:`"): DIAGNOSIS,
+    ("environments", "_login", "must be a mapping with a `path:`"): DIAGNOSIS,
+    ("environments", "_login", "does not take"): EXPRESSION,
+    ("environments", "_login", "must be a list, not"): DIAGNOSIS,
+    ("environments", "_login", "which is no header"): DIAGNOSIS,
     ("environments", "_path", "is no path such as"): DIAGNOSIS,
     ("environments", "_paths", "must be a mapping such as"): DIAGNOSIS,
     # si#1408: `https:` beside `port:`, with a certificate the proxy gets.
@@ -2543,6 +2547,7 @@ REACH: dict[tuple[str, str, str], str] = {
     ("environments", "parse_data", "an environment takes"): REACH_MERGED,
     ("environments", "_container", "`container:` does not take"): REACH_MERGED,
     ("environments", "_proxy", "`proxy:` does not take"): REACH_MERGED,
+    ("environments", "_login", "does not take"): REACH_MERGED,
     # si#1393: every carrier of a document, simplon's own if it declared one.
     ("carrierspec", "_certificates", "does not take"): REACH_MERGED,
     ("carrierspec", "_nexus_repository", "does not take"): REACH_MERGED,

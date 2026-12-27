@@ -84,6 +84,23 @@ pip loads from the internet and says so. The address has to be a name: pip 25 st
 
 Measured with Pebble, Let's Encrypt's test server. Cloudflare was asked with a token that is not valid, so its answers are known and a written entry is not. Not measured: Let's Encrypt itself, a real token, and a renewal.
 
+### What the shared proxy was measured with (si#1408)
+
+With Traefik 3.8.3, `test_carrierproxy_https_e2e.py`; what is marked was seen red without the setting.
+
+- The login's own `Location` stays relative only with `preserveLocationHeader`; Traefik sends the browser to `127.0.0.1` otherwise (seen red).
+- `X-Forwarded-*` of a caller is replaced, the names with `_` included. The headers a login sets are taken out by the kernel's own middleware, because
+  Traefik does that only where the login is asked (seen red).
+- Traefik cleans `..` in a path before it looks for a route and hands `%2F`, `%5C` and `%25` on as they are. So an open path in such a spelling is
+  asked for the login (seen red).
+- A request that takes longer than 60 seconds to arrive is cut off by Traefik's own setting (seen red). An upload of 300 MB arrives.
+- HTTP/2 over TLS is on, HTTP/3 is off, and nothing listens on UDP.
+- A container on a bridge network reaches the public name on the machine's own address, with its own address as the client.
+
+**Proposed and not built: who hears that a renewal fails.** A task that is red when a certificate of the carrier has fewer than 14 days, run by the nightly
+workflow of the repository that declares the carrier; GitHub then sends its mail for a red run. A product that already reads its own certificate can go
+on doing so over its public name. The alternative, a service on the carrier that sends messages, needs an address and a login of its own.
+
 ## Changed while building
 
 - **An address with a login in it is refused**, and so is one that is none. The message names the variable and never shows the value. Every other

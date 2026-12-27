@@ -23,6 +23,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import itertools
 import json
 import re
 import socket
@@ -39,6 +40,7 @@ import yaml
 from simplon.adapters import pins, portainer
 from simplon.kernel import log, secrets
 from simplon.manifest import context
+from simplon.manifest.environments import Login
 from simplon.model.carrierspec import Certificates
 
 if TYPE_CHECKING:
@@ -91,6 +93,7 @@ class Route(NamedTuple):
     networks: tuple[str, ...] = ()
     certified: bool = False
     paths: tuple[tuple[str, int], ...] = ()
+    login: "Login | None" = None
 
     @property
     def ports(self) -> tuple[int, ...]:
@@ -123,7 +126,8 @@ class Route(NamedTuple):
     def said(self) -> str:
         allowed = ", ".join(self.networks) if self.networks else "every network"
         parts = "".join(f", {path} -> {port}" for path, port in self.paths)
-        return f"{self.url} -> {_LOOPBACK}:{self.port}{parts}, from {allowed}"
+        login = f", with the login at {self.login.path}" if self.login is not None else ""
+        return f"{self.url} -> {_LOOPBACK}:{self.port}{parts}, from {allowed}{login}"
 
 
 def _under(path: str, above: str) -> bool:
@@ -140,7 +144,7 @@ def of(env: "Environment") -> "Route | None":
     if env.proxy is None:
         return None
     return Route(env.proxy.host, context.current().name, env.name, env.stack, env.proxy.port, env.proxy.https,
-                 env.proxy.networks, env.proxy.certified, env.proxy.paths)
+                 env.proxy.networks, env.proxy.certified, env.proxy.paths, env.proxy.login)
 
 
 # --- what is written ----------------------------------------------------------------------------------
@@ -209,13 +213,14 @@ def rendered(route: Route) -> str:
     `certified`: opened here, with a certificate the proxy got. `sniStrict` refuses the connection while there is none, where
     Traefik would show one of its own making. Plain HTTP on both is sent on to HTTPS."""
     name, limited = route.router, [f"{route.router}-networks"] if route.networks else []
-    allow = {f"{name}-networks": {"ipAllowList": {"sourceRange": list(route.networks)}}} if route.networks else {}
+    allow: dict[str, object] = {f"{name}-networks": {"ipAllowList": {"sourceRange": list(route.networks)}}} if route.networks else {}
     web: dict[str, object] = {"rule": f"Host(`{route.host}`)", "entryPoints": ["web"], "service": name}
-    opened = {**web, **_middlewares(limited)}
+    opened: dict[str, object] = dict(web)
     if route.certified:
         opened |= {"entryPoints": ["websecure"], "tls": {"certResolver": "public", "options": name}}
-    parts = _parts(route, opened)
+    parts = _parts(route, opened, limited)
     config: dict[str, object]
+    allow |= _asked(route)
     away = {f"{name}-https": {"redirectScheme": {"scheme": "https", "port": str(HTTPS_PORT)}}}
     if route.https:
         secure: dict[str, object] = {"rule": f"HostSNI(`{route.host}`)", "entryPoints": ["websecure"], "service": name,
@@ -236,13 +241,46 @@ def rendered(route: Route) -> str:
     return f"{_CLAIM}{json.dumps(route._asdict())}\n{json.dumps(config, indent=2)}\n"
 
 
-def _parts(route: Route, opened: "Mapping[str, object]") -> dict[str, object]:
-    """The routers of a name the proxy opens: one for the whole of it, and one for each path. THE LONGEST PATH WINS by its
-    priority; Traefik's own order goes by the length of the whole rule."""
-    found: dict[str, object] = {route.router: {**opened, "priority": 1}}
-    for number, (path, port) in enumerate(sorted(route.paths), start=1):
-        found[f"{route.router}-{number}"] = {**opened, "rule": f"{opened['rule']} && {_below(path)}",
-                                             "service": _service(route, port), "priority": 1 + len(path)}
+def _parts(route: Route, opened: "Mapping[str, object]", limited: "list[str]") -> dict[str, object]:
+    """The routers of a name the proxy opens: one for the whole of it, one for each path, and one for each path without a login.
+
+    THE LONGEST PATH WINS by its priority; Traefik's own order goes by the length of the whole rule. A path without a login lies
+    just above the same path with one, and `_PLAIN` keeps from it what the product could read as another path."""
+    clean = [f"{route.router}-clean"] if route.login is not None and route.login.headers else []
+    asked = [f"{route.router}-login"] if route.login is not None else []
+    free = route.login.open if route.login is not None else ()
+    parts = [(path, False) for path, _ in route.paths]
+    parts += [(path, True) for path in {*free, *(path for path, _ in route.paths if any(_under(path, one) for one in free))}]
+    found: dict[str, object] = {route.router: {**opened, "priority": 1, **_middlewares([*limited, *clean, *asked])}}
+    for number, (path, unasked) in enumerate(sorted(parts), start=1):
+        found[f"{route.router}-{number}"] = {
+            **opened, "rule": f"{opened['rule']} && {_below(path)}{_PLAIN if unasked else ''}",
+            "service": _service(route, route.leads(path)), "priority": 2 * len(path) + unasked,
+            **_middlewares([*limited, *clean, *([] if unasked else asked)])}
+    return found
+
+
+#: A path that is written with `%`, `;` or a backslash can mean another one to the product than to the proxy, so it is not without a login.
+_PLAIN = r" && !PathRegexp(`[%;\\]`)"
+
+
+def _asked(route: Route) -> dict[str, object]:
+    """What asks for the login, and what takes the headers it sets from the caller's request.
+
+    The address gets the request as a GET with its headers, and the method, name and path in `X-Forwarded-*`, set by the proxy. Only 2xx
+    passes; any other answer goes to the caller as it is, and an address that does not answer means that nobody passes.
+    `preserveLocationHeader`: Traefik would send the caller to 127.0.0.1 with a relative `Location` (measured)."""
+    login = route.login
+    if login is None:
+        return {}
+    found: dict[str, object] = {f"{route.router}-login": {"forwardAuth": {
+        "address": f"http://{_LOOPBACK}:{route.leads(login.path)}{login.path}", "preserveLocationHeader": True,
+        **({"authResponseHeaders": list(login.headers)} if login.headers else {})}}}
+    if login.headers:
+        # to many a server `X_User` is `X-User`, so both go, whichever of the hyphens is one
+        names = sorted({"".join(parts) for header in login.headers for parts in itertools.product(
+            *(("-", "_") if letter == "-" else (letter,) for letter in header))})
+        found[f"{route.router}-clean"] = {"headers": {"customRequestHeaders": {name: "" for name in names}}}
     return found
 
 
@@ -278,8 +316,10 @@ def claimed(text: str) -> "Route | None":
         return Route(str(read["host"]), str(read["product"]), str(read["environment"]), str(read["stack"]),
                      int(read["port"]), bool(read["https"]), tuple(str(n) for n in read["networks"]),
                      bool(read.get("certified", False)),  # a kernel before 0.95.0 wrote none, nor what follows
-                     tuple((str(path), int(port)) for path, port in read.get("paths", ())))
-    except (ValueError, KeyError, TypeError):
+                     tuple((str(path), int(port)) for path, port in read.get("paths", ())),
+                     Login(str(read["login"][0]), *(tuple(str(one) for one in more) for more in read["login"][1:]))
+                     if read.get("login") else None)
+    except (ValueError, KeyError, TypeError, IndexError):
         return None
 
 

@@ -71,12 +71,13 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 713 | nothing - the declaration had no working meaning |
-| expression rule | 97 | something it could otherwise have said |
-| **all load-time refusals** | **810** | |
+| diagnosis | 716 | nothing - the declaration had no working meaning |
+| expression rule | 98 | something it could otherwise have said |
+| **all load-time refusals** | **814** | |
 
-si#1408 added three diagnoses around the paths of a name: a path that is none, a mapping that is none, and paths beside an `https_port:`, where the proxy
-sees none. It added nine diagnoses and one expression rule around the certificates of a carrier's shared proxy: what could get none, a name nobody
+si#1408 added three diagnoses around the paths of a name: a path that is none, a mapping that is none, and paths or a login beside an `https_port:`, where the proxy
+sees no request. It added three diagnoses and one expression rule around `login:`: one without an address, a list that is none, a header that is none, and a
+key it does not take, since `login:` with a misspelt exception would lock people out silently. It added nine diagnoses and one expression rule around the certificates of a carrier's shared proxy: what could get none, a name nobody
 makes one for, a package server without them, and a key `certificates:` does not take.
 
 si#1393 added fourteen diagnoses and two expression rules around `nexus:`, the network's package server on a carrier. The
@@ -740,7 +741,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 89 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 90 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
