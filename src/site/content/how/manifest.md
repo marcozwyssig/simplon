@@ -5200,7 +5200,8 @@ away: `npm_config_globalconfig` or `RestoreConfigFile` under `env:`, or `-s <fil
 **Offline** the server is not asked. Maven finds what was loaded through the server and what was not; so does npm with a lock file, and NuGet in its
 package directory. Gradle's cache knows a package by the address it came from, so Gradle also looks for the server's address when it is offline: the kernel
 tells it so in a line that starts with `gradle` or `gradlew`, and a small script in Gradle's own directory
-(`init.d/simplon-packages-<number>.gradle`), which the loading command leaves there, does so everywhere else. `npm install --offline` and `npx --offline`
+(`init.d/simplon-packages-<number>.gradle`), which the loading command leaves there, does so everywhere else. In a container without a network both also
+tell Gradle that it is offline. `npm install --offline` and `npx --offline`
 without a lock file find only what came from the same address.
 
 - **`exclusiveContent` in a Gradle build** that names Maven Central or the plugin portal as the only repository of a group: offline, Gradle does not

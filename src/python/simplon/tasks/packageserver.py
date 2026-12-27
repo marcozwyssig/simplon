@@ -107,8 +107,9 @@ _SETTINGS = """<settings>
 </settings>
 """
 #: Online each repository keeps its place, its name and its filters, and only its address changes. Offline, or in a container without a
-#: network, nothing is changed: behind each repository comes one with the server's address, since Gradle's cache knows a package by the
-#: address it came from. A copy that does only that stays in Gradle's own directory (@KEEP@ is this file), for the next command that is
+#: network, no address is changed: behind each repository comes one with the server's address, since Gradle's cache knows a package by the
+#: address it came from. Without a network Gradle is told that it is offline, or it gives up at the first repository it cannot reach and
+#: never looks at the next one's packages in its cache. A copy that does only that stays in Gradle's own directory (@KEEP@ is this file), for the next command that is
 #: offline, whoever starts it. A settings file that names no repository for plugins uses the portal without saying so, and is given it
 #: by name. A repository with a login stays where it is, since the login would go along; so does one that does not say whether it has
 #: one (Gradle does not promise that method). `beforeSettings` came with Gradle 6.0, and with 6.4 a repository says which files it reads.
@@ -147,6 +148,9 @@ if (lead && !cut && keep) {
 }
 if (!lead && !cut) {
     return
+}
+if (cut) {
+    gradle.startParameter.offline = true
 }
 def served = [
     'https://repo.maven.apache.org/maven2': '@CENTRAL@',
