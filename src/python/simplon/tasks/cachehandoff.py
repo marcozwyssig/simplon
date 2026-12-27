@@ -57,9 +57,18 @@ every job starts on a fresh machine. It crosses through the Actions cache: an ar
 cache is asked whether it has it (a save that failed only warns), and the key and the sha256 go on as an output of this
 job. The entry carries this run's id and attempt, so no other run reads it."""
 
+#: The way out when a hand-off is gone, before and after a publication (si#1404). GitHub's documentation, read 2026-12-27:
+#: "When you re-run failed jobs or a specific job, GitHub also re-runs the jobs that depend on them", also those that were
+#: green, and the others keep their outputs. So a re-run of the producing job starts every job that published its file once
+#: more, with other bytes than are out: a registry that keeps a version refuses them or stays with the old ones, a tag is
+#: overwritten. All jobs is never better: it also runs what stands before, such as `release:check`.
+WAY_OUT = ("Re-run the job $FROM alone: GitHub runs the jobs that depend on it again too, and this file is built anew. But if one of "
+           "those jobs has published already, do not re-run: it would publish other bytes under the same version. Release the "
+           "next version instead")
+
 RECEIVE_NOTE = """si#1389 (`handoffs: cache`): '{artifact}' comes from the job `{job}` through the Actions cache, under the key and
 with the sha256 that job handed on. A missing or a different archive is red here and says which. GitHub removes an entry
-nobody read for 7 days, and the ones read longest ago when the repository's cache is full; then only a full re-run helps."""
+nobody read for 7 days, and the ones read longest ago when the repository's cache is full; then `{job}` runs again."""
 
 #: The head of every script here. `red` writes one line whatever the values hold (the runner reads a line that starts with
 #: `::` as a command), and `$SAYS` is `warning` where the step changes no verdict.
@@ -152,9 +161,9 @@ case "$sha256" in *[!0-9a-f]*) key="" ;; esac
 case "$size" in [1-9]*) ;; *) key="" ;; esac
 case "$size" in *[!0-9]*) key="" ;; esac
 if [ -z "$key" ] || [ "${#sha256}" -ne 64 ] || [ "${#size}" -gt 15 ] || [ -n "$rest" ]; then
-  red "was not handed on by the job $FROM: its output names no archive of this run. Re-run all jobs"
+  red "was not handed on by the job $FROM: its output names no archive of this run. @WAY_OUT@"
 fi
-""" + _ZSTD + _KEEP + r"""rm -rf -- .simplon-handoff
+""".replace("@WAY_OUT@", WAY_OUT) + _ZSTD + _KEEP + r"""rm -rf -- .simplon-handoff
 echo "key=$key" >> "$GITHUB_OUTPUT"
 echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
 echo "size=$size" >> "$GITHUB_OUTPUT"
@@ -207,7 +216,7 @@ fi
 #: What stands before `workflowgen.UNPACK_SCRIPT`, which judges what the archive holds and takes the declared path. The
 #: archive around the one file is a few headers and the end mark, so 100 KiB above the file's size is ample.
 TAKE_SCRIPT = _HEAD + _OPEN + r"""if [ "$HIT" != true ]; then
-  red "from $FROM is not in the Actions cache any more, unless the step above names another reason. GitHub removes an entry nobody read for 7 days, and the ones read longest ago when the repository's cache is full; a run that went green removes its own. Re-run all jobs, not only the failed ones"
+  red "from $FROM is not in the Actions cache any more, unless the step above names another reason. GitHub removes an entry nobody read for 7 days, and the ones read longest ago when the repository's cache is full; a run that went green removes its own. @WAY_OUT@"
 fi
 if [ ! -f "$entry" ]; then
   red "from $FROM was not kept whole by the step above, so nothing of it is taken"
@@ -231,7 +240,7 @@ if [ "$found" != "$SHA256" ]; then
   red "from $FROM is not what that job handed on: sha256 $found, and it handed on $SHA256"
 fi
 if [ -n "$INTO" ]; then mkdir -p -- "$INTO" && cd -- "$INTO"; fi
-"""
+""".replace("@WAY_OUT@", WAY_OUT)
 
 
 def _joined(unpack: str) -> str:

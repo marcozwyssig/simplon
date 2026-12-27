@@ -243,7 +243,8 @@ def test_an_entry_that_is_gone_is_red_and_says_what_helps(tmp_path, cache, zstd)
     # act / assert
     assert consumer.all(_parts()[2]) == (4, False)
     assert "::error::the hand-off app-checked from test is not in the Actions cache any more" in consumer.said
-    assert "Re-run all jobs" in consumer.said
+    assert "Re-run the job test alone" in consumer.said
+    assert "has published already, do not re-run" in consumer.said and "Release the next version instead" in consumer.said
 
 
 def _packed(entry, members):
@@ -419,7 +420,7 @@ def test_a_whole_entry_without_a_hit_is_not_called_broken_off(tmp_path, cache, z
 
     # act / assert
     assert consumer.run(take) != 0 and "broke off" not in consumer.said
-    assert "is not in the Actions cache any more" in consumer.said and "Re-run all jobs" in consumer.said
+    assert "is not in the Actions cache any more" in consumer.said and "Re-run the job " in consumer.said
     assert _left(consumer) == []
 
 

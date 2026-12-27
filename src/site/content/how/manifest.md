@@ -3826,7 +3826,12 @@ result.
   when the file is missing or is not that file. What crosses holds exactly the one expected file and is refused otherwise;
   nothing of it is written into the checkout before that is known. The run's summary names each file with its size, sha256 and job.
 - **Re-running only the failed jobs works** as long as GitHub holds the files. It removes what nobody read for 7 days. The
-  red job then says so, and the way out is to re-run all jobs.
+  red job then says so, with the job that built the file. **The way out depends on what the run has published** (si#1404):
+  - **Nothing of that file yet:** re-run the job that built it, alone. GitHub then also re-runs every job that depends on it,
+    those that were green included. The others keep their results.
+  - **Something already:** do not re-run. The build gives other bytes, and the jobs that published would run again: a
+    registry that keeps a version refuses them or stays with the old ones, and an image's tag is overwritten. Release the
+    next version.
 - **When no job failed or was cancelled**, the last job, `handoff-cleanup`, removes the run's files. Otherwise they stay, so
   that the failed jobs can be run again. Its own red never turns the run red.
 - **It needs zstd**, because an entry is found again only with the same compression. GitHub's machines have it. On a
