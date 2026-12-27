@@ -98,8 +98,10 @@ def build(library: str = "", environments: list[str] | None = None, describe: li
     for name in [*composes, *_files(ctx.root, tracked, files or [])]:
         path = librarycode.taken(ctx.root, tracked, ctx.root / name)
         content[f"{lib.PACKAGE}/{lib.ROOT}/{name}"] = path.read_bytes()
-        if (at := beside.get(ctx.root / Path(name).parent)) is not None:    # code may read it through its own path
-            content[(at / Path(name).name).as_posix()] = path.read_bytes()
+        # code may read it through its own path: beside the module, or below the nearest folder of one
+        near = next((folder for folder in (ctx.root / name).parents if folder in beside), None)
+        if near is not None:
+            content[(beside[near] / (ctx.root / name).relative_to(near)).as_posix()] = path.read_bytes()
     _starts(content, ctx.name)
     for name in content:
         log.info(f"packed: {name.removeprefix(f'{lib.PACKAGE}/')}")
@@ -408,7 +410,14 @@ def _image_is_there(tag: str) -> None:
     could take it, and its `up` would be refused."""
     source = deployment.declared()
     reference = f"{source.reference}:{tag}"
-    if not image.published(reference):
+    if githubpackages.is_github_packages(source.registry):
+        # a private image is "not there" for whoever asks without a login, and it may lie elsewhere than the library
+        with githubpackages.scoped_credentials():
+            githubpackages.login(source.registry)
+            there = image.published(reference)
+    else:
+        there = image.published(reference)
+    if not there:
         raise context.TaskRefused(f"release:library: the registry does not serve {reference}, which this library would "
                                   f"deploy. Publish the image first: in the release, its command stands before this one")
 

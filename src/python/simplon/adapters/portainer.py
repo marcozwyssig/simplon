@@ -814,11 +814,11 @@ def _names_no_repository(target: PortainerTarget, stack: dict) -> None:
     if held:
         raise PortainerError(
             f"stack {target.stack_name} runs the compose file this run sent, and Portainer still names "
-            f"{_shown(str(held.get('URL') or 'a repository'))} for it. Run `deploy:down` once and `deploy:up` again: that "
+            f"{_shown(str(held.get('URL') or 'a repository'))} for it. Take the stack down once and deploy it again: that "
             f"removes the containers; named volumes and the directories on the host stay")
 
 
-def _say_what_ended(target: PortainerTarget) -> None:
+def _say_what_ended(target: PortainerTarget, environment: str) -> None:
     """Name the containers that ended with an error or start again and again (si#1149): Portainer calls a stack up once
     they were started. A WARNING and not red: this is one look, right after the start."""
     from simplon.kernel import log
@@ -834,8 +834,9 @@ def _say_what_ended(target: PortainerTarget) -> None:
              if one.get("State") in ("restarting", "dead")
              or one.get("State") == "exited" and not str(one.get("Status")).startswith("Exited (0)")]
     if ended:
+        logs = environments.bound_command("monitor:collect-logs", environment)
         log.warn(f"stack {target.stack_name} is deployed, and not everything in it runs: {', '.join(ended)}. "
-                 f"`monitor:collect-logs` writes their logs")
+                 + (f"`{logs}` writes their logs" if logs else "Portainer shows their logs"))
 
 
 def _deployed(target: PortainerTarget, repository: "Repository", verb: str) -> str:
@@ -1438,7 +1439,7 @@ class PortainerBackend:
                 message = deploy(target, document, values)
                 _names_no_repository(target, _settled(target, find_stack(target), "sent"))
             log.ok(f"{message}, {len(values)} value(s) incl. {VERSION_VAR}={version.tag}")
-            _say_what_ended(target)
+            _say_what_ended(target, env.name)
             check_stack_access(target, env)
 
         from simplon.adapters import carrierproxy

@@ -245,16 +245,20 @@ def _refuse_anothers(env: environments.Environment, held: "instancerecord.Held |
     if held is None:
         return
     product, estate = context.current().name, instancerecord.current_estate(env.name)
-    way_out = ("Two deployments do not share one name on one machine: give this one another name in the manifest, or remove "
-               "the other from where it was deployed. If it is this one under its former name, remove it in Portainer or "
-               "docker once; named volumes stay")
+    # an estate has a library and no manifest it could change
+    name = ("ask whoever publishes the library for an environment with another name"
+            if os.environ.get(instancerecord.LIBRARY_ENV) else "give this one another name in the manifest")
+    way_out = f"Two deployments do not share one name on one machine: {name}, or remove the other"
     if not held.simplon:
-        raise context.TaskRefused(f"{held.what} is there and was not deployed by simplon, so it was left alone. {way_out}")
+        raise context.TaskRefused(f"{held.what} is there and was not deployed by simplon, so it was left alone. {way_out}. If "
+                                  f"this one shall replace it, remove it where it was made; its named volumes stay")
     record = held.record
     for kind, theirs, ours in () if record is None else (
             ("environment", record.environment, env.name), ("estate", record.estate, estate)):
         if theirs and ours and theirs != ours:
-            raise context.TaskRefused(f"{held.what} is {kind} {theirs}'s and not {ours}'s, so it was left alone. {way_out}")
+            raise context.TaskRefused(f"{held.what} is {kind} {theirs}'s and not {ours}'s, so it was left alone. {way_out}. If "
+                                      f"it is this one and the {kind} was renamed, take that name back, without a downtime, or "
+                                      f"remove it once; its named volumes stay")
     if record is not None and record.product != product:
         log.warn(f"{held.what} was deployed by the product {record.product}, and this run takes it for {product}")
     if record is None or estate and not record.estate:
@@ -307,26 +311,13 @@ def _portainer_target(where: str) -> "tuple[environments.Environment, portainer.
     return env, target
 
 
-def _bound_command(task: str, env: str) -> str:
-    """The command line that reaches `task` for `env` in this product, or "" when no command binds it."""
-    from simplon.model.command import TaskCommand
-
-    manifest = context.current().manifest()
-    for group, members in manifest.commands.items():
-        for name, spec in members.items():
-            if isinstance(spec, TaskCommand) and spec.task == task:
-                provider = environments.Provider(context.ENVIRONMENT_ENV, shim=context.current().name)
-                return provider.command_hint(env, f"{group.replace('.', ' ')} {name}")
-    return ""
-
-
 STOP_TASK, START_TASK = "deploy:stop", "deploy:start"
 
 
 def _stop_hint(env: environments.Environment) -> str:
     """How to stop this environment's stack and start it again - the product's own commands when it binds
     `deploy:stop`/`deploy:start`, else the coordinates and Portainer's own button."""
-    stop_line, start_line = _bound_command(STOP_TASK, env.name), _bound_command(START_TASK, env.name)
+    stop_line, start_line = (environments.bound_command(task, env.name) for task in (STOP_TASK, START_TASK))
     if stop_line:
         again = f", and `{start_line}` afterwards" if start_line else ""
         return f"Stop it first with `{stop_line}`{again}"

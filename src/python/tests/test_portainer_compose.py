@@ -96,7 +96,7 @@ def test_a_portainer_that_keeps_its_record_of_the_repository_is_red(product, cal
     with pytest.raises(portainer.PortainerError) as refused:
         portainer.PortainerBackend().deploy(env, VERSION)
     # assert
-    assert "git.example.org/shop" in str(refused.value) and "deploy:down" in str(refused.value)
+    assert "git.example.org/shop" in str(refused.value) and "down once" in str(refused.value)
 
 
 def test_a_container_that_ended_with_an_error_is_named(product, calls, monkeypatch):
@@ -114,6 +114,21 @@ def test_a_container_that_ended_with_an_error_is_named(product, calls, monkeypat
     # assert
     said = "\n".join(warned)
     assert "shop-app-1" in said and "shop-web-1" in said and "shop-setup-1" not in said and "shop-db-1" not in said
+    assert "monitor:collect-logs" not in said
+
+
+def test_the_logs_of_an_ended_container_are_named_by_the_command_a_user_types(product, calls, monkeypatch):
+    # arrange
+    document = _document()
+    document["cd"]["monitor"] = {"commands": {"logs": {"task": "monitor:collect-logs"}}}
+    env = product(document)
+    monkeypatch.setattr(portainer, "_docker_json", lambda *_: [{"Names": ["/shop-app-1"], "State": "dead", "Status": "Dead"}])
+    warned: list[str] = []
+    monkeypatch.setattr(log, "warn", warned.append)
+    # act
+    portainer.PortainerBackend().deploy(env, VERSION)
+    # assert
+    assert [line for line in warned if "./shop.sh prod monitor logs" in line]
 
 
 @pytest.mark.parametrize("text, said", [

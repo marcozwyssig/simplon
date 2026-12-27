@@ -27,9 +27,13 @@ it is the one section held only to existing.
 
 This is M4.2 (a product's commands as a published library).
 
-**What a product has to do:** nothing, unless an environment was renamed and kept its `stack:`: remove that stack in
-Portainer once, since `deploy up` and `down` now leave it alone. A product that wants to be deployed without its
-repository names the compose file under `compose:` in the environment instead of a `repository:`, places
+**What a product has to do:** nothing, except in two cases, in which `deploy up` and `down` now leave the stack alone:
+
+- An environment was renamed and kept its `stack:`. Give it the former name back, without a downtime, or remove the stack
+  once.
+- The stack was made by hand in Portainer. Remove it there once and deploy it; its named volumes stay.
+
+A product that wants to be deployed without its repository names the compose file under `compose:` in the environment instead of a `repository:`, places
 `build:library` and `release:library`, and describes each value ([how](../../how/library/)). An existing stack that
 Portainer cloned takes the file with the next `deploy up`; its named volumes stay, and data in an anonymous volume is
 left behind, as with every deployment through Portainer

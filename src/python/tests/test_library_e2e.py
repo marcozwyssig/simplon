@@ -4,8 +4,8 @@ The kernel of this checkout is put into an image, a neutral product's library is
 on this machine, and a "machine" runs it: an empty directory, an empty home, and a PATH with docker, curl and the tools
 a shell script calls, without a python. The deployment goes to a real Portainer.
 
-LIMITS: the registry is local and takes no login, so a private package on ghcr.io and a credential helper are not run
-here. The versions are the ones `ghcr.io/oras-project/oras` really has, because `deploy up` asks the registry for the
+LIMITS: the registries are local, one of them with a login, so a private package on ghcr.io itself and a credential
+helper are not run here. The versions are the ones `ghcr.io/oras-project/oras` really has, because `deploy up` asks the registry for the
 version it deploys; so this needs the internet, as the first start of a library does. AAA throughout.
 """
 from __future__ import annotations
@@ -222,3 +222,41 @@ def test_what_must_not_start_is_refused(machine, published, registry):
     docker("rm", "-f", "-v", registry[0])
     rc, said = machine.run(up, **secrets)
     assert rc == 1 and "could not be fetched" in said and machine.cached() == {}
+
+
+def test_a_library_whose_image_is_private_is_published(product, registry, tmp_path, monkeypatch):     # noqa: F811
+    """The image lies in a registry that hides it without a login, the library in another one. The kernel logs in to
+    ghcr.io alone, so the first is taken for it; everything else, the scope and oras included, is real."""
+    # arrange
+    from simplon.adapters import githubpackages
+    name, word = f"si1149-private-{uuid.uuid4().hex[:8]}", uuid.uuid4().hex
+    hashed = subprocess.run(["docker", "run", "--rm", "--entrypoint", "htpasswd", "httpd:2.4-alpine", "-Bbn", "somebody", word],
+                            check=True, capture_output=True, text=True, timeout=300).stdout
+    (tmp_path / "htpasswd").write_text(hashed)
+    docker("create", "--name", name, "-p", "127.0.0.1::5000", "-e", "REGISTRY_AUTH=htpasswd", "-e", "REGISTRY_AUTH_HTPASSWD_REALM=x",
+           "-e", "REGISTRY_AUTH_HTPASSWD_PATH=/htpasswd", "registry:2")
+    try:
+        docker("cp", str(tmp_path / "htpasswd"), f"{name}:/htpasswd")
+        docker("start", name)
+        private = "localhost:" + docker("port", name, "5000/tcp").split()[0].rsplit(":", 1)[1]
+        monkeypatch.setenv("GITHUB_TOKEN", word)
+        monkeypatch.setenv("GITHUB_ACTOR", "somebody")
+        monkeypatch.setattr(githubpackages, "is_github_packages", lambda asked: asked.startswith(private))
+        data = document()
+        data["artifacts"]["app"].update({"registry": private, "repository": "shop"})
+        data["artifacts"]["shop-library"]["registry"] = registry[1]
+        product(data)
+        build()
+        (tmp_path / "layer").write_text("x")
+        with githubpackages.scoped_credentials():
+            githubpackages.login(private)
+            subprocess.run(["oras", "push", f"{private}/shop:{FIRST}", "layer"], cwd=tmp_path, check=True, capture_output=True,
+                           timeout=60)
+        # act
+        rc = task.publish("shop-library", FIRST)
+        # assert: and a version whose image is not there is refused as that
+        assert rc == 0 and _digest(f"{registry[1]}/shop-commands:{FIRST}")
+        with pytest.raises(context.TaskRefused, match="does not serve"):
+            task.publish("shop-library", SECOND)
+    finally:
+        subprocess.run(["docker", "rm", "-f", "-v", name], capture_output=True, timeout=120)

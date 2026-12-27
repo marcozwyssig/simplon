@@ -3,6 +3,7 @@ belongs to an estate or could not run there (si#1149). AAA throughout.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -96,6 +97,35 @@ def test_a_file_beside_the_code_is_packed_where_the_code_finds_it(product, tmp_p
     build(**OWN, files=[at])
     # assert: below the root, and beside the module that may read it through its own path
     assert {f"simplon_library/root/{at}", "shopcommands/words.txt"} <= set(packed(folder))
+
+
+def test_a_folder_below_a_package_is_packed_below_the_package(product, tmp_path):   # noqa: F811
+    # arrange: `Path(__file__).parent / "t/deep/x.sql"` in a module of the package
+    folder = product(requirements=EXACT)
+    at = "deploy/orchestrator/shopcommands/t"
+    _write(tmp_path, {f"{at}/deep/x.sql": "select 1", f"{at}/y.sql": "select 2"})
+    # act
+    build(**OWN, files=[at])
+    # assert
+    assert {"shopcommands/t/deep/x.sql", "shopcommands/t/y.sql"} <= set(packed(folder))
+
+
+@pytest.mark.parametrize("text, word, line", [
+    ("from pathlib import Path\nHERE = Path(__file__)\ndef run(): pass\n", "__file__", 2),
+    ("import importlib\ndef run():\n    importlib.import_module('a')\n", "import_module", 3),
+    ("from importlib import import_module as load\ndef run(): pass\n", "import_module", 1),
+    ("def run():\n    __import__('a')\n", "__import__", 2)])
+def test_what_the_packing_cannot_follow_is_said_with_its_line(product, tmp_path, monkeypatch, text, word, line):  # noqa: F811
+    # arrange
+    product(requirements=EXACT)
+    _write(tmp_path, {"deploy/orchestrator/shopcommands/greet.py": text})
+    warned: list[str] = []
+    monkeypatch.setattr(log, "warn", warned.append)
+    # act
+    rc = build(**OWN)
+    # assert
+    assert rc == 0 and [one for one in warned
+                        if one.startswith(f"deploy/orchestrator/shopcommands/greet.py:{line}:") and word in one]
 
 
 @pytest.mark.parametrize("which", ["file", "code", "compose"])
@@ -252,6 +282,32 @@ def test_a_library_is_not_published_before_the_image_it_deploys(product, monkeyp
     said = _said(lambda: task.publish("shop-library", "v1.4.0"))
     # assert
     assert asked == ["registry.example.org/shop:v1.4.0"] and "v1.4.0" in said and "first" in said
+
+
+@pytest.mark.parametrize("home, expected", [
+    ("ghcr.io/example", ["scope", "login ghcr.io/example", "asked", "end", "pushed"]), ("registry.example.org", ["asked", "pushed"])])
+def test_a_private_image_is_asked_for_with_its_own_login(product, monkeypatch, home, expected):    # noqa: F811
+    # arrange: the image lies in another registry than the library, and a registry hides a private image without a login
+    data = document()
+    data["artifacts"]["app"]["registry"] = home
+    product(data)
+    build()
+    done: list[str] = []
+
+    @contextmanager
+    def scope():
+        done.append("scope")
+        yield
+        done.append("end")
+    packages = task.githubpackages
+    monkeypatch.setattr(packages, "scoped_credentials", scope)
+    monkeypatch.setattr(packages, "login", lambda registry: done.append(f"login {registry}"))
+    monkeypatch.setattr(packages, "push_files", lambda *_: done.append("pushed"))
+    monkeypatch.setattr(image, "published", lambda _reference: not done.append("asked"))
+    # act
+    rc = task.publish("shop-library", "v1.4.0")
+    # assert
+    assert rc == 0 and done == expected
 
 
 def test_the_example_of_the_page_loads_and_builds(product, tmp_path):   # noqa: F811

@@ -6,10 +6,10 @@ import types
 
 import pytest
 
-from simplon.adapters import portainer
+from simplon.adapters import instancerecord, portainer
 from simplon.kernel import log
 from simplon.manifest import context
-from simplon.tasks import deploy
+from simplon.tasks import deploy, dockercontainer
 
 RECORD = {"SIMPLON_VERSION": "v1.3.0", "SIMPLON_DEPLOYMENT_PRODUCT": "shop", "SIMPLON_DEPLOYMENT_ENVIRONMENT": "prod",
           "SIMPLON_DEPLOYMENT_BACKEND": "portainer", "SIMPLON_DEPLOYMENT_STARTED": "2026-12-01T10:00:00Z",
@@ -114,3 +114,32 @@ def test_the_own_stack_and_a_new_one_are_deployed_without_a_word(stack, monkeypa
         deploy.up("v1.4.0")
     # assert
     assert sent and warned == []
+
+
+def test_a_container_without_a_record_is_named_and_taken_down(stack, monkeypatch):
+    # arrange: `backend: docker` before 0.88.0 wrote no record, and nothing on the container says who started it
+    env = types.SimpleNamespace(name="prod", container=types.SimpleNamespace(name="shop"))
+    monkeypatch.setattr(dockercontainer, "_container", lambda env: env.container)
+    monkeypatch.setattr(instancerecord, "inspected", lambda names: (types.SimpleNamespace(record=None),))
+    warned: list[str] = []
+    monkeypatch.setattr(log, "warn", warned.append)
+    # act
+    deploy._refuse_anothers(env, dockercontainer.DockerContainerBackend().held(env))
+    # assert
+    assert [line for line in warned if "container shop carries no record" in line]
+
+
+@pytest.mark.parametrize("change, library, said, unsaid", [
+    ({"ENVIRONMENT": "uat"}, "", ["take that name back", "manifest"], ["library"]),
+    ({"ENVIRONMENT": "uat"}, "ghcr.io/x/y:v1@sha256:0", ["take that name back", "library"], ["manifest"]),
+    ({"ESTATE": "cabin"}, "ghcr.io/x/y:v1@sha256:0", ["take that name back", "library"], ["manifest"])])
+def test_the_way_out_is_one_the_reader_has(stack, monkeypatch, change, library, said, unsaid):
+    # arrange: an estate that runs a library has no manifest to change
+    stack({**RECORD, **{f"SIMPLON_DEPLOYMENT_{key}": value for key, value in change.items()}})
+    monkeypatch.setenv(instancerecord.LIBRARY_ENV, library)
+    # act
+    with pytest.raises(context.TaskRefused) as refused:
+        deploy.down()
+    # assert
+    text = str(refused.value)
+    assert all(word in text for word in said) and not any(word in text for word in unsaid)

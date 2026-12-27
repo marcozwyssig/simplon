@@ -116,8 +116,12 @@ and is asked for like any other, unless an environment has it under `optional:`.
 
 **What is packed** is what git tracks, and of the code only the modules the commands import, in every package of the
 product. The build prints each file, and which names an estate writes into its file and which it sets as a secret. It
-starts the packed library once. A module that is loaded by a name put together at run time is not seen: import it
-plainly.
+starts the packed library once, which finds what is missing at the start and nothing later.
+
+**A module loaded by its name is not packed**, and neither is a file no `files:` names. The build warns with file and line
+where packed code has `import_module`, `__import__` or `__file__`: import the module plainly, and name the file under
+`files:`. A file below a packed package lies below it at the estate too, so `Path(__file__).parent / "sql/x.sql"` works.
+Other ways to load something, `importlib.resources` or `exec`, are not reported.
 
 **`build:library` refuses**, with the way out in the message:
 
@@ -180,7 +184,8 @@ A value is taken as it is written: `0755` stays `0755`, and `no` stays `no`.
 
 **Two estates on one Portainer** need two names for their stacks, and the name comes from the library: the product
 declares an environment for each. `up`, `down`, `stop`, `start` and a command in the stack leave a stack alone that is
-recorded for another estate or environment, and one simplon did not deploy.
+recorded for another estate or environment, and one simplon did not deploy. After a rename, take the former name back or
+remove the stack once.
 
 **Changing the version** is `./shop.sh use v1.5.0`, a look at the diff, a commit and `up`. Another version stays in the
 cache of the machine, so going back is the same command.

@@ -320,7 +320,7 @@ def test_a_run_beside_a_service_that_must_be_stopped_is_refused_with_the_way_to_
     _portainer_env(monkeypatch, Recorder({"/stacks/7/file": {"StackFileContent": DOCUMENT},
                                           "/stacks": [_stack(portainer.STATUS_UP)]}))
     monkeypatch.setattr(portainer, "running_services", lambda _t: {"backend", "proxy"})
-    monkeypatch.setattr(deploy, "_bound_command", lambda task, env: {
+    monkeypatch.setattr(deploy.environments, "bound_command", lambda task, env: {
         "deploy:stop": "./acme.sh prod deploy stop", "deploy:start": "./acme.sh prod deploy start"}[task])
     started: list = []
     monkeypatch.setattr(portainer, "run_once", lambda *a, **k: started.append(a) or 0)
@@ -338,7 +338,7 @@ def test_with_no_stop_command_bound_the_hint_names_the_coordinate_and_portainer(
     # arrange
     from simplon.manifest import environments
 
-    monkeypatch.setattr(deploy, "_bound_command", lambda task, env: "")
+    monkeypatch.setattr(deploy.environments, "bound_command", lambda task, env: "")
     env = environments.Environment(name="prod", backend=portainer.BACKEND, description="", stack="app-prod")
 
     # act
