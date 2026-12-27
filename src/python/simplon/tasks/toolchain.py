@@ -421,7 +421,7 @@ def invocation(where: str, *, image: str, argv: list[str] | None, workdir: str, 
     packages: Sequence[str] = ()
     if server is not None:
         packages, words = server.for_line(words, posixpath.join(build_root, cfg.cwd), network,
-                                          (*cfg.env, *(name for name in passes if name in os.environ)))
+                                          {**{name: os.environ[name] for name in passes if name in os.environ}, **cfg.env})
     # si#409: the kernel names the container, so a cancelled run can stop it - see `docker.run_container`.
     name = docker.container_name(product.name)
     line = docker_argv(replace(cfg, argv=words), root=tree() if tree else product.root, product=product.name, instance=instance,
