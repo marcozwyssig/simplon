@@ -418,8 +418,11 @@ def _image_is_there(tag: str) -> None:
     else:
         there = image.published(reference)
     if not there:
+        login = "" if githubpackages.is_github_packages(source.registry) else (
+            f". Or it wants a login, which some registries answer the same way: `docker login {source.registry}`")
         raise context.TaskRefused(f"release:library: the registry does not serve {reference}, which this library would "
-                                  f"deploy. Publish the image first: in the release, its command stands before this one")
+                                  f"deploy. Publish the image first: in the release, its command stands before this one"
+                                  f"{login}")
 
 
 def publish(name: str = "", tag: str = "") -> int:

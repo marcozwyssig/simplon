@@ -51,8 +51,10 @@ volumes stay, and data in an anonymous volume is left behind, as with every depl
 - **`deploy up` names a missing value before it asks the registry for the version** (si#1149), and what Portainer does
   not answer is a sentence and no traceback.
 - **A stack or container of another deployment is left alone** (si#1149): `deploy up`, `down`, `stop`, `start` and
-  `run` refuse when the record of what runs names another estate or environment, or when simplon did not deploy it.
-  One an older simplon deployed without a record, or another product did, is named and taken over.
+  `run` refuse when the record of what runs names another estate or environment, and a Portainer stack also when
+  simplon did not deploy it. One an older simplon deployed without a record, or another product did, is named and taken
+  over. On `backend: docker` a container without a record cannot be told from one simplon never started: `down` names it
+  and removes it, as before.
 - **`deploy up` through Portainer names a container that ended with an error** (si#1149). It looks once, right after the
   start, and stays green.
 - **`context.work` is where a product's task writes** (si#1149), beside `context.root`, where it reads. In a checkout

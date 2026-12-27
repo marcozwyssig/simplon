@@ -191,6 +191,17 @@ def test_publish_pushes_the_wheel_and_the_note_with_the_version(product, monkeyp
     assert "version=v1.4.0\n" in pushed["library.txt"] and any(name.endswith(".whl") for name in pushed)
 
 
+def test_an_image_outside_github_that_is_not_served_may_want_a_login(product, monkeypatch):
+    # arrange: such a registry answers a private image without a login like a missing one
+    product()
+    build()
+    monkeypatch.setattr(image, "published", lambda _reference: False)
+    monkeypatch.setattr(githubpackages, "is_github_packages", lambda _registry: False)
+    # act / assert
+    with pytest.raises(context.TaskRefused, match="(?s)Publish the image first.*docker login "):
+        task.publish("shop-library", "v1.4.0")
+
+
 def test_publish_without_a_library_is_red(product):
     # arrange
     product()
