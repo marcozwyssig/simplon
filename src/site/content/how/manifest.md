@@ -711,10 +711,37 @@ mechanism working, not a fault: the manifest is the single place the theme versi
 clean tree after a site build.
 
 It also writes `build/hugo-cache/`, which is Hugo's own cache kept between runs so that a second build
-needs no network - the module it resolves and the theme's remote assets are both answered from it. That
+needs no network - the module it resolves and the theme's remote assets are both answered from it. A
+download that was refused is not: Hugo would keep a 403 for good, so the kernel drops it before the next build. That
 path is the kernel's, not the manifest's: it is covered by the same `build/` rule a product's `clean`
 and `.gitignore` already carry, and a CI job that wants offline builds is the one that should cache it.
 {{< /callout >}}
+
+### A site without a CDN
+
+While Hugo builds, the Hextra theme fetches FlexSearch and, for a page
+with a diagram, Mermaid from a public CDN (si#1424), and Mermaid as `@latest`. When that CDN refuses, the site is not built. Hextra
+takes a file of yours instead:
+
+1. Take `dist/flexsearch.bundle.min.js` and `dist/mermaid.min.js` out of the npm packages of the versions you want.
+   `npm pack flexsearch@0.8.143` fetches one, and npm checks it. The version the theme would load stands in its
+   `layouts/_partials/scripts/search.html`; for Mermaid take the one of the image that checks your diagrams, which the
+   build names when it runs it.
+2. Put them under `assets/js/` in the site directory, each with the `LICENSE` of its package beside it, and commit them.
+   Mermaid is about 3.5 MB, and about 1 MB in git.
+3. Name them in `hugo.yaml`:
+
+```yaml
+params:
+  search:
+    flexsearch:
+      js: "js/flexsearch-0.8.143.min.js"
+  mermaid:
+    js: "js/mermaid-11.17.0.min.js"
+```
+
+Set no `base:` beside `js:`, or the theme fetches again. Measured with Hextra v0.12.3; its KaTeX, MathJax, asciinema and image zoom
+have a CDN of their own when a page or the configuration uses them.
 
 ### The names the kernel has claimed
 
