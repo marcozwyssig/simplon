@@ -47,6 +47,10 @@ class ProxmoxError(RuntimeError):
     """A failure the caller can print as a sentence, not as a traceback."""
 
 
+class Forbidden(ProxmoxError):
+    """Proxmox answered, and this token may not see it (403)."""
+
+
 class Storage(NamedTuple):
     """One storage as the NODE reports it - not as the cluster defines it, which is the difference this
     module exists for."""
@@ -117,7 +121,8 @@ def _get(endpoint: str, token: str, path: str, *, insecure: bool, ca: str = "") 
                 f"{endpoint} refused the token (401). The token is read from the environment, not from "
                 f"the manifest - check the prefix the carrier declares and that both halves are "
                 f"exported") from None
-        raise ProxmoxError(f"{endpoint} answered {error.code} for {path}: {error.reason}") from None
+        kind = Forbidden if error.code == 403 else ProxmoxError
+        raise kind(f"{endpoint} answered {error.code} for {path}: {error.reason}") from None
     except urllib.error.URLError as error:
         if getattr(error.reason, "verify_code", 0) in _OTHER_NAME:
             raise ProxmoxError(
@@ -193,8 +198,8 @@ def container_id(endpoint: str, token: str, node: str, name: str, *, insecure: b
     """The vmid of the container with this hostname on this node, or 0.
 
     BY NAME AND NOT BY ID, because an id is not something a manifest can carry: Proxmox allocates it.
-    The carrier's name is what a person typed, so it is what this looks for - and a node carrying two
-    containers of the same name is impossible, so the answer is unambiguous.
+    The carrier's name is what a person typed, so it is what this looks for. PROXMOX DOES NOT KEEP A NAME UNIQUE: of two
+    with the same one this is the first in its list, and `named` is what keeps the kernel from making a second.
     """
     raw = _get(endpoint, token, f"/nodes/{node}/lxc", insecure=insecure, ca=ca)
     if not isinstance(raw, list):
@@ -203,6 +208,25 @@ def container_id(endpoint: str, token: str, node: str, name: str, *, insecure: b
         if isinstance(entry, dict) and str(entry.get("name", "")) == name:
             return int(entry.get("vmid", 0))
     return 0
+
+
+def named(endpoint: str, token: str, node: str, name: str, *, insecure: bool, ca: str = "") -> list[tuple[int, str]]:
+    """Every container with this name that the token sees, as its number and its node.
+
+    The node's own list is always asked. The cluster's comes on top when Proxmox gives it: it names the other nodes, and
+    lags some seconds behind.
+    """
+    own = _get(endpoint, token, f"/nodes/{node}/lxc", insecure=insecure, ca=ca)
+    if not isinstance(own, list):
+        raise ProxmoxError(f"{endpoint} did not answer with the containers of node '{node}'")
+    try:
+        everywhere = _get(endpoint, token, "/cluster/resources?type=vm", insecure=insecure, ca=ca)
+    except ProxmoxError:
+        everywhere = None
+    found = [{**entry, "node": node} for entry in own if isinstance(entry, dict)]
+    if isinstance(everywhere, list):
+        found += [entry for entry in everywhere if isinstance(entry, dict) and entry.get("type") == "lxc"]
+    return sorted({(int(entry.get("vmid", 0)), str(entry.get("node", ""))) for entry in found if entry.get("name") == name})
 
 
 def address(endpoint: str, token: str, node: str, vmid: int, *, insecure: bool, ca: str = "") -> str:
@@ -233,18 +257,21 @@ def created_keys(endpoint: str, token: str, node: str, vmid: int, *, insecure: b
     """The fingerprints of the SSH host keys Proxmox made for this container, from the log of its creation (si#1410).
 
     None when there is no such log: Proxmox removes old ones, and a token without Sys.Audit on the node is shown only the
-    tasks it started itself. READ OFF PROXMOX'S OWN SOURCE and not measured against one: `PVE::LXC::Setup` makes new keys
+    tasks it started itself, or refused. A server that fails is an error and not a missing log. READ OFF PROXMOX'S OWN SOURCE and not measured against one: `PVE::LXC::Setup` makes new keys
     in every container it creates and prints `done: SHA256:... root@<name>` for each.
     """
     query = f"vmid={vmid}&typefilter=vzcreate&source=all"
-    tasks = _get(endpoint, token, f"/nodes/{node}/tasks?{query}", insecure=insecure, ca=ca)
-    created = [task for task in tasks if isinstance(task, dict)] if isinstance(tasks, list) else []
-    if not created:
+    try:
+        tasks = _get(endpoint, token, f"/nodes/{node}/tasks?{query}", insecure=insecure, ca=ca)
+        created = [task for task in tasks if isinstance(task, dict)] if isinstance(tasks, list) else []
+        if not created:
+            return frozenset()
+        last = str(max(created, key=lambda task: int(task.get("starttime") or 0)).get("upid", ""))
+        # 50 lines is what Proxmox gives unasked, and the keys stand at the end
+        lines = _get(endpoint, token, f"/nodes/{node}/tasks/{urllib.parse.quote(last, safe='')}/log?limit=10000",
+                     insecure=insecure, ca=ca)
+    except Forbidden:
         return frozenset()
-    last = str(max(created, key=lambda task: int(task.get("starttime") or 0)).get("upid", ""))
-    # 50 lines is what Proxmox gives unasked, and the keys stand at the end
-    lines = _get(endpoint, token, f"/nodes/{node}/tasks/{urllib.parse.quote(last, safe='')}/log?limit=10000",
-                 insecure=insecure, ca=ca)
     texts = [str(line.get("t", "")) for line in lines if isinstance(line, dict)] if isinstance(lines, list) else []
     return frozenset(found.group(1) for found in map(_MADE_KEY.match, texts) if found)
 

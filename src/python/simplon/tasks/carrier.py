@@ -1384,8 +1384,8 @@ def _recognise(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token
     if kept and not anew:
         if not _keys_in(kept, carrier.name) & shown:
             log.error(f"the machine at {address} is not the carrier '{carrier.name}' this product knows: it shows {said}, "
-                      f"and {record.relative_to(root)} holds no such key for it. Nothing was sent to it. If somebody else than "
-                      f"this command rebuilt the container on purpose, delete that file and run this again")
+                      f"and {record.relative_to(root)} holds no such key for it. Nothing was sent to it. If the container was "
+                      f"rebuilt on purpose, by this command or by somebody else, delete that file and run this again")
             return 1
     else:
         vmid = proxmoxapi.container_id(machine.endpoint, token, machine.node, carrier.name, insecure=machine.insecure, ca=ca)
@@ -1394,7 +1394,7 @@ def _recognise(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token
         if made and not checked:
             log.error(f"the machine at {address} shows {said}, and Proxmox made other keys for carrier '{carrier.name}' "
                       f"({', '.join(sorted(made))}). Nothing was sent to it. If the keys were changed on purpose, "
-                      f"write the new one into {record.relative_to(root)}, as `{carrier.name} <type> <key>`")
+                      f"replace the whole content of {record.relative_to(root)} with this one line: `{carrier.name} <type> <key>`")
             return 1
         if not made and anew:
             log.error(f"carrier '{carrier.name}' was built anew, and Proxmox shows no log of that, so nobody can say whether the "
@@ -1414,6 +1414,10 @@ def _recognise(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token
     return 0
 
 
+#: What Pulumi calls the container in its state.
+CONTAINER = "proxmoxve:index/containerLegacy:ContainerLegacy"
+
+
 def _stack(state: Path, name: str) -> Path:
     """The file Pulumi keeps the state of this carrier in."""
     return state / ".pulumi/stacks/simplon-carrier" / f"{name}.json"
@@ -1425,7 +1429,11 @@ def _resource(state: Path, name: str, kind: str) -> "dict[str, object]":
     stack = _stack(state, name)
     if not stack.is_file():
         return {}
-    latest = json.loads(stack.read_text(encoding="utf-8")).get("checkpoint", {}).get("latest") or {}
+    try:
+        latest = json.loads(stack.read_text(encoding="utf-8")).get("checkpoint", {}).get("latest") or {}
+    except (ValueError, AttributeError) as error:
+        log.die(f"Pulumi's state of carrier '{name}' cannot be read: {stack}: {error}. Nothing was changed. When a merge left its "
+                f"marks in it, take one side of it whole: the one of the last run")
     return next((one for one in latest.get("resources") or [] if one.get("type") == kind and not one.get("delete")), {})
 
 
@@ -1436,7 +1444,7 @@ def _managed(state: Path, name: str) -> bool:
 
 def _built(state: Path, name: str) -> str:
     """When Pulumi made the container, or nothing when it made none. Its number is no mark: Proxmox gives it out again."""
-    return str(_resource(state, name, "proxmoxve:index/containerLegacy:ContainerLegacy").get("created") or "")
+    return str(_resource(state, name, CONTAINER).get("created") or "")
 
 
 def _said(rule: "Mapping[str, object]") -> str:
@@ -1578,6 +1586,23 @@ def up(environment: str = "") -> int:
             return 1
         return 0
 
+    def known() -> int:
+        """No second container of the same name (si#1409): Proxmox would take it, and Pulumi makes what its state lacks."""
+        if _resource(root / STATE_DIR, carrier.name, CONTAINER):
+            return 0
+        try:
+            there = proxmoxapi.named(machine.endpoint, token, machine.node, carrier.name, insecure=machine.insecure, ca=ca)
+        except proxmoxapi.ProxmoxError as error:
+            log.error(f"carrier '{carrier.name}': {error}")
+            return 1
+        if there:
+            log.error(f"Proxmox already has a container named '{carrier.name}' ({', '.join(f'{vmid} on {node}' for vmid, node in there)}), "
+                      f"and Pulumi's state here does not hold it, so this run would make a second one. Nothing was changed. If "
+                      f"it is this carrier, bring back {STATE_DIR}/{_stack(Path(), carrier.name)} as it was after the last run. "
+                      f"If it is not, or nobody needs it, rename or remove it in Proxmox. Then run this again")
+            return 1
+        return 0
+
     before: proxmoxapi.Firewall | None = None
 
     def firewall_now() -> "proxmoxapi.Firewall | None":
@@ -1665,16 +1690,14 @@ def up(environment: str = "") -> int:
                  f"{machine.node} ({machine.kind})")
         program = render(carrier, root)
         rc = _pulumi(carrier, machine, token, program, root / STATE_DIR, carrier.name, ca=ca)
-        if rc != 0 and _gone(carrier, machine, token, ca, root / STATE_DIR):
-            return rc
+        if _gone(carrier, machine, token, ca, root / STATE_DIR):
+            return rc or 1
         if rc != 0:
             log.error(f"the carrier was not created (pulumi exited {rc}), so nothing was configured on it")
         return rc
 
     def reached() -> int:
         nonlocal address
-        if _gone(carrier, machine, token, ca, root / STATE_DIR):
-            return 1
         address = _address(carrier, machine, token, ca)
         if not address:
             log.error(f"carrier '{carrier.name}' has no address yet - it is created but its interface has "
@@ -1695,7 +1718,8 @@ def up(environment: str = "") -> int:
 
     halves = [name for name, half in (("portainer", carrier.portainer), ("runner", carrier.runner)) if half is not None]
     walled = machine.firewall is not None
-    phases = [steps.Phase("storage", storage, f"The storage {machine.storage} takes a container")]
+    phases = [steps.Phase("storage", storage, f"The storage {machine.storage} takes a container"),
+              steps.Phase("name", known, f"No other container is named {carrier.name}")]
     if walled:
         phases.append(steps.Phase("rules", replaceable, "No firewall rule made by hand would be replaced"))
     phases += [steps.Phase("machine", created, f"Pulumi creates {carrier.name} on {machine.node}")]
@@ -1815,17 +1839,19 @@ def _nexus_phases(carrier: carrierspec.Carrier, nexus: carrierspec.Nexus, secret
 
 def _gone(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token: str, ca: str, state: Path) -> bool:
     """Whether Pulumi knows a container that Proxmox no longer has, said with the way out. The kernel makes no new one by
-    itself: a token that may not see the container gets the same answer."""
-    if not _built(state, carrier.name):
+    itself: a container on another node, or one the token may not see, gets the same answer."""
+    if not _resource(state, carrier.name, CONTAINER):
         return False
     try:
         if proxmoxapi.container_id(machine.endpoint, token, machine.node, carrier.name, insecure=machine.insecure, ca=ca):
             return False
-    except proxmoxapi.ProxmoxError:
-        return False    # not known; what Pulumi said stands
+    except proxmoxapi.ProxmoxError as error:
+        log.warn(f"whether the container of carrier '{carrier.name}' is still there is not known: {error}")
+        return False    # what Pulumi said stands
     stack = f"{STATE_DIR}/{_stack(Path(), carrier.name)}"
-    log.error(f"carrier '{carrier.name}' is gone from {machine.node}, or this token may not see it, and Pulumi's state still "
-              f"holds it. If it was deleted on purpose, delete {stack} and run this again: that makes a new one")
+    log.error(f"carrier '{carrier.name}' is gone from {machine.node}, or it was moved to another node, or this token may not see "
+              f"it, and Pulumi's state still holds it. Look in Proxmox first which of these it is. Only if the container was "
+              f"deleted, delete {stack} and run this again: that makes a new one")
     return True
 
 

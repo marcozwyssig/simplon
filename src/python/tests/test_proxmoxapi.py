@@ -7,10 +7,14 @@ than a stub: the defect lives in what urllib does NOT wrap, and a stub only know
 from __future__ import annotations
 
 import http.server
+import io
+import json
 import socket
 import ssl
 import subprocess
 import threading
+import urllib.error
+import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -194,6 +198,46 @@ def test_the_keys_proxmox_made_are_read_from_the_log_of_the_last_creation(monkey
     assert "vmid=100" in asked[0] and "typefilter=vzcreate" in asked[0]
     if tasks:
         assert "UPID%3Anew%3A" in asked[1], "the older container of the same number is not this one"
+
+
+@pytest.mark.parametrize("refused", ["/tasks?", "/log"])
+def test_a_log_the_token_may_not_see_is_no_log_and_a_server_that_fails_is_an_error(monkeypatch, refused):
+    code = 403
+
+    def urlopen(request, **_kw):
+        if refused in request.full_url:
+            raise urllib.error.HTTPError(request.full_url, code, "no", None, None)  # type: ignore[arg-type]
+        return io.BytesIO(json.dumps({"data": [{"upid": "UPID:x:", "starttime": 1}]}).encode())
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+    assert proxmoxapi.created_keys("https://pve.example.org", "tok", "n", 100, insecure=False) == frozenset()
+    code = 503
+    with pytest.raises(proxmoxapi.ProxmoxError, match="503"):
+        proxmoxapi.created_keys("https://pve.example.org", "tok", "n", 100, insecure=False)
+
+
+def test_containers_of_a_name_are_found_on_every_node_the_token_sees(monkeypatch):
+    answers: dict = {"/cluster/resources?type=vm": [
+        {"type": "lxc", "vmid": 107, "node": "other", "name": "lab"},
+        {"type": "qemu", "vmid": 108, "node": "n", "name": "lab"},
+        {"type": "lxc", "vmid": 109, "node": "n", "name": "another"}],
+        "/nodes/n/lxc": [{"vmid": "100", "name": "lab"}]}
+
+    def get(endpoint, token, path, **kw):
+        if isinstance(answers[path], Exception):
+            raise answers[path]
+        return answers[path]
+    monkeypatch.setattr(proxmoxapi, "_get", get)
+
+    def named():
+        return proxmoxapi.named("https://pve.example.org", "tok", "n", "lab", insecure=False)
+
+    assert named() == [(100, "n"), (107, "other")]
+    answers["/cluster/resources?type=vm"] = proxmoxapi.ProxmoxError("403")
+    assert named() == [(100, "n")]
+    answers["/nodes/n/lxc"] = None
+    with pytest.raises(proxmoxapi.ProxmoxError):
+        named()
 
 
 # --- si#1409: the firewall ------------------------------------------------------------------------------
