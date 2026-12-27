@@ -142,9 +142,9 @@ def test_a_value_with_a_dollar_is_sent_doubled_and_read_back_as_it_was(product, 
     assert portainer.stack_env({"Env": sent, "GitConfig": {"URL": "x"}})["SHOP_WORD"] == "a$b$$c"
 
 
-@pytest.mark.parametrize("value", ["#abc", "a\t#b", "a#b"])
-def test_a_hash_that_compose_does_not_read_as_a_comment_is_no_reason_to_refuse(value):
-    # act / assert: only ` #` begins one (measured), and a value that arrives is not refused (si#1412)
+@pytest.mark.parametrize("value", ["#abc", "a\t#b", "a#b", "a\rb"])
+def test_a_value_that_arrives_is_not_refused(value):
+    # act / assert: only ` #` begins a comment and only a line feed ends a value (si#1412, measured)
     assert portainer.written({"SHOP_WORD": value}) == {"SHOP_WORD": value}
 
 

@@ -85,7 +85,7 @@ volumes: { named: {} }
 #: Values that compose reads as something else, or could (si#1412), each in a variable of its own.
 VALUES = {f"V{at}": value for at, value in enumerate((
     "a$b$$c", "$", "a$", "${x} $(y)", "a\\$b", "#a", "a#b", "a\t#b", "it's", 'say "hi"', "a b  c", "a\\b\\n", "\\", "C:\\new\\",
-    "a=b: {c}", "`d` !e %s", "\u00e9\u2028"))}
+    "a=b: {c}", "`d` !e %s", "\u00e9\u2028", "a\rb"))}
 READS = ('services:\n  app:\n    image: alpine:3.20\n    command: [sleep, "100000"]\n    environment:\n'
          + "".join(f'      {name}: "${{{name}?}}"\n' for name in VALUES))
 

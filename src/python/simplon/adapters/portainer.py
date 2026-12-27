@@ -611,7 +611,7 @@ def written(values: "Mapping[str, str]") -> dict[str, str]:
     """Values as Portainer needs them for a stack, sent as text (si#1408) or cloned (si#1412). Compose reads `$` in one as the start of a
     variable, and it arrives when it is doubled. A line break, a quote at the start, a ` #` or a blank at either end ends or changes the
     value, so that is refused (all measured on both routes). `stack_env` is the way back."""
-    changed = [name for name, value in values.items() if re.search(r"""[\r\n]| #|^["']|^\s|\s$""", value)]
+    changed = [name for name, value in values.items() if re.search(r"""\n| #|^["']|^\s|\s$""", value)]
     if changed:
         raise PortainerError(f"the value of {', '.join(changed)} would not arrive as it is: it starts with a quote, has a blank at "
                              f"either end, or has a line break or a ` #` in it. Nothing was changed")
