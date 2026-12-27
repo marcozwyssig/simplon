@@ -119,3 +119,18 @@ full fetch in those jobs on a self-hosted machine.
 - That the entry is found by the question right after the save.
 - That the cleanup job may list and remove entries with `actions: write` alone.
 - Outputs of matrix cells in a re-run of only the failed jobs.
+
+## Measured on GitHub, 2026-12-27
+
+Two probe workflows whose hand-off steps the kernel rendered, 5 MB files (runs 52035106633 and 52035106453):
+
+| Question | Answer |
+|---|---|
+| Saved on macOS and on Windows, taken on simplon's own runner without zstd | both arrive byte for byte, zstd 1.5.7 through docker |
+| Saved on that runner, taken on `ubuntu-latest` | arrives byte for byte |
+| The question right after the save | finds the entry, on all four kinds of machine |
+| Only the failed job run again | reads the files of attempt 1, through the matrix outputs |
+| The cleanup, with `actions: write` alone | removes the three entries of its own workflow and leaves the neighbour's |
+| A job over its own `timeout-minutes` | `needs.*.result` says `cancelled`; `!cancelled() && !failure()` alone would have run the cleanup, the condition in use does not |
+
+Not measured there: a file of 1 GB or more. firn measured 552 s to save and 169 s to restore 1.3 GB.
