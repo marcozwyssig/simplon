@@ -1,10 +1,10 @@
 """`support model migrate` (si#1219): this product's YAML manifest, turned into its delivery model.
 
-COMPARED BEFORE ANYTHING IS WRITTEN. The model goes into a throwaway firn project below the output root, `firn fmt`
-puts it into firn's canonical form, twice: the first writes out every name, which says what to import, the second writes
-the names short (si#1363), and an import firn then calls unneeded goes. Then `firn gen` writes the manifest from it with the template the kernel ships.
-That manifest has to be the YAML again: the same document, the same order wherever a name or a list is the author's,
-the same loaded manifest, and as many comments as before. Only then does the product get
+COMPARED BEFORE ANYTHING IS WRITTEN. The model goes into a throwaway firn project below the output root, `firn fmt` puts
+it into firn's canonical form, twice: the first writes out every name, which says what to import, the second writes the
+names short (si#1363), and an import firn then calls unneeded goes. Then `firn gen` writes the manifest from it with the
+template the kernel ships. That manifest has to be the YAML again: the same document, the same order wherever a name or
+a list is the author's, the same loaded manifest, and as many comments as before. Only then does the product get
 `src/firn/delivery/<product>.firn` and lose the YAML. On any difference nothing is written and the first differing path
 is named.
 
