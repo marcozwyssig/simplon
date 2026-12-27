@@ -5,6 +5,7 @@ in `test_image_per_platform_e2e.py`. GitHub's arm64 machine itself is seen by a 
 """
 from __future__ import annotations
 
+import json
 import re
 
 import pytest
@@ -393,3 +394,36 @@ def test_the_native_job_holds_no_write_scope_whatever_its_commands_ask_for(monke
     asked = cipipeline.scopes_of
     monkeypatch.setattr(cipipeline, "scopes_of", lambda spec: {**asked(spec), "checks": "write"})
     assert "write" not in _jobs(PLANNED)[BEFORE]["permissions"].values()
+
+
+# --- what a `test:report` of the release says about a level that moved ------------------------------------------------
+
+REPORTED = (PLANNED.replace("\nci:\n", """
+suites:
+  gates: [{ name: system, suite: tests/system, results: clear, junit: system.xml }]
+ci:
+""", 1).replace("      probe-arm64:", """      acceptance: { task: probe, with: { platform: linux/arm64 }, ci: { skip: "the release" } }
+      report: { task: "test:report" }
+      probe-arm64:""", 1).replace("attach, tag,", "test acceptance, test report, attach, tag,", 1))
+
+
+def _elsewhere(text: str) -> object:
+    said = _jobs(text)["release"]["env"].get("DELIVERY_TEST_ELSEWHERE")
+    return json.loads(said) if said else None
+
+
+def test_the_release_job_knows_which_job_ran_a_level_that_moved():
+    assert _elsewhere(REPORTED) == {"test-acceptance": {BEFORE: "green"}}
+
+
+def test_a_level_on_every_machine_is_said_to_be_planned_here_too():
+    text = REPORTED.replace("acceptance: { task: probe, with: { platform: linux/arm64 }", "acceptance: { task: probe, with: { platform: native }")
+    assert _elsewhere(text) == {"test-acceptance": {"": "", BEFORE: "green"}}
+
+
+@pytest.mark.parametrize("text", [
+    REPORTED.replace("test acceptance, ", ""),                                            # no level moved
+    REPORTED.replace("test report, ", ""),                                                # nothing reports
+    REPORTED.replace("ci: { native: [linux/arm64] }", "ci: { timeout_minutes: 90 }")])    # no other job
+def test_nothing_is_said_where_there_is_nothing_to_say(text):
+    assert _elsewhere(text) is None

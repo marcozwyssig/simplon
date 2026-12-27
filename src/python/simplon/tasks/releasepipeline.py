@@ -54,7 +54,8 @@ from simplon.manifest import load as manifest_load
 from simplon.manifest.load import Manifest
 from simplon.model import artifactschema, task, workflowschema
 from simplon.model.command import AggregateCommand, CiMatrix, CiRelease, EnvValue, ReleaseCommand, TaskCommand
-from simplon.tasks import cachehandoff, cipipeline, homebrewbinary, hostnative, image, site, taskgen, vsix, workflowgen
+from simplon.tasks import cachehandoff, cipipeline, homebrewbinary, hostnative, image, runreport, site, taskgen, vsix
+from simplon.tasks import workflowgen
 from simplon.tasks import release as release_task
 from simplon.tasks.docs_site import DocsSite
 
@@ -1411,6 +1412,8 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         # Every host job, not only those whose output the release consumes (the hand-off adds those): a smoke-only
         # host job that failed, or never got a machine, must stop the release, or a smoke nobody ran reads green.
         job = replace(job, needs=(*early, *job.needs))
+        if any(leaf.task == workflowgen.REPORT_TASK for _, leaf in leaves):
+            job = replace(job, env=(*job.env, *_levels_elsewhere(manifest, data, early, [line for line, _ in leaves])))
         if compared:
             # si#1261: after the host jobs and needed by nothing, so it never holds the release.
             labels_of = runners.resolve(ACROSS_CELLS_RUNNER, "si#1261")[1]
@@ -1939,6 +1942,23 @@ def _on_machines(selected: Sequence[cipipeline.Leaf], native: Sequence[str],
     # A machine is worth its job for what is about its platform, not for a command that runs on any.
     return {platform: on if not platform or any(leaf.words not in everywhere for leaf, _ in on) else []
             for platform, on in placed.items()}
+
+
+def _levels_elsewhere(manifest: Manifest, data: Mapping[str, object], early: Sequence[workflowschema.Job],
+                      here: Sequence[str]) -> tuple[workflowschema.RunnerEnv, ...]:
+    """si#1321: for the release job's `test:report`, the test levels the jobs `early` before it run: job -> `green`, which
+    is known because the release job needs it, or `advisory`, whose red would have stopped nothing (si#1248); and "" where
+    the job's own leaves `here` run the level too. They hand no results over. () for none."""
+    ran: dict[str, dict[str, str]] = {}
+    for each in early:
+        steps = [step for step in each.step if isinstance(step.command, TaskCommand)]
+        for verdict, words in (("green", {step.command_words for step in steps}),
+                               ("advisory", {step.command_words for step in steps if step.advisory})):
+            for slug in cipipeline._levels_of(manifest, data, words):
+                ran.setdefault(slug, {})[each.key] = verdict
+    mine = cipipeline._levels_of(manifest, data, here)
+    said = {slug: {**({"": ""} if slug in mine else {}), **jobs} for slug, jobs in ran.items()}
+    return (workflowschema.RunnerEnv(env_name=runreport.ELSEWHERE_ENV, env_value=json.dumps(said)),) if said else ()
 
 
 def _joined_before_the_tag(steps: Sequence[workflowschema.Step],

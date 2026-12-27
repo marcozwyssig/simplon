@@ -85,8 +85,9 @@ commit ─┬─ release-linux-arm64   the plan's leaves for linux/arm64: build,
   names. The command is red there when it needs it, and nothing says so when it does not.
 - `with: { platform: native }` on a product's own test runs it on every machine; a command that makes a file runs once,
   because only an archive and a test record can cross in parts.
-- Not built: handing the native job's test levels to a `test:report` in the aggregate, which calls them "not run". The host
-  jobs of si#686 have the same gap. Reopens when a product reports a level that moved.
+- A `test:report` in the aggregate names the job that ran a level before it, the host jobs of si#686 included, as a state of
+  its own beside passed and NOT RUN. `release` starts only after those jobs are green, so no results have to cross for that
+  (`DELIVERY_TEST_ELSEWHERE`). Not built: handing the single results over. Reopens when a product wants them in one report.
 - Not built: running the maker of such an input a second time in the native job. `ci: prepare:` already says that, and the
   product decides it. Reopens when a preparation for it costs too much in every other job.
 

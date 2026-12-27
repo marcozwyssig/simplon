@@ -786,3 +786,19 @@ def test_one_advisory_leaf_in_two_host_aggregates_crosses_as_two_records_compare
     cells = json.loads(rendered["jobs"]["advisory-across-cells"]["steps"][-1]["env"]["COMPARE"])["groups"][0]["cells"]
     assert [cell["cell"] for cell in cells] == ["test-native-macos", "test-native-windows"]
     assert len({cell["dir"] for cell in cells}) == 2
+
+
+@pytest.mark.parametrize("key, verdict", [("", "green"), ("advisory: true, ", "advisory")])
+def test_a_level_a_host_job_ran_is_named_for_the_releases_report(tmp_path, key, verdict):
+    """si#1321: the host jobs end green before `release` starts too, so its `test:report` names them the same way."""
+    text = _PRODUCT.replace("      unit: { task: ship }", f"""      unit: {{ task: ship }}
+      acceptance: {{ {key}task: ship }}
+      report: {{ task: "test:report" }}""").replace(
+        "depends_on: [native-macos-bin, native-macos-version]", "depends_on: [native-macos-bin, native-macos-version, acceptance]").replace(
+        "native-windows, attach,", "native-windows, test report, attach,").replace("\nci:\n", """
+suites:
+  gates: [{ name: system, suite: tests/system, results: clear, junit: system.xml }]
+ci:
+""", 1)
+    job = _rendered(text, tmp_path)["release.yml"]["jobs"]["release"]
+    assert json.loads(job["env"]["DELIVERY_TEST_ELSEWHERE"]) == {"test-acceptance": {"test-native-macos": verdict}}

@@ -83,8 +83,14 @@ ATTEMPT_ENV = "DELIVERY_TEST_ATTEMPT"
 #: Its last job: what each job was to run (`Unit` as JSON), and GitHub's `needs` context.
 PLAN_ENV = "DELIVERY_TEST_PLAN"
 NEEDS_ENV = "DELIVERY_TEST_NEEDS"
+#: In a release job (si#1321): the levels the jobs before it ran, as JSON: hand-in -> {job: `green` or `advisory`}, with
+#: "" for this job where it runs the level too. It starts only after those jobs ended green.
+ELSEWHERE_ENV = "DELIVERY_TEST_ELSEWHERE"
 
 STARTED, PASSED, FAILED, NOT_RUN = "started", "passed", "failed", "not-run"
+#: What a line says of a level another job ran: it is no result of this job's, and not a level nobody ran either.
+RAN_ELSEWHERE = "ran-elsewhere"
+_SAID_FIRST = {NOT_RUN: "NOT RUN - ", RAN_ELSEWHERE: "RAN ELSEWHERE - "}
 
 #: The levels a reader looks for whatever the product declares (`integration` only where one does).
 EXPECTED = ("unit", "system", "acceptance")
@@ -548,7 +554,7 @@ def _place(directory: Path, record: Mapping[str, object], dst: Path, heading: st
 def assemble(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, object]]], expected: Sequence[Entry],
              run: str = "", since: "float | None" = None) -> list[Line]:
     """The report's input from local hand-ins: those of `run`, without one those started since `since`, and without
-    either all of them, each with its time."""
+    either all of them, each with its time. A level the jobs before a release job ran (`ELSEWHERE_ENV`) names them."""
     shutil.rmtree(dst, ignore_errors=True)
     dst.mkdir(parents=True)
     seen: set[tuple[str, str, str]] = set()
@@ -557,8 +563,16 @@ def assemble(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, object]]],
               for path, record in taken]
     lines = [line for line in placed if line.heading]
     there = {record.get("slug") for _, record in taken}
+    elsewhere = json.loads(os.environ.get(ELSEWHERE_ENV) or "{}")
     for entry in expected:
-        if entry.slug not in there:
+        jobs = elsewhere.get(entry.slug, {})
+        for job in filter(None, jobs):
+            how = ("as advisory, so it may have been red there" if jobs[job] == "advisory" else
+                   "which ended green before this job started")
+            said = f"ran in the job {job}, {how}; its results are in that job"
+            _statement(dst, f"{entry.heading}: RAN IN {job}", "unknown", said)
+            lines.append(Line(f"{entry.heading} ({job})", RAN_ELSEWHERE, said))
+        if entry.slug not in there and (not jobs or "" in jobs):
             said = "not run in this run" if run or since is not None else "there are no results of it"
             _statement(dst, f"{entry.heading}: NOT RUN", "skipped", said)
             lines.append(Line(entry.heading, NOT_RUN, said))
@@ -624,7 +638,7 @@ def assemble_jobs(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, objec
 def _say(lines: Sequence[Line], dst: Path, expected: Sequence[Entry]) -> None:
     """The same sentences in the report's Environment, on the terminal and on the workflow run's page."""
     held = {entry.level for entry in expected}
-    said = {line.heading: f"{'NOT RUN - ' if line.state == NOT_RUN else ''}{line.said}" for line in lines}
+    said = {line.heading: _SAID_FIRST.get(line.state, "") + line.said for line in lines}
     for line in lines:
         (log.ok if line.state == PASSED else log.warn)(f"report: {line.heading}: {said[line.heading]}")
     said.update({level: "this product declares none" for level in EXPECTED if level not in held})

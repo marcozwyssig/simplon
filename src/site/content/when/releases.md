@@ -27,8 +27,10 @@ it is the one section held only to existing.
 
 This is M4.2 (images for every platform).
 
-**What a product has to do:** nothing. Each key below is opt-in, and a product that writes none of them generates the
-workflows it had.
+**What a product has to do:** nothing, with one exception. Each key below is opt-in, and a product that writes none of them
+generates the workflows it had, unless its release aggregate runs `test:report` and a test level of it runs on another
+host: that product runs `support github workflows` and commits the result. The report then names the job that ran the
+level, where it said "NOT RUN".
 
 **What a product can use now:**
 

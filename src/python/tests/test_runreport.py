@@ -434,3 +434,45 @@ def test_collecting_many_result_files_does_not_compare_each_with_every_other(tmp
     assert handin.record["cases"] == 150
     assert compared < 10 * count
     assert isinstance(runreport._claims(handins), frozenset)
+
+
+# --- si#1321: a level that ran in a job before the release job -------------------------------------------------------
+
+
+def test_a_level_another_job_ran_names_that_job_and_one_nobody_ran_is_not_run(product, monkeypatch, capsys):
+    # arrange
+    _, rendered = product
+    monkeypatch.setenv(runreport.ELSEWHERE_ENV, json.dumps({"system": {"release-linux-arm64": "green"}}))
+
+    # act
+    runreport.render(None)
+
+    # assert: neither passed here nor NOT RUN, and the level that ran nowhere still is
+    tree = _tree(rendered[0])
+    assert set(tree) == {"system: RAN IN release-linux-arm64", "unit: NOT RUN"}
+    assert tree["system: RAN IN release-linux-arm64"][0][1] == "unknown"
+    said = capsys.readouterr()
+    assert "RAN ELSEWHERE - ran in the job release-linux-arm64, which ended green before this job started" in said.out + said.err
+
+
+@pytest.mark.parametrize("ran_here", [True, False])
+def test_a_level_planned_here_too_answers_for_both(product, monkeypatch, ran_here):
+    # arrange: `platform: native`, a run on each machine
+    root, rendered = product
+    monkeypatch.setenv(runreport.ELSEWHERE_ENV, json.dumps({"system": {"": "", "release-linux-arm64": "green"}}))
+    if ran_here:
+        _handin(root / "build/reports/levels/system", SYSTEM)
+
+    # act
+    runreport.render(None)
+
+    # assert
+    assert set(_tree(rendered[0])) == {"system" if ran_here else "system: NOT RUN", "system: RAN IN release-linux-arm64",
+                                       "unit: NOT RUN"}
+
+
+def test_an_advisory_level_of_another_job_is_not_said_to_be_green(product, monkeypatch, capsys):
+    monkeypatch.setenv(runreport.ELSEWHERE_ENV, json.dumps({"system": {"test-native-windows": "advisory"}}))
+    runreport.render(None)
+    said = capsys.readouterr()
+    assert "as advisory, so it may have been red there" in said.out + said.err and "green" not in said.out + said.err

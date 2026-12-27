@@ -2558,8 +2558,9 @@ What the kernel writes:
     before the push, in a dry run too. Where the aggregate itself pushes, that is before the tag as well: `release` runs the push
     with `--dry-run` first, in every release. Where a promotion job pushes, `artifacts` builds on the tag, so the tag is
     already out. The image has to cross as an archive: `archive:` on the build and on the push.
-  - **A `test:report` in the aggregate** shows the test levels of its own job. A level command that moved to the native job
-    stands there as "not run", as one on another host does; its verdict is that job's.
+  - **A `test:report` in the aggregate** holds the results of its own job. A test level that ran in the native job, or in the
+    job of another host, stands there as "ran in" with that job's name: it was green, or the release job would not have
+    started, and its results are in that job. An `advisory: true` one may have been red there, and the report says so. A level that ran nowhere is still "NOT RUN".
   - **Machines and cost.** `linux/arm64` runs on `ubuntu-24.04-arm`, `linux/amd64` on `ubuntu-24.04`. They are free for a
     public repository; a private one pays for the minutes, which is why the kernel does not choose it for you. Name all
     but one platform of the image. A base image has to exist for the platform, as under emulation.
