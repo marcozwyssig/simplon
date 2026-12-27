@@ -167,6 +167,17 @@ def test_an_optional_name_with_no_value_is_simply_absent():
     assert values == {"API_URL": "https://api.example"}
 
 
+def test_blanks_and_line_breaks_at_the_two_ends_of_a_value_are_cut_off():
+    """What how/manifest.md promises (si#1412): a file read into a variable brings its last line break along."""
+    from simplon.adapters import portainer
+
+    env = parse_data(_WITH_BOTH_LISTS, ("portainer",)).environments["prod"]
+
+    values = portainer.stack_values(env, {"API_URL": " a\n", "APP_TITLE": "\tb c \n"})
+
+    assert values == {"API_URL": "a", "APP_TITLE": "b c"}
+
+
 def test_every_backend_a_matrix_names_can_be_checked_against_what_a_run_resolves():
     """THE SHAPE THAT WOULD HAVE CAUGHT si#293, and the reason it is here rather than over this
     repository's own manifest.
