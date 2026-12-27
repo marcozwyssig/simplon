@@ -458,7 +458,8 @@ def test_in_a_workflow_a_binary_without_its_record_came_from_another_job_of_the_
 
     # act / assert
     assert _stale(tree) == ""
-    assert "another job of this run" in "".join(capsys.readouterr())
+    said = "".join(capsys.readouterr())
+    assert "freshness NOT CHECKED" in said and "editor/build/firn/firn" in said, said
 
 
 def test_a_red_build_leaves_no_record_of_an_earlier_one(tree):

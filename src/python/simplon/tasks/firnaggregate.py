@@ -488,7 +488,9 @@ def stale(artifact: str, root: Path) -> str:
     try:
         if not record.is_file():
             if os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true":
-                log.info(f"{artifact}: {BINARY} came from another job of this run, which built it from this commit")
+                log.warn(f"{artifact}: freshness NOT CHECKED: {BINARY} is here without {posixpath.basename(SOURCES)}, the "
+                         f"record of what it was built from. In a workflow that is a binary another job of this run "
+                         f"handed over, and it is taken as built from this commit")
                 return ""
             return f"nothing says what it was built from ({SOURCES} is not there)"
         said = json.loads(record.read_text(encoding="utf-8"))

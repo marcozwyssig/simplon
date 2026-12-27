@@ -1483,8 +1483,8 @@ ci:
   `build:image` then refuses a binary that is not current, before docker starts, and names the projects that changed and
   the command that builds it. Current means by content: the files git tracks or would track in `editor/` and in every
   project it depends on, directly or not, are those the build read. A commit that touches none of them leaves the binary
-  current, and an edit you have not committed does not. In a workflow, a binary that another job of the run handed over is
-  taken as it is. A new builder image version alone does not make it stale.
+  current, and an edit you have not committed does not. In a workflow, a binary that another job of the run handed over
+  comes without the record of its sources: it is taken as it is, and a warning says `freshness NOT CHECKED`. A new builder image version alone does not make it stale.
 - **A file context needs BuildKit** (`--build-context`), the builder that `docker build` uses since
   Docker 23 and the one the kernel image carries.
 
