@@ -699,6 +699,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
     # si#1219: the kernel's own M2 and template, and the product's manifest as a model
     ("simplon.manifest.modelfiles", "stage"): _GENERATED,
     ("simplon.tasks.modelmigrate", "_checked"): _GENERATED,
+    ("simplon.tasks.modelmigrate", "_shortened"): _GENERATED,
     ("simplon.tasks.modelmigrate", "_write"): _GENERATED,
     ("simplon.tasks.maven", "pack"): _GENERATED,
     ("simplon.tasks.migrate", "migrate"): _GENERATED,

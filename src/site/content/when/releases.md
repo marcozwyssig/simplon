@@ -52,17 +52,20 @@ submodules: { task: "vcs:submodules" }`. One that hid the command that way may d
 **Also in this release:** the kernel pins its own 0.92.0 image (TODO-PIN-PR: the number of the pin pull request that
 follows v0.92.0).
 
-## 0.92.0
+## 0.91.0
 
 This is M2.4 (every product on its model), the part before the products move.
 
-**What a product has to do:** nothing. A product on a firn model whose `firn.pin` names a version keeps that version.
+**What a product has to do:** a product on YAML does nothing. A product on a firn model runs
+`./<product>.sh support github workflows` and commits the result: the generated jobs name the firn image they pull. One
+whose `firn.pin` names a version keeps that version.
 
 **What changed in every release:**
 
 - **A delivery model is written with imports and short names** (si#1363): `task = pack` where it was
   `task = product.myctl.myctl.pack`. `support model migrate` writes it that way, and `firn fmt` keeps it so. A model in full
-  names works as before ([short names](../../how/manifest/#from-yaml-to-a-firn-model)).
+  names works as before; one with short names needs v0.30.0 in the product's own `fmt` commands too
+  ([short names](../../how/manifest/#from-yaml-to-a-firn-model)).
 - **The kernel starts firn v0.30.0** (si#1363) where a product names no version of its own; it was v0.27.1. The machine
   pulls the new image once.
 
@@ -87,8 +90,7 @@ its own then needs zstd, or on Linux docker, on its PATH.
   (si#1384) on a self-hosted machine, as the publishing job does. They fetch the repository anew each time
   ([which jobs](../../how/manifest/#a-job-that-can-publish)).
 
-**Also in this release:** the kernel pins its own 0.89.0 image (TODO-PIN-PR: the number of the pin pull request that
-follows v0.89.0).
+**Also in this release:** the kernel pins its own 0.89.0 image (#1394).
 
 ## 0.89.0
 
