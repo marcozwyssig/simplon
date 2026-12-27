@@ -432,13 +432,69 @@ def test_a_change_in_a_project_the_editor_is_built_over_makes_it_stale_naming_th
     change(tree.root)
     said = _stale(tree)
     assert "src/b" in said and "src/a" not in said, said
+    assert "new.firn" in said or "m.firn" in said, said
+
+
+def _repository(path):
+    """`path` as a git repository of its own, with what it holds committed."""
+    for argv in (["init", "-q"], ["add", "-A"],
+                 ["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "x"]):
+        subprocess.run(["git", "-C", str(path), *argv], check=True)
+
+
+@pytest.mark.parametrize("inside", ["src/b", "src/b/lib"], ids=["the-project-is-one", "the-project-holds-one"])
+@pytest.mark.parametrize("registered", [True, False], ids=["submodule", "nested-repository"])
+def test_a_change_inside_a_repository_of_its_own_makes_it_stale(tree, inside, registered):
+    # arrange: the outer git lists such a directory as one entry, whatever is in it
+    own = tree.root / inside
+    own.mkdir(exist_ok=True)
+    (own / "x.firn").write_text("package x\n")
+    _repository(own)
+    if registered:
+        subprocess.run(["git", "-C", str(tree.root), "rm", "-rq", "--cached", "--ignore-unmatch", inside], check=True)
+        subprocess.run(["git", "-C", str(tree.root), "-c", "advice.addEmbeddedRepo=false", "add", inside], check=True)
+    assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 0
+    assert _stale(tree) == ""
+
+    # act
+    (own / "x.firn").write_text("package changed\n")
+
+    # assert
+    assert "src/b" in _stale(tree) and "x.firn" in _stale(tree)
+
+
+def test_a_project_with_no_file_at_all_cannot_be_told(tree, capsys):
+    (tree.root / ".gitignore").write_text("build/\nsrc/b/\n")
+    subprocess.run(["git", "-C", str(tree.root), "rm", "-rq", "--cached", "src/b"], check=True)
+    assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 1
+    said = "".join(capsys.readouterr())
+    assert tree.argv is None and "could not tell" in said and "src/b" in said
+
+
+def test_what_firn_and_gradle_write_is_no_change_where_git_does_not_ignore_it(tree):
+    # arrange: no .gitignore for them; one file under build/ is the product's own, tracked
+    (tree.root / ".gitignore").unlink()
+    kept = tree.root / "src/a/build/kept.txt"
+    kept.parent.mkdir()
+    kept.write_text("tracked")
+    subprocess.run(["git", "-C", str(tree.root), "add", "src/a/build/kept.txt"], check=True)
+    assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 0
+
+    # act / assert
+    for name in ("build/firn/projects/binary.log", ".gradle/x", ".firn-cache/x"):
+        (tree.root / "src/a" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tree.root / "src/a" / name).write_text("written by the build")
+    assert _stale(tree) == ""
+    kept.write_text("edited")
+    assert "build/kept.txt" in _stale(tree)
 
 
 def test_a_project_the_editor_newly_depends_on_makes_it_stale(tree):
     assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 0
     with (tree.root / "src/b/firn.toml").open("a") as toml:
         toml.write('[dependencies]\n"c" = { path = "../c" }\n')
-    assert "src/b, src/c" in _stale(tree)
+    said = _stale(tree)
+    assert "src/b (firn.toml)" in said and "src/c (not built in before)" in said, said
 
 
 def test_a_binary_another_hand_put_there_or_one_with_no_record_is_not_current(tree):

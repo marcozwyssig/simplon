@@ -47,7 +47,7 @@ FILES = ("firn.toml", "build.gradle.kts", "settings.gradle.kts", ".gitignore")
 #: What `build` leaves, relative to the product root, and what the workspace's settings name.
 BINARY = f"{AGGREGATE}/build/firn/firn"
 ARGUMENTS = f"{AGGREGATE}/build/firn/lsp.args"
-#: What the binary was built from, beside it (si#1128): its own sha256 and one digest per project folder.
+#: What the binary was built from, beside it (si#1128): its own sha256 and one digest per file of each project folder.
 SOURCES = f"{AGGREGATE}/build/firn/firn.sources.json"
 #: The task that builds it, and the firn release the aggregate behaviour needs (firn#1460, D4).
 TASK = "build:editor-binary"
@@ -437,9 +437,14 @@ def only_refusal(image: str, where: str = "") -> str:
     return ""
 
 
-def _built_over(root: Path) -> dict[str, str]:
-    """The folder of each project the editor's binary is built over, its own included -> a digest of the files in it
-    that git tracks or would track (si#1128). ValueError when that cannot be told."""
+#: What firn and Gradle write into a project folder. Left out where git does not track it, so that a project whose
+#: `.gitignore` does not cover it is not "changed" by its own build.
+_WRITTEN = ("build", ".gradle", ".firn-cache")
+
+
+def _built_over(root: Path) -> dict[str, dict[str, str]]:
+    """The folder of each project the editor's binary is built over, its own included -> the files in it that git tracks
+    or would track, each with a digest (si#1128). ValueError when that cannot be told."""
     folders, waiting = set(), [AGGREGATE]
     while waiting:
         folder = waiting.pop()
@@ -451,25 +456,50 @@ def _built_over(root: Path) -> dict[str, str]:
             path = need.get("path") if isinstance(need, Mapping) else None
             if isinstance(path, str):
                 waiting.append(posixpath.normpath(posixpath.join(folder, path)))
-    return {folder: _digest(root, folder) for folder in sorted(folders)}
+    found = {folder: _digests(root / folder) for folder in sorted(folders)}
+    empty = [folder for folder, files in found.items() if not files]
+    if empty:
+        raise ValueError(f"git lists no file of {', '.join(empty)} under {root}, so a change there would not be seen")
+    return found
 
 
-def _digest(root: Path, folder: str) -> str:
-    listed = gitops.git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", folder)
-    if not listed.ok or not listed.out:
-        raise ValueError(f"git lists no file of {folder} under {root}"
-                         + (f": {listed.err.strip()}" if listed.err.strip() else ""))
-    digest = hashlib.sha256()
-    for name in sorted(set(filter(None, listed.out.split("\0")))):
-        path = root / name
+def _digests(at: Path) -> dict[str, str]:
+    """Every file below `at` that git tracks or would track, relative to it, with what it holds. Asked from inside `at`,
+    so a folder in a submodule is answered by the submodule's own git; a repository inside it, which git lists as one
+    entry, is asked itself."""
+    def listed(*flags: str) -> list[str]:
+        said = gitops.git(at, "ls-files", "-z", *flags)
+        if not said.ok:
+            raise ValueError(f"git cannot list the files of {at}: {said.err.strip()}")
+        return [name for name in said.out.split("\0") if name]
+
+    found: dict[str, str] = {}
+    own = [name for name in listed("--others", "--exclude-standard") if name.split("/", 1)[0] not in _WRITTEN]
+    for name in {*listed("--cached"), *own}:
+        path = at / name
         if path.is_symlink():
-            held = b"link " + os.fsencode(os.readlink(path))
+            found[name] = f"link {os.readlink(path)}"
         elif path.is_file():
-            held = b"file " + _sha256(path).encode()
-        else:
-            continue    # tracked and deleted: not there, as for the build
-        digest.update(os.fsencode(name) + b"\0" + held + b"\0")
-    return digest.hexdigest()
+            found[name] = _sha256(path)
+        elif path.is_dir() and (path / ".git").exists():
+            found |= {posixpath.join(name, inner): held for inner, held in _digests(path).items()}
+        elif path.is_dir() and any(path.iterdir()):
+            raise ValueError(f"{path} is a submodule to git and holds files without being a repository, so what is in it "
+                             f"cannot be told")
+        # Else tracked and deleted, or a submodule that is not initialised: not there, as for the build.
+    return found
+
+
+def _changed(then: Mapping[str, str] | None, now: Mapping[str, str] | None) -> str:
+    """What differs in one project folder: the files, the first few by name."""
+    if then is None or now is None:
+        return "not built in before" if then is None else "no longer built in"
+    names = sorted(name for name in {*then, *now} if then.get(name) != now.get(name))
+    return ", ".join(names[:_NAMED]) + (f" and {len(names) - _NAMED} more" if len(names) > _NAMED else "")
+
+
+#: How many changed files of a project the refusal names.
+_NAMED = 5
 
 
 def _sha256(path: Path) -> str:
@@ -500,7 +530,8 @@ def stale(artifact: str, root: Path) -> str:
     except (OSError, ValueError, KeyError, TypeError) as e:
         return f"could not tell what it was built from ({type(e).__name__}: {e})"
     changed = [folder for folder in sorted({*now, *then}) if now.get(folder) != then.get(folder)]
-    return f"changed since it was built: {', '.join(changed)}" if changed else ""
+    return ("changed since it was built: "
+            + ", ".join(f"{folder} ({_changed(then.get(folder), now.get(folder))})" for folder in changed)) if changed else ""
 
 
 def _bound(file: str) -> dict[str, str]:
