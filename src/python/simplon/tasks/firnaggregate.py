@@ -39,6 +39,7 @@ from simplon.adapters import docker, hostpath
 from simplon.kernel import log
 from simplon.manifest import context, layout, outputs, treeform
 from simplon.tasks import buildcopy, firneditor, firngen, generated, gitops, imagefile, profiles, toolchain
+from simplon.tasks.hostnative import FOREIGN
 
 #: The aggregate's folder at the product root (D1, fixed: no manifest key, one consumer and no collision).
 AGGREGATE = "editor"
@@ -438,8 +439,11 @@ def only_refusal(image: str, where: str = "") -> str:
 
 
 #: What firn and Gradle write into a project folder. Left out where git does not track it, so that a project whose
-#: `.gitignore` does not cover it is not "changed" by its own build.
+#: `.gitignore` does not cover it is not "changed" by its own build. At any depth: a project below it writes there too.
 _WRITTEN = ("build", ".gradle", ".firn-cache")
+
+#: The mode git records a submodule with.
+_SUBMODULE = "160000"
 
 
 def _built_over(root: Path) -> dict[str, dict[str, str]]:
@@ -468,25 +472,30 @@ def _digests(at: Path) -> dict[str, str]:
     so a folder in a submodule is answered by the submodule's own git; a repository inside it, which git lists as one
     entry, is asked itself."""
     def listed(*flags: str) -> list[str]:
-        said = gitops.git(at, "ls-files", "-z", *flags)
+        said = gitops.git(at, "ls-files", "-z", *flags, without=FOREIGN)
         if not said.ok:
             raise ValueError(f"git cannot list the files of {at}: {said.err.strip()}")
         return [name for name in said.out.split("\0") if name]
 
     found: dict[str, str] = {}
-    own = [name for name in listed("--others", "--exclude-standard") if name.split("/", 1)[0] not in _WRITTEN]
-    for name in {*listed("--cached"), *own}:
+    own = [name for name in listed("--others", "--exclude-standard") if not {*name.split("/")[:-1]} & {*_WRITTEN}]
+    # "<mode> <sha> <stage>\t<name>"; the mode says what git records there, whatever stands there now.
+    tracked = {name: entry.split(" ", 1)[0] for entry, _, name in (line.partition("\t") for line in
+                                                                   listed("--cached", "--stage"))}
+    for name in {*tracked, *own}:
         path = at / name
         if path.is_symlink():
             found[name] = f"link {os.readlink(path)}"
         elif path.is_file():
             found[name] = _sha256(path)
+        elif name in tracked and tracked[name] != _SUBMODULE:
+            continue    # tracked and deleted, or a folder now, whose files git lists as untracked
         elif path.is_dir() and (path / ".git").exists():
             found |= {posixpath.join(name, inner): held for inner, held in _digests(path).items()}
         elif path.is_dir() and any(path.iterdir()):
             raise ValueError(f"{path} is a submodule to git and holds files without being a repository, so what is in it "
                              f"cannot be told")
-        # Else tracked and deleted, or a submodule that is not initialised: not there, as for the build.
+        # Else a submodule that is not initialised: not there, as for the build.
     return found
 
 

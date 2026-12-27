@@ -1484,7 +1484,8 @@ ci:
   `build:image` then refuses a binary that is not current, before docker starts, and names the files that changed, by project, and
   the command that builds it. Current means by content: the files git tracks or would track in `editor/` and in every
   project it depends on, directly or not, are those the build read; what firn and Gradle write there (`build/`, `.gradle/`,
-  `.firn-cache/`) counts only where git tracks it. A commit that touches none of them leaves the binary
+  `.firn-cache/`, at any depth) counts only where git tracks it, so a new source folder named `build` counts once it is
+  added with `git add`. A commit that touches none of them leaves the binary
   current, and an edit you have not committed does not. In a workflow, a binary that another job of the run handed over
   comes without the record of its sources: it is taken as it is, and a warning says `freshness NOT CHECKED`. A new builder image version alone does not make it stale.
 - **A file context needs BuildKit** (`--build-context`), the builder that `docker build` uses since

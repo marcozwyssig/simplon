@@ -471,6 +471,38 @@ def test_a_project_with_no_file_at_all_cannot_be_told(tree, capsys):
     assert tree.argv is None and "could not tell" in said and "src/b" in said
 
 
+def test_a_git_hooks_environment_does_not_make_an_unchanged_tree_stale(tree, tmp_path_factory, monkeypatch):
+    # arrange: built outside the hook, asked inside one that belongs to another repository
+    other = tmp_path_factory.mktemp("other")
+    (other / "x").write_text("x")
+    _repository(other)
+    with (tree.root / ".gitignore").open("a") as rules:
+        rules.write("*.log\n")
+    (tree.root / "src/b/run.log").write_text("ignored by the root's own rules")
+    assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 0
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(other / ".git/index"))
+
+    # act / assert
+    assert _stale(tree) == ""
+
+
+def test_a_tracked_file_replaced_by_a_folder_is_a_change_and_no_submodule(tree):
+    # arrange
+    (tree.root / "src/b/part").write_text("a file")
+    subprocess.run(["git", "-C", str(tree.root), "add", "src/b/part"], check=True)
+    assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 0
+
+    # act
+    (tree.root / "src/b/part").unlink()
+    (tree.root / "src/b/part").mkdir()
+    (tree.root / "src/b/part/x.firn").write_text("package x\n")
+
+    # assert
+    said = _stale(tree)
+    assert "submodule" not in said and "src/b (part, part/x.firn)" in said, said
+
+
 def test_what_firn_and_gradle_write_is_no_change_where_git_does_not_ignore_it(tree):
     # arrange: no .gitignore for them; one file under build/ is the product's own, tracked
     (tree.root / ".gitignore").unlink()
@@ -481,7 +513,7 @@ def test_what_firn_and_gradle_write_is_no_change_where_git_does_not_ignore_it(tr
     assert firnaggregate.build(BUILD, image=ONLY, file="editor") == 0
 
     # act / assert
-    for name in ("build/firn/projects/binary.log", ".gradle/x", ".firn-cache/x"):
+    for name in ("build/firn/projects/binary.log", ".gradle/x", ".firn-cache/x", "sub/build/x", "sub/deep/.gradle/x"):
         (tree.root / "src/a" / name).parent.mkdir(parents=True, exist_ok=True)
         (tree.root / "src/a" / name).write_text("written by the build")
     assert _stale(tree) == ""
