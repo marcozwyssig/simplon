@@ -552,6 +552,14 @@ def test_show_prints_the_manifest_and_nothing_else(client, product, monkeypatch,
     assert capsys.readouterr().out == MANIFEST
 
 
+def test_a_model_whose_carrier_is_a_virtual_machine_is_refused(client, product):
+    """si#1423: what firn makes is read by the same reader as a YAML."""
+    from simplon.manifest import environments
+    client.answers(MANIFEST + "carriers:\n  lab: { proxmox: { node: pve1, kind: vm } }\n")
+    with pytest.raises(ValueError, match="A carrier is an LXC today"):
+        environments.parse_data(product.manifest_data(), valid_backends=())
+
+
 def test_a_re_render_of_the_launchers_reads_the_model(client, product):
     from simplon.tasks import launchers
     client.answers(MANIFEST.replace("with:", "env: { pass: [DEMO_TOKEN_X, OTHER] }, with:"))

@@ -1172,7 +1172,8 @@ def _pulumi(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token: s
             refresh = ("pulumi refresh --run-program --yes --non-interactive --target '**RulesLegacy::rules' "
                        "--target '**OptionsLegacy::options' && ")
     argv = [
-        "docker", "run", "--rm",
+        # The platform the provider's file is for, whatever DOCKER_DEFAULT_PLATFORM says (si#1413): its name ends in it.
+        "docker", "run", "--rm", "--platform", "linux/" + provider.name.removesuffix(".tar.gz").rsplit("-", 1)[-1],
         # THROUGH `hostpath.translate`, and the guard that insisted is right: on si#201's container
         # route the kernel is itself a container and the daemon resolves a `-v` source against the HOST,
         # so handing it `/src` creates an empty directory and mounts that - rc 0, no message, and a

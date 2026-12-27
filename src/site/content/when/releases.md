@@ -27,10 +27,14 @@ it is the one section held only to existing.
 
 This is M4.4 (packages through the Nexus, and clear messages).
 
-**What a product has to do:** only a product whose environment has `backend: portainer` with a `repository:` looks at the values it hands
-over (si#1412). A `$` in one now arrives. **Where somebody doubled it by hand (`a$$b` for `a$b`), or put the value in quotes, take that
-back before the next `deploy up`**: the doubled one would now arrive as `a$$b`, and the quoted one is refused by its name. Every
-other value that arrived right still does. A carrier with `proxmox: kind: vm` is refused now: write `kind: lxc`, which is what `deploy carrier` made of it all along
+**What a product has to do:** a product whose environment has `backend: portainer` with a `repository:` looks at the values it hands over
+before its next `deploy up` (si#1412). Each now arrives as it was given, so what somebody did by hand to get one through has to go:
+
+- a `$` that was doubled: `a$$b` used to arrive as `a$b`, and now as `a$$b`;
+- quotes around a value: they used to be taken off, and now they arrive. In a value in double quotes, write a real line break for `\n`;
+- `${NAME}` or `$NAME` in a value: compose used to put another value there. Write out what it stood for.
+
+Every other value that arrived right still does. A carrier with `proxmox: kind: vm` is refused now: write `kind: lxc`, which is what `deploy carrier` made of it all along
 (si#1423).
 
 On a machine with `DELIVERY_NEXUS_URL`, a command that writes the server's address into a file git holds is now
@@ -48,10 +52,10 @@ red; `npm install` does that when it adds a package. Run such a line with `DELIV
 - **An image build loads through it, too** (si#1054), when its Dockerfile mounts one of the files `build:image` offers: `simplon-npm`, `simplon-maven`,
   `simplon-gradle` or `simplon-nuget`.
 - **The end of a run says once more what it loaded past the server** (si#1054), pip included.
-- **A value arrives through Portainer as it was given, or is refused** (si#1412), also for a stack that Portainer clones. It used to
-  arrive changed, and nothing said so: `a$b$$c` as `a$c`, and `x #y` as `x`. What cannot arrive is refused before anything is changed, with the name of
-  the variable and never its value: a line break, a ` #`, a quote at the start, a blank at an end
-  ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)). With `compose:`, a value with a `#` at its start is no longer refused.
+- **A value arrives through Portainer as it was given** (si#1412), also for a stack that Portainer clones. It used to arrive changed there, and
+  nothing said so: `a$b$$c` as `a$c`, and `x #y` as `x`. A line break, a ` #` and a quote at the start arrive too, so a PEM key can be a
+  value; with `compose:` these were refused. Blanks and line breaks at the two ends of a value are cut off, as before
+  ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)).
 - **`deploy carrier` no longer fails at GitHub's request limit** (si#1413). Pulumi's Proxmox provider is loaded once per machine, from an
   address that the limit does not count, checked against a sha256 the kernel pins, and kept. When it cannot be loaded, the run says so
   before anything is changed.

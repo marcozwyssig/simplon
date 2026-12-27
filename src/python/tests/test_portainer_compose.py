@@ -97,36 +97,23 @@ def test_the_route_is_tightened_before_the_text_is_sent(behind_the_proxy, monkey
     assert rc == 0 and done == [f"check {name}", "registry", f"tighten {name}", "stack", f"closed {name}", f"register {name}"]
 
 
-@pytest.mark.parametrize("value", ["two\nlines", "a #b", "'quoted'"])
-def test_a_value_that_would_not_arrive_is_refused_before_the_route_is_touched(behind_the_proxy, monkeypatch, value):
-    # arrange
-    env, done = behind_the_proxy
-    monkeypatch.setenv("SHOP_WORD", value)
-    # act
-    with pytest.raises(portainer.PortainerError) as refused:
-        portainer.PortainerBackend().deploy(env, VERSION)
-    # assert
-    assert "SHOP_WORD" in str(refused.value) and value not in str(refused.value) and done == []
+#: What compose changes or cuts in an env file, beside what the kernel writes in its place (si#1412, measured).
+QUOTED = [("two\nlines", '"two\nlines"'), ("a #b", '"a #b"'), ("'quoted'", "\"'quoted'\""), ('"q" $x\\n', '"\\"q\\" $$x\\\\n"'),
+          (" a", '" a"'), ("a\t", '"a\t"'), ("\u00a0a", '"\u00a0a"')]
 
 
-@pytest.mark.parametrize("value", ["two\nlines", "a #b", "'quoted'"])
-def test_a_value_that_would_not_arrive_is_refused_before_anything_is_asked(product, calls, monkeypatch, value):
-    # arrange
-    env = product(_document(required=["SHOP_WORD"]))
-    monkeypatch.setenv("SHOP_WORD", value)
-    # act
-    with pytest.raises(portainer.PortainerError) as refused:
-        portainer.PortainerBackend().deploy(env, VERSION)
-    # assert
-    assert "SHOP_WORD" in str(refused.value) and value not in str(refused.value) and calls[1] == []
+@pytest.mark.parametrize(("value", "held"), QUOTED)
+def test_a_value_that_would_not_arrive_as_it_is_goes_in_quotes_and_is_read_back(value, held):
+    # act / assert
+    assert portainer.written({"SHOP_WORD": value}) == {"SHOP_WORD": held}
+    assert portainer.stack_env({"Env": [{"name": "SHOP_WORD", "value": held}]}) == {"SHOP_WORD": value}
 
 
-@pytest.mark.parametrize("value", [" a", "a ", "a\t", "\u00a0a"])
-def test_a_value_with_a_blank_at_an_end_is_refused(value):
-    # act / assert: it is dropped on the way, or compose fails when the document was sent
-    with pytest.raises(portainer.PortainerError, match="SHOP_WORD would not arrive"):
-        portainer.written({"SHOP_WORD": value})
-    assert portainer.written({"SHOP_WORD": "a b", "EMPTY": ""}) == {"SHOP_WORD": "a b", "EMPTY": ""}
+@pytest.mark.parametrize(("held", "value"), [("'x #y'", "x #y"), ("'a$b\\n'", "a$b\\n"), ("'it\\'s'", "it's"), ('"x #y"', "x #y"),
+                                             ('"l1\\nl2"', "l1\nl2"), ('"a\\$b\\q"', "a$b\\q"), ("a$$b", "a$b"), ("it's", "it's"), ("'", "'")])
+def test_a_value_somebody_quoted_by_hand_before_is_read_as_its_containers_have_it(held, value):
+    # act / assert: a running stack holds it like that until its next deployment
+    assert portainer.stack_env({"Env": [{"name": "SHOP_WORD", "value": held}], "GitConfig": {"URL": "x"}}) == {"SHOP_WORD": value}
 
 
 def test_a_value_with_a_dollar_is_sent_doubled_and_read_back_as_it_was(product, calls, monkeypatch):
@@ -142,8 +129,8 @@ def test_a_value_with_a_dollar_is_sent_doubled_and_read_back_as_it_was(product, 
     assert portainer.stack_env({"Env": sent, "GitConfig": {"URL": "x"}})["SHOP_WORD"] == "a$b$$c"
 
 
-@pytest.mark.parametrize("value", ["#abc", "a\t#b", "a#b", "a\rb"])
-def test_a_value_that_arrives_is_not_refused(value):
+@pytest.mark.parametrize("value", ["#abc", "a\t#b", "a#b", "a\rb", "a b", "it's", "a\\b", "a\\", ""])
+def test_a_value_that_arrives_is_sent_as_it_is(value):
     # act / assert: only ` #` begins a comment and only a line feed ends a value (si#1412, measured)
     assert portainer.written({"SHOP_WORD": value}) == {"SHOP_WORD": value}
 
