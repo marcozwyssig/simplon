@@ -40,6 +40,10 @@ submodules: { task: "vcs:submodules" }`. One that hid the command that way may d
 - **`build:editor-binary` hands on its binary as a file** (si#1128): bind it with `produces: { file: <entry> }` and name
   the entry in an image's `contexts:`. The image is then refused when a project the binary was built over has changed
   since. A product that does not bind it sees no change.
+- **The test report names the module of a test that two modules both have** (si#1373): `adds() [core]` and `adds() [app]`
+  instead of `adds()` and `adds() [2]`. For TRX files and raw Allure results it also ends a loss: allure took two such
+  results for retries of one test and showed only the last, so a red test could stand there green. The exit code of the
+  test command was right all along. With one module nothing changes.
 
 **Also in this release:** the kernel pins its own 0.92.0 image (TODO-PIN-PR: the number of the pin pull request that
 follows v0.92.0).

@@ -113,7 +113,7 @@ def test_a_gradle_run_is_in_the_report_without_a_merge_line(product):
     # assert: one report, both modules' tests under the level, last week's not, and the gate named as not run
     assert len(rendered) == 1
     tree = _tree(rendered[0])
-    assert sorted(tree["unit"]) == [("demo.CalcTest.adds", "passed"), ("demo.CalcTest.adds [2]", "passed")]
+    assert sorted(tree["unit"]) == [("demo.CalcTest.adds [app]", "passed"), ("demo.CalcTest.adds [core]", "passed")]
     assert tree["system: NOT RUN"][0][1] == "skipped"
     assert not any("OldTest" in name for name in rendered[0])
 
@@ -192,6 +192,74 @@ def test_the_products_own_directory_wins_and_no_test_is_there_twice(product):
         _write(root / "mine/1-result.json", raw)
     _typed(["test", "unit"], body)
     assert _tree(rendered[0])["unit"] == [("adds", "passed")]
+
+
+# --- the module of a test two modules both have (si#1373) -------------------------------------------------
+
+
+@pytest.mark.parametrize("path, module", [
+    ("core/build/test-results/test/TEST-a.xml", "core"),
+    ("build/test-results/test/TEST-a.xml", ""),
+    ("build/libs/core/test-results/test/TEST-a.xml", "libs/core"),
+    ("a/core/target/surefire-reports/TEST-a.xml", "a/core"),
+    ("tests/Core.Tests/TestResults/a.trx", "tests/Core.Tests"),
+    ("core/build/allure-results/1-result.json", "core"),
+    ("build/reports/python/unit.xml", None),
+])
+def test_the_module_is_read_off_where_the_build_tool_wrote_the_file(path, module):
+    assert runreport.module_of(path) == module
+
+
+def test_a_red_test_two_modules_have_names_its_module_and_a_test_of_one_module_keeps_its_name(product):
+    # arrange
+    root, rendered = product
+    other = GREEN.replace("adds", "only")
+    files = {"core": ("CalcTest", GREEN), "app": ("CalcTest", RED), "lib": ("Other", other), ".": ("CalcTest", GREEN)}
+
+    # act
+    _typed(["test", "unit"], lambda: [_write(root / module / f"build/test-results/test/TEST-demo.{name}.xml", text)
+                                      for module, (name, text) in files.items()], rc=1)
+
+    # assert
+    assert sorted(_tree(rendered[0])["unit"]) == [
+        ("demo.CalcTest.adds [app]", "failed"), ("demo.CalcTest.adds [core]", "passed"),
+        ("demo.CalcTest.adds [the product root]", "passed"), ("demo.CalcTest.only", "passed")]
+
+
+def test_one_module_that_runs_a_test_in_two_tasks_is_numbered_as_before(product):
+    root, rendered = product
+    _typed(["test", "unit"], lambda: [_write(root / f"core/build/test-results/{task}/TEST-demo.CalcTest.xml")
+                                      for task in ("test", "slowTest")])
+    assert sorted(_tree(rendered[0])["unit"]) == [("demo.CalcTest.adds", "passed"), ("demo.CalcTest.adds [2]", "passed")]
+
+
+def test_two_modules_allure_results_of_one_test_do_not_hide_each_other(product):
+    # arrange: one history id is one test to allure, so the red one would be a retry of the green one
+    root, rendered = product
+    dirs = [f"{module}/build/allure-results" for module in ("core", "app")]
+    (root / "demo.yaml").write_text(MANIFEST.replace("  gates:", f"  report: {{ merge: {json.dumps(dirs)} }}\n  gates:"))
+    context._current = ProductContext("demo", root, root / "demo.yaml")
+
+    # act
+    _typed(["test", "unit"], lambda: [_write(root / at / f"{status}-result.json", json.dumps(
+        {"uuid": status, "name": "adds", "status": status, "historyId": "h", "labels": []}))
+        for at, status in zip(dirs, ("failed", "passed"))], rc=1)
+
+    # assert
+    assert sorted(_tree(rendered[0])["unit"]) == [("adds [app]", "passed"), ("adds [core]", "failed")]
+    ids = [json.loads(text)["historyId"] for name, text in rendered[0].items() if name.endswith("-result.json")
+           and "adds" in text]
+    assert len(set(ids)) == 2
+
+
+def test_two_modules_trx_of_one_test_name_their_module(product):
+    root, rendered = product
+    trx = ('<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results>'
+           '<UnitTestResult testName="Demo.Adds" outcome="Passed"/></Results></TestRun>')
+    _typed(["test", "unit"], lambda: [_write(root / f"tests/{module}/TestResults/r.trx", trx)
+                                      for module in ("A.Tests", "B.Tests")])
+    texts = "".join(text for name, text in rendered[0].items() if name.endswith(".trx"))
+    assert "Demo.Adds [tests/A.Tests]" in texts and "Demo.Adds [tests/B.Tests]" in texts
 
 
 # --- test:unit --------------------------------------------------------------------------------------------
