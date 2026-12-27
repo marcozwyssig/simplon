@@ -61,7 +61,9 @@ This is M4.1 (the gaps the products work around).
 **What a product has to do:** a product whose manifest has a `submodules:` entry without `task:` under `support git` deletes
 that entry, or the load refuses it by name: `{}`, and also one that only wrote `hidden: true`, `help:` or `ci:`. A product
 that uses `support git submodules` places it: `support: groups: git: commands: submodules: { task: "vcs:submodules" }`. An
-entry that names the task and `hidden: true` loads as before, and can go.
+entry that names the task and `hidden: true` loads as before, and can go. A product with `handoffs: cache`,
+or with a derived job on a GitHub-hosted platform cell that fetches a toolchain file, runs `support github workflows` and
+commits the result.
 
 **What changed in every release:**
 
@@ -80,6 +82,18 @@ entry that names the task and `hidden: true` loads as before, and can go.
   `firn-workspace.toml` lists, with one verdict per project
   ([with what](../../with-what/phases/#test)). A derived CI can call them at the root, where the tasks for one project
   are red for want of a `firn.toml`.
+- **With `handoffs: cache` a hand-off holds exactly the one expected file and is refused otherwise** (si#1389), before
+  anything of it is written into the checkout. Each consuming job gets one more step, which checks that this holds on its
+  machine ([how](../../how/manifest/#handoffs---files-between-jobs-through-the-actions-cache)).
+- **A hosted platform cell takes a toolchain file from the run's cache only when the entry holds exactly the expected
+  files** (si#1389). Otherwise a warning says so and the file is downloaded, as from an empty cache. A file over 2 GiB is
+  not saved there.
+- **A generated workflow over 500 KB is refused with its size and the way out** (si#1389): GitHub starts no job of such a
+  file. The scripts of the steps above stand once in a file, under a YAML anchor, and every further step names it. An
+  `actionlint` before 1.7.10 reports those lines as errors.
+- **Generated workflows pin `actions/cache` by commit, with the version beside it** (si#1389), because these checks are
+  written against what that version does. A tool that updates it in a generated file turns `test generated` red; it moves
+  with the kernel.
 - **The directory template says how an AsciiDoc document is laid out** (si#1396), and `support layout` names what stands
   elsewhere inside `src/adoc`. It refuses nothing, and a tree without `src/adoc` sees no change
   ([the parts, what docToolchain needs, and how to move](../../how/manifest/#an-asciidoc-document)).

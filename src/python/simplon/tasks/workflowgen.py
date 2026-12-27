@@ -64,6 +64,7 @@ import re
 import shlex
 import textwrap
 import urllib.parse
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
@@ -114,10 +115,10 @@ SETUP_PYTHON_ACTION = "actions/setup-python@v5"
 UPLOAD_ACTION = "actions/upload-artifact@v4"
 DOWNLOAD_ACTION = "actions/download-artifact@v8"
 
-#: si#1265: the two halves of actions/cache a derived host job keeps its toolchain downloads across runs with,
-#: pinned by tag like the hand-off pair (`dist_cache_steps`).
-CACHE_RESTORE_ACTION = "actions/cache/restore@v4"
-CACHE_SAVE_ACTION = "actions/cache/save@v4"
+#: si#1265: the two halves of actions/cache a derived host job keeps its toolchain downloads across runs with
+#: (`dist_cache_steps`): the pair `cachehandoff` pins, and says why by commit.
+CACHE_RESTORE_ACTION = cachehandoff.RESTORE_ACTION
+CACHE_SAVE_ACTION = cachehandoff.SAVE_ACTION
 
 #: si#862: the three actions the derived `docs` and `pages` jobs of release.yml deploy a website with (si#851's
 #: pair). Pinned by tag like the checkout, at the versions simplon's hand-written jobs ran green with.
@@ -2142,14 +2143,16 @@ DIST_CACHE_RESTORE_NOTE = """si#1265: `{names}` is fetched in this job by url an
 machine starts with an empty download cache, so every run downloaded it again and one stalled transfer turned the
 cell red (firn run 50295149501). The kernel's download cache directory for that sha256 is
 restored from the run's cache first, keyed by the sha256 and a short hash of the url, the file name and the mirrors - what a cache
-entry must match to be used, so a key that hits is an entry the kernel takes. A hit is still no verdict: `build:fetch`'s body copies
+entry must match to be used, so a key that hits is an entry the kernel takes. An entry is
+taken only when it holds exactly the expected files (si#1389); otherwise a warning says so and the file is downloaded.
+A hit is still no verdict: `build:fetch`'s body copies
 the file out and checks its sha256 on the copy before anything uses it, and a cold cache still downloads. Not
 retried: Marco chose the cache over a retry policy (si#1265); a stall on a cold cache is red with the url, the one
 attempt and the time it took."""
 DIST_CACHE_SAVE_NOTE = """si#1265: the download cache directory saved under its key when the restore above
 missed, whatever the job's verdict: `build:fetch` writes an entry there only after the sha256 matched, so a
-download a later step failed after is still kept. Nothing to save (the fetch failed, or never ran) is a warning of
-the action's, never the job's verdict."""
+download a later step failed after is still kept. Nothing to save (the fetch failed, or never ran) saves nothing. What
+no run would take again is not saved either, and a warning says so. Neither is the job's verdict."""
 
 
 def toolchain_files(manifest: Manifest, steps: "Sequence[Step]", where: str) -> tuple[str, ...]:
@@ -2167,30 +2170,33 @@ def toolchain_files(manifest: Manifest, steps: "Sequence[Step]", where: str) -> 
 def dist_cache_steps(names: "Sequence[str]",
                      artifacts: "Mapping[str, artifactsection.Declared]") -> tuple[list[Step], list[Step]]:
     """si#1265: for each toolchain file a host job fetches, an actions/cache restore of the kernel's download cache
-    directory for its pinned sha256 (before the leaves) and a save of it (after them). A name that is no `kind: file`
+    directory for its pinned sha256 (before the leaves; `cachehandoff.restore_download`) and a save of it (after them). A name that is no `kind: file`
     entry with a sha256 gets neither: `build:compile` refuses it when it runs, so no cache stands in for a verdict."""
     restores: list[Step] = []
     saves: list[Step] = []
     pinned: dict[tuple[str, str], list[str]] = {}
+    files: dict[tuple[str, str], str] = {}
     for name in names:
         entry = artifacts.get(name)
         if entry is not None and entry.kind == "file" and entry.sha256:
             # The url as declared: a `{version}` read at run time cannot move the bytes without moving the sha256.
             # si#1299: the mirrors too, or an entry one delivered would be restored, and refused, after it was renamed.
-            source = hashlib.sha256("\n".join((entry.url, entry.path.rsplit("/", 1)[-1], *entry.mirrors))
+            file = entry.path.rsplit("/", 1)[-1]
+            source = hashlib.sha256("\n".join((entry.url, file, *entry.mirrors))
                                     .encode()).hexdigest()[:12]
             pinned.setdefault((entry.sha256, source), []).append(name)
+            files[entry.sha256, source] = file
     for (sha256, source), named in pinned.items():
         step_id = f"dist_{sha256[:12]}_{source}"
         cache = {"path": DIST_CACHE_PATH.format(sha256=sha256), "key": DIST_CACHE_KEY.format(sha256=sha256, source=source)}
         said = ", ".join(named)
-        restores.append(Step(note=DIST_CACHE_RESTORE_NOTE.format(names=said),
-                             verbatim={"name": f"Restore the download cache for {said}", "id": step_id,
-                                       "uses": CACHE_RESTORE_ACTION, "with": cache}))
-        saves.append(Step(note=DIST_CACHE_SAVE_NOTE,
-                          verbatim={"name": f"Save the download cache for {said}",
-                                    "if": f"${{{{ always() && steps.{step_id}.outputs.cache-hit != 'true' }}}}",
-                                    "uses": CACHE_SAVE_ACTION, "with": cache}))
+        made, savable, when = cachehandoff.restore_download(
+            said, step_id, cache, sha256=sha256, file=files[sha256, source],
+            note=DIST_CACHE_RESTORE_NOTE.format(names=said), save_note=DIST_CACHE_SAVE_NOTE)
+        restores += _steps_of(made)
+        saves += _steps_of([savable])
+        saves.append(Step(verbatim={"name": f"Save the download cache for {said}",
+                                    "if": when, "uses": CACHE_SAVE_ACTION, "with": cache}))
     return restores, saves
 
 
@@ -2289,10 +2295,49 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
         lines += _render_job(_cleanup_job(jobs, workflow.key), expanded=(Step(verbatim=cleanup.body),),
                              crossing=handoff.Handoff((), {}, {}, {}), artifacts={}, manifest=manifest,
                              product=product, workflow=workflow.key, workflow_extras=workflow.extras, conditions={})
-    text = "\n".join(lines).rstrip("\n") + "\n"
+    text = _scripts_once("\n".join(lines).rstrip("\n") + "\n")
 
     validate(text, where=f"workflow '{workflow.key}'")
+    _within_the_limit(text, f"workflow '{workflow.key}'")
     return text
+
+
+#: "Each workflow file in the .github/workflows directory must be 500 KB or smaller to trigger a run" (GitHub's limits page,
+#: read 2026-12-27). Read as the smaller of the two meanings of KB; a file of 684,562 bytes was refused that day.
+MAX_BYTES = 500_000
+
+
+def _within_the_limit(text: str, where: str) -> None:
+    size = len(text.encode())
+    if size > MAX_BYTES:
+        raise ValueError(f"{where} is {size:,} bytes, and GitHub starts no job of a workflow file over {MAX_BYTES:,} bytes "
+                         f"(500 KB). Take commands out of it: a command with a `ci: {{ cadence: ... }}` gets a workflow file "
+                         f"of its own, and jobs declared under `workflows:` can be split over two entries. Each file "
+                         f"that crosses between two jobs adds steps on both sides, so fewer of those help too")
+
+
+#: Stands before the name `_dumped_step` gives a script, until `_scripts_once` has read it. YAML writes this character only
+#: escaped, so no text of a product can hold it, whatever a script of its own writes.
+_NAMED = "\0"
+_ANCHORED = re.compile(rf"^( +)run: {_NAMED}([\w-]+) \|\n((?:\1 +.*\n|\n)+)", re.M)
+
+
+def _scripts_once(text: str) -> str:
+    """`text` with each script `_dumped_step` gave a name written where it first stands, under an anchor, and named after
+    that. A step whose script only begins like that one keeps its own text."""
+    count = Counter(found[2] for found in _ANCHORED.finditer(text))
+    written: dict[str, str] = {}
+
+    def once(found: "re.Match[str]") -> str:
+        indent, name, body = found.groups()
+        if count[name] > 1 and name not in written:
+            written[name] = body.rstrip()
+            return f"{indent}run: &{name} |\n{body}"
+        if written.get(name) != body.rstrip():
+            return f"{indent}run: |\n{body}"
+        # The blank line the renderer puts between two jobs belongs to the file, not to the script.
+        return f"{indent}run: *{name}\n" + "\n" * (len(body) - len(body.rstrip("\n")) - 1)
+    return _ANCHORED.sub(once, text)
 
 
 #: What the generated file says about the two steps nobody wrote in the manifest. Emitted as a comment
@@ -3125,6 +3170,11 @@ def _dumped_step(step: Mapping[str, object], indent: str) -> list[str]:
     """One verbatim step as a YAML list item, dumped so a multi-line `run:` block keeps its shape."""
     text = yaml.dump([_plain(step)], Dumper=_BlockDumper, sort_keys=False, default_flow_style=False,
                      allow_unicode=True, width=100)
+    if anchor := cachehandoff.anchor(step.get("run")):
+        text = text.replace("  run: |\n", f"  run: {_NAMED}{anchor} |\n", 1)
+    version = cachehandoff.PINNED_VERSIONS.get(str(step.get("uses")))
+    if version:
+        text = text.replace(f"uses: {step['uses']}\n", f"uses: {step['uses']} # {version}\n", 1)
     return [f"{indent}{line}".rstrip() for line in text.rstrip("\n").splitlines()]
 
 

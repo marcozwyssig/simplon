@@ -12,6 +12,7 @@ clean a self-hosted machine do not run: they would stop containers this test doe
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -109,7 +110,8 @@ class Runner:
         self.jobs = yaml.safe_load(workflow)["jobs"]
         self.tmp, self.origin, self.env, self.inputs = tmp, origin, env, inputs
         self.results: dict[str, dict] = {}
-        self.artifacts, self.cache = tmp / "artifacts", {}
+        self.artifacts, self.cache = tmp / "artifacts", tmp / "cache"
+        self.cache.mkdir()
         self.said: dict[str, str] = {}
         self.ran: dict[str, list[str]] = {}
 
@@ -182,6 +184,7 @@ class Runner:
         work.mkdir(parents=True)
         temp.mkdir()
         shared = {**self.env, "GITHUB_WORKSPACE": str(work), "RUNNER_TEMP": str(temp), "GITHUB_JOB": key,
+                  "RUNNER_TOOL_CACHE": str(self.tmp / key / "tools"),
                   "RUNNER_OS": "Linux", "GITHUB_REPOSITORY": githubstandin.REPO, "GITHUB_RUN_ID": "77",
                   "GITHUB_STEP_SUMMARY": str(temp / "summary"), "GITHUB_ACTIONS": "true",
                   **{k: self._filled(v, context) for k, v in (job.get("env") or {}).items()}}
@@ -189,15 +192,17 @@ class Runner:
         self.ran[key] = []
         for step in job["steps"]:
             if not self._holds(step.get("if"), context, ok):
+                context["steps"][step.get("id") or f"skipped {len(self.ran[key])}"] = {"outputs": {}, "outcome": "skipped"}
                 continue
             name = str(step.get("name") or step.get("uses") or step.get("run"))
             self.ran[key].append(str(step.get("run") or step.get("uses")).strip())
             with_ = {k: self._filled(v, context) for k, v in (step.get("with") or {}).items()}
             if "uses" in step:
-                outputs, code, text = self._action(step["uses"], with_, work), 0, ""
+                outputs, code, text = self._action(step["uses"], with_, work, self._path(shared, temp)), 0, ""
             else:
                 outputs, code, text = self._shell(step, context, shared, work, temp)
-            context["steps"][step.get("id") or name] = {"outputs": outputs}
+            context["steps"][step.get("id") or name] = {
+                "outputs": outputs, "outcome": "success" if code == 0 else "failure"}
             said.append(f"=== {key}: {name} -> {code}\n{text}")
             ok = ok and (code == 0 or bool(step.get("continue-on-error")))
         self.said[key] = "\n".join(said)
@@ -205,19 +210,25 @@ class Runner:
                 "outputs": {k: self._filled(v, context) for k, v in (job.get("outputs") or {}).items()}}
 
     def _shell(self, step: dict, context: dict, shared: dict, work: Path, temp: Path) -> tuple[dict, int, str]:
-        out, paths = temp / "output", temp / "path"
+        out = temp / "output"
         out.write_text("", encoding="utf-8")
-        added = paths.read_text(encoding="utf-8").split() if paths.exists() else []
         env = {**shared, **{k: self._filled(v, context) for k, v in (step.get("env") or {}).items()},
-               "GITHUB_OUTPUT": str(out), "GITHUB_PATH": str(paths)}
-        env["PATH"] = ":".join([*reversed(added), env["PATH"]])
+               "GITHUB_OUTPUT": str(out), "GITHUB_PATH": str(temp / "path"), "PATH": self._path(shared, temp)}
         flags = ["-eo", "pipefail"] if step.get("shell") == "bash" else ["-e"]
         done = subprocess.run(["bash", "--noprofile", "--norc", *flags, "-c", self._filled(step["run"], context)],
                               cwd=work / step.get("working-directory", "."), env=env, text=True, timeout=600,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         return dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines()), done.returncode, done.stdout
 
-    def _action(self, uses: str, with_: dict[str, str], work: Path) -> dict[str, str]:
+    @staticmethod
+    def _path(shared: dict, temp: Path) -> str:
+        """PATH with what earlier steps added, the last one first."""
+        added = (temp / "path").read_text(encoding="utf-8").splitlines() if (temp / "path").exists() else []
+        return ":".join([*reversed(added), shared["PATH"]])
+
+    def _action(self, uses: str, with_: dict[str, str], work: Path, path: str) -> dict[str, str]:
+        """The cache steps run the tar command of actions/cache on Linux, as test_workflow_cachehandoff.py's stand-in
+        does, with the zstd this job has on PATH: what the entry holds is read by the steps after it."""
         action = uses.partition("@")[0]
         if action == "actions/checkout":
             assert not any(work.iterdir())
@@ -232,16 +243,19 @@ class Runner:
         if action == "actions/download-artifact":
             shutil.copytree(self.artifacts / with_["name"], with_["path"])
             return {}
-        if action == "actions/cache/save":
-            self.cache[with_["key"]] = (with_["path"], (work / with_["path"]).read_bytes())
-            return {}
-        if action == "actions/cache/restore":
-            held = self.cache.get(with_["key"])
-            if held and with_.get("lookup-only") != "true":
-                assert held[0] == with_["path"]
-                (work / held[0]).parent.mkdir(parents=True, exist_ok=True)
-                (work / held[0]).write_bytes(held[1])
-            return {"cache-hit": "true" if held else ""}
+        if action.startswith("actions/cache/"):
+            entry = self.cache / hashlib.sha256((with_["key"] + "\n" + with_["path"]).encode()).hexdigest()
+            env = {**os.environ, "PATH": path}
+            if action == "actions/cache/save":
+                subprocess.run(["tar", "--posix", "-cf", str(entry), "-P", "-C", str(work), with_["path"],
+                                "--use-compress-program", "zstdmt"], env=env, check=True)
+                return {}
+            hit = entry.exists()
+            if hit and with_.get("lookup-only") != "true":
+                hit = subprocess.run(["tar", "-xf", str(entry), "-P", "-C", str(work), "--use-compress-program", "unzstd"],
+                                     env=env).returncode == 0
+                assert not (work / with_["path"]).exists(), "the action itself wrote the entry into the checkout"
+            return {"cache-hit": "true" if hit else ""}
         raise AssertionError(f"the workflow uses {uses}, which this runner does not play")
 
 
@@ -327,6 +341,10 @@ def test_a_real_release_tags_once_and_publishes_both_platforms_under_one_tag(tmp
     done = Release(tmp_path, registry, dry_run=False, handoffs=handoffs)
 
     assert set(done.results.values()) == {"success"}, done.said
+    # The cache route names the artifact alone, because each job hands on under an output of its own.
+    part = "app-oci" if handoffs else f"app-oci@{derived.BEFORE}"
+    assert f"=== release: Take {part} into build/cells/{derived.BEFORE} -> 0" in done.said
+    assert ("=== release: See that this machine keeps app-oci whole -> 0" in done.said) == bool(handoffs)
     assert done.tags() == [VERSION] and _git(done.origin, "rev-parse", f"{VERSION}^{{commit}}") == done.head
     index = done.index()
     assert index is not None and sorted(

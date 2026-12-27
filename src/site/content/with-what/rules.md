@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 684 | nothing - the declaration had no working meaning |
+| diagnosis | 685 | nothing - the declaration had no working meaning |
 | expression rule | 94 | something it could otherwise have said |
-| **all load-time refusals** | **778** | |
+| **all load-time refusals** | **779** | |
 
 si#1321 added three diagnoses around a release aggregate's `ci: { native: }`: a platform GitHub hosts no Linux machine for,
 a platform nothing in the release is built for, and an image with more than one platform left for the `artifacts` job,
@@ -87,6 +87,8 @@ si#1056 added one diagnosis: a `release:image` of an image that has a `local:` n
 
 si#1360 added one diagnosis around an image's `secrets:`: a value that is no variable's name, a token written there
 included (the message does not repeat it).
+
+si#1389 added one diagnosis: a workflow file over 500 KB, of which GitHub starts no job.
 
 si#1371 added two diagnoses around a `kind: file` entry's `executable:`: a value that is neither true nor false, and the
 key on an entry without `url:`, which nothing reads.

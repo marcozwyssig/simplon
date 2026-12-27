@@ -280,8 +280,31 @@ def test_a_failed_download_says_its_one_attempt_the_time_it_took_and_what_the_ca
     assert held in err
 
 
+def test_a_record_that_is_not_a_declared_url_is_never_printed(product, cache, monkeypatch, capsys):
+    """It may come out of a cache, and a line of a log can mean something to the runner that reads it."""
+    # arrange: at both places a record is read
+    text = "https://example.org/other\n::notice::a second line"
+    _cached(cache, url=text)
+    dest = product / "build" / "dist" / "plain.bin"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(ARCHIVE)
+    dest.with_name("plain.bin.url").write_text(text)
+
+    def stalled(url, dest, **kwargs):
+        raise transfer.DownloadError(f"could not download {url}: TimeoutError: timed out")
+    monkeypatch.setattr(transfer, "download", stalled)
+
+    # act
+    rc = fetchfile.fetch(name="plain")
+
+    # assert
+    said = "".join(capsys.readouterr())
+    assert rc == 1 and "another url" in said
+    assert "a second line" not in said and "example.org/other" not in said
+
+
 @pytest.mark.parametrize("entry,said", [
-    ({"url": "https://mirror.example.org/plain.bin"}, "for https://mirror.example.org/plain.bin, not this url"),
+    ({"url": "https://mirror.example.org/plain.bin"}, "for another url, not this url"),
     ({"body": b"another file"}, f"with sha256 {hashlib.sha256(b'another file').hexdigest()}, not the declared one"),
     ({}, "could not be read (PermissionError: unreadable)"),
 ])

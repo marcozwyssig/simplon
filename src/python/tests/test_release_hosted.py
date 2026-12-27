@@ -450,14 +450,18 @@ def test_a_host_job_restores_its_toolchain_cache_by_sha256_before_its_leaves_and
     names = [step.get("name") or step.get("run") or step.get("uses") for step in steps]
 
     restore, save = _cache_steps(job)
+    ready = next(at for at, name in enumerate(names) if str(name).startswith("Make the download cache"))
 
     cache = {"path": f"${{{{ runner.tool_cache }}}}/simplon/dist/{_GRAALVM_MACOS}", "key": _MACOS_KEY}
     assert steps[restore]["uses"] == workflowgen.CACHE_RESTORE_ACTION and steps[restore]["with"] == cache
-    assert restore == names.index(workflowgen.HOST_ARCH_CHECK_NAME) + 1
+    assert ready == names.index(workflowgen.HOST_ARCH_CHECK_NAME) + 1 and restore == ready + 2
+    assert all(step["shell"] == "bash" for step in (steps[ready], steps[ready + 1], steps[restore + 1]))
     assert restore < next(at for at, name in enumerate(names) if "build native-macos-bin" in str(name))
     assert save == len(steps) - 1
     assert steps[save]["uses"] == workflowgen.CACHE_SAVE_ACTION and steps[save]["with"] == cache
-    assert steps[save]["if"] == f"${{{{ always() && steps.{steps[restore]['id']}.outputs.cache-hit != 'true' }}}}"
+    assert steps[save - 1]["if"] == (f"${{{{ always() && steps.{steps[ready + 1]['id']}.outcome == 'success' "
+                                     f"&& steps.{steps[restore]['id']}.outputs.cache-hit != 'true' }}}}")
+    assert steps[save]["if"] == f"${{{{ always() && steps.{steps[save - 1]['id']}.outputs.save == 'yes' }}}}"
 
 
 def test_each_host_job_caches_the_toolchains_its_own_leaves_name_and_no_other_job_caches_any(tmp_path):
@@ -488,9 +492,9 @@ def test_a_toolchain_name_that_is_no_pinned_file_gets_no_cache_and_one_sha256_ge
 
     restores, saves = workflowgen.dist_cache_steps(["jdk", "bin", "undeclared", "jdk-again"], artifacts)
 
-    assert [step.verbatim["with"]["key"] for step in restores] == [_key("a" * 64, "https://x/j.zip", "jdk.zip")]
-    assert restores[0].verbatim["name"] == "Restore the download cache for jdk, jdk-again"
-    assert len(saves) == 1
+    assert [step.verbatim["with"]["key"] for step in restores if "with" in step.verbatim] == [_key("a" * 64, "https://x/j.zip", "jdk.zip")]
+    assert restores[2].verbatim["name"] == "Restore the download cache for jdk, jdk-again"
+    assert len(saves) == 2
     assert workflowgen.dist_cache_steps(["bin", "undeclared"], artifacts) == ([], [])
 
 
@@ -503,7 +507,7 @@ def test_a_moved_url_mirror_or_file_name_with_the_same_sha256_is_another_key(mov
     before = artifactsection.declared({"artifacts": {"j": body}})
     after = artifactsection.declared({"artifacts": {"j": {**body, **moved}}})
 
-    keys = [workflowgen.dist_cache_steps(["j"], each)[0][0].verbatim["with"]["key"] for each in (before, after)]
+    keys = [workflowgen.dist_cache_steps(["j"], each)[0][2].verbatim["with"]["key"] for each in (before, after)]
 
     assert keys[0] != keys[1] and all(key.startswith(f"simplon-dist-{'a' * 64}-") for key in keys)
 
