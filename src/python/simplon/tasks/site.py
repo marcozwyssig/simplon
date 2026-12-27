@@ -485,16 +485,21 @@ def _drop_refusals(cache: Path) -> None:
 
     Hugo 0.148.2 keeps a 403 as the answer to `resources.GetRemote` and never asks again: one refusal, and every later build on this
     machine is red, also when the server answers. Measured: a 404, a 429 and a 500 are not kept. An entry is the answer as it came,
-    so its first line says which it is; what does not start as an HTTP answer is left alone. An entry that cannot be removed is said, and
+    so its first line says which it is; what does not start as an HTTP answer is left alone, and so is a file that a link reaches outside
+    the cache. An entry that cannot be removed is said, and
     hugo then decides whether this build needs it.
     """
     for entry in sorted(cache.glob("*/filecache/getresource/*")):
         try:
+            if not entry.is_file() or not entry.resolve().is_relative_to(cache.resolve()):
+                continue
             with entry.open("rb") as answer:
                 status = re.match(rb"HTTP/[\d.]+ ([45]\d\d[^\r\n]*)", answer.readline(200))
             if status is None:
                 continue
             entry.unlink()
+        except FileNotFoundError:
+            continue                          # gone already, which is what was wanted
         except OSError as exc:
             log.warn(f"a refused download may be kept in hugo's cache and could not be removed ({exc}); hugo does not ask again for one")
             continue

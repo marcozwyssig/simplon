@@ -18,12 +18,12 @@ PARAMS = yaml.safe_load((SITE / "hugo.yaml").read_text(encoding="utf-8"))["param
 
 
 @pytest.mark.parametrize("section", [PARAMS["search"]["flexsearch"], PARAMS["mermaid"]], ids=["flexsearch", "mermaid"])
-def test_a_script_is_a_file_of_the_checkout_with_its_licence_beside_it(section):
+def test_a_script_is_a_file_of_the_checkout_with_its_licence_published(section):
     # arrange
     script = SITE / "assets" / section["js"]
 
-    # act
-    licence = script.with_name(script.name.replace(".min.js", ".LICENSE"))
+    # act: Hugo serves static/ as it is, so the licence lies beside the script on the website
+    licence = SITE / "static" / section["js"].replace(".min.js", ".LICENSE")
 
     # assert: a `base` would send the theme to an address again
     assert set(section) == {"js"}
@@ -37,5 +37,6 @@ def test_the_browser_draws_with_the_mermaid_the_build_checked_with():
     # act
     drawn = PARAMS["mermaid"]["js"]
 
-    # assert: on a new pin, take the file and the licence of that version from the npm package
-    assert drawn == f"js/mermaid-{checked}.min.js"
+    # assert
+    assert drawn == f"js/mermaid-{checked}.min.js", \
+        f"copy dist/mermaid.min.js and LICENSE of mermaid@{checked}, and name the file in src/site/hugo.yaml"

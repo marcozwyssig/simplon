@@ -1131,6 +1131,52 @@ def test_a_kept_refusal_that_cannot_be_dropped_is_said_and_hugo_decides(monkeypa
     assert str(refused) in said.out + said.err and "Permission denied" in said.out + said.err
 
 
+def test_a_refusal_behind_a_link_out_of_the_cache_is_not_touched(monkeypatch, tmp_path):
+    # arrange: the glob follows a linked directory, and what lies there is not the cache's
+    outside = tmp_path / "outside" / "filecache" / "getresource" / "1"
+    outside.parent.mkdir(parents=True)
+    outside.write_bytes(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+    cache = tmp_path / site_task.CACHE_DIR
+    cache.mkdir(parents=True)
+    (cache / "website").symlink_to(tmp_path / "outside")
+
+    # act
+    site_task._drop_refusals(cache)
+
+    # assert
+    assert outside.exists()
+
+
+def test_a_directory_among_the_kept_answers_is_passed_over_without_a_word(tmp_path, capsys):
+    # arrange
+    cache = tmp_path / site_task.CACHE_DIR
+    (cache / "website" / "filecache" / "getresource" / "1").mkdir(parents=True)
+
+    # act
+    site_task._drop_refusals(cache)
+
+    # assert
+    said = capsys.readouterr()
+    assert said.out + said.err == ""
+
+
+def test_a_refusal_that_is_gone_already_is_no_warning(monkeypatch, tmp_path, capsys):
+    # arrange: another build on this cache was faster
+    refused = _kept_answer(tmp_path, "1", b"HTTP/1.1 403 Forbidden\r\n\r\n")
+
+    def gone(self, missing_ok=False):
+        raise FileNotFoundError(2, "No such file or directory", str(self))
+
+    # act
+    with monkeypatch.context() as patch:
+        patch.setattr(type(refused), "unlink", gone)
+        site_task._drop_refusals(tmp_path / site_task.CACHE_DIR)
+
+    # assert
+    said = capsys.readouterr()
+    assert said.out + said.err == ""
+
+
 def test_the_diagram_sweep_does_not_read_the_theme_out_of_the_cache(tmp_path):
     # arrange: the cache now holds the theme module's OWN Markdown, inside the product root. A product
     # whose site source is the product root would otherwise have every hextra page swept for diagrams,

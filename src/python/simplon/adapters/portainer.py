@@ -622,7 +622,8 @@ def written(values: "Mapping[str, str]") -> dict[str, str]:
     return {name: one(value) for name, value in values.items()}
 
 
-#: What compose reads in double quotes: `$$`, and a `\` with what follows. A `\` before anything else stands for itself.
+#: What is read back in double quotes: `$$`, and a `\` before one of `_ESCAPED`. Compose reads `\a`, `\b`, `\f`, `\v` and `\0nnn` there too;
+#: `written` makes none of them, so here they stay as they are.
 _QUOTED = re.compile(r"\$\$|\\(.)", re.DOTALL)
 _ESCAPED = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", '"': '"', "$": "$"}
 
@@ -1071,7 +1072,11 @@ def start(target: PortainerTarget) -> str:
 
 
 def stack_env(stack: dict) -> dict[str, str]:
-    """The values of the stack as its containers have them: Portainer holds them as `written` made them."""
+    """The values of the stack as its containers have them: Portainer holds them as `written` made them.
+
+    A few forms that a person wrote by hand before `written` quoted (si#1412) are read as stored and not as the container has them, until
+    the next deployment writes them anew: `\\a`, `\\b`, `\\f`, `\\v` and `\\0nnn` in double quotes, `a #b` without quotes, and a quoted
+    value with ` #c` after it."""
     pairs = stack.get("Env") or []
     return {str(pair["name"]): _read(str(pair.get("value") or "")) for pair in pairs
             if isinstance(pair, dict) and pair.get("name")} if isinstance(pairs, list) else {}
