@@ -67,8 +67,7 @@ commits the result.
   elsewhere inside `src/adoc`. It refuses nothing, and a tree without `src/adoc` sees no change
   ([the parts, what docToolchain needs, and how to move](../../how/manifest/#an-asciidoc-document)).
 
-**Also in this release:** the kernel pins its own 0.91.0 image (TODO-PIN-PR: the number of the pin pull request that
-follows v0.91.0).
+**Also in this release:** the kernel pins its own 0.91.0 image (#1400).
 
 ## 0.91.0
 
