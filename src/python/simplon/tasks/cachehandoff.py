@@ -19,7 +19,8 @@ WHAT EACH SIDE DOES
 A HAND-OFF HOLDS EXACTLY THE ONE EXPECTED FILE, and is refused otherwise. `actions/cache/restore` hands an entry to `tar`
 as it is and has no input that only fetches. But it decompresses with the program of that name on PATH. So for that one
 step a program of this module keeps the entry as it came and gives `tar` an empty archive, and the step after it reads
-the entry: it lists it, takes the one file as a stream, and compares the sha256.
+the entry: it lists it, takes the one file as a stream, and compares the sha256. `restore_download` restores the download
+cache of a host job (si#1265) the same way, whatever `handoffs:` says.
 
 TWO THINGS THE CACHE ASKS FOR. An entry is found again only under the same PATH TEXT and the same COMPRESSION (both are
 hashed into its version). So the archive lies at one relative path in the checkout on every machine, for the time between
@@ -38,9 +39,14 @@ from typing import NamedTuple
 from simplon.adapters import docker
 from simplon.adapters.tools import BIN_DIR
 
-#: The two halves of actions/cache, at the tag firn measured the way across machines with (si#1389).
-SAVE_ACTION = "actions/cache/save@v4"
-RESTORE_ACTION = "actions/cache/restore@v4"
+#: The two halves of actions/cache, the only ones a generated workflow uses. Pinned by commit, unlike the actions that are
+#: pinned by tag: `KEPT_SCRIPT` and the programs of `_KEEP` are written against what this version calls. Before moving it,
+#: read getTarArgs, getDecompressionProgram and getCompressionMethod in the new bundle. The renderer writes the version
+#: behind the commit (`PINNED_VERSIONS`), where update tools and people read it.
+_COMMIT = "0057852bfaa89a56745cba8c7296529d2fc39830"
+SAVE_ACTION = f"actions/cache/save@{_COMMIT}"
+RESTORE_ACTION = f"actions/cache/restore@{_COMMIT}"
+PINNED_VERSIONS = {SAVE_ACTION: "v4.3.0", RESTORE_ACTION: "v4.3.0"}
 
 #: The archive's directory in the checkout, there only between the step that writes it and the one that takes it away.
 DIRECTORY = ".simplon-handoff"
@@ -61,9 +67,9 @@ with the sha256 that job handed on. A missing or a different archive is red here
 nobody read for 7 days, and the ones read longest ago when the repository's cache is full; then only a full re-run helps."""
 
 #: The head of every script here. `red` writes one line whatever the values hold (the runner reads a line that starts with
-#: `::` as a command), and `$SAYS` is `warning` where the hand-off changes no verdict.
+#: `::` as a command), and `$SAYS` is `warning` where the step changes no verdict.
 _HEAD = r"""red() {
-  echo "::${SAYS:-error}::the hand-off $NAMED $(printf '%s' "$1" | tr '\n\r' '  ')"
+  echo "::${SAYS:-error}::${WHAT:-the hand-off} $NAMED $(printf '%s' "$1" | tr '\n\r' '  ')"
   exit 1
 }
 ws="$(cd -- "${GITHUB_WORKSPACE:?}" && pwd -P)"
@@ -153,11 +159,11 @@ echo "key=$key" >> "$GITHUB_OUTPUT"
 echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
 """
 
-#: Before the entry is fetched: the tar command of actions/cache@v4 (its bundle, read 2026-12-27) on a small archive, with
+#: Before the entry is fetched: the tar command of actions/cache v4.3.0 (its bundle, read 2026-12-27) on a small archive, with
 #: the tar it picks on each system. Red when the archive is not kept whole or anything of it is written, so the fetch never
 #: runs on a machine where that would not hold. A step of its own, because GITHUB_PATH counts from the next step on.
 KEPT_SCRIPT = _HEAD + r"""keep="$temp/simplon-whole"
-no() { rm -f -- "$keep/on"; red "from $FROM is not fetched: this machine would not keep its entry whole ($1)"; }
+no() { rm -f -- "$keep/on"; red "${FROM:+from $FROM }is not fetched: this machine would not keep its entry whole ($1)"; }
 tar=tar; with=unzstd
 case "${RUNNER_OS:-}" in
   macOS) if command -v gtar >/dev/null; then tar=gtar; fi ;;
@@ -206,6 +212,34 @@ if [ "$found" != "$SHA256" ]; then
   red "from $FROM is not what that job handed on: sha256 $found, and it handed on $SHA256"
 fi
 if [ -n "$INTO" ]; then mkdir -p -- "$INTO" && cd -- "$INTO"; fi
+"""
+
+#: What puts the programs of `_KEEP` on PATH for the download cache. No zstd out of docker here: a platform cell has none.
+DOWNLOAD_READY_SCRIPT = _HEAD + _KEEP
+
+#: Takes the download cache's directory out of the entry: that directory, the file and its record, once each and nothing
+#: else. The names are only compared; where the files go is this machine's own download cache. The sha256 stays with
+#: `build:fetch`, which rules on its copy as before. A miss says nothing.
+DOWNLOAD_TAKE_SCRIPT = _HEAD + r"""rm -f -- "$temp/simplon-whole/on"
+if [ "$HIT" != true ]; then exit 0; fi
+again="so nothing of it is taken, and the file is downloaded. Delete the entry in the repository's Actions cache, and the next run saves a new one"
+entry="$temp/simplon-whole/entry"
+if [ ! -f "$entry" ]; then red "was not kept whole by the step above, $again"; fi
+zstd -d < "$entry" > "$entry.tar" || red "cannot be read, and zstd says why above, $again"
+rm -f -- "$entry"
+held="$(tar --ignore-zeros -P -tf - < "$entry.tar")" || red "cannot be read, and tar says why above, $again"
+at="${held%%$'\n'*}"
+case "$at" in */"simplon/dist/$SHA256/") ;; *) at="simplon/dist/$SHA256/" ;; esac
+if [ "$(sort <<< "$held")" != "$(printf '%s\n' "$at" "$at$FILE" "$at$FILE.url" | sort)" ]; then
+  red "does not hold exactly the expected files, $again"
+fi
+into="${RUNNER_TOOL_CACHE:?}/simplon/dist/$SHA256"
+mkdir -p -- "$into"
+for name in "$FILE" "$FILE.url"; do
+  tar -P -xOf - "$at$name" < "$entry.tar" > "$into/$name" || red "cannot be read, and tar says why above, $again"
+done
+rm -f -- "$entry.tar"
+echo "$FILE is in the download cache again"
 """
 
 CLEANUP_JOB = "handoff-cleanup"
@@ -335,6 +369,26 @@ def receive(artifact: str, path: str, *, job: str, unpack: str, condition: str =
                       "HANDOFF_FROM": f"simplon-received-{each}", "HANDOFF_ARCHIVE": PurePosixPath(archive).name,
                       "HANDOFF_PATH": PurePosixPath(path).as_posix()},
               "run": TAKE_SCRIPT + unpack + "\n"})]
+
+
+def restore_download(named: str, ident: str, cache: Mapping[str, str], *, sha256: str, file: str, note: str,
+                     ) -> tuple[list[Made], str]:
+    """The steps that restore one directory of the download cache (si#1265), and the condition its save has. None of them
+    is a verdict: a machine that would not keep the entry whole restores none and saves none, and the file is downloaded."""
+    says: dict[str, object] = {"WHAT": "the download cache for", "NAMED": named, "SAYS": "warning"}
+    kept: dict[str, object] = {"if": f"${{{{ steps.{ident}-kept.outcome == 'success' }}}}", "continue-on-error": True}
+    return [
+        Made({"name": f"Make the download cache for {named} ready", "id": f"{ident}-ready", "continue-on-error": True,
+              "shell": "bash", "env": dict(says), "run": DOWNLOAD_READY_SCRIPT}, note),
+        Made({"name": f"See that this machine keeps the download cache for {named} whole", "id": f"{ident}-kept",
+              "if": f"${{{{ steps.{ident}-ready.outcome == 'success' }}}}", "continue-on-error": True, "shell": "bash",
+              "env": dict(says), "run": KEPT_SCRIPT}),
+        Made({"name": f"Restore the download cache for {named}", "id": ident, **kept, "uses": RESTORE_ACTION,
+              "with": dict(cache)}),
+        Made({"name": f"Take the download cache for {named}", "id": f"{ident}-taken", **kept, "shell": "bash",
+              "env": {**says, "HIT": f"${{{{ steps.{ident}.outputs.cache-hit }}}}", "SHA256": sha256, "FILE": file},
+              "run": DOWNLOAD_TAKE_SCRIPT})], (
+        f"${{{{ always() && steps.{ident}-kept.outcome == 'success' && steps.{ident}.outputs.cache-hit != 'true' }}}}")
 
 
 def cleanup_step(workflow: str) -> Made:

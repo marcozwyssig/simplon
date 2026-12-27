@@ -57,7 +57,8 @@ A HOSTED RUNNER STARTS EMPTY, SO CI CARRIES THE CACHE ACROSS RUNS (si#1265). On 
 turned a host cell red (firn run 50295149501). Marco chose a cache keyed by the pinned sha256 over a retry:
 a derived job on a platform cell restores `<cache>/<sha256>/` with actions/cache before its leaves and saves it
 after them (`workflowgen.dist_cache_steps`), keyed by the sha256 and a hash of the url, the file name and the
-mirrors, so a key that hits names an entry `_restore` takes; a restored entry is still checked like any other hit, on the copy. A job on
+mirrors, so a key that hits names an entry `_restore` takes. An entry
+that holds anything but the expected files is not taken, with a warning (`cachehandoff.restore_download`); a restored entry is still checked like any other hit, on the copy. A job on
 another GitHub-hosted kind (`github-ubuntu`) starts empty too and is not cached: reopened by a stalled download
 turning one red. A cold cache still
 downloads once, unretried, and a failure says the url, the attempt and the seconds it took. REJECTED: retry with

@@ -18,7 +18,8 @@
 | `workflowgen.report_upload`, `evidence_upload`, `phase_upload`, `phase_logs` | the HTML report, results and logs | a person downloads it, stays |
 | `UPLOAD_PAGES_ACTION`, `DEPLOY_PAGES_ACTION` | the website | GitHub Pages takes nothing else, stays |
 
-`dist_cache_steps` (toolchain downloads) uses the cache already and does not change.
+`dist_cache_steps` (toolchain downloads) uses the cache already. Its entry is kept whole the same way
+([below](#an-entry-is-kept-whole)).
 
 ## The setting
 
@@ -90,6 +91,17 @@ Measured on 2026-12-27 with the action's own bundle (v4, restore) against a loca
 one file arrives; an entry with anything more is red, and nothing of it is written, with and without debug logging. The
 same steps with bsdtar 3.7.4 gave the same. A 1.3 GB file takes 28.7 s in the last step and 2.6 s in the fetch;
 unpacking it inside the fetch took about 25 s. The entry is never on disk more than twice before the checks of si#1311.
+
+**The download cache of a host job** (si#1265) goes the same four steps, with or without `handoffs: cache`. Its entry is a
+directory with the file and its record. It is taken only when it lists that directory and those two names, once each. The
+directory's own name differs per system (absolute on Windows, where the tool cache is on another drive than the checkout)
+and is only compared; the files are written into this machine's download cache by name. `build:fetch` rules on the sha256 as
+before. Nothing here is a verdict: a refused entry is a warning and the file is downloaded, a miss says nothing, and a
+machine that would not keep the entry whole restores none and saves none. A refused entry stays in the way until it is
+deleted, because an entry cannot be written twice; the warning says so.
+
+**`actions/cache` is pinned by commit** (v4.3.0), its version behind it as a comment. The check before a fetch repeats what that
+version calls, so it moves only with a look at the new bundle.
 
 ## zstd
 

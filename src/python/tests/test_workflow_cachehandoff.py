@@ -44,6 +44,7 @@ class Runner:
         self.ws, self.temp = tmp / name / "ws", tmp / name / "temp"
         self.ws.mkdir(parents=True)
         self.temp.mkdir()
+        self.tools = tmp / "machine" / "tools"
         self.cache, self.needs, self.attempt = cache, needs or {}, attempt
         self.steps, self.path, self.said, self.summary = {}, os.environ["PATH"], "", ""
 
@@ -54,7 +55,7 @@ class Runner:
                 return self.steps.get(match[1], {}).get(match[2], "")
             if match := re.fullmatch(r"needs\.([\w-]+)\.outputs\.([\w-]+)", said):
                 return self.needs.get(match[1], {}).get(match[2], "")
-            return {"github.run_id": RUN, "github.run_attempt": self.attempt, "github.token": "t"}[said]
+            return {"runner.tool_cache": str(self.tools), "github.run_id": RUN, "github.run_attempt": self.attempt, "github.token": "t"}[said]
         return re.sub(r"\$\{\{(.*?)\}\}", one, text)
 
     def run(self, step):
@@ -63,9 +64,10 @@ class Runner:
         rc = 0
         if uses := step.get("uses"):
             entry = self.cache / hashlib.sha256((given["key"] + "\n" + given["path"]).encode()).hexdigest()
-            env = {**os.environ, "PATH": self.path, **{k: str(v) for k, v in step.get("env", {}).items()}}
+            env = {**os.environ, "PATH": self.path}
+            member = os.path.relpath(self.ws / given["path"], self.ws)
             if uses == cachehandoff.SAVE_ACTION:
-                subprocess.run(["tar", "--posix", "-cf", str(entry), "-P", "-C", str(self.ws), given["path"],
+                subprocess.run(["tar", "--posix", "-cf", str(entry), "-P", "-C", str(self.ws), member,
                                 "--use-compress-program", "zstdmt"], env=env, check=True)
             else:
                 hit = entry.exists()
@@ -81,7 +83,7 @@ class Runner:
             done = subprocess.run(
                 ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]], cwd=self.ws,
                 env={**os.environ, **{k: str(v) for k, v in files.items()}, "GITHUB_WORKSPACE": str(self.ws),
-                     "RUNNER_TEMP": str(self.temp), "GITHUB_RUN_ID": RUN, "GITHUB_JOB": "test", "PATH": self.path,
+                     "RUNNER_TEMP": str(self.temp), "RUNNER_TOOL_CACHE": str(self.tools), "GITHUB_RUN_ID": RUN, "GITHUB_JOB": "test", "PATH": self.path,
                      "GITHUB_REPOSITORY": "o/r", **given}, capture_output=True, text=True)
             rc, self.said = done.returncode, self.said + done.stdout + done.stderr
             got = dict(line.split("=", 1) for line in files["GITHUB_OUTPUT"].read_text().splitlines())
@@ -663,6 +665,125 @@ def test_a_tolerant_handoff_with_nothing_to_hand_on_warns_and_stops(tmp_path, ca
     assert job.steps["handoff-results-pack"] == {}
     assert all(step["continue-on-error"] is True for step in steps)
     assert all("handoff-results-pack.outputs.sha256 != ''" in step["if"] for step in steps[1:])
+
+
+# --- the toolchain download cache (si#1265) ------------------------------------------------------------------------
+
+ZIP = b"a toolchain"
+SHA = hashlib.sha256(ZIP).hexdigest()
+URL = "https://x/j.zip"
+
+
+def _downloads():
+    """The steps before a host job's leaves, and the one after them."""
+    declared = {"jdk": artifactsection.Declared("file", False, "build/dist/j.zip", (), SHA, URL)}
+    before, after = workflowgen.dist_cache_steps(["jdk"], declared)
+    return [step.verbatim for step in before], [step.verbatim for step in after]
+
+
+def _fetched(job):
+    """What `build:fetch` leaves in the download cache."""
+    held = job.tools / "simplon" / "dist" / SHA
+    held.mkdir(parents=True)
+    (held / "j.zip").write_bytes(ZIP)
+    (held / "j.zip.url").write_text(URL + "\n")
+
+
+def _saved(tmp_path, cache):
+    """The entry an earlier run saved, and the names it holds."""
+    first = Runner(tmp_path, "first", cache)
+    before, after = _downloads()
+    assert first.all(before) == (len(before), True), first.said
+    assert "::" not in first.said and first.steps[before[2]["id"]]["cache-hit"] == ""
+    _fetched(first)
+    first.all(after)
+    shutil.rmtree(first.tools)  # the next machine starts without it, under the same path
+    (entry,) = cache.iterdir()
+    with tarfile.open(entry) as made:
+        return entry, made.getnames()
+
+
+def test_a_download_an_earlier_run_saved_is_in_the_download_cache_again(tmp_path, cache, zstd):
+    # arrange
+    _saved(tmp_path, cache)
+    second = Runner(tmp_path, "second", cache)
+
+    # act
+    done = second.all(_downloads()[0])
+
+    # assert
+    assert done == (4, True) and "::" not in second.said, second.said
+    held = second.tools / "simplon" / "dist" / SHA
+    assert _tree(second.tools / "simplon" / "dist") == [SHA, f"{SHA}/j.zip", f"{SHA}/j.zip.url"]
+    assert (held / "j.zip").read_bytes() == ZIP and (held / "j.zip.url").read_text() == URL + "\n"
+
+
+@pytest.mark.parametrize("held", [
+    lambda at: [_directory(at), (f"{at}/j.zip", ZIP), (f"{at}/j.zip.url", b"u"), (f"{at}/more.txt", b"x")],
+    lambda at: [_directory(at), (f"{at}/j.zip", ZIP), (f"{at}/j.zip.url", b"u"), ("more.txt", b"x")],
+    lambda at: [("more.txt", b"x"), _directory(at), (f"{at}/j.zip", ZIP), (f"{at}/j.zip.url", b"u")],
+    lambda at: [_directory(at), (f"{at}/j.zip", ZIP), (f"{at}/j.zip", ZIP), (f"{at}/j.zip.url", b"u")],
+    lambda at: [_directory(at), (f"{at}/j.zip", ZIP)],
+    lambda at: [_directory("other"), ("other/j.zip", ZIP), ("other/j.zip.url", b"u")],
+    lambda at: [],
+], ids=["beside", "last", "first", "twice", "no-record", "other", "empty"])
+def test_a_download_entry_with_other_names_is_not_taken_and_says_so(tmp_path, cache, zstd, held):
+    # arrange
+    entry, names = _saved(tmp_path, cache)
+    _packed(entry, held(names[0]))
+    second = Runner(tmp_path, "second", cache)
+    steps = _downloads()[0]
+
+    # act
+    done = second.all(steps)
+
+    # assert: a warning and no verdict, and the file is downloaded as from an empty cache
+    assert done == (4, False) and all(step["continue-on-error"] is True for step in steps)
+    assert "::warning::the download cache for jdk does not hold exactly the expected files" in second.said
+    assert "::error::" not in second.said
+    assert not second.tools.exists() and not list(second.ws.parent.rglob("more.txt"))
+
+
+def test_a_machine_that_would_not_keep_the_entry_restores_none_and_saves_none(tmp_path, cache):
+    # arrange: no zstd
+    job = Runner(tmp_path, "first", cache)
+    job.path = str(_tools(tmp_path))
+    before, after = _downloads()
+
+    # act
+    done = job.all(before)
+
+    # assert
+    assert done == (1, False) and "::warning::the download cache for jdk needs zstd" in job.said
+    ready, kept, restore, take = [step["id"] for step in before]
+    assert before[1]["if"] == f"${{{{ steps.{ready}.outcome == 'success' }}}}"
+    assert before[2]["if"] == before[3]["if"] == f"${{{{ steps.{kept}.outcome == 'success' }}}}"
+    assert after[0]["if"] == (f"${{{{ always() && steps.{kept}.outcome == 'success' "
+                              f"&& steps.{restore}.outputs.cache-hit != 'true' }}}}")
+
+
+def test_the_real_zstd_is_back_after_a_miss(tmp_path, cache, zstd):
+    # arrange
+    job = Runner(tmp_path, "first", cache)
+    job.all(_downloads()[0])
+
+    # act
+    out = subprocess.run(["unzstd"], input="abc", env={"PATH": job.path}, capture_output=True, text=True)
+
+    # assert
+    assert out.stdout == "abc", out.stderr
+
+
+def test_the_cache_action_is_pinned_by_commit_with_its_version_beside_it():
+    """The check before a fetch is written against what this one version calls."""
+    # act
+    lines = [line.strip().removeprefix("- ") for line in _text().splitlines() if "uses: actions/cache/" in line]
+
+    # assert: and the download cache uses the same two
+    assert (workflowgen.CACHE_RESTORE_ACTION, workflowgen.CACHE_SAVE_ACTION) == (
+        cachehandoff.RESTORE_ACTION, cachehandoff.SAVE_ACTION)
+    assert {line.split("@")[0] for line in lines} == {"uses: actions/cache/restore", "uses: actions/cache/save"}
+    assert all(re.fullmatch(r"uses: actions/cache/(save|restore)@[0-9a-f]{40} # v\d+\.\d+\.\d+", line) for line in lines), lines
 
 
 # --- the derived files ---------------------------------------------------------------------------------------------

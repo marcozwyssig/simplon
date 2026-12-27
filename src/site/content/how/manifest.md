@@ -1459,7 +1459,8 @@ ci:
   machine starts with an empty `$RUNNER_TOOL_CACHE`, so for every `toolchains:` file its leaves name in
   `with:`, the job restores `<cache>/<sha256>/` with `actions/cache/restore` right after its arch check,
   keyed `simplon-dist-<sha256>-<hash of url, file name and mirrors>` (what an entry must match to be used), and
-  saves it last, whatever the verdict, when the restore missed. A restored entry is checked like any hit.
+  saves it last, whatever the verdict, when the restore missed. An entry is taken only when it holds exactly the
+  expected files (si#1389), otherwise a warning says so and the file is downloaded. What is taken is checked like any hit.
   A cold cache still downloads, once: a download is not retried, and a failed one says the url, the one
   attempt, the seconds it took and what the cache held. Only platform cells get this: a job on another
   GitHub-hosted kind (`github-ubuntu`) starts empty too and stays uncached, which a stalled download
