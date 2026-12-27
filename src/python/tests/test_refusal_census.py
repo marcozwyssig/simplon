@@ -461,7 +461,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # states nothing at all - each absence is a statement on its own, both at once are not.
     ("carrierspec", "_carrier", "declares neither `proxmox:` nor `portainer:`"): DIAGNOSIS,
     ("carrierspec", "_carrier", "so no host is named"): DIAGNOSIS,
-    ("carrierspec", "_carrier", "is a container on the node, a"): DIAGNOSIS,
+    # si#1423: `vm` among them. It never worked: an LXC was made, and the message called it a VM.
+    ("carrierspec", "_carrier", "makes no virtual machine"): DIAGNOSIS,
     ("carrierspec", "_carrier", "so nothing says where the URL and the token are read from"): DIAGNOSIS,
     # si#1410: one of the two is never read, and which one the author meant decides whether anybody checks Proxmox.
     ("carrierspec", "_proxmox", "`insecure: true` and a `ca_file:`"): DIAGNOSIS,

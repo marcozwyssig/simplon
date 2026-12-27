@@ -4322,7 +4322,7 @@ carriers:
       token_from: PROXMOX       # a PREFIX -> PROXMOX_API_TOKEN; never the token itself
       ca_file: deploy/pve-root-ca.pem   # who signed Proxmox's certificate; see below
       node: pve1
-      kind: lxc                 # or vm - the choice is per environment
+      kind: lxc                 # a container on the node; the only kind so far
       template: local:vztmpl/debian-13-standard_amd64.tar.zst
       storage: local-lvm
       cores: 2                  # these three may be left out
@@ -4787,7 +4787,7 @@ carriers:
       endpoint: https://10.0.0.6:8006/
       token_from: PROXMOX
       node: pve-2
-      kind: vm
+      kind: lxc
       template: local:vztmpl/debian-13-standard_amd64.tar.zst
       storage: local-zfs
       ssh_key: "ssh-ed25519 AAAAC3Nz... you@host"
@@ -4798,6 +4798,8 @@ installed on it"*. What runs there is your own to deploy, through a backend you 
 the `portainer:` block was required, which made *carrier* and *Portainer host* the same word: an
 apt -> Docker -> Portainer playbook ran at the end of every run with no branch in it, so a product that
 wanted a machine got a workload it never asked for - and on a machine without `apt`, a red run.
+
+**`kind: vm` is refused** (si#1423): a carrier is an LXC today. It used to be accepted, and an LXC was made.
 
 **`backend: portainer` pointed at such a carrier is refused by name**, because that backend has nowhere
 to put its stack. The refusal names the carrier and both ways out.

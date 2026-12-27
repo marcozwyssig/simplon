@@ -75,6 +75,13 @@ def test_the_rendered_project_is_the_three_files_pulumi_needs(tmp_path):
         "STATE is the half that is committed")
 
 
+def test_every_kind_a_manifest_may_name_is_one_the_program_makes():
+    """si#1423: `kind: vm` was accepted, and an LXC was made."""
+    makes = {carrierspec.LXC: "proxmox.ContainerLegacy("}
+
+    assert all(makes[kind] in _code(carrier.PROGRAM) for kind in carrierspec.KINDS)
+
+
 def test_the_program_sets_nesting_and_does_not_set_keyctl():
     """MEASURED, not copied from a runbook. si#5 carried `keyctl=1` as a named precondition from
     2026-09-05; the API refuses it to a token at all, and Docker runs without it."""
@@ -314,7 +321,7 @@ def test_no_secret_is_put_on_a_docker_command_line():
 
 MACHINE = carrierspec.Carrier(
     name="lab",
-    proxmox=carrierspec.Proxmox(node="pve-2", kind="vm", endpoint="https://10.0.0.6:8006/",
+    proxmox=carrierspec.Proxmox(node="pve-2", kind="lxc", endpoint="https://10.0.0.6:8006/",
                                 token_from="PROXMOX", insecure=True, template="local:vztmpl/deb.tar.zst",
                                 storage="local-zfs", ssh_key="ssh-ed25519 AAAA notarealkey"),
 )

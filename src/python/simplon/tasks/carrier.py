@@ -4,7 +4,7 @@ WHAT THIS IS AND WHAT IT IS NOT. It is a translation, not an invention: two prog
 by hand against a real Proxmox on 2026-09-14/15 are rendered here from the `carriers:` section and run
 in pinned containers. Nothing below was written ahead of a measurement.
 
-    pulumi/pulumi-python  ->  the LXC or VM on Proxmox        (the goal, and its state)
+    pulumi/pulumi-python  ->  the LXC on Proxmox              (the goal, and its state)
     alpine/ansible        ->  Docker and a pinned Portainer,  (the steps, over SSH)
                              and/or a pinned actions runner (si#781)
 

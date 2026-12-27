@@ -53,11 +53,10 @@ from typing import Mapping, NamedTuple
 #: The manifest section this module owns.
 SECTION = "carriers"
 
-#: What a Proxmox carrier may be. Both, and it is per environment (owner decision, 2026-09-05): an LXC
-#: is cheaper and a VM is what you reach for when the workload will not live in a container.
+#: What a Proxmox carrier may be: what `deploy carrier` makes. Whoever teaches it a VM adds the word here (the owner wants both,
+#: per environment, 2026-09-05); until then `vm` was accepted and made an LXC (si#1423).
 LXC = "lxc"
-VM = "vm"
-KINDS = (LXC, VM)
+KINDS = (LXC,)
 
 #: The keys each block accepts. Named rather than implied, because the refusal of everything else is the
 #: whole of the no-secret guarantee: a key that is not here is a key that fails.
@@ -342,9 +341,8 @@ def _carrier(name: str, spec: object, where: str) -> Carrier:
         kind = str(proxmox.get("kind", "")).strip()
         if kind not in KINDS:
             raise ValueError(
-                f"{where}'s `proxmox: kind:` must be {' or '.join(KINDS)}, got '{kind}'. An {LXC} is a "
-                f"container on the node, a {VM} a full machine - the choice is per environment and the "
-                f"kernel cannot infer it")
+                f"{where}'s `proxmox: kind:` must be {' or '.join(KINDS)}, got '{kind}'. A carrier is an LXC "
+                f"today, a container on the node: `deploy carrier` makes no virtual machine")
         machine = _proxmox(proxmox, node, kind, where)
 
     runner = None
