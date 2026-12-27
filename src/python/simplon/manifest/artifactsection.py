@@ -29,7 +29,7 @@ are HANDED and give `entry` the SECTION; the census walks them from that hand-of
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple, TypeVar
 from urllib.parse import unquote
@@ -122,6 +122,7 @@ def check(document: Mapping[str, object], kinds: Mapping[str, str], source: str)
         entry_of = _validated(kind, body, where)
         tag_from(getattr(entry_of, "tag", None), getattr(entry_of, "tag_from", None), where)
         token_from(getattr(entry_of, "token_from", None), getattr(entry_of, "url", None), where)
+        build_secret_names(getattr(entry_of, "secrets", None), where)
         if getattr(entry_of, "executable", None) is not None and not getattr(entry_of, "url", None):
             raise ValueError(f"{where}: `executable:` is read by `build:fetch`, which fetches `url:`, and the entry writes "
                              f"none, so the key does nothing - delete it")
@@ -154,6 +155,10 @@ class Declared(NamedTuple):
     #: si#1299: a `kind: file` entry's `mirrors:` as written, () for none: a cache entry one of them delivered is
     #: recorded for it, so they are part of the cache key as the url is.
     mirrors: tuple[str, ...] = ()
+    #: si#1321: the `platform:` a file entry says its bytes are for, "" for none.
+    platform: str = ""
+    #: si#1056: whether an image entry names a `local:` tag, which only the daemon that built it knows.
+    local: bool = False
 
 
 def _texts(kind: str, body: Mapping[str, object], key: str) -> tuple[str, ...]:
@@ -175,7 +180,8 @@ def declared(document: Mapping[str, object]) -> dict[str, Declared]:
     return {str(name): Declared(str(body["kind"]), bool(body.get("registry")), str(body.get("path") or ""),
                                 _texts(str(body["kind"]), body, "platforms"),
                                 str(body.get("sha256") or "").strip().lower(),
-                                str(body.get("url") or "").strip(), _texts(str(body["kind"]), body, "mirrors"))
+                                str(body.get("url") or "").strip(), _texts(str(body["kind"]), body, "mirrors"),
+                                str(body.get("platform") or "").strip(), bool(body.get("local")))
             for name, body in section.items() if isinstance(body, Mapping) and "kind" in body}
 
 
@@ -242,6 +248,43 @@ def fetch_secrets(document: Mapping[str, object]) -> dict[str, str]:
     return {str(name): str(body["token_from"]).strip()
             for name, body in (section.items() if isinstance(section, Mapping) else ())
             if isinstance(body, Mapping) and body.get("token_from")}
+
+
+def build_secret_names(names: Sequence[str] | None, where: str) -> tuple[str, ...]:
+    """An image's `secrets:` (si#1360), () for none. A DIAGNOSIS, `token_from`'s: a token written in the name's place,
+    which is not repeated here."""
+    for name in names or ():
+        if not _SECRET_NAME.fullmatch(name):
+            raise ValueError(f"{where}: an entry of `secrets:` is not the name of a variable (letters, digits and `_`, "
+                             f"not starting with a digit). It names the secret, never the token itself: a token "
+                             f"written into this file has to be revoked")
+    return tuple(names or ())
+
+
+def baked_images(document: Mapping[str, object]) -> frozenset[str]:
+    """The images with `platforms:`, whose push out of the builder runs their build again (si#1360)."""
+    section = document.get(SECTION)
+    return frozenset(str(name) for name, body in (section.items() if isinstance(section, Mapping) else ())
+                     if isinstance(body, Mapping) and body.get("platforms"))
+
+
+def build_secrets(document: Mapping[str, object]) -> dict[str, tuple[str, ...]]:
+    """si#1360: each image whose build is handed secrets -> their names, its own first, then those of the images its
+    `contexts:` name, which a build of several platforms bakes alongside. `check` has ruled on each name; a cycle or
+    a context that is no image is the build's to refuse."""
+    raw = document.get(SECTION)
+    section = raw if isinstance(raw, Mapping) else {}
+
+    def of(name: str, seen: tuple[str, ...]) -> tuple[str, ...]:
+        body = section.get(name)
+        if name in seen or not isinstance(body, Mapping):
+            return ()
+        beside = body.get("contexts") if body.get("platforms") or seen else ()
+        own = tuple(str(each).strip() for each in body.get("secrets") or ())
+        return own + tuple(each for dep in beside or () for each in of(str(dep), (*seen, name)))
+
+    found = {str(name): tuple(dict.fromkeys(of(str(name), ()))) for name in section}
+    return {name: names for name, names in found.items() if names}
 
 
 # The hosts that ARE GitHub Packages, and therefore the only ones GitHub's credential may be sent
@@ -357,7 +400,7 @@ def read_tag(spec: TagFrom, root: Path) -> str:
 
 
 def entry(section: Mapping[str, object], name: str, wanted: type[Entry], source: str, coordinate: str,
-          *, param: str = "name", port: str = "") -> Entry:
+          *, param: str = "name", port: str = "", spared: Sequence[str] = ()) -> Entry:
     """The entry `name`, validated as the generated model of its kind - `wanted`'s kind or one that refines
     it - and holding every key `coordinate` needs (`NEEDS`, in the model). A ValueError says which kind it is
     and which the task reads, or which key is missing and every key the coordinate reads.
@@ -366,7 +409,8 @@ def entry(section: Mapping[str, object], name: str, wanted: type[Entry], source:
     a coordinate with two artifact ports (`build:homebrew-formula`'s `wheel` and `formula`) names its port
     by its parameter, and that port's kind and needs are read off `PORTS` (si#536). `port` names the port
     instead, for a port whose parameter is "" (`release:github-attach`'s `files`): the first port with that
-    parameter would be the right one only by declaration order (si#553)."""
+    parameter would be the right one only by declaration order (si#553). `spared` are the needs this one entry has no
+    use for: the registry keys of an image that has only a `local:` name (si#1056)."""
     if param == "name" and not port:
         reads, needs = READERS.get(coordinate), NEEDS.get(coordinate, ())
     else:
@@ -396,6 +440,7 @@ def entry(section: Mapping[str, object], name: str, wanted: type[Entry], source:
         # test_a_kind_that_refines_another_is_its_subclass holds at zero.
         raise TypeError(f"artifactschema.{type(validated).__name__} does not subclass {wanted.__name__} although "
                         f"REFINES says '{kind}' refines '{wanted.KIND}' - run `./simplon.sh build model`")
+    needs = tuple(key for key in needs if key not in spared)
     for key in needs:
         if getattr(validated, key) is None:
             raise ValueError(f"{where} declares no `{key}:`, which {coordinate} needs - it reads "

@@ -415,6 +415,11 @@ def variable_roles(data: Mapping[str, object], task: str) -> dict[str, str]:
         # (`load._reads_its_secret`). A name every launcher forwards stays off: listed, other commands would lose it.
         return {name: secrets.SECRET for name in artifactsection.fetch_secrets(data).values()
                 if name not in launcherenv.FORWARDED}
+    if task == "build:image":
+        # si#1360: the same for the secrets an image's build is handed (`load._reads_its_build_secrets`). Not said again
+        # for `release:image`, whose names below its command also keeps.
+        return {name: secrets.SECRET for names in artifactsection.build_secrets(data).values() for name in names
+                if name not in launcherenv.FORWARDED}
     body = READS.get(task)
     if body == _CARRIER:
         return carrier.variable_roles(dict(data))

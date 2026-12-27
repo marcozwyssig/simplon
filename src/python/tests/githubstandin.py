@@ -20,6 +20,8 @@ not its behaviour. One repository, `o/n`, and only the routes the adapters call:
                                              `application/octet-stream` with `state["storage"]` set, 302 to that
                                              url (si#1057), as GitHub was measured to answer (si#900)
     DELETE /repos/o/n/releases/assets/<id>   delete an asset
+    GET   /repos/o/n/actions/workflows/<file>[/runs]
+                                             the workflow, and `state["runs"]` filtered by event and head_sha (si#1321)
     POST  /repos/o/n/branches/<b>/rename     rename `b` to the body's `new_name` (si#1020): 201, 404, 422;
                                              see `_rename`
     POST  /repos/o/n/check-runs              create a check run (si#1112): 201 with the body, an `id` and an
@@ -215,6 +217,15 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
                 self.send_response(204)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
+            elif method == "GET" and rest.startswith("/actions/workflows/"):
+                asked = {k: v[0] for k, v in parse_qs(split.query).items()}
+                name, _, listing = rest[len("/actions/workflows/"):].partition("/")
+                if not listing:
+                    self._send(200, {"id": 1, "path": f".github/workflows/{name}", "url": f"{self._base()}{path}"})
+                    return
+                runs = [r for r in shared.get("runs", []) if all(
+                    r.get(key) == asked[key] for key in ("event", "head_sha", "head_branch") if key in asked)]
+                self._send(200, {"total_count": len(runs), "workflow_runs": runs})
             elif method == "GET" and rest == "/actions/secrets":
                 names = shared.get("secrets", [])
                 self._send(200, {"total_count": len(names), "secrets": [

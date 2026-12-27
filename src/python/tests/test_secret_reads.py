@@ -363,6 +363,7 @@ PLAIN: dict[str, str] = {
     "DELIVERY_TEST_JOB": "si#1368: the name of a derived workflow's test job, a matrix cell's included",
     "DELIVERY_TEST_ATTEMPT": "si#1368: the run id and attempt GitHub gives a job",
     "DELIVERY_TEST_PLAN": "si#1368: which test levels each job of a derived workflow runs, as JSON",
+    "DELIVERY_TEST_ELSEWHERE": "si#1321: which jobs before the release job ran which test level, as JSON",
     "DELIVERY_TEST_NEEDS": "si#1368: GitHub's `needs` context, the jobs' results and their attempts, as JSON; GitHub "
                            "drops an output that holds a secret",
     "PYTEST_ADDOPTS": "pytest's own options; the kernel only asks whether `--junit` is among them",
@@ -415,6 +416,9 @@ PLAIN: dict[str, str] = {
 #: Reads whose name the walk cannot resolve, by (module, function), with what the name is and why its
 #: value cannot reach a sink unregistered.
 READS_DYNAMIC: dict[tuple[str, str], str] = {
+    ("simplon.tasks.image", "build_secrets"):
+        "the GITHUB_TOKEN of an image's `secrets:`, only tested for being set; every value is registered, by "
+        "`githubpackages.token` or `secrets.read` (si#1360)",
     ("simplon.tasks.dockerdisk", "_enabled"):
         "the product's own switch for the disk guard (`enabled_env`), 0 or 1; a wrong value is quoted (si#1055)",
     ("simplon.tasks.dockerdisk", "_min_free"):

@@ -71,9 +71,23 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 676 | nothing - the declaration had no working meaning |
-| expression rule | 93 | something it could otherwise have said |
-| **all load-time refusals** | **769** | |
+| diagnosis | 685 | nothing - the declaration had no working meaning |
+| expression rule | 94 | something it could otherwise have said |
+| **all load-time refusals** | **779** | |
+
+si#1321 added three diagnoses around a release aggregate's `ci: { native: }`: a platform GitHub hosts no Linux machine for,
+a platform nothing in the release is built for, and an image with more than one platform left for the `artifacts` job,
+whose archive and test record would then hold two builds under one name.
+Four more name what the release aggregate plans and that machine cannot do before `release`: a push without `archive:`, a mount
+of a path another job makes, a copy out of the published image, and an input `release` makes.
+A tag or a package listed before the build is not refused, because such a release works: it is out before the parts are joined. **Expression rule:** a
+command pinned to the platform and listed after the push. It would run before the push, so as a check of what was published
+it would be green about nothing. One that needs only the build would have worked, and moves up in `depends_on:`.
+
+si#1056 added one diagnosis: a `release:image` of an image that has a `local:` name and no `registry:`.
+
+si#1360 added one diagnosis around an image's `secrets:`: a value that is no variable's name, a token written there
+included (the message does not repeat it).
 
 si#1389 added one diagnosis: a workflow file over 500 KB, of which GitHub starts no job.
 
@@ -494,7 +508,7 @@ release plan resolves its aggregate's words against the command tree (`_leaves`)
 the tree, so they always resolve; the same walk reached from `website: by:` refuses a line that names no
 group and command, or one the manifest does not declare.
 A release aggregate's `ci:` holds `emulates`, `timeout_minutes` and `runner`, the emulation, time limit and
-machine of the one job the derived release runs in; any other key there is a diagnosis, since it would shape
+machine of the one job the derived release runs in, and `artifacts_timeout_minutes` and `native` for the jobs after it; any other key there is a diagnosis, since it would shape
 nothing in that job.
 The refusal to overwrite a file at a derived path that the kernel did not generate is not counted here:
 it is decided by the file on disk, not by the manifest.
@@ -716,7 +730,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 85 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 86 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
@@ -740,7 +754,7 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **122** coordinates and its own tree places
+rule is asked what it was actually handed. The catalogue holds **123** coordinates and its own tree places
 **20** of them; those 20 are the platform's half - in the merged tree because the catalogue put them there,
 not because this product asked - and all 20 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown
