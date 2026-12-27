@@ -534,7 +534,7 @@ def stale(artifact: str, root: Path) -> str:
             + ", ".join(f"{folder} ({_changed(then.get(folder), now.get(folder))})" for folder in changed)) if changed else ""
 
 
-def _bound(file: str) -> dict[str, str]:
+def _bound(file: str) -> dict[str, dict[str, str]]:
     """What the binary bound as the artifact `file` is about to be built from; ValueError when the entry is another path."""
     entry, root = imagefile.file_entry(context.current().manifest_data(), file, TASK)
     if posixpath.normpath(str(entry.path)) != BINARY:
