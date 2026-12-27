@@ -29,8 +29,8 @@ This is M3.5 (a product's commands as a published library).
 
 **What a product has to do:** nothing, except in two cases, in which `deploy up` and `down` now leave the stack alone:
 
-- An environment was renamed and kept its `stack:`. Give it the former name back, without a downtime, or remove the stack
-  once.
+- An environment was renamed and kept its `stack:`. Give it the former name back, without a downtime, or remove the
+  stack once.
 - The stack was made by hand in Portainer. Remove it there once and deploy it; its named volumes stay.
 
 A product that wants to be deployed without its repository names the compose file under `compose:` in the
@@ -100,7 +100,8 @@ they had. Three do something:
 
 **Also in this release:** the kernel pins its own 0.92.0 image (TODO-PIN-PR: the number of the pin pull request that
 follows v0.92.0). The product netctl is called suone in the kernel's list of its products. A product's commands as a
-published library (si#1149) follow in 0.94.0.
+published library (si#1149) follow in 0.94.0. What came in with the branch of 0.92.0 stands in the section below:
+si#1338, si#1387, si#1389.
 
 ## 0.92.0
 
