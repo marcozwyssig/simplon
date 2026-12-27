@@ -85,7 +85,7 @@ esac
     monkeypatch.setattr(carrier.proxmoxapi, "check_storage", lambda *a, **k: None)
     monkeypatch.setattr(carrier.proxmoxapi, "named", lambda *a, **k: [])
     monkeypatch.setattr(carrier, "_recognise", lambda *a: 0)
-    monkeypatch.setattr(carrier, "_provider", lambda: tmp_path / "provider.tar.gz")
+    monkeypatch.setattr(carrier, "_provider", lambda: tmp_path / "provider-linux-amd64.tar.gz")
     monkeypatch.setattr("simplon.manifest.context.ProductContext.manifest_data", lambda self: {})
     write()
     return {"says": says, "write": write, "declared": declared, "calls": tmp_path / "docker.calls"}

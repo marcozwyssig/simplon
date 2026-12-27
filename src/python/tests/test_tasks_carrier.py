@@ -61,7 +61,7 @@ CARRIER = carrierspec.Carrier(
 )
 
 
-PROVIDER = pathlib.Path("/kept/provider.tar.gz")
+PROVIDER = pathlib.Path("/kept/provider-linux-amd64.tar.gz")
 
 
 def test_the_rendered_project_is_the_three_files_pulumi_needs(tmp_path):
@@ -1674,7 +1674,8 @@ def test_pulumi_gets_the_kept_provider_before_it_looks_for_one(_lines, tmp_path)
 
     # assert
     script = _lines[0][-1]
-    install = f"pulumi plugin install resource proxmoxve v{carrier.PROVIDER_VERSION} --file /provider/provider.tar.gz"
+    install = f"pulumi plugin install resource proxmoxve v{carrier.PROVIDER_VERSION} --file /provider/provider-linux-amd64.tar.gz"
     assert "/kept:/provider:ro" in _lines[0]
+    assert _lines[0][_lines[0].index("--platform") + 1] == "linux/amd64", "the file is for one platform"
     assert install in script and script.index(install) < script.index("pulumi stack init")
     assert f"pulumi-proxmoxve=={carrier.PROVIDER_VERSION}\n" in carrier.REQUIREMENTS
