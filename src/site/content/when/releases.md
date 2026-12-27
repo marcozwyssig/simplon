@@ -49,8 +49,8 @@ new parameters, and there is a new task.
   ([how](../../how/manifest/#paths)).
 - **The proxy asks the product's login before each request** (si#1408): `proxy: login:` names the address that is asked, the paths
   that need none and the headers it sets ([how](../../how/manifest/#login)). A product with a front end, a back end and a login of its own no longer
-  needs a proxy in its stack. While a login is introduced the name is shut until the deployment is green, and a login that says yes to
-  somebody who has not signed in is refused.
+  needs a proxy in its stack. While a login is introduced the name is shut until the deployment is green, and it opens only
+  after the login was seen refusing somebody who has not signed in.
 - **One Nexus for the network** (si#1393): the repository that describes the network writes `nexus` at a carrier, and
   `deploy carrier` sets the server up behind that proxy: its database, the repositories, who may read, and the nightly cleanup
   ([how](../../how/manifest/#nexus-on-a-carrier---the-networks-package-server)). A person accepts its licence in the browser;

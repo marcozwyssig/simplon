@@ -262,6 +262,10 @@ def test_a_changed_route_has_another_router_and_the_same_file() -> None:
     assert ROUTE._replace(product="p-prod", environment="x").file != ROUTE._replace(product="p", environment="prod-x").file
 
 
+def _shut(text: str) -> bool:
+    return json.loads(text.partition("\n")[0].removeprefix("# simplon: ")).get("shut") is True
+
+
 class Proxy:
     """The proxy's container, answering as the real one did in the e2e: files, `rm`, and Traefik's router API.
     `deaf` is a proxy that keeps what it loaded, as one with a broken file in its directory does."""
@@ -270,6 +274,7 @@ class Proxy:
         self.files = {**{route.file: carrierproxy.rendered(route) for route in routes}, **more}
         self.loaded = {} if deaf and not routes else dict(self.files)
         self.deaf = deaf
+        self.moments: "list[dict[str, str]]" = [dict(self.files)]
         monkeypatch.setattr(carrierproxy, "_container", lambda target: ("c", "running"))
         monkeypatch.setattr(carrierproxy, "files", lambda target, container: dict(self.files))
         monkeypatch.setattr(carrierproxy, "_write", self._write)
@@ -283,6 +288,7 @@ class Proxy:
         self._take_over()
 
     def _take_over(self) -> None:
+        self.moments.append(dict(self.files))
         if not self.deaf:
             self.loaded = dict(self.files)
 
@@ -520,6 +526,8 @@ LOGIN = Login("/check")
 @pytest.mark.parametrize(("there", "declared", "expected"), [
     ({}, {"login": LOGIN}, "shut"), ({"login": LOGIN}, {"login": Login("/other")}, "shut"),
     ({"login": Login("/check", ("/a",))}, {"login": LOGIN}, "shut"),
+    ({"login": LOGIN}, {"login": LOGIN, "port": 9}, "shut"), ({"login": LOGIN}, {"login": LOGIN, "paths": (("/check", 9),)}, "shut"),
+    ({"login": LOGIN}, {"login": LOGIN, "paths": (("/api", 9),)}, "shut"), ({}, {"port": 9}, "as it was"),
     ({"networks": ()}, {}, "narrower"), ({"networks": ("10.0.0.0/8",)}, {}, "narrower"),
     ({"networks": ("10.0.0.0/25", "10.0.0.128/25")}, {}, "as it was"), ({"networks": ("10.0.0.7/32",)}, {}, "as it was"),
     ({"networks": ("fd00::/8",)}, {}, "narrower"), ({"login": LOGIN}, {}, "as it was"), ({}, {"networks": ()}, "as it was"),
@@ -535,7 +543,7 @@ def test_a_stricter_route_holds_before_the_stack_is_touched(monkeypatch, there, 
     # assert: a narrower one goes on leading to what runs now
     now = proxy.loaded[ROUTE.file]
     assert changed is (expected != "as it was")
-    assert carrierproxy._is_shut(now) is (expected == "shut")
+    assert _shut(now) is (expected == "shut")
     if expected == "narrower":
         assert carrierproxy.claimed(now) == standing._replace(networks=route.networks)
     if expected == "shut":
@@ -545,8 +553,8 @@ def test_a_stricter_route_holds_before_the_stack_is_touched(monkeypatch, there, 
 
 @pytest.mark.parametrize(("status", "off", "passes"), [
     (200, False, "nobody"), (204, False, "nobody"), (204, True, "everybody"), (302, False, "asked"), (401, True, "asked"),
-    (0, False, "asked"), (502, False, "asked")])
-def test_a_login_that_says_yes_to_everybody_opens_nothing_unless_that_is_meant(monkeypatch, capsys, status, off, passes) -> None:
+    (403, False, "asked"), (0, False, "nobody"), (502, False, "nobody"), (404, False, "nobody"), (0, True, "asked"), (502, True, "asked")])
+def test_a_name_opens_only_after_its_login_was_seen_refusing(monkeypatch, capsys, status, off, passes) -> None:
     # arrange
     route = ROUTE._replace(login=LOGIN._replace(may_be_off=off))
     proxy = Proxy(monkeypatch, [route])
@@ -555,17 +563,154 @@ def test_a_login_that_says_yes_to_everybody_opens_nothing_unless_that_is_meant(m
 
     # act
     if passes == "nobody":
-        with pytest.raises(carrierproxy.ProxyError, match="says yes to somebody who has not signed in.*nobody passes"):
+        with pytest.raises(carrierproxy.ProxyError, match="to somebody who has not signed in.*nobody passes") as refused:
             carrierproxy.register(TARGET, route)
+        assert ("asked for 0s; the next `deploy:up` asks again" in str(refused.value)) is (status not in (200, 204))
+        assert "GET 127.0.0.1:8081/check" in str(refused.value)
     else:
         carrierproxy.register(TARGET, route)
     printed = "".join(capsys.readouterr())
     line, well = carrierproxy.standing(TARGET, route)
 
     # assert
-    assert carrierproxy._is_shut(proxy.loaded[ROUTE.file]) is (passes == "nobody")
-    assert ("everybody passes" in printed) is off and ("everybody passes" in line) is off
-    assert ("so nobody passes" in printed) is (status in (0, 502)) and well is (status in (302, 401) or (off and status == 204))
+    assert _shut(proxy.loaded[ROUTE.file]) is (passes == "nobody")
+    assert ("may_be_off" in printed) is off and ("may_be_off" in line) is off and well is (passes != "nobody")
+
+
+@pytest.fixture
+def no_certificate(monkeypatch):
+    """A carrier whose certificates are those named here; whoever asks for another one gets none."""
+    there: "set[str]" = set()
+    monkeypatch.setattr(carrierproxy, "certificate", lambda proxy, container, host: carrierproxy.Certificate(
+        datetime.now(timezone.utc) + timedelta(days=60) if host in there else None))
+    monkeypatch.setattr(carrierproxy, "arranged", lambda _: None)
+    monkeypatch.setattr(carrierproxy, "CERTIFICATE_S", 0.0)
+    monkeypatch.setattr(carrierproxy, "unknown_here", lambda _: "")
+    monkeypatch.setattr(carrierproxy, "_login_says", lambda *_: 401)
+    return there
+
+
+def test_while_a_new_name_waits_both_are_held_and_nobody_else_gets_one(monkeypatch, no_certificate) -> None:
+    # arrange
+    old, new = ROUTE._replace(https=True, certified=True), ROUTE._replace(host="new.lan", https=True, certified=True)
+    proxy = Proxy(monkeypatch, [old])
+    held: "list[str]" = []
+    monkeypatch.setattr(carrierproxy, "_secured", lambda *_: held.extend(
+        carrierproxy.conflict(proxy.files, ROUTE._replace(host=host, product="q", port=1)) for host in ("app.lan", "new.lan")))
+
+    # act
+    carrierproxy.register(TARGET, new)
+
+    # assert
+    assert len(held) == 2 and "app.lan belongs to" in held[0] and "new.lan belongs to" in held[1]
+    assert proxy.files == {new.file: carrierproxy.rendered(new)}
+
+
+@pytest.mark.parametrize("taken", ["before", "while", "never"])
+def test_a_name_that_somebody_else_holds_by_then_does_not_come_back(monkeypatch, no_certificate, taken) -> None:
+    # arrange: another environment writes its route beside this one, as a second run at the same time does
+    old, new = ROUTE._replace(https=True, certified=True), ROUTE._replace(host="new.lan", https=True, certified=True)
+    other = ROUTE._replace(product="q", port=1)
+    proxy = Proxy(monkeypatch, [old])
+    write = proxy._write
+
+    def racing(target, container, file, text) -> None:
+        if taken == "before":
+            proxy.files[other.file] = carrierproxy.rendered(other)
+        write(target, container, file, text)
+
+    def none(*_) -> None:
+        if taken == "while":
+            proxy.files[other.file] = carrierproxy.rendered(other)
+        raise carrierproxy.ProxyError("no certificate")
+    monkeypatch.setattr(carrierproxy, "_write", racing)
+    monkeypatch.setattr(carrierproxy, "_secured", none)
+
+    # act
+    with pytest.raises(carrierproxy.ProxyError) as failed:
+        carrierproxy.register(TARGET, new)
+
+    # assert
+    said = str(failed.value)
+    if taken == "never":
+        assert "goes on as it was" in said and proxy.files == {old.file: carrierproxy.rendered(old)}
+    else:
+        assert "belongs to somebody else by now" in said and set(proxy.files) == {other.file}
+
+
+CERTIFIED = ROUTE._replace(https=True, certified=True)
+GUARDED = CERTIFIED._replace(login=LOGIN)
+
+
+@pytest.mark.parametrize("certificate", [True, False])
+@pytest.mark.parametrize("declared", [
+    ROUTE, ROUTE._replace(host="new.lan"), CERTIFIED, CERTIFIED._replace(host="new.lan"), GUARDED, GUARDED._replace(host="new.lan"),
+    GUARDED._replace(port=8082), GUARDED._replace(paths=(("/check", 8083),)), CERTIFIED._replace(host="new.lan", networks=("10.1.0.0/16",))])
+@pytest.mark.parametrize("before", [None, ROUTE, CERTIFIED, GUARDED])
+def test_a_run_that_is_killed_at_any_moment_leaves_nothing_too_open_and_the_next_one_ends_it(
+        monkeypatch, no_certificate, before, declared, certificate) -> None:
+    # arrange
+    proxy = Proxy(monkeypatch, [before] if before else [])
+    if certificate:
+        monkeypatch.setattr(carrierproxy, "_secured", lambda *_: no_certificate.add(declared.host))
+
+    # act: a whole deployment, and every state of the files on its way
+    carrierproxy.tighten(TARGET, declared)
+    tightened = len(proxy.moments) - 1
+    try:
+        carrierproxy.register(TARGET, declared)
+    except carrierproxy.ProxyError:
+        assert declared.certified and not certificate
+    moments = list(proxy.moments)
+    ended = []
+    for moment in moments:
+        no_certificate.clear()
+        after = Proxy(monkeypatch)
+        after.files, after.loaded = dict(moment), dict(moment)
+        monkeypatch.setattr(carrierproxy, "_secured", lambda *_: no_certificate.add(declared.host))
+        carrierproxy.tighten(TARGET, declared)
+        carrierproxy.register(TARGET, declared)
+        ended.append(after.files)
+
+    # assert
+    assert ended == [{declared.file: carrierproxy.rendered(declared)}] * len(moments)
+    for moment in moments[tightened:]:
+        for text in moment.values():
+            for claim in () if _shut(text) else carrierproxy.claims(text):
+                assert claim.networks == declared.networks, "a network passes that may not"
+                assert declared.login is None or claim._replace(host=declared.host) == declared, "another login decides"
+
+
+@pytest.mark.parametrize(("declared", "left"), [
+    (CERTIFIED._replace(host="new.lan"), CERTIFIED), (CERTIFIED._replace(host="third.lan"), CERTIFIED),
+    (CERTIFIED._replace(host="new.lan", networks=("10.0.0.0/25",)), CERTIFIED._replace(networks=("10.0.0.0/25",))),
+    (GUARDED._replace(host="new.lan"), None)])
+def test_after_a_run_that_was_killed_while_two_names_stood_only_the_one_before_goes_on(monkeypatch, no_certificate, declared, left) -> None:
+    # arrange
+    proxy = Proxy(monkeypatch, [CERTIFIED])
+    proxy.files[ROUTE.file] = carrierproxy._both(CERTIFIED._replace(host="new.lan"), CERTIFIED)
+
+    # act
+    carrierproxy.tighten(TARGET, declared)
+
+    # assert
+    now = proxy.files[ROUTE.file]
+    assert _shut(now) if left is None else now == carrierproxy.rendered(left)
+
+
+@pytest.mark.parametrize("shut", [True, False])
+def test_a_state_in_between_is_not_well_and_says_what_ends_it(monkeypatch, no_certificate, shut) -> None:
+    # arrange
+    new = CERTIFIED._replace(host="new.lan")
+    proxy = Proxy(monkeypatch, [CERTIFIED])
+    proxy.files[new.file] = carrierproxy._shut(new) if shut else carrierproxy._both(new, CERTIFIED)
+    proxy.loaded = dict(proxy.files)
+
+    # act
+    line, well = carrierproxy.standing(TARGET, new)
+
+    # assert
+    assert not well and "deploy:up" in line and ("SHUT" in line if shut else "app.lan" in line and "new.lan" in line)
 
 
 # --- the port behind the name -------------------------------------------------------------------------

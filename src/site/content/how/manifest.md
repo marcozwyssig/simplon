@@ -4885,10 +4885,12 @@ The proxy can ask the product before each request whether it may pass (si#1408).
 - **`open:` takes paths out of it**, each with everything below it, and works together with `paths:`. A path in its plain form that still has a `%`, a `;`, a
   backslash or a sign outside of ASCII in it is asked for all the same; a blank, `%20`, is not one of them.
 - **Every path the login lives on needs its place in `paths:`** when it is not on `port:`. Many a front end answers any path with its page and a 200, and a
-  login asked there would let everybody in. So `deploy up` asks the address once as somebody who has not signed in, before it opens the name. A 2xx
-  is red, and nobody passes. A product that can switch its login off says `may_be_off: true`; then every deployment and `monitor status` warn instead.
+  login asked there would let everybody in.
+- **The name opens only after the login was seen refusing** somebody who has not signed in, with a 3xx, a 401 or a 403. `deploy up` asks the address
+  itself and gives a product five minutes to start. A 2xx, another answer or none is red, and nobody passes; the next `deploy up` asks again. A product
+  that can switch its login off says `may_be_off: true`; then the name opens, and every deployment and `monitor status` warn instead.
 - **A login that is new or changed shuts the name while the stack is deployed**, with a 403 for everybody, and narrower `networks:` hold from before the stack is
-  touched. When the deployment ends red, that stays, and the message says what the name does. The next green one opens it.
+  touched. Another `port:` or other `paths:` on a name with a login count as a changed one. When the deployment ends red, that stays, and the message says what the name does. The next green one opens it.
 - **`headers:` are taken from the answer of the login only.** What a caller sends under such a name reaches the product on no path, the open ones
   included, and neither does the same name with `_` in place of `-`. A header the product relies on and that does not stand here comes from the caller. `Authorization` and `Cookie` may stand here: the login
   still gets the caller's, and the product what the login sets.

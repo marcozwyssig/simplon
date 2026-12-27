@@ -329,19 +329,13 @@ def _shut(route: Route) -> str:
     return f"{_CLAIM}{json.dumps({**route._asdict(), 'shut': True})}\n{json.dumps(config, indent=2)}\n"
 
 
-def _is_shut(text: str) -> bool:
-    first = text.partition("\n")[0]
-    return claimed(text) is not None and json.loads(first.removeprefix(_CLAIM)).get("shut") is True
-
-
-def _merged(text: str, other: str) -> str:
-    """The first file with the routes of the second beside its own."""
-    first, _, rest = text.partition("\n")
-    config = json.loads(rest)
-    for kind, part in json.loads(other.partition("\n")[2]).items():
+def _both(route: Route, old: Route) -> str:
+    """The route's file while it waits for its certificate: the name before serves beside it, and the claim names both."""
+    config = json.loads(rendered(route).partition("\n")[2])
+    for kind, part in json.loads(rendered(old).partition("\n")[2]).items():
         for section, entries in part.items():
             config.setdefault(kind, {}).setdefault(section, {}).update(entries)
-    return f"{first}\n{json.dumps(config, indent=2)}\n"
+    return f"{_CLAIM}{json.dumps({**route._asdict(), 'beside': old._asdict()})}\n{json.dumps(config, indent=2)}\n"
 
 
 def _narrower(route: Route, there: Route) -> bool:
@@ -355,8 +349,16 @@ def _narrower(route: Route, there: Route) -> bool:
     return any(not any(one.subnet_of(wide) for wide in allowed[one.version]) for one in standing)
 
 
-def _stricter(route: Route, there: Route) -> bool:
-    return (route.login is not None and route.login != there.login) or _narrower(route, there)
+def _first(route: Route, there: "Route | None") -> str:
+    """What has to be done to the standing route before this one may take its place: "shut", "narrow" or nothing.
+
+    A LOGIN IS THE SAME ONLY WHEN IT IS ASKED AT THE SAME PLACE FOR THE SAME PARTS: behind another port the same path is another login.
+    A route nobody can read says nothing about who gets in."""
+    if there is None:
+        return "shut"
+    if route.login is not None and (route.login, route.port, dict(route.paths)) != (there.login, there.port, dict(there.paths)):
+        return "shut"
+    return "narrow" if _narrower(route, there) else ""
 
 
 def _middlewares(names: "list[str]") -> dict[str, object]:
@@ -369,18 +371,41 @@ def _declared(middlewares: "Mapping[str, object]") -> dict[str, object]:
 
 def claimed(text: str) -> "Route | None":
     """Who claims which name in a route file, or None for a file the kernel did not write."""
-    first = text.partition("\n")[0]
-    if not first.startswith(_CLAIM):
-        return None
+    found = claims(text)
+    return found[0] if found else None
+
+
+def claims(text: str) -> tuple[Route, ...]:
+    """Every name a route file serves, the declared one first; empty for a file the kernel did not write."""
+    said = _said_in(text)
     try:
-        read = json.loads(first.removeprefix(_CLAIM))
-        return Route(str(read["host"]), str(read["product"]), str(read["environment"]), str(read["stack"]),
-                     int(read["port"]), bool(read["https"]), tuple(str(n) for n in read["networks"]),
-                     bool(read.get("certified", False)),  # a kernel before 0.95.0 wrote none, nor what follows
-                     tuple((str(path), int(port)) for path, port in read.get("paths", ())),
-                     _read_login(read["login"]) if read.get("login") else None)
-    except (ValueError, KeyError, TypeError, IndexError):
-        return None
+        return tuple(_read_route(one) for one in (said, said.get("beside")) if one)
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return ()
+
+
+def _stands(text: str) -> "tuple[Route | None, bool]":
+    """The route that stands in a file, None when nobody can read it, and whether it is shut. Of two names it is the one before: the
+    other one never got as far as its certificate."""
+    found = claims(text)
+    return (found[-1], _said_in(text).get("shut") is True) if found else (None, False)
+
+
+def _said_in(text: str) -> "dict[str, Any]":
+    first = text.partition("\n")[0]
+    try:
+        read = json.loads(first.removeprefix(_CLAIM)) if first.startswith(_CLAIM) else {}
+    except ValueError:
+        return {}
+    return read if isinstance(read, dict) else {}
+
+
+def _read_route(read: "Mapping[str, Any]") -> Route:
+    return Route(str(read["host"]), str(read["product"]), str(read["environment"]), str(read["stack"]),
+                 int(read["port"]), bool(read["https"]), tuple(str(n) for n in read["networks"]),
+                 bool(read.get("certified", False)),  # a kernel before 0.95.0 wrote none, nor what follows
+                 tuple((str(path), int(port)) for path, port in read.get("paths", ())),
+                 _read_login(read["login"]) if read.get("login") else None)
 
 
 def _read_login(read: "list[Any]") -> Login:
@@ -396,21 +421,21 @@ def conflict(files: "Mapping[str, str]", route: Route) -> str:
     for file, text in sorted(files.items()):
         if file == route.file:
             continue
-        claim, by_hand = claimed(text), f"remove {file} from the volume {STACK}-routes"
-        if claim is not None and claim.host == route.host:
-            return (f"the name {route.host} belongs to {claim.owner} (stack {claim.stack}) on this carrier. Take another "
-                    f"`proxy: host:`, or free it with that environment's `deploy:down`; if that environment no longer "
-                    f"exists, {by_hand}")
-        both = sorted(set(claim.ports) & set(route.ports)) if claim is not None else []
-        if claim is not None and both:
-            return (f"port {both[0]} is where the name {claim.host} of {claim.owner} (stack {claim.stack}) leads, so "
-                    f"this environment would also answer under that name. Take another port, or free it with that "
-                    f"environment's `deploy:down`; if that environment no longer exists, {by_hand}")
-        if claim is None and (f"(`{route.host}`)" in text.lower()
-                              or any(re.search(rf":{port}(?!\d)", text) for port in route.ports)):
+        by_hand = f"remove {file} from the volume {STACK}-routes"
+        for claim in claims(text):
+            if claim.host == route.host:
+                return (f"the name {route.host} belongs to {claim.owner} (stack {claim.stack}) on this carrier. Take another "
+                        f"`proxy: host:`, or free it with that environment's `deploy:down`; if that environment no longer "
+                        f"exists, {by_hand}")
+            both = sorted(set(claim.ports) & set(route.ports))
+            if both:
+                return (f"port {both[0]} is where the name {claim.host} of {claim.owner} (stack {claim.stack}) leads, so "
+                        f"this environment would also answer under that name. Take another port, or free it with that "
+                        f"environment's `deploy:down`; if that environment no longer exists, {by_hand}")
+        if not claims(text) and (f"(`{route.host}`)" in text.lower()
+                                 or any(re.search(rf":{port}(?!\d)", text) for port in route.ports)):
             return (f"the file {ROUTES}/{file}, which simplon did not write, names {route.host} or port "
-                    f"{', '.join(map(str, route.ports))}. Take "
-                    f"another one, or {by_hand}")
+                    f"{', '.join(map(str, route.ports))}. Take another one, or {by_hand}")
     return ""
 
 
@@ -476,7 +501,7 @@ _NEW = ".new"
 
 
 def _strike(proxy: portainer.PortainerTarget, container: str, file: str) -> None:
-    code, said = _inside(proxy, container, ["rm", "-f", f"{ROUTES}/{file}"])
+    code, said = _inside(proxy, container, ["rm", "-f", f"{ROUTES}/{file}{_NEW}", f"{ROUTES}/{file}"])
     if code != 0:
         raise ProxyError(f"the route {file} could not be removed: {said.strip() or f'rm exited {code}'}")
 
@@ -588,8 +613,8 @@ def _agreed(proxy: portainer.PortainerTarget, certificates: Certificates) -> Non
     if there is None or (there.dns_provider, set(there.dns_variables), there.staging) == (
             certificates.dns_provider, set(certificates.dns_variables), certificates.staging):
         return
-    claims = [claim for text in files(proxy, _container(proxy)[0]).values() if (claim := claimed(text)) is not None]
-    others = sorted(f"{one.host} of {one.owner}" for one in claims if one.certified and one.product != context.current().name)
+    claimants = [claim for text in files(proxy, _container(proxy)[0]).values() for claim in claims(text)]
+    others = sorted(f"{one.host} of {one.owner}" for one in claimants if one.certified and one.product != context.current().name)
     if others:
         raise ProxyError(
             f"nothing was changed: this manifest's `proxy: certificates:` is not what the proxy on this carrier has "
@@ -678,35 +703,51 @@ def tighten(proxy: portainer.PortainerTarget, route: Route) -> bool:
     """Before the stack is touched: what stands under this environment's name may let in nobody the declared route would not.
     Whether that is so because of this deployment or one before it, so that a red one says what the name does now.
 
-    A LOGIN THAT IS NEW OR ANOTHER ONE SHUTS THE NAME until `register`: the port it leads to changes hands meanwhile, and what
-    stands there may know nothing of a login. Narrower `networks:` hold at once, on the route that stands."""
+    THE FILE OF AN ENVIRONMENT, and what each half of a deployment makes of it. A run that is killed leaves one of these, never
+    anything between them, and the next run goes on from there:
+
+    | stands                | here, before the stack                    | `register`, after it                             |
+    | nothing               | nothing                                   | open                                             |
+    | open                  | shut, or narrower, or as it is (`_first`) | open; another name: both, until it is certified  |
+    | both, a killed run    | as if the name before stood alone         | the same                                         |
+    | shut                  | shut                                      | open                                             |
+
+    `register` shuts what has a login that was not seen refusing, and opens nothing that somebody else holds."""
     container = _running(proxy)
     text = files(proxy, container).get(route.file)
     if text is None:
         return False
-    if _is_shut(text):
+    there, shut = _stands(text)
+    if shut:
         return True
-    there = claimed(text)
-    if route.login is not None and (there is None or there.login != route.login):
-        _taken(proxy, container, route, _shut(route))
-    elif there is None or _narrower(route, there):
-        _taken(proxy, container, route, rendered((there or route)._replace(networks=route.networks)))
-    else:
-        return False
-    return True
+    first = _first(route, there)
+    if first == "shut":
+        _put(proxy, container, _shut(route))
+    elif there is not None and (first or len(claims(text)) > 1):
+        _put(proxy, container, rendered(there._replace(networks=route.networks) if first else there))
+    return bool(first)
 
 
-def _taken(proxy: portainer.PortainerTarget, container: str, route: Route, text: str) -> None:
-    """Write a file for this environment and wait until the proxy serves what it says, and nothing it said before."""
-    _write(proxy, container, route.file, text)
-    owner = _of_owner(route.product, route.environment)
+def _put(proxy: portainer.PortainerTarget, container: str, text: str) -> None:
+    """Put this environment's file in place and wait until the proxy serves what it says, and nothing it said before."""
+    names = claims(text)
+    _write(proxy, container, names[0].file, text)
+    # two runs can both have found the name and the port free, so what stands there now decides
+    there = files(proxy, container)
+    held = next((said for one in names if (said := conflict(there, one))), "")
+    if held:
+        _strike(proxy, container, names[0].file)
+        raise ProxyError(f"{names[0].host} was not registered, because this changed while the deployment ran: {held}")
     routers = {name for part in json.loads(text.partition("\n")[2]).values() for name in part.get("routers", {})}
+    owner = _of_owner(names[0].product, names[0].environment)
     if not _until(lambda: _still(proxy, container, owner) == routers and _serves(proxy, container, text), LOAD_S):
-        raise ProxyError(f"the proxy did not take {route.host} over within {LOAD_S:.0f}s; {_complaint(proxy, container)}")
+        raise ProxyError(f"the proxy did not take {names[0].host} over within {LOAD_S:.0f}s; {_complaint(proxy, container)}")
 
 
-#: How long the login may take to answer once the stack is up.
-LOGIN_S = 60.0
+#: How long the product may take to start until its login is asked for the last time.
+LOGIN_S = 300.0
+#: What a login says to somebody it does not know: go and sign in, or no.
+_REFUSED = (*range(300, 400), 401, 403)
 #: Asks 127.0.0.1 and prints the first line of the answer. Not `wget`, which would follow the login to wherever it sends; and the
 #: line stays open until the answer is there, because some servers end their work when the caller has nothing more to say.
 _FIRST_LINE = """trap '' PIPE; f=$(mktemp -u) && mkfifo "$f" || exit 9
@@ -730,93 +771,100 @@ def _login_says(proxy: portainer.PortainerTarget, container: str, route: Route) 
 
 
 def _login_stands(route: Route, status: int) -> "tuple[str, bool]":
-    """What is wrong with a login that gave this answer, or "", and whether nobody may pass because of it."""
+    """What is wrong with a login that gave this answer to somebody who has not signed in, or "", and whether the name may be open."""
     assert route.login is not None
-    where = f"the login of {route.host} ({_LOOPBACK}:{route.leads(route.login.path)}{route.login.path})"
+    where = f"the login of {route.host} (GET {_LOOPBACK}:{route.leads(route.login.path)}{route.login.path})"
     if 200 <= status < 300:
-        if route.login.may_be_off:
-            return f"{where} is off: it says yes to somebody who has not signed in, so everybody passes", False
-        return (f"{where} says yes to somebody who has not signed in. Either `login: path:` is not the address that decides (it "
-                f"needs its place in `paths:` when it lives on another port), or the product's login is off; "
-                f"`may_be_off: true` says that this is meant"), True
-    if status == 0 or status >= 500:
-        return f"{where} {f'answers {status}' if status else 'does not answer'}, so nobody passes", False
+        wrong = f"{where} says yes to somebody who has not signed in"
+        return (f"{wrong}, so everybody passes (`may_be_off: true`)" if route.login.may_be_off else
+                f"{wrong}. Either `login: path:` is not the address that decides (it needs its place in `paths:` when it lives on "
+                f"another port), or the product's login is off; `may_be_off: true` says that this is meant"), route.login.may_be_off
+    if status not in _REFUSED:
+        return (f"{where} {f'answers {status}' if status else 'does not answer'} to somebody who has not signed in, where a login "
+                f"answers 3xx, 401 or 403"
+                f"{', and the name is open all the same (`may_be_off: true`)' if route.login.may_be_off else ''}"), route.login.may_be_off
     if route.login.may_be_off:
-        return f"{where} may be off (`may_be_off: true`), and then everybody passes; now it asks", False
-    return "", False
+        return f"{where} may be off (`may_be_off: true`), and then everybody passes; now it refuses", True
+    return "", True
 
 
 def _ask_login(proxy: portainer.PortainerTarget, container: str, route: Route) -> None:
-    """Ask the login once before the name is opened. One that says yes to everybody leaves the name shut."""
+    """The name is opened only after the login was seen refusing somebody who has not signed in: one that is not there yet could come
+    up later and say yes to everybody. Otherwise the name is shut."""
     status = 0
 
     def answered() -> bool:
         nonlocal status
         status = _login_says(proxy, container, route)
-        return 0 < status < 500
+        return status in _REFUSED or 200 <= status < 300
 
-    _until(answered, LOGIN_S)
-    wrong, closed = _login_stands(route, status)
-    if closed:
-        _taken(proxy, container, route, _shut(route))
-        raise ProxyError(f"{wrong}. {route.host} is shut, nobody passes")
+    if not answered():
+        log.info(f"waiting for the login of {route.host} to answer; this can take {LOGIN_S:.0f}s")
+        _until(answered, LOGIN_S)
+    wrong, may_open = _login_stands(route, status)
+    if not may_open:
+        _put(proxy, container, _shut(route))
+        asked = "" if 200 <= status < 300 else f" It was asked for {LOGIN_S:.0f}s; the next `deploy:up` asks again."
+        raise ProxyError(f"{wrong}.{asked} {route.host} is shut, nobody passes")
     if wrong:
         log.warn(wrong)
 
 
 def register(proxy: portainer.PortainerTarget, route: Route) -> None:
-    """Write the route and wait until the proxy has taken it over."""
+    """Open the name: write its route and wait until the proxy has taken it over, with its certificate when it needs one. `tighten` has
+    the table of what can stand there."""
     container = _running(proxy)
-    held = conflict(files(proxy, container), route)
+    there = files(proxy, container)
+    held = conflict(there, route)
     if held:
         raise ProxyError(f"{route.host} was not registered, because this changed while the deployment ran: {held}")
     if route.login is not None:
         _ask_login(proxy, container, route)
-    text = rendered(route)
-    former = files(proxy, container).get(route.file)
-    if route.certified:
-        without = certificate(proxy, container, route.host).days < 0
-        if without and former is not None and f'"{route.router}"' in former:
-            # Traefik asks for a certificate when a route is new, and this very one stands there without any
-            _strike(proxy, container, route.file)
-            _until(lambda: not _still(proxy, container, _of_owner(route.product, route.environment)), LOAD_S)
-        if without and _stays(former, route):
-            assert former is not None
-            _renamed(proxy, container, route, text, former)
-            return
-    before = set(_errors(proxy, container)) if route.certified else set()
-    _write(proxy, container, route.file, text)
-    # two runs can both have found the name and the port free, so what stands there now decides
-    held = conflict(files(proxy, container), route)
-    if held:
-        _strike(proxy, container, route.file)
-        raise ProxyError(f"{route.host} was not registered, because this changed while the deployment ran: {held}")
-    if not _until(lambda: _serves(proxy, container, text), LOAD_S):
-        raise ProxyError(f"the proxy did not take {route.host} over within {LOAD_S:.0f}s; {_complaint(proxy, container)}")
-    if route.certified:
-        _secured(proxy, container, route, before)
+    if not route.certified:
+        _put(proxy, container, rendered(route))
+        return
+    if certificate(proxy, container, route.host).days < 0:
+        text = files(proxy, container).get(route.file, "")
+        _certify(proxy, container, route, _staying(text, route), again=f'"{route.router}"' in text)
+    _put(proxy, container, rendered(route))
+    log.ok(f"{route.host}: {certificate(proxy, container, route.host).said()}")
+    unknown = unknown_here(route.host)
+    if unknown:
+        log.warn(unknown)
 
 
-def _stays(former: "str | None", route: Route) -> bool:
-    """Whether the name that stands may go on while another one waits for its certificate: it lets in nobody the new one would
+def _staying(text: str, route: Route) -> "Route | None":
+    """The name that stands, if it may go on while another one waits for its certificate: it lets in nobody the new one would
     not, and leads to no port but those that were just checked."""
-    there = claimed(former or "")
-    return (former is not None and there is not None and not _is_shut(former) and there.host != route.host
-            and not _stricter(route, there) and set(there.ports) <= set(route.ports))
+    old, shut = _stands(text)
+    return old if (old is not None and not shut and old.host != route.host and not _first(route, old)
+                   and set(old.ports) <= set(route.ports)) else None
 
 
-def _renamed(proxy: portainer.PortainerTarget, container: str, route: Route, text: str, former: str) -> None:
-    """Another name for the environment: the old one serves until the new one has its certificate, and goes on when it gets none."""
-    old = claimed(former)
-    assert old is not None
-    before = set(_errors(proxy, container))
-    _taken(proxy, container, route, _merged(text, former))
+def _certify(proxy: portainer.PortainerTarget, container: str, route: Route, old: "Route | None", again: bool) -> None:
+    """Get the certificate of a name that has none. `old` serves meanwhile, and goes on when there is none in the end."""
     try:
+        if again:  # Traefik asks when a route is new, and this very one stands there without a certificate
+            _back(proxy, container, route, old)
+        before = set(_errors(proxy, container))
+        _put(proxy, container, rendered(route) if old is None else _both(route, old))
         _secured(proxy, container, route, before)
     except ProxyError as error:
-        _taken(proxy, container, old, former)
-        raise ProxyError(f"{error}. The name before, {old.url}, goes on as it was") from error
-    _taken(proxy, container, route, text)
+        raise ProxyError(f"{error}{_back(proxy, container, route, old)}") from error
+
+
+def _back(proxy: portainer.PortainerTarget, container: str, route: Route, old: "Route | None") -> str:
+    """Take a name back that got no certificate, and leave the one before alone. What became of that one, for the message."""
+    if old is not None and not conflict(files(proxy, container), old):
+        try:
+            _put(proxy, container, rendered(old))
+        except ProxyError as error:
+            return f". The name before, {old.url}, did not come back: {error}"
+        return f". The name before, {old.url}, goes on as it was"
+    _strike(proxy, container, route.file)
+    if not _until(lambda: not _still(proxy, container, _of_owner(route.product, route.environment)), LOAD_S):
+        return f". Its route is removed and the proxy has not let it go within {LOAD_S:.0f}s"
+    return f". The name before, {old.url}, belongs to somebody else by now and does not come back" if old is not None else ""
 
 
 class Certificate(NamedTuple):
@@ -880,8 +928,7 @@ _STEPS = (
 
 
 def _secured(proxy: portainer.PortainerTarget, container: str, route: Route, before: "set[str]") -> None:
-    """Wait for the certificate of a route just written. Without one the route is struck again: nothing falls back to HTTP, and
-    Traefik asks again only when a route is new."""
+    """Wait for the certificate of a route just written, and say which step failed when there is none."""
     there, why = arranged(proxy), ""
 
     def ended() -> bool:
@@ -900,15 +947,7 @@ def _secured(proxy: portainer.PortainerTarget, container: str, route: Route, bef
         if not _until(ended, CERTIFICATE_S + (there.wait if there is not None else 0)):
             why = f"nothing came within {CERTIFICATE_S:.0f} s; {_complaint(proxy, container)}"
     if why:
-        _strike(proxy, container, route.file)
-        owner = _of_owner(route.product, route.environment)
-        if not _until(lambda: not _still(proxy, container, owner), LOAD_S):
-            why += f". Its route is removed and the proxy has not let it go within {LOAD_S:.0f}s"
         raise ProxyError(f"there is no certificate for {route.host}, so the name leads nowhere: {why}")
-    log.ok(f"{route.host}: {certificate(proxy, container, route.host).said()}")
-    unknown = unknown_here(route.host)
-    if unknown:
-        log.warn(unknown)
 
 
 def unknown_here(host: str) -> str:
@@ -957,11 +996,14 @@ def standing(proxy: portainer.PortainerTarget, route: Route) -> "tuple[str, bool
         there = claimed(text or "")
         if text is None:
             return f"{route.url}: declared and not registered; `deploy:up` does that", False
-        if there is not None and _is_shut(text):
+        if there is not None and _stands(text)[1]:
             return (f"{there.url}: SHUT, nobody passes. A deployment that brings a login ended before the name was opened; "
                     f"`deploy:up` opens it when it is green"), False
         if there is not None and not _serves(proxy, container, text):
             return f"{there.url}: registered and not loaded by the proxy; {_complaint(proxy, container)}", False
+        if len(claims(text)) > 1:
+            return (f"{', '.join(one.url for one in claims(text))}: a deployment ended while the first one waited for its "
+                    f"certificate; `deploy:up` brings that to an end"), False
         if there != route:
             return f"{there.said() if there else route.url} (the manifest says {route.said()}; `deploy:up` changes it)", False
         said, well = route.said(), True
@@ -970,9 +1012,9 @@ def standing(proxy: portainer.PortainerTarget, route: Route) -> "tuple[str, bool
             said, well = f"{said}, {shown.said()}", shown.well
         if route.login is not None:
             status = _login_says(proxy, container, route)
-            wrong, open_to_all = _login_stands(route, status)
+            wrong, may_open = _login_stands(route, status)
             said = f"{said}; {wrong}" if wrong else said
-            well = well and not open_to_all and 0 < status < 500
+            well = well and may_open
         return said, well
     except portainer.PortainerError as error:
         return f"{route.url}: not reachable, {error}", False

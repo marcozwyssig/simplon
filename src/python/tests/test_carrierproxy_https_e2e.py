@@ -443,19 +443,24 @@ def test_an_address_that_says_yes_to_everybody_shuts_the_name(lab, guarded) -> N
     assert ask(lab, headers=GOOD)[0] == 200
 
 
-def test_a_login_that_does_not_answer_lets_nobody_in(lab, guarded, monkeypatch) -> None:
+def test_a_name_whose_login_does_not_answer_stays_shut(lab, guarded, monkeypatch) -> None:
     # arrange
     monkeypatch.setattr(carrierproxy, "LOGIN_S", 1.0)
     proxy, _, _ = lab
     asked, _ = guarded
-    nobody = free()
-    carrierproxy.register(proxy, asked._replace(paths=(("/api/auth", nobody), *asked.paths)))
+    silent = asked._replace(paths=(("/api/auth", free()), *asked.paths))
 
-    # act
+    # act: and once more by a product that says its login may be off
+    with pytest.raises(carrierproxy.ProxyError, match="does not answer .*It was asked for 1s; the next `deploy:up` asks again"):
+        carrierproxy.register(proxy, silent)
+    shut = [ask(lab, path=path, headers=GOOD)[0] for path in ("/", "/health")]
+    assert silent.login is not None
+    carrierproxy.register(proxy, silent._replace(login=silent.login._replace(may_be_off=True)))
     closed, opened = ask(lab, headers=GOOD), ask(lab, path="/health", headers=GOOD)
     carrierproxy.register(proxy, asked)
 
     # assert
+    assert shut == [403, 403]
     assert closed[0] >= 500 and "app" not in closed[2] and opened[0] == 200
 
 
