@@ -108,8 +108,9 @@ commits the result.
   elsewhere inside `src/adoc`. It refuses nothing, and a tree without `src/adoc` sees no change
   ([the parts, what docToolchain needs, and how to move](../../how/manifest/#an-asciidoc-document)).
 
-**Also in this release:** the kernel pins its own 0.91.0 image (TODO-PIN-PR: the number of the pin pull request that
-follows v0.91.0).
+**Also in this release:** the kernel pins its own 0.91.0 image (#1400). A test of the shared proxy no longer compares for
+how many seconds a container runs (si#1338). The batch was built on the short names in delivery models (si#1363), which
+came with 0.91.0.
 
 ## 0.91.0
 
