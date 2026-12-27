@@ -5132,6 +5132,7 @@ login in it is refused and not shown.
 On a machine with `DELIVERY_NEXUS_URL`, a `toolchain:run` command that names `npm`, `npx`, `mvn`, `mvnw`, `gradle`, `gradlew` or
 `dotnet` loads through the server (si#1054). **The product changes nothing.** The kernel first asks for one file, from a container on the
 command's own network. When none comes, one line says why, the command loads from the internet, and the end of the run says it again.
+What only Gradle itself finds out (it is too old, its directory cannot be written, a repository has a login) is said once, in its own output.
 
 | Tool | What the kernel hands over | What it does |
 |---|---|---|
@@ -5145,9 +5146,13 @@ command's own network. When none comes, one line says why, the command loads fro
 - npm: an `.npmrc` in the checkout or a variable of the command holds a login for `registry.npmjs.org`, or the command names an npmrc;
 - Maven: the line, `MAVEN_ARGS` or `.mvn/maven.config` names a settings file, the checkout holds one, or a `pom.xml` names another repository `central`;
 - NuGet: git ignores a `nuget.config` that says more than NuGet's own, there are several, one names a directory relative to itself, or the line
-  changes the sources.
+  changes the sources;
+- Gradle: its repository for Maven Central or the plugin portal has a login. That repository alone loads as before. A login the build adds after
+  declaring the repository is not seen and would go to the server.
 
-Files git ignores are read for this, too. **What stands only in the image or in a cache is not seen.** These give way to the kernel's file: the
+Files git ignores are read for this, too. Outside of a git repository the kernel cannot see a product's settings, so npm, Maven and NuGet are not led there.
+Not seen either: settings the line itself copies into place, the files of a submodule, and a parent POM from outside of the checkout.
+**What stands only in the image or in a cache is not seen.** These give way to the kernel's file: the
 image's global npmrc, a `settings.xml` in the `.m2` of its user, its `MAVEN_ARGS` (inside `sh -c`), and its NuGet configuration. Its global Maven settings
 stay, except a mirror or a login they have for Maven Central. For an image that needs its own, name the file in the manifest and the kernel stays
 away: `npm_config_globalconfig` or `RestoreConfigFile` under `env:`, or `-s <file>` in the Maven line.
@@ -5157,6 +5162,11 @@ package directory. Gradle's cache knows a package by the address it came from, s
 tells it so in a line that starts with `gradle` or `gradlew`, and a small script in Gradle's own directory
 (`init.d/simplon-packages-<number>.gradle`), which the loading command leaves there, does so everywhere else. `npm install --offline` and `npx --offline`
 without a lock file find only what came from the same address.
+
+- **`exclusiveContent` in a Gradle build** that names Maven Central or the plugin portal as the only repository of a group: offline, Gradle does not
+  find what the server gave for that group. Run the loading command with `DELIVERY_NEXUS_URL=` in front.
+- **A product that publishes its Gradle directory** publishes the server's address with that script. The file may be deleted; then only a line that starts
+  with `gradle` or `gradlew` finds the server's packages offline.
 
 **What the checkout checks.** The server hands out bytes; which bytes are right stands in the product's files: `integrity` in
 `package-lock.json` with `npm ci`, `gradle/verification-metadata.xml`, `contentHash` in `packages.lock.json` with `--locked-mode`. A product

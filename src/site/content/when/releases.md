@@ -37,7 +37,8 @@ red; `npm install` does that when it adds a package. Run such a line with `DELIV
 - **npm, Maven, Gradle and NuGet load through the network's Nexus** (si#1054) in every `toolchain:run` command, on a machine whose `DELIVERY_NEXUS_URL` names it.
   The product changes nothing, and its own repositories stay. Where a setting of its own speaks against the server, the tool loads as before and one line says why
   ([how](../../how/manifest/#npm-maven-gradle-and-nuget-through-the-server)). A server that does not answer costs one line, and the command loads from
-  the internet. Over plain `http://` none of them is led there. Offline, a command finds what was loaded through the server and what was not.
+  the internet. Over plain `http://` none of them is led there. Offline, a command finds what was loaded through the server and what was not,
+  with [exceptions](../../how/manifest/#npm-maven-gradle-and-nuget-through-the-server) for npm without a lock file and `exclusiveContent` in Gradle.
 - **An image build loads through it, too** (si#1054), when its Dockerfile mounts one of the files `build:image` offers: `simplon-npm`, `simplon-maven`,
   `simplon-gradle` or `simplon-nuget`.
 - **The end of a run says once more what it loaded past the server** (si#1054), pip included.
