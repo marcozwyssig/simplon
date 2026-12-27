@@ -330,6 +330,7 @@ def _stub(monkeypatch, tmp_path, carrier_, seen: list) -> None:
     monkeypatch.setattr(carrier, "_ansible", lambda *a, **k: seen.append("ansible") or 0)
     monkeypatch.setattr(carrier, "directories_on", lambda name: [])  # si#782, tested on its own
     monkeypatch.setattr(carrier.proxmoxapi, "check_storage", lambda *a, **k: None)
+    monkeypatch.setattr(carrier.proxmoxapi, "named", lambda *a, **k: [])
     monkeypatch.setattr(context, "_current",
                         context.ProductContext("p", tmp_path, tmp_path / "p.yaml"))
     # si#928: `up` fetches the document and hands it to `_carrier_of`, which is stubbed above.
@@ -1418,16 +1419,95 @@ def test_an_unchecked_key_is_asked_again_unless_the_file_is_committed(_carrier_k
     assert "until that file is committed" in said.out + said.err
 
 
-@pytest.mark.parametrize("walled", [False, True])
-def test_a_container_deleted_by_hand_is_named_with_the_way_out(_walled, monkeypatch, tmp_path, capsys, walled):
+@pytest.mark.parametrize("pulumi", [0, 1])
+@pytest.mark.parametrize("declared", [CARRIER, WALLED, MACHINE])
+def test_a_container_deleted_by_hand_is_named_with_the_way_out(_walled, monkeypatch, tmp_path, capsys, declared, pulumi):
     _others, seen = _walled
-    _stub(monkeypatch, tmp_path, WALLED if walled else CARRIER, seen)
-    monkeypatch.setattr(carrier, "_pulumi", lambda *a, **k: 1)
+    _stub(monkeypatch, tmp_path, declared, seen)
+    monkeypatch.setattr(carrier, "_pulumi", lambda *a, **k: pulumi)
     monkeypatch.setattr(carrier.proxmoxapi, "container_id", lambda *a, **k: 0)
-    _state(tmp_path / carrier.STATE_DIR, "hausportainer", _container("2026-01-01T00:00:00Z"))
+    _state(tmp_path / carrier.STATE_DIR, declared.name, _container("2026-01-01T00:00:00Z"))
 
     assert carrier.up("prod") == 1
 
     said = capsys.readouterr()
-    assert "is gone from pve-2" in said.out + said.err
-    assert "deploy/carriers/.pulumi/stacks/simplon-carrier/hausportainer.json" in said.out + said.err
+    assert "is gone from" in said.out + said.err and "moved to another node" in said.out + said.err
+    assert f"deploy/carriers/.pulumi/stacks/simplon-carrier/{declared.name}.json" in said.out + said.err
+
+
+@pytest.mark.parametrize("walled", [False, True])
+def test_a_container_of_this_name_the_state_does_not_know_stops_the_run_before_pulumi(
+        _walled, monkeypatch, tmp_path, capsys, walled):
+    _others, seen = _walled
+    _stub(monkeypatch, tmp_path, WALLED if walled else CARRIER, seen)
+    monkeypatch.setattr(carrier, "_pulumi", lambda *a, **k: seen.append("pulumi") or 0)
+    monkeypatch.setattr(carrier.proxmoxapi, "named", lambda *a, **k: [(107, "pve-3")])
+
+    assert carrier.up("prod") == 1
+
+    said = capsys.readouterr()
+    assert "107 on pve-3" in said.out + said.err and "hausportainer.json" in said.out + said.err
+    assert "pulumi" not in seen
+
+    _state(tmp_path / carrier.STATE_DIR, "hausportainer", _container("2026-01-01T00:00:00Z"))
+    carrier.up("prod")
+    assert "pulumi" in seen, "a container the state knows is this product's own"
+
+
+def test_a_list_proxmox_does_not_give_is_no_proof_that_the_name_is_free(monkeypatch, tmp_path):
+    seen: list = []
+    _stub(monkeypatch, tmp_path, MACHINE, seen)
+    monkeypatch.setattr(carrier, "_pulumi", lambda *a, **k: seen.append("pulumi") or 0)
+
+    def silent(*a, **k):
+        raise carrier.proxmoxapi.ProxmoxError("no answer")
+    monkeypatch.setattr(carrier.proxmoxapi, "named", silent)
+
+    assert carrier.up("prod") == 1
+    assert seen == []
+
+
+@pytest.mark.parametrize("text", ["<<<<<<< HEAD\n{}\n=======\n{}\n>>>>>>> x\n", "[]"])
+def test_a_state_that_cannot_be_read_is_named_and_stops_the_run(monkeypatch, tmp_path, capsys, text):
+    seen: list = []
+    _stub(monkeypatch, tmp_path, MACHINE, seen)
+    monkeypatch.setattr(carrier, "_pulumi", lambda *a, **k: seen.append("pulumi") or 0)
+    _state(tmp_path / carrier.STATE_DIR, "lab")
+    stack = carrier._stack(tmp_path / carrier.STATE_DIR, "lab")
+    stack.write_text(text, encoding="utf-8")
+
+    with pytest.raises(SystemExit):
+        carrier.up("prod")
+
+    said = capsys.readouterr()
+    assert str(stack) in said.out + said.err and "cannot be read" in said.out + said.err and seen == []
+
+
+def test_the_message_about_other_keys_names_the_one_line_that_then_works(_carrier_keys, tmp_path, capsys):
+    # arrange: built anew, and the machine shows other keys than the log
+    state, recognise = _carrier_keys
+    _state(tmp_path / carrier.STATE_DIR, "lab", _container("2026-01-01T00:00:00Z"))
+    assert recognise() == 0
+    _state(tmp_path / carrier.STATE_DIR, "lab", _container("2026-02-02T00:00:00Z"))
+    state["presented"] = [THEIRS]
+    assert recognise() == 1
+    said = capsys.readouterr()
+
+    # act
+    assert "replace the whole content of deploy/carriers/lab.known_hosts with this one line" in said.out + said.err
+    (tmp_path / carrier.STATE_DIR / "lab.known_hosts").write_text(f"lab {THEIRS}\n", encoding="utf-8")
+
+    # assert
+    assert recognise() == 0
+
+
+def test_a_kept_key_without_the_time_of_its_container_may_be_of_one_this_command_rebuilt(_carrier_keys, tmp_path, capsys):
+    state, recognise = _carrier_keys
+    record = tmp_path / carrier.STATE_DIR / "lab.known_hosts"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(f"lab {THEIRS}\n", encoding="utf-8")
+
+    assert recognise() == 1
+
+    said = capsys.readouterr()
+    assert "by this command or by somebody else" in said.out + said.err

@@ -4430,7 +4430,12 @@ server signed by anybody else, before anything is made. The name in `endpoint:` 
 talks to. The two together are refused. Measured with the pinned Pulumi image and its provider against a local TLS server.
 
 **A container deleted by hand in Proxmox** is named by the run, with the one file of Pulumi's state to delete. The run after that makes a
-new container.
+new container. A container that was moved to another node, or that the token may not see, looks the same to the run, so look in Proxmox
+before you delete the file.
+
+**A container that has the carrier's name and is not in Pulumi's state** stops the run before anything is made, with its number and node,
+because Proxmox would take a second one of the same name. If it is this carrier, bring the state file back. Otherwise rename or remove
+the container. The run finds it on every node, as far as the token sees it.
 
 **The container is recognised by its SSH host key** (si#1410). Proxmox makes new keys in each container it creates and writes their
 fingerprints into the log of that task. The first `deploy carrier` compares the key the container shows with that log, and keeps
@@ -4440,11 +4445,13 @@ the run is red.
 
 - **When `deploy carrier` itself builds the container anew**, after another `template:` for example, it compares the new key with the log
   of that creation and replaces the file. Commit it again. When Proxmox shows no such log, the run is red.
-- For a container that somebody else rebuilt on purpose, delete the file and run again.
+- For a container that somebody else rebuilt on purpose, delete the file and run again. The same holds when the file has no line
+  `# built`, because then the run cannot tell its own rebuild from another one.
 - A carrier whose creation log is gone is taken as it is. The run says that its key is unchecked, and prints the command
   that shows the right one in the container's console. That happens once only when the file is committed: a checkout without it takes
   the key unchecked again. Proxmox removes old logs, and a token without `Sys.Audit` on the node sees
-  only the tasks it started itself.
+  only the tasks it started itself. When Proxmox refuses the log to the token, that counts as no log; when it does not answer, the run
+  is red.
 - Measured with a real SSH server and the pinned Ansible image. The log was read off Proxmox's source, and its form is not measured
   against a real Proxmox.
 
