@@ -446,6 +446,7 @@ if [ "$DELIVERY_ROUTE" = container ]; then
         # with SIGINT ignored, and the client forwards TERM to the container as it would INT.
         _stop=
         "${DOCKER_RUN[@]}" --name "$(_launch_name)" "$KERNEL_IMAGE" \
+            python -I -c "import os,subprocess,sys,urllib.request as r; from urllib.parse import urlsplit as u; from concurrent.futures import ThreadPoolExecutor as T; prod,cmd,env=sys.argv[1],sys.argv[2:],dict(os.environ); base=env.get('DELIVERY_NEXUS_URL','').strip().rstrip('/'); repo=base+'/repository/pypi/'; ask=lambda: [r.urlopen(repo+p,timeout=3).read(1) for p in ('simple/six/','packages/six/1.17.0/six-1.17.0-py2.py3-none-any.whl')]; want=bool(base) and not env.get('PIP_INDEX_URL'); bad=T(1).submit(ask).exception() if want else None; text=bad.read().decode(errors='replace').lower() if hasattr(bad,'read') else ''; why='nobody has accepted its licence' if 'end user license agreement' in text else str(bad); bad and print(prod+': '+base+' gives no Python package ('+why+'), so pip loads from the internet',file=sys.stderr); want and not bad and env.update(PIP_INDEX_URL=repo+'simple'); want and not bad and u(base).scheme=='http' and env.update(PIP_TRUSTED_HOST=(env.get('PIP_TRUSTED_HOST','')+' '+u(base).netloc).strip()); os.name=='nt' and sys.exit(subprocess.call(cmd,env=env)); os.execvpe(cmd[0],cmd,env)" "$LAUNCH_PRODUCT" \
             pip install --user -q --disable-pip-version-check --root-user-action=ignore \
                 --no-warn-script-location -r "$ORCH_IN_SRC/requirements.txt" &
         _install=$!
@@ -573,12 +574,16 @@ if ! _venv_is_whole; then
         # Create the venv shell without pip, then fetch pip straight into it.
         # Unprivileged, and works on any host with network access.
         python3 -m venv --without-pip "$VENV"
-        curl -fsSL https://bootstrap.pypa.io/get-pip.py | "${PIP_ENV[@]}" "$PY" - -q || true
+        # ONE get-pip.py, at a fixed address and with its sha256 (si#1399): a file with another sum is
+        # refused by name and never run. Loaded by this host's python, so it needs no curl.
+        "${PIP_ENV[@]}" python3 -I -c "import hashlib,pathlib,sys,urllib.request as r; from concurrent.futures import ThreadPoolExecutor as T; prod,to=sys.argv[1:3]; url='https://raw.githubusercontent.com/pypa/get-pip/8c427468071b5d15717839ffd76c53a96df8b703/public/get-pip.py'; want='356e0d0de21cdc348c3394084d90939b85e4246c4d14c76aee6ca4f46646ea98'; got=T(1).submit(lambda: r.urlopen(url,timeout=60).read()); bad=got.exception(); bad and sys.exit(prod+': could not load '+url+': '+str(bad)); have=hashlib.sha256(got.result()).hexdigest(); have==want or sys.exit(prod+': '+url+' has the sha256 '+have+' and not '+want+'; it was not run'); pathlib.Path(to).write_bytes(got.result())" "$LAUNCH_PRODUCT" "$VENV/get-pip.py" \
+            && "${PIP_ENV[@]}" python3 -I -c "import os,subprocess,sys,urllib.request as r; from urllib.parse import urlsplit as u; from concurrent.futures import ThreadPoolExecutor as T; prod,cmd,env=sys.argv[1],sys.argv[2:],dict(os.environ); base=env.get('DELIVERY_NEXUS_URL','').strip().rstrip('/'); repo=base+'/repository/pypi/'; ask=lambda: [r.urlopen(repo+p,timeout=3).read(1) for p in ('simple/six/','packages/six/1.17.0/six-1.17.0-py2.py3-none-any.whl')]; want=bool(base) and not env.get('PIP_INDEX_URL'); bad=T(1).submit(ask).exception() if want else None; text=bad.read().decode(errors='replace').lower() if hasattr(bad,'read') else ''; why='nobody has accepted its licence' if 'end user license agreement' in text else str(bad); bad and print(prod+': '+base+' gives no Python package ('+why+'), so pip loads from the internet',file=sys.stderr); want and not bad and env.update(PIP_INDEX_URL=repo+'simple'); want and not bad and u(base).scheme=='http' and env.update(PIP_TRUSTED_HOST=(env.get('PIP_TRUSTED_HOST','')+' '+u(base).netloc).strip()); os.name=='nt' and sys.exit(subprocess.call(cmd,env=env)); os.execvpe(cmd[0],cmd,env)" "$LAUNCH_PRODUCT" "$PY" "$VENV/get-pip.py" -q || true
+        rm -f "$VENV/get-pip.py"
     else
         python3 -m venv "$VENV"
     fi
 
-    # Every path above can fail quietly (apt did nothing, no curl, no egress), so
+    # Every path above can fail quietly (apt did nothing, no egress), so
     # state the outcome rather than the attempt, and name the one command that fixes
     # it by hand.
     [ -x "$PIP" ] || {
@@ -603,7 +608,11 @@ fi
 # Reinstall only when requirements.txt is newer than the last successful
 # install. Without the stamp every invocation pays a pip resolve.
 if [ ! -f "$STAMP" ] || [ "$REQ" -nt "$STAMP" ]; then
-    "${PIP_ENV[@]}" "$PIP" install -q --disable-pip-version-check -r "$REQ"
+    # THE NETWORK'S PACKAGE SERVER FIRST (si#1053), when this machine names one in DELIVERY_NEXUS_URL: the
+    # wrapper loads one file from it as pip would, and starts pip with that index, or says why not and starts
+    # it as it is. A PIP_INDEX_URL of the caller's own wins and is not asked about.
+    "${PIP_ENV[@]}" python3 -I -c "import os,subprocess,sys,urllib.request as r; from urllib.parse import urlsplit as u; from concurrent.futures import ThreadPoolExecutor as T; prod,cmd,env=sys.argv[1],sys.argv[2:],dict(os.environ); base=env.get('DELIVERY_NEXUS_URL','').strip().rstrip('/'); repo=base+'/repository/pypi/'; ask=lambda: [r.urlopen(repo+p,timeout=3).read(1) for p in ('simple/six/','packages/six/1.17.0/six-1.17.0-py2.py3-none-any.whl')]; want=bool(base) and not env.get('PIP_INDEX_URL'); bad=T(1).submit(ask).exception() if want else None; text=bad.read().decode(errors='replace').lower() if hasattr(bad,'read') else ''; why='nobody has accepted its licence' if 'end user license agreement' in text else str(bad); bad and print(prod+': '+base+' gives no Python package ('+why+'), so pip loads from the internet',file=sys.stderr); want and not bad and env.update(PIP_INDEX_URL=repo+'simple'); want and not bad and u(base).scheme=='http' and env.update(PIP_TRUSTED_HOST=(env.get('PIP_TRUSTED_HOST','')+' '+u(base).netloc).strip()); os.name=='nt' and sys.exit(subprocess.call(cmd,env=env)); os.execvpe(cmd[0],cmd,env)" "$LAUNCH_PRODUCT" \
+        "$PIP" install -q --disable-pip-version-check -r "$REQ"
     touch "$STAMP"
     # The environment was just set up, so the kernel installs the Claude Code plugins of the
     # `claude` toolchain before it runs the command (si#525), unless the manifest says

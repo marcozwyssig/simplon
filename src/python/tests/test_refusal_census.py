@@ -885,6 +885,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("layout", "validate_relative_dir", "is the separator here"): DIAGNOSIS,
     ("layout", "validate_relative_dir", "it must be relative"): DIAGNOSIS,
     ("layout", "validate_relative_dir", "is not a directory name"): DIAGNOSIS,
+    # si#1053: a further import root both launchers have to write down.
+    ("layout", "_python_roots", "must be a list of directories"): DIAGNOSIS,
+    ("layout", "_python_roots", "cannot stand in a launcher"): DIAGNOSIS,
 
     # --- environments.py, the chain (si#5) ---------------------------------------------------------
     # Three, all diagnosis. An environment pointing at a carrier nobody declared has no target; a

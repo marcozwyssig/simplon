@@ -97,10 +97,12 @@ rem ALREADY INSIDE THE KERNEL CONTAINER - the value a user never types, set by t
 rem way in so that an AGGREGATE command's nested launcher call stays in this container instead of
 rem deciding the route again. That branch runs on Linux whichever launcher started the container, so it
 rem is here only for completeness of the contract.
-if /i "%DELIVERY_ROUTE%"=="inside" (
-    python -u -m %LAUNCH_MODULE% %*
-    exit /b %ERRORLEVEL%
-)
+rem
+rem ONE LINE FOR THE CALL AND THE END (si#974), here and at the two other calls below: cmd.exe reads a batch file line by
+rem line from a byte offset, and `support launchers` rewrites this very file, so nothing may be left to read
+rem once Python returns. `exit /b` without a number, because a value named on that line would be read before the call;
+rem it leaves the call's own exit code standing.
+if /i "%DELIVERY_ROUTE%"=="inside" python -u -m %LAUNCH_MODULE% %* & exit /b
 
 rem THE PIN, READ WITHOUT PYTHON - the whole reason si#200 put the image reference in a plain file
 rem rather than under a manifest key. findstr drops comment and blank lines; the first line left is the
@@ -185,7 +187,7 @@ set "DOCKER_ENV=%DOCKER_ENV% -e "LAUNCH_ORCH_DIR=%ORCH_IN_SRC%" -e "LAUNCH_MODUL
 rem The pin file in the container's coordinates, so a refusal can name the image (si#344). Spelled from the
 rem same default LAUNCH_IMAGE_PIN carries above: a hand-moved pin has to be moved here too.
 set "DOCKER_ENV=%DOCKER_ENV% -e LAUNCH_IMAGE_PIN=/src/deploy/image/image.pin"
-set "DOCKER_ENV=%DOCKER_ENV% -e PYTHONPATH=%ORCH_IN_SRC%"
+set "DOCKER_ENV=%DOCKER_ENV% -e "PYTHONPATH=%ORCH_IN_SRC%""
 set "DOCKER_ENV=%DOCKER_ENV% -e PYTHONUSERBASE=/src/build/container/python -e HOME=/tmp"
 rem THE DOWNLOAD CACHE IS OFF ON THIS ROUTE (si#600). The `.sh` mounts the host's cache at /cache/dist;
 rem this file does not, because a drive-letter `-v` source is the undriven gap above and there was no
@@ -218,14 +220,13 @@ set "CSTAMP=%LAUNCH_ROOT%\build\container\python\.deps-stamp"
 python -c "import os,sys; s,r=sys.argv[1],sys.argv[2]; sys.exit(0 if os.path.exists(s) and os.path.getmtime(s)>=os.path.getmtime(r) else 1)" "%CSTAMP%" "%REQ%" 2>nul
 if errorlevel 1 (
     if not exist "%LAUNCH_ROOT%\build\container\python" mkdir "%LAUNCH_ROOT%\build\container\python"
-    docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" pip install --user -q --disable-pip-version-check --root-user-action=ignore --no-warn-script-location -r "%ORCH_IN_SRC%/requirements.txt" || exit /b 1
+    docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "import os,subprocess,sys,urllib.request as r; from urllib.parse import urlsplit as u; from concurrent.futures import ThreadPoolExecutor as T; prod,cmd,env=sys.argv[1],sys.argv[2:],dict(os.environ); base=env.get('DELIVERY_NEXUS_URL','').strip().rstrip('/'); repo=base+'/repository/pypi/'; ask=lambda: [r.urlopen(repo+p,timeout=3).read(1) for p in ('simple/six/','packages/six/1.17.0/six-1.17.0-py2.py3-none-any.whl')]; want=bool(base) and not env.get('PIP_INDEX_URL'); bad=T(1).submit(ask).exception() if want else None; text=bad.read().decode(errors='replace').lower() if hasattr(bad,'read') else ''; why='nobody has accepted its licence' if 'end user license agreement' in text else str(bad); bad and print(prod+': '+base+' gives no Python package ('+why+'), so pip loads from the internet',file=sys.stderr); want and not bad and env.update(PIP_INDEX_URL=repo+'simple'); want and not bad and u(base).scheme=='http' and env.update(PIP_TRUSTED_HOST=(env.get('PIP_TRUSTED_HOST','')+' '+u(base).netloc).strip()); os.name=='nt' and sys.exit(subprocess.call(cmd,env=env)); os.execvpe(cmd[0],cmd,env)" "simplon" pip install --user -q --disable-pip-version-check --root-user-action=ignore --no-warn-script-location -r "%ORCH_IN_SRC%/requirements.txt" || exit /b 1
     rem si#366: a simplon the install put over the image's own would run instead of it, silently.
     docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "import sys,sysconfig; from importlib import metadata as m; ub,req,pin,prod=sys.argv[1:5]; site=sysconfig.get_path('purelib','posix_user',{'userbase':ub}); found=[d for d in m.distributions(path=[site]) if (d.metadata['Name'] or '').lower()=='simplon']; own=m.version('simplon'); bad=[d.version for d in found if not d.version==own and not 'editable' in (d.read_text('direct_url.json') or '')]; bad and print(prod+': '+req+' pins simplon '+bad[0]+', and pip installed it over the simplon '+own+' the kernel image carries ('+pin+'), so every command would run '+bad[0]+' - make the simplon pin there and the image in that file agree, and run again.',file=sys.stderr); sys.exit(2 if bad else 0)" /src/build/container/python "src\python\orchestrator\requirements.txt" "deploy\image\image.pin" "simplon" || exit /b 2
     docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -c "import pathlib,os; p=pathlib.Path('/src/build/container/python/.deps-stamp'); p.touch()" || exit /b 1
 )
 
-docker run %DOCKER_ARGS% %DOCKER_ENV% %DOCKER_PASS% "%KERNEL_IMAGE%" python -u -m %LAUNCH_MODULE% %*
-exit /b %ERRORLEVEL%
+docker run %DOCKER_ARGS% %DOCKER_ENV% %DOCKER_PASS% "%KERNEL_IMAGE%" python -u -m %LAUNCH_MODULE% %* & exit /b
 
 :forward
 rem The names this file sets on the container line itself, so a host value of them never crosses - the
@@ -321,16 +322,16 @@ rem cmd.exe cannot compare file times; Python can. The install runs under the py
 rem above asked, not pip.exe: pip.exe names its interpreter inside the binary, which nothing here
 rem reads, and a venv copied with its checkout keeps naming the original's - whose site-packages the
 rem install would then go into.
+rem It goes through the network's package server when DELIVERY_NEXUS_URL names one that gives a file (si#1053).
 python -c "import os,sys; s,r=sys.argv[1],sys.argv[2]; sys.exit(0 if os.path.exists(s) and os.path.getmtime(s)>=os.path.getmtime(r) else 1)" "%STAMP%" "%REQ%"
 if errorlevel 1 (
     rem si#757: without the declared names, which reach the kernel's process only, as in the container.
     setlocal
     for %%N in (%LAUNCH_ENV_PASS%) do set "%%N="
-    "%VPY%" -m pip install -q --disable-pip-version-check -r "%REQ%" || exit /b 1
+    python -I -c "import os,subprocess,sys,urllib.request as r; from urllib.parse import urlsplit as u; from concurrent.futures import ThreadPoolExecutor as T; prod,cmd,env=sys.argv[1],sys.argv[2:],dict(os.environ); base=env.get('DELIVERY_NEXUS_URL','').strip().rstrip('/'); repo=base+'/repository/pypi/'; ask=lambda: [r.urlopen(repo+p,timeout=3).read(1) for p in ('simple/six/','packages/six/1.17.0/six-1.17.0-py2.py3-none-any.whl')]; want=bool(base) and not env.get('PIP_INDEX_URL'); bad=T(1).submit(ask).exception() if want else None; text=bad.read().decode(errors='replace').lower() if hasattr(bad,'read') else ''; why='nobody has accepted its licence' if 'end user license agreement' in text else str(bad); bad and print(prod+': '+base+' gives no Python package ('+why+'), so pip loads from the internet',file=sys.stderr); want and not bad and env.update(PIP_INDEX_URL=repo+'simple'); want and not bad and u(base).scheme=='http' and env.update(PIP_TRUSTED_HOST=(env.get('PIP_TRUSTED_HOST','')+' '+u(base).netloc).strip()); os.name=='nt' and sys.exit(subprocess.call(cmd,env=env)); os.execvpe(cmd[0],cmd,env)" "simplon" "%VPY%" -m pip install -q --disable-pip-version-check -r "%REQ%" || exit /b 1
     endlocal
     python -c "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()" "%STAMP%"
 )
 
 set "PYTHONPATH=%LAUNCH_ORCH_DIR%;%PYTHONPATH%"
-"%VPY%" -u -m %LAUNCH_MODULE% %*
-exit /b %ERRORLEVEL%
+"%VPY%" -u -m %LAUNCH_MODULE% %* & exit /b

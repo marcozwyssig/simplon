@@ -71,13 +71,15 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 697 | nothing - the declaration had no working meaning |
+| diagnosis | 699 | nothing - the declaration had no working meaning |
 | expression rule | 96 | something it could otherwise have said |
-| **all load-time refusals** | **793** | |
+| **all load-time refusals** | **795** | |
 
 si#1393 added twelve diagnoses and two expression rules around `nexus:`, the network's package server on a carrier. The
 diagnoses: a server nothing could be set up from. The expression rules: a key an added repository does not take, and an
 upstream address with a login in it, since everybody in the network may read what the server copies.
+
+si#1053 added two diagnoses around `layout: python_roots:`: a value that is no list, and a directory whose name a launcher cannot write.
 
 si#1321 added three diagnoses around a release aggregate's `ci: { native: }`: a platform GitHub hosts no Linux machine for,
 a platform nothing in the release is built for, and an image with more than one platform left for the `artifacts` job,

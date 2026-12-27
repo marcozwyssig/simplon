@@ -27,16 +27,25 @@ it is the one section held only to existing.
 
 This is M4.3 (one package server for the network).
 
-**What a product has to do:** nothing, unless it has a `nexus:` section of its own. Such a product runs `nexus cleanup` once
-more (see below).
+**What a product has to do:** run `support launchers` and commit both files. On Windows, run it once more if the first run
+ends with an odd message: the old `.cmd` file rewrites itself while it runs, the new one no longer minds. A product with a `nexus:`
+section of its own runs `nexus cleanup` once more (see below). A product that added lines of its own to its launcher can drop
+them where one of these covers it: a package index through `DELIVERY_NEXUS_URL`, and `layout: python_roots:`.
 
 **What a product can use now:**
 
 - **One Nexus for the network** (si#1393): the repository that describes the network writes `nexus` at a carrier, and
   `deploy carrier` sets the server up: its database, the repositories, who may read, and the nightly cleanup
   ([how](../../how/manifest/#nexus-on-a-carrier---the-networks-package-server)). A person accepts its licence in the browser;
-  simplon never does. `support nexus status` shows how much of the edition's limits is used. No build loads through it yet: that follows
-  with si#1054.
+  simplon never does. `support nexus status` shows how much of the edition's limits is used. Nothing but
+  pip loads through it yet: the builds follow with si#1054.
+- **pip loads through that server** (si#1053) on a machine with `DELIVERY_NEXUS_URL`, in the launcher on both routes and for the venvs of
+  the test suites. The server has to give a file first; otherwise one line says why and pip loads from the internet.
+- **`layout: python_roots: [<directory>]`** (si#1053) puts further directories on the import path in both launchers.
+- **The launcher loads one fixed `get-pip.py`** (si#1399), checked by its sha256, on a host whose Python has no pip. It no longer
+  needs curl for it.
+- **The `.cmd` launcher can rewrite itself** (si#974): it reads nothing after the command has returned. Not measured on a real
+  Windows yet.
 - **`nexus cleanup` now frees the disk** (si#1393). It used to attach cleanup policies, and these only mark. It now creates two kinds of nightly
   task on the server and takes its old policies off. It asks only the public interface of Nexus, as the licence demands. `nexus status`
   also shows components and requests against the limits.

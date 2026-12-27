@@ -26,6 +26,7 @@ from pathlib import Path
 
 import yaml
 
+from simplon.adapters import nexusclient, pyvenv
 from simplon.kernel import log
 from simplon.manifest import context, launcherenv, layout, yamlkeys
 from simplon.manifest.layout import validate_relative_dir
@@ -193,6 +194,42 @@ VENV_CHECK = (
 )
 
 
+#: get-pip.py FOR A HOST WITHOUT ensurepip, from the address and with the sha256 `simplon.adapters.pyvenv` pins
+#: (si#1399). It writes the file only when the sum agrees and says why otherwise. Same constraints as USERBASE_CHECK; `T`
+#: runs the download so that its exception is a value, since one line has no `except`. argv: product, where to write.
+GET_PIP = (
+    "import hashlib,pathlib,sys,urllib.request as r; from concurrent.futures import ThreadPoolExecutor as T; "
+    f"prod,to=sys.argv[1:3]; url='{pyvenv.GET_PIP_URL}'; want='{pyvenv.GET_PIP_SHA256}'; "
+    "got=T(1).submit(lambda: r.urlopen(url,timeout=60).read()); bad=got.exception(); "
+    "bad and sys.exit(prod+': could not load '+url+': '+str(bad)); "
+    "have=hashlib.sha256(got.result()).hexdigest(); "
+    "have==want or sys.exit(prod+': '+url+' has the sha256 '+have+' and not '+want+'; it was not run'); "
+    "pathlib.Path(to).write_bytes(got.result())"
+)
+
+
+#: PIP THROUGH THE NETWORK'S PACKAGE SERVER (si#1053), `simplon.adapters.nexusclient` for the moment before there is a
+#: kernel to import: with DELIVERY_NEXUS_URL set and no PIP_INDEX_URL it loads one file as pip would, and starts the
+#: command given to it with that index. Any other answer is one sentence and the command as it is. A file and not a list,
+#: because a server whose licence nobody accepted gives lists and no file. Only plain http makes the host a trusted one:
+#: on https pip would stop checking the certificate. Same constraints as USERBASE_CHECK. argv: product, the command.
+PIP_INDEX = (
+    "import os,subprocess,sys,urllib.request as r; from urllib.parse import urlsplit as u; "
+    "from concurrent.futures import ThreadPoolExecutor as T; prod,cmd,env=sys.argv[1],sys.argv[2:],dict(os.environ); "
+    f"base=env.get('{nexusclient.VARIABLE}','').strip().rstrip('/'); repo=base+'/repository/pypi/'; "
+    f"ask=lambda: [r.urlopen(repo+p,timeout={nexusclient.TIMEOUT_S:g}).read(1) "
+    f"for p in ('{nexusclient.LISTS['pypi']}','{nexusclient.PROBES['pypi']}')]; "
+    "want=bool(base) and not env.get('PIP_INDEX_URL'); bad=T(1).submit(ask).exception() if want else None; "
+    "text=bad.read().decode(errors='replace').lower() if hasattr(bad,'read') else ''; "
+    f"why='nobody has accepted its licence' if '{nexusclient.LICENCE_TEXT}' in text else str(bad); "
+    "bad and print(prod+': '+base+' gives no Python package ('+why+'), so pip loads from the internet',file=sys.stderr); "
+    "want and not bad and env.update(PIP_INDEX_URL=repo+'simple'); "
+    "want and not bad and u(base).scheme=='http' and "
+    "env.update(PIP_TRUSTED_HOST=(env.get('PIP_TRUSTED_HOST','')+' '+u(base).netloc).strip()); "
+    "os.name=='nt' and sys.exit(subprocess.call(cmd,env=env)); os.execvpe(cmd[0],cmd,env)"
+)
+
+
 #: What a refusal both shells print verbatim may not hold: quotes and the metacharacters of bash (inside
 #: single quotes) and cmd.exe (an `echo`). Parentheses are escaped for cmd.exe, inside whose `if (...)` block
 #: a bare `)` would end the block.
@@ -241,7 +278,8 @@ _WITHOUT_PACKAGE_CMD = """\
 
 
 def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[str, ...] = (),
-                     templated: bool = True, estates_var: str = "", module: str = KERNEL_ENTRY) -> str:
+                     templated: bool = True, estates_var: str = "", module: str = KERNEL_ENTRY,
+                     python_roots: tuple[str, ...] = ()) -> str:
     """Read a launcher template from package data and fill in the product name + the block dir.
 
     Package data rather than a string constant: the launchers are read by
@@ -280,6 +318,9 @@ def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[st
     template re-renders to the launcher it already has. `_win` is the backslash spelling, `_hint` the
     prose one the "no orchestrator here" message prints.
 
+    `python_roots` are the product's further import roots (`layout: python_roots:`, si#1053), after the orchestrator's own
+    and before the caller's PYTHONPATH, in the spelling of each route: `_sh`, `_win`, and `_src` in the container.
+
     `module` is what the launcher runs (`entry_module`). The package is one of the paths the launcher needs
     only when it is what it runs, so the check and its message carry it only then (si#671).
     """
@@ -296,6 +337,12 @@ def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[st
                .replace("{{ module }}", module)
                .replace("{{ userbase_check }}", USERBASE_CHECK)
                .replace("{{ venv_check }}", VENV_CHECK)
+               .replace("{{ get_pip }}", GET_PIP)
+               .replace("{{ pip_index }}", PIP_INDEX)
+               .replace("{{ python_roots_sh }}", "".join(f":$ROOT/{root}" for root in python_roots))
+               .replace("{{ python_roots_src }}", "".join(f":/src/{root}" for root in python_roots))
+               .replace("{{ python_roots_win }}",
+                        "".join(";%LAUNCH_ROOT%\\" + root.replace("/", "\\") for root in python_roots))
                .replace("{{ product }}", name)
                .replace("{{ product_env_prefix }}", env_var_name(name).removesuffix("_ENV"))
                .replace("{{ env_pass }}", " ".join(env_pass))
@@ -455,6 +502,18 @@ def launcher_estates_var(name: str, target: Path, *, who: str = INIT_ROUTE) -> s
     return spec.env_var if spec is not None else ""
 
 
+def launcher_python_roots(name: str, target: Path, *, who: str = INIT_ROUTE) -> tuple[str, ...]:
+    """The further import roots the manifest at `target` declares (`layout: python_roots:`, si#1053). One that is not
+    there is refused: python passes over a missing root in silence, and the import that fails names a module and no path."""
+    data, path = _document(name, target, who)
+    roots = layout.declared(data, str(path)).python_roots if isinstance(data, dict) else ()
+    for root in roots:
+        if not (target / root).is_dir():
+            raise ValueError(f"{who}: {path}: `layout: python_roots:` names {root}, and there is no such directory under "
+                             f"{target}")
+    return roots
+
+
 def launcher_templated(name: str, target: Path, orch_dir: str | None = None, *, who: str = INIT_ROUTE) -> bool:
     """Whether the launchers `--launchers-only` renders take the templated python root (si#936 R9, R10).
 
@@ -509,7 +568,8 @@ def launcher_bytes(name: str, target: Path, orch_dir: str, *, who: str = INIT_RO
     templated = launcher_templated(product, target, orch_dir, who=who)
     estates_var = launcher_estates_var(product, target, who=who)
     module = entry_module(target, block)
-    return {rel: _render_launcher(product, template, block, env_pass, templated, estates_var, module)
+    roots = launcher_python_roots(product, target, who=who)
+    return {rel: _render_launcher(product, template, block, env_pass, templated, estates_var, module, roots)
                  .replace("\n", newline_for(rel)).encode("utf-8")
             for rel, template in ((shim_relpath(product), "launch.sh.j2"), (f"{product}.cmd", "launch.cmd.j2"))}
 

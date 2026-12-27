@@ -10,10 +10,14 @@ that gives it nothing.
 from __future__ import annotations
 
 import enum
+import functools
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Callable, Mapping, NamedTuple
+
+from simplon.kernel import log
 
 VARIABLE = "DELIVERY_NEXUS_URL"
 #: How long the server may take. It stands in the same network, and an answer later than this is a reason to go past it.
@@ -35,6 +39,10 @@ PROBES = {
     "files-github": "jqlang/jq/releases/download/jq-1.7.1/sha256sum.txt",
     "files-nodejs": "v22.11.0/SHASUMS256.txt",
 }
+
+#: What to ask for before the file. Nexus reads a wheel's own address off the package's list, so without the list it does not
+#: know the file. Not measured: no file is given out before a person accepted the licence.
+LISTS = {"pypi": "simple/six/"}
 
 
 class Serves(enum.Enum):
@@ -93,4 +101,29 @@ def fetched(url: str, seconds: float = TIMEOUT_S) -> "tuple[int | None, str]":
 
 def check(url: str, name: str, fetch: Fetch = fetched) -> Verdict:
     """Whether the repository `name` serves files to whoever `fetch` is."""
+    if name in LISTS:
+        fetch(repository(url, name) + LISTS[name])
     return judged(*fetch(repository(url, name) + PROBES[name]))
+
+
+@functools.cache
+def _pip_verdict(url: str) -> Verdict:
+    """Asked once per run, and said once when the answer is no."""
+    verdict = check(url, "pypi")
+    if verdict.serves is not Serves.YES:
+        log.warn(f"{url} gives no Python package ({verdict.said}), so pip loads from the internet")
+    return verdict
+
+
+def pip_environment(environ: "Mapping[str, str] | None" = None) -> dict[str, str]:
+    """What pip needs in its environment to load through the server, or nothing: no address, a PIP_INDEX_URL of the
+    caller's own, or a server that gives no file. The launchers' `PIP_INDEX` is the same rule for before the kernel."""
+    env = os.environ if environ is None else environ
+    url = address(env)
+    if not url or env.get("PIP_INDEX_URL") or _pip_verdict(url).serves is not Serves.YES:
+        return {}
+    index = {"PIP_INDEX_URL": repository(url, "pypi") + "simple"}
+    where = urllib.parse.urlsplit(url)
+    if where.scheme == "http":  # on https a trusted host would no longer have its certificate checked
+        index["PIP_TRUSTED_HOST"] = f"{env.get('PIP_TRUSTED_HOST', '')} {where.netloc}".strip()
+    return index

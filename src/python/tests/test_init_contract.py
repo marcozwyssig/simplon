@@ -43,7 +43,7 @@ def test_no_shim_reaches_for_a_submodule(tmp_path):
         expected = {
             "democtl.sh": ['DOCKER_RUN+=(-e "PYTHONPATH=$ORCH_IN_SRC")',
                            'export PYTHONPATH="$LAUNCH_ORCH_DIR${PYTHONPATH:+:$PYTHONPATH}"'],
-            "democtl.cmd": ['set "DOCKER_ENV=%DOCKER_ENV% -e PYTHONPATH=%ORCH_IN_SRC%"',
+            "democtl.cmd": ['set "DOCKER_ENV=%DOCKER_ENV% -e "PYTHONPATH=%ORCH_IN_SRC%""',
                             'set "PYTHONPATH=%LAUNCH_ORCH_DIR%;%PYTHONPATH%"'],
         }
         lines = [l.strip() for l in text.splitlines() if "PYTHONPATH=" in l]

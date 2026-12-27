@@ -4143,6 +4143,17 @@ six products have six layouts - one is an Eclipse plugin tree, one has no `src/`
 stated one layout and held products to it would refuse five of the six. So this section lets a product
 *say* what the kernel was otherwise guessing; it never rules on a tree.
 
+**`python_roots:` puts further directories on the import path** (si#1053), after the orchestrator's own and before the caller's
+`PYTHONPATH`, on the venv route and in the container:
+
+```yaml
+layout:
+  python_roots: [deploy/provision/labgen/src/python]
+```
+
+Both launchers carry the list, so run `support launchers` after a change. A directory that is not there is refused then,
+because Python itself passes over it in silence.
+
 **An absent section is the normal case**, and its defaults are exactly what the kernel assumed before it
 existed - so a manifest that says nothing runs the line it ran yesterday. The cost is stated rather than
 left to be found: a section name mistyped as `layotu:` is silent, and only a key mistyped *inside* a
@@ -4859,7 +4870,9 @@ of the kernel has given a file. A run after that writes only what differs from t
 somebody added by hand is named and stays.
 
 **On each machine that should use it**, set `DELIVERY_NEXUS_URL=http://<name>:8081`. Without it a machine loads from the
-internet, as before.
+internet, as before. The first thing that uses it is pip (si#1053): the launcher on both routes, and the venvs of the test
+suites. Each asks for one file first. When the server gives none, one line says why, and pip loads from the internet. A
+`PIP_INDEX_URL` of your own wins.
 
 **`support nexus status`** (the task `support:nexus`) says how the server is doing: licence, components and requests
 against the limits of the edition (40,000 and 100,000 a day; above either it stores nothing new), the disk, and a file of each
