@@ -65,7 +65,7 @@ volumes stay, and data in an anonymous volume is left behind, as with every depl
 - **`context.work` is where a product's task writes** (si#1149), beside `context.root`, where it reads. In a checkout
   both are the same directory.
 
-**Also in this release:** the kernel pins its own 0.93.0 image (TODO-PIN-PR).
+**Also in this release:** the kernel pins its own 0.93.0 image (#1416).
 
 ## 0.93.0
 
