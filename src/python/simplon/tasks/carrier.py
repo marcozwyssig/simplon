@@ -463,17 +463,19 @@ container = proxmox.ContainerLegacy(
 
 if firewall:
     # THE RULES BEFORE THE SWITCH, so there is no moment that lets nobody in. KEPT IN PROXMOX when the declaration goes:
-    # the provider would delete the rules and leave the switch on, measured, and that shuts everybody out.
+    # the provider would delete the rules and leave the switch on, measured, and that shuts everybody out. MADE ANEW with a
+    # rebuilt container: the provider would look for the old one's rules in it, fail, and leave both containers (measured).
     rules = proxmox.firewall.RulesLegacy(
         "rules", node_name=os.environ["CARRIER_NODE"], container_id=container.vm_id,
         rules=[proxmox.firewall.RulesLegacyRuleArgs(
             type="in", action="ACCEPT", proto="tcp", dport=str(port), source=source, comment=firewall["mark"])
             for port, source in firewall["rules"]],
-        opts=pulumi.ResourceOptions(provider=provider, retain_on_delete=True))
+        opts=pulumi.ResourceOptions(provider=provider, retain_on_delete=True, replace_on_changes=["containerId"]))
     proxmox.firewall.OptionsLegacy(
         "options", node_name=os.environ["CARRIER_NODE"], container_id=container.vm_id,
         enabled=firewall["on"], input_policy="DROP", output_policy="ACCEPT", dhcp=True, ndp=True, radv=False,
-        opts=pulumi.ResourceOptions(provider=provider, depends_on=[rules], retain_on_delete=True))
+        opts=pulumi.ResourceOptions(
+            provider=provider, depends_on=[rules], retain_on_delete=True, replace_on_changes=["containerId"]))
 
 pulumi.export("vm_id", container.vm_id)
 '''
@@ -1338,20 +1340,20 @@ def fingerprint(key: str) -> str:
     return "SHA256:" + base64.b64encode(hashlib.sha256(base64.b64decode(key)).digest()).decode().rstrip("=")
 
 
-def _keys_in(text: str) -> dict[str, str]:
-    """The keys of a known_hosts text, by their type."""
-    lines = [line.split() for line in text.splitlines() if not line.startswith("#")]
-    return {line[1]: line[2] for line in lines if len(line) >= 3}
+def _keys_in(text: str, name: str) -> set[tuple[str, str]]:
+    """The keys of this name in a known_hosts text, each with its type."""
+    lines = [line.split() for line in text.splitlines()]
+    return {(line[1], line[2]) for line in lines if len(line) >= 3 and line[0].lower() == name.lower()}
 
 
-def _presented_keys(address: str) -> dict[str, str]:
-    """The host keys the container shows, by their type. Asked until it shows one, or `SSH_START_S` is over."""
+def _presented_keys(address: str) -> set[tuple[str, str]]:
+    """The host keys the container shows, each with its type. Asked until it shows one, or `SSH_START_S` is over."""
     deadline = time.monotonic() + SSH_START_S
     while True:
         container, lifecycle = docker.lifecycle()
         with docker.stopped_on_interrupt(container):
             answer = run.run(["docker", "run", "--rm", *lifecycle, ANSIBLE_IMAGE, "ssh-keyscan", "-T", "5", address])
-        keys = _keys_in(answer.out)
+        keys = _keys_in(answer.out, address)
         if keys or time.monotonic() > deadline:
             return keys
         if answer.rc >= 125:    # docker's own, so nobody asked the container
@@ -1364,8 +1366,9 @@ def _recognise(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token
     """Hold the container to its SSH host key (si#1410), and leave that key where the play reads it.
 
     The first time the key is compared with the fingerprints Proxmox wrote into the log of the container's creation, and
-    kept beside the state. From then on it is compared with the kept one. A container whose log is gone is taken as it
-    is, once, and the run says that nobody checked it.
+    kept beside the state. From then on it is compared with the kept one, until Pulumi has built the container anew: then
+    the log of that creation decides again. A container whose log is gone is taken as it is, and the run says that nobody
+    checked it.
     """
     record = root / STATE_DIR / f"{carrier.name}.{KNOWN_HOSTS}"
     shown = _presented_keys(address)
@@ -1373,38 +1376,67 @@ def _recognise(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token
         log.error(f"carrier '{carrier.name}' showed no SSH host key within {SSH_START_S:.0f}s at {address}. Is SSH running in "
                   f"the container, and does its firewall let this machine in?")
         return 1
-    said = ", ".join(f"{kind} {fingerprint(key)}" for kind, key in sorted(shown.items()))
-    if record.is_file():
-        if not _keys_in(record.read_text(encoding="utf-8")).items() & shown.items():
+    said = ", ".join(f"{kind} {fingerprint(key)}" for kind, key in sorted(shown))
+    built = f"built {_built(root / STATE_DIR, carrier.name)}"
+    kept = record.read_text(encoding="utf-8") if record.is_file() else ""
+    # Built by this command since the key was kept, in this run or in one that ended before it came here
+    anew = "# built " in kept and f"# {built}" not in kept.splitlines()
+    if kept and not anew:
+        if not _keys_in(kept, carrier.name) & shown:
             log.error(f"the machine at {address} is not the carrier '{carrier.name}' this product knows: it shows {said}, "
-                      f"and {record.relative_to(root)} holds another key. Nothing was sent to it. If the container was "
-                      f"rebuilt on purpose, delete that file and run this again")
+                      f"and {record.relative_to(root)} holds no such key for it. Nothing was sent to it. If somebody else than "
+                      f"this command rebuilt the container on purpose, delete that file and run this again")
             return 1
     else:
         vmid = proxmoxapi.container_id(machine.endpoint, token, machine.node, carrier.name, insecure=machine.insecure, ca=ca)
         made = proxmoxapi.created_keys(machine.endpoint, token, machine.node, vmid, insecure=machine.insecure, ca=ca)
-        checked = {kind: key for kind, key in shown.items() if fingerprint(key) in made}
+        checked = {(kind, key) for kind, key in shown if fingerprint(key) in made}
         if made and not checked:
             log.error(f"the machine at {address} shows {said}, and Proxmox made other keys for carrier '{carrier.name}' "
                       f"({', '.join(sorted(made))}). Nothing was sent to it. If the keys were changed on purpose, "
                       f"write the new one into {record.relative_to(root)}, as `{carrier.name} <type> <key>`")
             return 1
+        if not made and anew:
+            log.error(f"carrier '{carrier.name}' was built anew, and Proxmox shows no log of that, so nobody can say whether the "
+                      f"machine at {address} is it. It shows {said}. If that is right, delete {record.relative_to(root)} and "
+                      f"run this again")
+            return 1
         if not made:
             log.warn(f"the key of carrier '{carrier.name}' is unchecked: Proxmox shows no log of its creation. It is {said}. "
-                     f"`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` in the container's console says whether that is right")
+                     f"It is kept in {record.relative_to(root)}, and until that file is committed every other checkout takes "
+                     f"the key unchecked again. `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` in the container's console says whether that is right")
         record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_text("# The SSH host key of this carrier, kept by `deploy carrier`. Commit it.\n"
-                          + "".join(f"{carrier.name} {kind} {key}\n" for kind, key in sorted((checked or shown).items())),
+        record.write_text(f"# The SSH host key of this carrier, kept by `deploy carrier`. Commit it.\n# {built}\n"
+                          + "".join(f"{carrier.name} {kind} {key}\n" for kind, key in sorted(checked or shown)),
                           encoding="utf-8")
         log.ok(f"the key of carrier '{carrier.name}' is kept in {record.relative_to(root)}; commit it")
     shutil.copyfile(record, work / KNOWN_HOSTS)
     return 0
 
 
+def _stack(state: Path, name: str) -> Path:
+    """The file Pulumi keeps the state of this carrier in."""
+    return state / ".pulumi/stacks/simplon-carrier" / f"{name}.json"
+
+
+def _resource(state: Path, name: str, kind: str) -> "dict[str, object]":
+    """The resource of this kind in Pulumi's state of the carrier, or nothing. Not one an operation that was broken off
+    was about to make, and not an old one that only waits to be deleted."""
+    stack = _stack(state, name)
+    if not stack.is_file():
+        return {}
+    latest = json.loads(stack.read_text(encoding="utf-8")).get("checkpoint", {}).get("latest") or {}
+    return next((one for one in latest.get("resources") or [] if one.get("type") == kind and not one.get("delete")), {})
+
+
 def _managed(state: Path, name: str) -> bool:
     """Whether Pulumi's state holds the firewall of this carrier, so that the kernel made it."""
-    stack = state / ".pulumi/stacks/simplon-carrier" / f"{name}.json"
-    return stack.is_file() and "firewall/rulesLegacy" in stack.read_text(encoding="utf-8")
+    return bool(_resource(state, name, "proxmoxve:firewall/rulesLegacy:RulesLegacy"))
+
+
+def _built(state: Path, name: str) -> str:
+    """When Pulumi made the container, or nothing when it made none. Its number is no mark: Proxmox gives it out again."""
+    return str(_resource(state, name, "proxmoxve:index/containerLegacy:ContainerLegacy").get("created") or "")
 
 
 def _said(rule: "Mapping[str, object]") -> str:
@@ -1419,7 +1451,9 @@ def _said(rule: "Mapping[str, object]") -> str:
 
 def _by_hand(found: proxmoxapi.Firewall, managed: bool) -> list[str]:
     """What a person set in the container's firewall and the declared one would replace (si#1409)."""
-    rules = [_said(rule) for rule in found.rules if not managed or rule.get("comment") != FIREWALL_MARK]
+    ours = " (left by an earlier run of this command, safe to remove)"
+    rules = [_said(rule) + ours * (rule.get("comment") == FIREWALL_MARK) for rule in found.rules
+             if not managed or rule.get("comment") != FIREWALL_MARK]
     return rules + [f"{name} {value}, where the kernel sets {FIREWALL_OPTIONS[name]}" for name, value in sorted(found.options.items())
                     if FIREWALL_OPTIONS.get(name, value) != value]
 
@@ -1436,9 +1470,8 @@ def _differs(found: proxmoxapi.Firewall, declared: "tuple[tuple[int, str], ...]"
     options = {**FIREWALL_OPTIONS, "enable": "1", "policy_in": "DROP"}
     said += [f"{name} is {found.options.get(name, 'not set')} and not {value}" for name, value in options.items()
              if found.options.get(name) != value]
-    if not found.interface:
-        said.append("the firewall is off at the interface net0")
-    return said
+    return said + [f"the firewall is off at the interface {name}, so everybody gets in there" for name, on
+                   in found.interfaces.items() if not on]
 
 
 def _blocked(address: str, ports: "list[int]") -> list[int]:
@@ -1563,8 +1596,9 @@ def up(environment: str = "") -> int:
         by_hand = _by_hand(before, _managed(root / STATE_DIR, carrier.name)) if before is not None else []
         if by_hand:
             log.error(f"the firewall of carrier '{carrier.name}' holds what this product's state does not know, and `firewall:` "
-                      f"would replace it: {'; '.join(by_hand)}. Nothing was changed. Write into `firewall:` what is to stay, "
-                      f"take these out of the container's firewall in Proxmox, and run this again")
+                      f"would replace it: {'; '.join(by_hand)}. Nothing was changed. Write into `firewall:` what is to stay. Then, "
+                      f"in Proxmox, switch the container's firewall off first (Firewall, Options), because without rules it "
+                      f"lets nobody in, take these out, and run this again")
             return 1
         return 0
 
@@ -1602,8 +1636,8 @@ def up(environment: str = "") -> int:
         declared = machine.firewall or ()
         wrong = _differs(now, declared) if now is not None else ["the container is gone"]
         if wrong:
-            log.error(f"the firewall of carrier '{carrier.name}' is not as declared: {'; '.join(wrong)}. Run this again, or set "
-                      f"it right in Proxmox if it says the same then")
+            log.error(f"the firewall of carrier '{carrier.name}' is not as declared: {'; '.join(wrong)}. Run this again. An "
+                      f"interface is switched on in Proxmox (Network, the interface, Firewall)")
             return 1
         closed = [port for port in (carrierproxy.HTTP_PORT, carrierproxy.HTTPS_PORT)
                   if carrier.proxy and port not in {port for port, _ in declared}]
@@ -1613,12 +1647,14 @@ def up(environment: str = "") -> int:
             on = proxmoxapi.datacenter_firewall(machine.endpoint, token, insecure=machine.insecure, ca=ca)
         except proxmoxapi.ProxmoxError as error:
             log.warn(f"whether the firewall is on at all is not known: {error}. Without the switch of the datacenter no rule "
-                     f"applies. The token needs Sys.Audit on `/` to see it")
+                     f"applies, and then this run has not shown that the firewall lets this machine in. The token needs "
+                     f"Sys.Audit on `/` to see it")
             return 0
         if not on:
             log.error("the firewall is as declared and does NOT apply: it is off for the datacenter. That switch is for every "
                       "guest, so this command never sets it. Somebody who knows them all does, in Proxmox under Datacenter, "
-                      "Firewall, Options")
+                      "Firewall, Options. Nothing was filtered in this run, so it has not shown that the firewall lets this "
+                      "machine in: run this command again right after the switch is on")
             return 1
         log.ok(f"the firewall of carrier '{carrier.name}' is as declared and on")
         return 0
@@ -1629,12 +1665,16 @@ def up(environment: str = "") -> int:
                  f"{machine.node} ({machine.kind})")
         program = render(carrier, root)
         rc = _pulumi(carrier, machine, token, program, root / STATE_DIR, carrier.name, ca=ca)
+        if rc != 0 and _gone(carrier, machine, token, ca, root / STATE_DIR):
+            return rc
         if rc != 0:
             log.error(f"the carrier was not created (pulumi exited {rc}), so nothing was configured on it")
         return rc
 
     def reached() -> int:
         nonlocal address
+        if _gone(carrier, machine, token, ca, root / STATE_DIR):
+            return 1
         address = _address(carrier, machine, token, ca)
         if not address:
             log.error(f"carrier '{carrier.name}' has no address yet - it is created but its interface has "
@@ -1771,6 +1811,22 @@ def _nexus_phases(carrier: carrierspec.Carrier, nexus: carrierspec.Nexus, secret
             steps.Phase("name", lambda: within(secured), "The carrier's proxy leads the server's name to it, with a certificate"),
             steps.Phase("repositories", lambda: within(declared), "What the model declares is on the server"),
             steps.Phase("serving", lambda: within(serving), "Everybody can load one file of each repository")]
+
+
+def _gone(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token: str, ca: str, state: Path) -> bool:
+    """Whether Pulumi knows a container that Proxmox no longer has, said with the way out. The kernel makes no new one by
+    itself: a token that may not see the container gets the same answer."""
+    if not _built(state, carrier.name):
+        return False
+    try:
+        if proxmoxapi.container_id(machine.endpoint, token, machine.node, carrier.name, insecure=machine.insecure, ca=ca):
+            return False
+    except proxmoxapi.ProxmoxError:
+        return False    # not known; what Pulumi said stands
+    stack = f"{STATE_DIR}/{_stack(Path(), carrier.name)}"
+    log.error(f"carrier '{carrier.name}' is gone from {machine.node}, or this token may not see it, and Pulumi's state still "
+              f"holds it. If it was deleted on purpose, delete {stack} and run this again: that makes a new one")
+    return True
 
 
 def _address(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token: str, ca: str = "") -> str:

@@ -39,6 +39,9 @@ ROOTDIR = "rootdir"
 
 _TIMEOUT_S = 20.0
 
+#: OpenSSL's X509_V_ERR_HOSTNAME_MISMATCH and X509_V_ERR_IP_ADDRESS_MISMATCH.
+_OTHER_NAME = (62, 64)
+
 
 class ProxmoxError(RuntimeError):
     """A failure the caller can print as a sentence, not as a traceback."""
@@ -116,6 +119,10 @@ def _get(endpoint: str, token: str, path: str, *, insecure: bool, ca: str = "") 
                 f"exported") from None
         raise ProxmoxError(f"{endpoint} answered {error.code} for {path}: {error.reason}") from None
     except urllib.error.URLError as error:
+        if getattr(error.reason, "verify_code", 0) in _OTHER_NAME:
+            raise ProxmoxError(
+                f"{endpoint} showed a certificate for another name: {error.reason}. Its authority is known; write a name into "
+                f"`endpoint:` on the carrier's `proxmox:` that the certificate is for") from None
         raise ProxmoxError(
             f"{endpoint} could not be reached: {error.reason}. If it is the certificate, name the file of the authority "
             f"that signed it with `ca_file:` on the carrier's `proxmox:`; `insecure: true` skips the check") from None
@@ -243,16 +250,16 @@ def created_keys(endpoint: str, token: str, node: str, vmid: int, *, insecure: b
 
 
 class Firewall(NamedTuple):
-    """The firewall of one container as Proxmox holds it (si#1409): its options, whether the interface asks for it, its rules."""
+    """The firewall of one container as Proxmox holds it (si#1409): its options, which interfaces ask for it, its rules."""
 
     options: dict[str, str]
-    interface: bool
+    interfaces: dict[str, bool]
     rules: tuple[dict, ...]
 
     @property
     def in_force(self) -> bool:
-        """Whether it filters, as far as the container decides that; the datacenter's switch comes on top."""
-        return self.interface and self.options.get("enable") == "1"
+        """Whether it filters somewhere, as far as the container decides that; the datacenter's switch comes on top."""
+        return any(self.interfaces.values()) and self.options.get("enable") == "1"
 
 
 def firewall(endpoint: str, token: str, node: str, vmid: int, *, insecure: bool, ca: str = "") -> Firewall:
@@ -263,7 +270,8 @@ def firewall(endpoint: str, token: str, node: str, vmid: int, *, insecure: bool,
     if not isinstance(options, dict) or not isinstance(rules, list) or not isinstance(config, dict):
         raise ProxmoxError(f"{endpoint} did not answer with the firewall of container {vmid} on node '{node}'")
     return Firewall({str(key): str(value) for key, value in options.items() if key != "digest"},
-                    "firewall=1" in str(config.get("net0", "")).split(","), tuple(rules))
+                    {str(key): "firewall=1" in str(value).split(",") for key, value in sorted(config.items())
+                     if re.fullmatch(r"net\d+", str(key))}, tuple(rules))
 
 
 def datacenter_firewall(endpoint: str, token: str, *, insecure: bool, ca: str = "") -> bool:

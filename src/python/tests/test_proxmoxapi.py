@@ -133,6 +133,15 @@ def authority(tmp_path_factory) -> dict[str, Path]:
     return {name: where / f"{name}.pem" for name in ("ca", "other", "server")} | {"key": where / "server.key"}
 
 
+def test_a_certificate_for_another_name_points_at_the_endpoint_and_not_at_the_authority(authority):
+    with _over_tls(authority, b'{"data": []}') as endpoint:
+        with pytest.raises(proxmoxapi.ProxmoxError, match="`endpoint:`") as caught:
+            proxmoxapi.storages(endpoint.replace("127.0.0.1", "localhost"), "tok", "pve-2", insecure=False,
+                                ca=str(authority["ca"]))
+
+    assert "`ca_file:`" not in str(caught.value)
+
+
 @contextmanager
 def _over_tls(authority: dict[str, Path], body: bytes) -> Iterator[str]:
     server = http.server.HTTPServer(("127.0.0.1", 0), _answering(body))
@@ -197,11 +206,14 @@ def test_the_firewall_of_a_container_is_read_with_its_interfaces_switch(monkeypa
     monkeypatch.setattr(proxmoxapi, "_get", lambda endpoint, token, path, **kw: answers[path])
 
     found = proxmoxapi.firewall("https://pve.example.org", "tok", "n", 100, insecure=False)
-    answers["/nodes/n/lxc/100/config"] = {"net0": "name=eth0,bridge=vmbr0,type=veth"}
+    answers["/nodes/n/lxc/100/config"] = {"net0": "name=eth0,bridge=vmbr0,type=veth", "nesting": "firewall=1"}
     without = proxmoxapi.firewall("https://pve.example.org", "tok", "n", 100, insecure=False)
 
     assert found.in_force and found.options["policy_in"] == "DROP" and found.rules[0]["dport"] == "22"
-    assert not without.interface and not without.in_force
+    assert without.interfaces == {"net0": False} and not without.in_force
+    answers["/nodes/n/lxc/100/config"] = {"net0": "name=eth0,firewall=1", "net1": "name=eth1,bridge=vmbr1"}
+    second = proxmoxapi.firewall("https://pve.example.org", "tok", "n", 100, insecure=False)
+    assert second.interfaces == {"net0": True, "net1": False} and second.in_force
     assert proxmoxapi.datacenter_firewall("https://pve.example.org", "tok", insecure=False) is False
 
 

@@ -4429,14 +4429,21 @@ server signed by anybody else, before anything is made. The name in `endpoint:` 
 `ca_file:` and with a certificate no known authority signed, `insecure: true` goes on as before, and nobody checks whom the kernel
 talks to. The two together are refused. Measured with the pinned Pulumi image and its provider against a local TLS server.
 
+**A container deleted by hand in Proxmox** is named by the run, with the one file of Pulumi's state to delete. The run after that makes a
+new container.
+
 **The container is recognised by its SSH host key** (si#1410). Proxmox makes new keys in each container it creates and writes their
 fingerprints into the log of that task. The first `deploy carrier` compares the key the container shows with that log, and keeps
 it in `deploy/carriers/<carrier>.known_hosts`. **Commit that file** beside the state: from then on only this key is accepted. It is
 kept under the carrier's name, so a new address from DHCP changes nothing. When the keys differ, nothing is sent to the machine and
-the run is red. For a container that was rebuilt on purpose, delete the file and run again.
+the run is red.
 
-- A carrier whose creation log is gone is taken as it is, once. The run says that its key is unchecked, and prints the command
-  that shows the right one in the container's console. Proxmox removes old logs, and a token without `Sys.Audit` on the node sees
+- **When `deploy carrier` itself builds the container anew**, after another `template:` for example, it compares the new key with the log
+  of that creation and replaces the file. Commit it again. When Proxmox shows no such log, the run is red.
+- For a container that somebody else rebuilt on purpose, delete the file and run again.
+- A carrier whose creation log is gone is taken as it is. The run says that its key is unchecked, and prints the command
+  that shows the right one in the container's console. That happens once only when the file is committed: a checkout without it takes
+  the key unchecked again. Proxmox removes old logs, and a token without `Sys.Audit` on the node sees
   only the tasks it started itself.
 - Measured with a real SSH server and the pinned Ansible image. The log was read off Proxmox's source, and its form is not measured
   against a real Proxmox.
@@ -4444,23 +4451,27 @@ the run is red. For a container that was rebuilt on purpose, delete the file and
 **`firewall:` says who gets in, and nobody else does** (si#1409). Each rule lets the networks under `from:` in at the TCP ports under
 `ports:`. `from: 0.0.0.0/0` is everybody, for IPv4; `from: ::/0` for IPv6. `deploy carrier` writes the rules into the container's
 firewall in Proxmox, sets what comes in to DROP, and switches the firewall on for the container and its interface. What goes out stays
-free. A second run changes nothing, and one after somebody changed a declared rule in Proxmox puts it back. A switch
-turned off at the interface is named and not set again.
+free. A second run changes nothing, and one after somebody changed a declared rule in Proxmox puts it back. A run is
+red when the switch is off at an interface, also at a second one the kernel did not make: everybody gets in there. It names the
+interface, and you switch it on in Proxmox.
 
 - **Left out, the firewall is not touched**, also a switch set by hand. Until 0.95.0 the kernel could switch that off again: in the run
   after one that had changed the container.
 - **The first run with `firewall:` restarts the container**, because its interface changes. Where the switch was set by hand it can restart
   too: Pulumi compares with its own state, which may not know the switch.
 - **Rules made by hand are never replaced.** The run stops before it changes anything and names them, and options such as an outgoing
-  DROP too. Write what is to stay into `firewall:`, remove them in Proxmox, and run again.
+  DROP too. Write what is to stay into `firewall:`. Then, in Proxmox, **switch the container's firewall off first** and only then remove the
+  rules, because a firewall without rules lets nobody in. Run again right away: until then nothing is filtered.
 - **The machine that runs the command has to get in**, at 22 for SSH and at 9443 for Portainer. A `firewall:` that opens one of them to
   nobody is refused at load. After the change the run connects to both. When it gets no answer, it switches a firewall that was off
   before the run off again. One that was on stays on: correct the rule and run again, which goes through Proxmox and not through the
-  container.
+  container. A run that is stopped while it connects leaves the new firewall on, and the next one takes it for one that was on before.
 - **The switch for the datacenter is yours.** Without it Proxmox applies no rule at all, and with it the firewall of every guest that has
   one. The kernel never sets it. When it is off, the run sets everything else up and is red at its end. When the token may not see it, the
-  run warns.
-- **Striking `firewall:` leaves it as it is in Proxmox**, rules and switch. To declare it again later, remove the rules there first.
+  run warns. Nothing is filtered while it is off, so such a run has not shown that this machine gets in. **Run the command again right
+  after the switch is on.**
+- **Striking `firewall:` leaves it as it is in Proxmox**, rules and switch. To declare it again later, switch the container's firewall off
+  there first, then remove the rules, then run.
 - The shared proxy answers at 80 and 443. When a carrier with `proxy:` opens one of them to nobody, the run warns. Nexus stands behind that
   proxy and needs no port of its own.
 - **What the token needs:** `VM.Audit` and `VM.Config.Network` on the container, and `Sys.Audit` on `/` to see the datacenter's switch.
