@@ -411,7 +411,7 @@ place_system typeOf simplon.layout.Place {
 document_language typeOf simplon.layout.DocumentPart {
   key = "language"
   path = "src/adoc/{document}/[a-z][a-z]/"
-  holds = "one language, by its two-letter code; left out where there is only one"
+  holds = "one language, by its ISO 639-1 code; left out where there is only one"
 }
 
 document_entry typeOf simplon.layout.DocumentPart {

@@ -168,6 +168,63 @@ def test_a_deviation_inside_a_document_can_be_declared(tmp_path):
     assert _paths(found, "conformant") == ["src/adoc/arc42"]
 
 
+def _undeclared(tmp_path, *files):
+    return {f.path.removeprefix("src/adoc/"): (f.files, f.detail)
+            for f in _survey(tmp_path, *(f"src/adoc/{name}" for name in files)) if f.state == "undeclared"}
+
+
+@pytest.mark.parametrize("name", ["index", "main", "manual"])
+@pytest.mark.parametrize("files, at, entry", [
+    (["hb/{}.adoc"], "hb/{}.adoc", "hb/hb.adoc"),
+    (["hb/{}.adoc", "hb/01_a/a.adoc"], "hb/{}.adoc", "hb/hb.adoc"),
+    (["hb/de/{}.adoc"], "hb/de/{}.adoc", "hb/hb.adoc"),
+    (["hb/de/hb.adoc", "hb/en/{}.adoc", "hb/en/01_a/a.adoc"], "hb/en/{}.adoc", "hb/en/hb.adoc"),
+    (["hb/de/hb.adoc", "hb/en/{}.adoc"], "hb/en/{}.adoc", "hb/en/hb.adoc"),
+], ids=["alone", "with-chapters", "one-language", "two-languages", "two-languages-alone"])
+def test_an_entry_under_another_name_is_sent_to_the_entrys_place(tmp_path, name, files, at, entry):
+    said = _undeclared(tmp_path, *(f.format(name) for f in files))
+    assert said == {at.format(name): (1, f"expected at src/adoc/{entry}")}
+
+
+def test_several_loose_texts_without_an_entry_get_no_chapter_and_the_entry_is_missed(tmp_path):
+    # arrange: attributes that documents share
+    said = _undeclared(tmp_path, "shared/attributes.adoc", "shared/versions.adoc")
+
+    # assert
+    assert set(said) == {"shared/attributes.adoc", "shared/versions.adoc", "shared/shared.adoc"}
+    assert said["shared/shared.adoc"][0] == 0 and "<nn>_" not in str(said)
+
+
+@pytest.mark.parametrize("folder", ["ui", "db", "it"])
+def test_a_two_letter_folder_that_is_no_language_is_a_chapter(tmp_path, folder):
+    # `it` is Italian too, and holds nothing that says so
+    said = _undeclared(tmp_path, "hb/hb.adoc", f"hb/{folder}/parts.adoc", f"hb/{folder}/more.adoc")
+    assert said == {f"hb/{folder}": (2, f"expected in src/adoc/hb/<nn>_{folder}/")}
+
+
+def test_a_second_language_beside_a_document_without_a_folder_makes_the_first_one_move(tmp_path):
+    said = _undeclared(tmp_path, "hb/hb.adoc", "hb/en/hb.adoc")
+    assert said == {"hb/hb.adoc": (1, "expected at src/adoc/hb/<language>/hb.adoc")}
+
+
+@pytest.mark.parametrize("files", [["de/hb/hb.adoc"], ["de/hb/hb.adoc", "en/hb/hb.adoc"], ["de/hb/01_a/a.adoc"]])
+def test_a_tree_by_language_first_is_sent_to_the_document_first(tmp_path, files):
+    said = _undeclared(tmp_path, *files)
+    assert set(said) == {"/".join(f.split("/")[:2]) for f in files}
+    for path, (count, detail) in said.items():
+        assert count == 1 and f"src/adoc/hb/{path[:2]}/" in detail, detail
+
+
+def test_a_document_whose_name_is_a_language_code_is_a_document(tmp_path):
+    assert _undeclared(tmp_path, "io/io.adoc", "io/01_a/a.adoc") == {}
+
+
+@pytest.mark.parametrize("folder", ["hb/adr", "gd/de/adr", "de/adr"])
+def test_decisions_inside_a_document_are_sent_to_their_own_folder(tmp_path, folder):
+    said = _undeclared(tmp_path, "hb/hb.adoc", "gd/de/gd.adoc", "gd/en/gd.adoc", "de/xy/xy.adoc", f"{folder}/0001-x.adoc")
+    assert said[folder] == (1, "expected in src/adoc/adr/, one decision per file")
+
+
 def test_a_language_folder_that_is_declared_still_counts_as_one(tmp_path):
     found = _survey(tmp_path, *_TWO, lay=_declared(projects={"adoc/guide/english": "src/adoc/guide/en"}))
     assert _paths(found, "undeclared") == []
