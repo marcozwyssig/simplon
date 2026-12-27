@@ -51,7 +51,7 @@ from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 from simplon.manifest import artifactsection, context, outputs
-from simplon.adapters import docker, githubpackages, hostpath
+from simplon.adapters import docker, githubpackages, hostpath, pins
 from simplon.kernel import log
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model import layouttemplate
@@ -153,7 +153,7 @@ INDEX = "index.html"
 #: rather than hidden: this is a mermaid version, and the theme renders the page with a mermaid of its
 #: own in the reader's browser. The two agreeing is the normal case and not a guarantee, so the gate is
 #: a check that the source PARSES, not a promise that it draws identically in every browser.
-MERMAID_IMAGE = docker.pinned_image("minlag/mermaid-cli:11.17.0", "simplon.tasks.site")
+MERMAID_IMAGE = pins.image("mermaid")
 
 #: Where the diagram scratch is mounted inside the mermaid container. Its own mount rather than the
 #: product root: a render must not be able to write into the tree it is checking.

@@ -3254,12 +3254,12 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         elif step.kernel_step == REPORT_UPLOAD:
             # One run of ci-scheduled.yml runs every job on a dispatch, and upload-artifact@v4 refuses a second
             # artifact of one name in a run, so a job other than `ci` names its report after itself (si#860).
-            steps.append(workflowgen.report_upload(_reports(data), archive))
+            steps += workflowgen.report_upload(_reports(data), archive)
             # si#1114: a gate's file also archives what its run's declarations say it left beside the HTML, in an
             # upload of its own so the HTML stays required on its own.
             also = _evidence(data, leaves) if run is not None else ()
             if also:
-                steps.append(workflowgen.evidence_upload(archive, also))
+                steps += workflowgen.evidence_upload(archive, also)
         elif step.kernel_step == RESULTS_UPLOAD:
             steps += (_results_into_cache(job, key, _reports(data)) if handoffs.declared(data)
                       else [_results_step(job, key, _reports(data))])

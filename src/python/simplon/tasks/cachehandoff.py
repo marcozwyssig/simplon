@@ -36,17 +36,13 @@ from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import NamedTuple
 
-from simplon.adapters import docker
+from simplon.adapters import pins
 from simplon.adapters.tools import BIN_DIR
 
-#: The two halves of actions/cache, the only ones a generated workflow uses. Pinned by commit, unlike the actions that are
-#: pinned by tag: `KEPT_SCRIPT` and the programs of `_KEEP` are written against what this version calls. Before moving it,
-#: read getTarArgs, getDecompressionProgram and getCompressionMethod in the new bundle. The renderer writes the version
-#: behind the commit (`PINNED_VERSIONS`), where update tools and people read it.
-_COMMIT = "0057852bfaa89a56745cba8c7296529d2fc39830"
-SAVE_ACTION = f"actions/cache/save@{_COMMIT}"
-RESTORE_ACTION = f"actions/cache/restore@{_COMMIT}"
-PINNED_VERSIONS = {SAVE_ACTION: "v4.3.0", RESTORE_ACTION: "v4.3.0"}
+#: The two halves of actions/cache, the only ones a generated workflow uses. `KEPT_SCRIPT` and the programs of `_KEEP` are written against what this version calls. Before moving it,
+#: read getTarArgs, getDecompressionProgram and getCompressionMethod in the new bundle.
+SAVE_ACTION = pins.action("actions/cache", "save")
+RESTORE_ACTION = pins.action("actions/cache", "restore")
 
 #: The archive's directory in the checkout, there only between the step that writes it and the one that takes it away.
 DIRECTORY = ".simplon-handoff"
@@ -54,8 +50,7 @@ KEY_PREFIX = "simplon-handoff"
 
 #: Fedora's own image, because it carries zstd (measured 2026-12-27: Debian's and Python's do not), for amd64 and arm64.
 #: Pinned by digest, so what compresses an archive changes only here.
-ZSTD_IMAGE = docker.pinned_image(
-    "fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5", "simplon.tasks.cachehandoff")
+ZSTD_IMAGE = pins.image("fedora")
 
 SEND_NOTE = """si#1389 (`handoffs: cache`): '{artifact}' is produced in one job of this workflow and consumed in another, and
 every job starts on a fresh machine. It crosses through the Actions cache: an archive of the declared path is saved, the

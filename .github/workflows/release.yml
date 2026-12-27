@@ -269,7 +269,7 @@ jobs:
       # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
       # by the generator rather than declared per job, so a workflow written later inherits the
       # rule instead of somebody having to remember it.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           # si#622: the job's token is not left in .git/config for every step, build and tests
@@ -354,9 +354,9 @@ jobs:
           echo "set: HOMEBREW_TAP_CLIENT_ID HOMEBREW_TAP_APP_KEY"
       # si#570: the release aggregate's `ci: emulates:`, registered before anything in the job runs.
       - name: Register emulation for linux/arm64
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
-          image: tonistiigi/binfmt:qemu-v10.2.3
+          image: tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           platforms: linux/arm64
       # si#1170 decision 8 (Marco, 2026-12-13, the kernel's default, nothing in the manifest): `release tag`
       # pushes the tag and release/vX.Y with a GitHub App token where this repository holds the secrets
@@ -647,7 +647,7 @@ jobs:
       # failed mint is red: the push never falls back to the run's token behind a broken secret.
       - id: app-token-tag
         if: ${{ steps.app.outputs.token == 'app' && !inputs.dry_run }}
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
           client-id: ${{ secrets[format('{0}_CLIENT_ID', steps.app-prefix.outputs.prefix)] }}
           private-key: ${{ secrets[format('{0}_APP_KEY', steps.app-prefix.outputs.prefix)] }}
@@ -887,7 +887,7 @@ jobs:
       # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
       # by the generator rather than declared per job, so a workflow written later inherits the
       # rule instead of somebody having to remember it.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           ref: '${{ needs.release.outputs.commit }}'
@@ -962,9 +962,9 @@ jobs:
         run: ./simplon.sh help
       # si#570: the release aggregate's `ci: emulates:`, registered before anything in the job runs.
       - name: Register emulation for linux/arm64
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
-          image: tonistiigi/binfmt:qemu-v10.2.3
+          image: tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           platforms: linux/arm64
       # si#789, on a REHEARSAL only: the release job's own cut. A dry run pushes no tag, and
       # without it the producers below would build a `.devN` version, not the one a real run releases.
@@ -1008,7 +1008,7 @@ jobs:
       # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
       # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-dist.tar" dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dist
           path: ${{ runner.temp }}/simplon-handoff-dist.tar
@@ -1029,7 +1029,7 @@ jobs:
       # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
       # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-kernel-oci.tar" build/image
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: kernel-oci
           path: ${{ runner.temp }}/simplon-handoff-kernel-oci.tar
@@ -1048,7 +1048,7 @@ jobs:
       # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
       # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-kernel-checked.tar" build/test/kernel-image.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: kernel-checked
           path: ${{ runner.temp }}/simplon-handoff-kernel-checked.tar
@@ -1067,7 +1067,7 @@ jobs:
       # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
       # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-wheel-checked.tar" build/test/wheel.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: wheel-checked
           path: ${{ runner.temp }}/simplon-handoff-wheel-checked.tar
@@ -1303,7 +1303,7 @@ jobs:
       # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
       # by the generator rather than declared per job, so a workflow written later inherits the
       # rule instead of somebody having to remember it.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           ref: '${{ needs.release.outputs.commit }}'
@@ -1380,7 +1380,7 @@ jobs:
       #
       # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
       # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: ${{ runner.temp }}/simplon-received-dist
@@ -1452,7 +1452,7 @@ jobs:
       #
       # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
       # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: wheel-checked
           path: ${{ runner.temp }}/simplon-received-wheel-checked
@@ -1550,7 +1550,7 @@ jobs:
       # formula's comparison with PyPI's sha256 before the tap.
       - name: Upload to PyPI by Trusted Publishing
         if: ${{ !inputs.dry_run }}
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist
           skip-existing: true
@@ -1565,7 +1565,7 @@ jobs:
       # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
       # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-pypi-published.tar" build/release/pypi.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pypi-published
           path: ${{ runner.temp }}/simplon-handoff-pypi-published.tar
@@ -1800,7 +1800,7 @@ jobs:
       # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
       # by the generator rather than declared per job, so a workflow written later inherits the
       # rule instead of somebody having to remember it.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           ref: '${{ needs.release.outputs.commit }}'
@@ -1877,7 +1877,7 @@ jobs:
       #
       # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
       # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: kernel-oci
           path: ${{ runner.temp }}/simplon-received-kernel-oci
@@ -1949,7 +1949,7 @@ jobs:
       #
       # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
       # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: kernel-checked
           path: ${{ runner.temp }}/simplon-received-kernel-checked
@@ -2015,7 +2015,7 @@ jobs:
       #
       # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
       # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pypi-published
           path: ${{ runner.temp }}/simplon-received-pypi-published
@@ -2117,7 +2117,7 @@ jobs:
       # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
       # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
       - run: tar -cf "${{ runner.temp }}/simplon-handoff-kernel-pushed.tar" build/release/kernel-image.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: kernel-pushed
           path: ${{ runner.temp }}/simplon-handoff-kernel-pushed.tar
@@ -2354,7 +2354,7 @@ jobs:
       # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
       # by the generator rather than declared per job, so a workflow written later inherits the
       # rule instead of somebody having to remember it.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           ref: '${{ needs.release.outputs.commit }}'
@@ -2431,7 +2431,7 @@ jobs:
       #
       # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
       # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: kernel-pushed
           path: ${{ runner.temp }}/simplon-received-kernel-pushed
@@ -2805,7 +2805,7 @@ jobs:
       # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
       # by the generator rather than declared per job, so a workflow written later inherits the
       # rule instead of somebody having to remember it.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           ref: '${{ needs.release.outputs.commit }}'
@@ -2882,7 +2882,7 @@ jobs:
       #
       # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
       # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: ${{ runner.temp }}/simplon-received-dist
@@ -2954,7 +2954,7 @@ jobs:
       #
       # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
       # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pypi-published
           path: ${{ runner.temp }}/simplon-received-pypi-published
@@ -3101,7 +3101,7 @@ jobs:
       # neither secret.
       - id: app-token-8
         if: ${{ !inputs.dry_run && steps.newest.outputs.newest == 'true' }}
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
           client-id: ${{ secrets.HOMEBREW_TAP_CLIENT_ID }}
           private-key: ${{ secrets.HOMEBREW_TAP_APP_KEY }}
@@ -3339,7 +3339,7 @@ jobs:
       # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
       # by the generator rather than declared per job, so a workflow written later inherits the
       # rule instead of somebody having to remember it.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           ref: '${{ needs.release.outputs.commit }}'
@@ -3479,7 +3479,7 @@ jobs:
       - if: ${{ steps.newest.outputs.newest == 'true' }}
         run: exec ./simplon.sh build docs
       - if: ${{ steps.newest.outputs.newest == 'true' }}
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
           path: build/site
 
@@ -3506,9 +3506,9 @@ jobs:
       group: pages
       cancel-in-progress: false
     steps:
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
         with:
           enablement: true
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
         if: ${{ !inputs.dry_run }}

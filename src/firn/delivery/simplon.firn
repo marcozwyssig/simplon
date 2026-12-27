@@ -720,6 +720,10 @@ The release check refuses a commit without a green ci.yml run. Typed in a checko
         text = "src/site/data/workflow-census.json"
       }
     }
+    // si#1399: before a release somebody runs it and decides which pin moves; nothing here moves one.
+    run pins typeOf TaskCommand {
+      task = support_pins
+    }
     // si#1194: the CI-host tasks have their own coordinates, `runner:*`, and their own shelf, `support runner`,
     // which the catalogue declares with help and no command. Each is placed here by hand, for the reasons below.
     group runner typeOf Group {

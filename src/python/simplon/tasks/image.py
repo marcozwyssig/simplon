@@ -132,7 +132,7 @@ from simplon.manifest import artifactsection, context, outputs, ports
 from simplon.model import artifactschema
 from simplon.model.command import TaskCommand
 from simplon.manifest import results as results_mod
-from simplon.adapters import docker, github, githubpackages, hostpath, labinstance, systempackages
+from simplon.adapters import docker, github, githubpackages, hostpath, labinstance, pins, systempackages
 from simplon.kernel import limits, log, secrets
 from simplon.tasks import gitops, release as release_task, testrun, toolchain
 from simplon.adapters.labhost import BINFMT_IMAGE
@@ -2138,8 +2138,7 @@ def ensure_builder() -> bool:
     if not run(["docker", "buildx", "inspect", "--bootstrap", BUILDER]).ok:
         log.info(f"no buildx builder '{BUILDER}' yet; creating it with the docker-container driver, the "
                  f"one that can produce a manifest list on any daemon")
-        create = ["docker", "buildx", "create", "--name", BUILDER, "--driver", "docker-container",
-                  "--driver-opt", "network=host", "--bootstrap"]
+        create = _create_builder()
         created = run(create)
         # TWO RUNS CAN GET HERE AT ONCE - two jobs on one daemon that both found no builder - and the one
         # that loses the race is told `existing instance`. That is not a failure of anything this run
@@ -2150,7 +2149,56 @@ def ensure_builder() -> bool:
             return False
         if not created.ok:
             log.info(f"builder '{BUILDER}' was created meanwhile by another run; using it")
-    return _resolver_passed_through()
+    return _runs_the_pinned_image() and _resolver_passed_through()
+
+
+def _create_builder(*more: str) -> list[str]:
+    """The command that makes the builder, with BuildKit at the kernel's pin (si#1399): without `image=` buildx takes
+    `moby/buildkit:buildx-stable-1`, which names another BuildKit after each of its releases."""
+    return ["docker", "buildx", "create", "--name", BUILDER, "--driver", "docker-container", "--driver-opt", "network=host",
+            "--driver-opt", f"image={pins.image('buildkit')}", "--bootstrap", *more]
+
+
+def _recreated(create: list[str]) -> bool:
+    """The builder taken away, its layer cache kept, and made again with `create`; False, said, when that fails."""
+    run(["docker", "buildx", "rm", "--keep-state", BUILDER])
+    created = run(create)
+    if not created.ok:
+        log.error(f"`{' '.join(create)}` failed, so nothing was built: "
+                  f"{(created.err or created.out).strip() or '(it said nothing)'}")
+    return created.ok
+
+
+def _in_use() -> str:
+    """Why the builder may not be taken away now, or "" when no build runs on it. Not knowing is a reason too: every
+    product on a machine shares the builder, and taking it away ends their builds."""
+    listed = run(["docker", "buildx", "history", "ls", "--builder", BUILDER, "--format", "json"])
+    try:
+        states = [json.loads(line)["status"] for line in listed.out.splitlines() if line.strip()]
+    except (ValueError, KeyError, TypeError):
+        states = None
+    if not listed.ok or states is None:
+        return "whether a build is running on it could not be asked"
+    return "a build is running on it" if "Running" in states else ""
+
+
+def _runs_the_pinned_image() -> bool:
+    """The builder runs the BuildKit the kernel pins, made again when it runs another (si#1399). One that may be in use, or
+    whose image cannot be read, is named and used as it is; the next build asks again."""
+    found = run(["docker", "inspect", "--format", "{{.Config.Image}}", f"buildx_buildkit_{BUILDER}0"])
+    wanted, running = pins.image("buildkit"), found.out.strip()
+    if found.ok and running == wanted:
+        return True
+    if not found.ok or not running:
+        log.warn(f"could not read which image builder '{BUILDER}' runs, so whether it is {wanted} is not known")
+        return True
+    busy = _in_use()
+    if busy:
+        log.warn(f"builder '{BUILDER}' runs {running} and not {wanted}. It is used as it is, because {busy}. The next build "
+                 f"tries again, or type `docker buildx rm --keep-state {BUILDER}`")
+        return True
+    log.info(f"builder '{BUILDER}' runs {running} and not {wanted}; making it again, its layer cache kept")
+    return _recreated(_create_builder())
 
 
 # A LOOPBACK RESOLVER IS DROPPED FROM EVERY RUN STEP, AND GOOGLE'S PUT IN ITS PLACE (si#518). The builder
@@ -2232,15 +2280,7 @@ def _resolver_passed_through() -> bool:
     log.info(f"builder '{BUILDER}' resolves through {', '.join(nameservers)}, a loopback address BuildKit "
              f"would replace with Google's DNS in every RUN step (si#518); recreating it with that resolver "
              f"passed through, its layer cache kept")
-    run(["docker", "buildx", "rm", "--keep-state", BUILDER])
-    create = ["docker", "buildx", "create", "--name", BUILDER, "--driver", "docker-container",
-              "--driver-opt", "network=host", "--buildkitd-config", str(config), "--bootstrap"]
-    created = run(create)
-    if not created.ok:
-        log.error(f"`{' '.join(create)}` failed, so nothing was built: "
-                  f"{(created.err or created.out).strip() or '(it said nothing)'}")
-        return False
-    return True
+    return _recreated(_create_builder("--buildkitd-config", str(config)))
 
 
 def prepare_builder(platforms: tuple[str, ...]) -> tuple[bool, list[str]]:

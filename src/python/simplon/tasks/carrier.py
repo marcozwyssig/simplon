@@ -48,18 +48,18 @@ from typing import Callable, Iterator, Mapping
 
 from simplon.model import carrierspec
 from simplon.manifest import context, environments
-from simplon.adapters import carriernexus, carrierproxy, docker, hostpath, nexusapi, nexusclient, portainer
+from simplon.adapters import carriernexus, carrierproxy, docker, hostpath, nexusapi, nexusclient, pins, portainer
 from simplon.kernel import log, run, secrets, steps
 from simplon.tasks import proxmoxapi
 
 #: The two toolchains, pinned. Bump them deliberately, the way `DOCKER_CLI_VERSION` is bumped.
-PULUMI_IMAGE = docker.pinned_image("pulumi/pulumi-python:3.262.0", "simplon.tasks.carrier")
-ANSIBLE_IMAGE = docker.pinned_image("alpine/ansible:2.21.0", "simplon.tasks.carrier")
+PULUMI_IMAGE = pins.image("pulumi")
+ANSIBLE_IMAGE = pins.image("ansible")
 
 #: What Ansible puts on the carrier. Pinned here rather than fetched: the community addon downloads its
 #: compose file from `downloads.portainer.io/ce-sts/`, a moving channel, which is exactly the thing a
 #: pin exists to stop.
-PORTAINER_IMAGE = docker.pinned_image("portainer/portainer-ce:2.45.0", "simplon.tasks.carrier")
+PORTAINER_IMAGE = pins.image("portainer")
 
 #: The port Portainer answers on. A CONSTANT and not a manifest field: it is what the image listens on,
 #: the same for every carrier, and a product that wanted another would be changing the image's own

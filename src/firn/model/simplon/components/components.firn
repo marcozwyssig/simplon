@@ -292,6 +292,9 @@ adapters typeOf simplon.architecture.Component {
   module m_adapters_nexusproxy typeOf simplon.architecture.Module {
     path = "adapters.nexusproxy"
   }
+  module m_adapters_pins typeOf simplon.architecture.Module {
+    path = "adapters.pins"
+  }
   module m_adapters_oras typeOf simplon.architecture.Module {
     path = "adapters.oras"
   }
@@ -456,6 +459,9 @@ tasks typeOf simplon.architecture.Component {
   }
   module m_tasks_layoutreport typeOf simplon.architecture.Module {
     path = "tasks.layoutreport"
+  }
+  module m_tasks_pinreport typeOf simplon.architecture.Module {
+    path = "tasks.pinreport"
   }
   module m_tasks_generated typeOf simplon.architecture.Module {
     path = "tasks.generated"

@@ -22,16 +22,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
 
-from simplon.adapters import docker, hostpath
+from simplon.adapters import docker, hostpath, pins
 from simplon.kernel.run import run
 from simplon.manifest.context import TaskRefused
 from simplon.tasks import homebrewformula
 
 #: The image the closure is measured in, pinned by tag and digest and validated by the kernel's own image
 #: gate at import (as `tasks.allure.IMAGE` is). Its python formula is the one the formula's users get.
-BREW_IMAGE = docker.pinned_image(
-    "ghcr.io/homebrew/brew:7.0.9@sha256:00b643d72ab0ee27c64e3e552d08c66e1bb5272bdf4ed28964e27aa5764f2503",
-    "simplon.tasks.homebrewclosure")
+BREW_IMAGE = pins.image("brew")
 
 #: Seconds the whole container run may take: brew update, the bottle downloads (retried) and the pip install.
 CLOSURE_TIMEOUT_S = 1800

@@ -27,7 +27,8 @@ it is the one section held only to existing.
 
 This is M4.3 (one package server for the network).
 
-**What a product has to do:** run `support launchers` and commit both files. On Windows, run it once more if the first run
+**What a product has to do:** run `support github workflows` and `support launchers`, and commit what they change. In a workflow that is
+the commit and the version of each action, and the step after the upload of a report. On Windows, run it once more if the first run
 ends with an odd message: the old `.cmd` file rewrites itself while it runs, the new one no longer minds. A product with a `nexus:`
 section of its own runs `nexus cleanup` once more (see below). A product that added lines of its own to its launcher can drop
 them where one of these covers it: a package index through `DELIVERY_NEXUS_URL`, and `layout: python_roots:`.
@@ -45,6 +46,13 @@ them where one of these covers it: a package index through `DELIVERY_NEXUS_URL`,
 - **`layout: python_roots: [<directory>]`** (si#1053) puts further directories on the import path in both launchers.
 - **The launcher loads one fixed `get-pip.py`** (si#1399), checked by its sha256, on a host whose Python has no pip. It no longer
   needs curl for it.
+- **Every action of a generated workflow is named by its commit** (si#1399), with the version beside it, and the images the kernel names itself
+  by their digest. Two are named by their tag, with the reason in the kernel. The versions are the ones the tags
+  named so far. The new task `support:pins` says which have a newer version and changes nothing.
+- **The builder for images runs one fixed BuildKit** (si#1399). It used to be a tag that moves. A builder on the machine with another image is made
+  again at the next build with several platforms, and its cache stays. While a build runs on it, it is named and left as it is.
+- **A report that cannot be uploaded no longer turns a run red** (si#1402). The run warns, and its summary names what is missing. It stays red when
+  a later job needs the file, when a test is red, and when no report was written at all.
 - **The `.cmd` launcher can rewrite itself** (si#974): it reads nothing after the command has returned. Not measured on a real
   Windows yet.
 - **`nexus cleanup` now frees the disk** (si#1393). It used to attach cleanup policies, and these only mark. It now creates two kinds of nightly

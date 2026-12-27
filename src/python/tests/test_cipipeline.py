@@ -1123,8 +1123,8 @@ def test_the_release_archive_uploads_with_report_upload():
               report: { task: "test:report" }
         """)
     archive, _ = workflowgen._release_archive(loaded, "tests/reports/")
-    assert archive[-1] == workflowgen.report_upload("tests/reports/")
-    assert archive[-1].verbatim["with"]["path"] == "tests/reports/*.html"
+    assert archive[-2:] == workflowgen.report_upload("tests/reports/")
+    assert archive[-2].verbatim["with"]["path"] == "tests/reports/*.html"
 
 
 def test_a_templated_manifest_uploads_its_report_from_the_output_root():
@@ -1134,7 +1134,7 @@ def test_a_templated_manifest_uploads_its_report_from_the_output_root():
             "suites": {"gates": [{"name": "unit", "command": "test one", "results": "clear"}]}}
 
     # act
-    upload = workflowgen.report_upload(workflowgen.report_dir(data))
+    upload, _ = workflowgen.report_upload(workflowgen.report_dir(data))
 
     # assert
     assert upload.verbatim["with"]["path"] == "build/reports/*.html", "the upload must read the templated dir"

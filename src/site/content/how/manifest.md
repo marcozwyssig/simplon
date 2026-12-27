@@ -1239,7 +1239,7 @@ artifacts:
 ```
 
 **`platforms:`** sends the build through `docker buildx bake` with a builder called `simplon` (created
-with the docker-container driver the first time, and never made your current builder). `build:image`
+with the docker-container driver the first time, and never made your current builder; it runs the BuildKit the kernel names by digest, and one that runs another is made again with its cache, unless a build is using it). `build:image`
 loads each platform into the daemon under its own reference - `ghcr.io/example/app:1.0-linux-arm64` - and
 tags the host's own platform under the plain reference too, so anything that runs the image by name still
 does. `build:image` and `test:image` both take `platform:` to work on one declared platform only - pin
@@ -3614,15 +3614,15 @@ ci:
   pytest gate's `junit:` in the reports dir, the JUnit XML at the top of every `results_from:`, `failures.txt`
   where the job runs `test:failures`, and the directory `suites: logs:` names (netctl's container logs). The
   HTML keeps its own upload, where a missing report is red as before; a missing evidence file is a warning,
-  since `test:failures` already says NO VERDICT for a missing junit. A failed upload of either stays red
-  (si#509): a lost report is a missing verdict. ci.yml gets the HTML upload alone, as before. **Each test member's
+  since `test:failures` already says NO VERDICT for a missing junit. A failed upload of either is a
+  warning that names it, in the log and in the run's summary (si#1402): no job reads it, and the verdict is the tests' own. ci.yml gets the HTML upload alone, as before. **Each test member's
   results are also uploaded as it finishes** (si#1279), where the job runs more than one: right after its step, unless
   that step was skipped, as `<report name>-<command>` (`allure-report-test-lab-test-system`), with the gate's `junit:`,
   the JUnit XML of its `results_from:` and its own record. A job that meets its time limit in a step the runner does not
   end starts no later step, `always()` or not, so what is uploaded only at the end is lost. A member's gate is the one
   its `test:gate` runs, the one whose `command:` it is, or the one it is named after as `test <gate>`. A member that ran
   and left no file is a warning at the step named after it. A failed early upload is a warning too and decides nothing
-  about the steps after it; the uploads at the end stay red on failure. The job's comment names every test member with
+  about the steps after it. The job's comment names every test member with
   no early upload, or only part of one, and why: it is no gate, it is `test:accept` (every gate in one step), its gate
   names no file it leaves, or another member may write the same path, so nothing says whose file it is. The failure list
   is written after the tests, so it is in the evidence upload alone. **The logs join the early uploads with `suites:

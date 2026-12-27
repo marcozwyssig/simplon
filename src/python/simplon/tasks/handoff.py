@@ -194,9 +194,8 @@ def _refuse_untested_archive(where: str, path: str, spec: "TaskCommand", artifac
 
 #: si#1024: the characters upload-artifact rejects in an artifact `name:` - a SECOND SOURCE. Copied from
 #: `invalidArtifactNameCharacters` in @actions/artifact's `path-and-artifact-name-validation`, as bundled into
-#: actions/upload-artifact's `dist/upload/index.js` at the commit the major tag `workflowgen.UPLOAD_ACTION` names
-#: (v4) pointed to on 2026-12-11, ea165f8d65b6e75b540449e92b4886f43607fa02. v4 moves; a v4 that moves on is NOT
-#: detected - `test_handoff` only turns red when the tag in `UPLOAD_ACTION` changes. Beside it, `${{` is refused
+#: actions/upload-artifact's `dist/upload/index.js` at the commit `workflowgen.UPLOAD_ACTION` names;
+#: `test_handoff` turns red when that moves. Beside it, `${{` is refused
 #: because GitHub evaluates it in `with: name:`. Nothing else about a name is refused: the name reaches no shell
 #: and no glob, because the archive it crosses in is named by `workflowgen.archive_name`, which encodes
 #: everything but letters, digits and `. _ - ~`.

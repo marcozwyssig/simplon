@@ -27,18 +27,15 @@ from typing import Callable, Mapping, NamedTuple
 
 import yaml
 
-from simplon.adapters import credentials, docker, nexusapi, nexusclient, portainer
+from simplon.adapters import credentials, nexusapi, nexusclient, pins, portainer
 from simplon.kernel import log, secrets
 from simplon.manifest import context
 from simplon.model import carrierspec
 from simplon.model.carrierspec import NEXUS_REPOSITORIES, Nexus, NexusRepository
 
 STACK = "simplon-nexus"
-IMAGE = docker.pinned_image("sonatype/nexus3:3.99.2@sha256:"
-                            "a42004464801b1d873efade58fc8b9a974bd2855362b0fd034eed9102a92c94b", "simplon.adapters.carriernexus")
-DATABASE_IMAGE = docker.pinned_image("postgres:18-alpine@sha256:"
-                                     "8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5",
-                                     "simplon.adapters.carriernexus")
+IMAGE = pins.image("nexus")
+DATABASE_IMAGE = pins.image("postgres")
 SERVER, DATABASE = "server", "database"
 
 #: Measured at rest: 1.6 GiB with this heap and 0.26 GiB for the database.

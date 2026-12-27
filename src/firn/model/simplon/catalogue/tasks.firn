@@ -779,7 +779,7 @@ test_plantuml typeOf simplon.pipeline.CatalogueTask {
 support_nexus typeOf simplon.pipeline.CatalogueTask {
   key = "support:nexus"
   body = "simplon.tasks.nexus:nexus_cmd"
-  help = "Drive the Nexus artefact proxy, or ask how the network's package server is"
+  help = "Drive the Nexus proxy, or show the network's package server"
   details = "Actions: up, down, status, repos, cleanup. Without a `nexus:` section: status, for the server `deploy:carrier` sets up."
   unattended = true
   params p_member typeOf simplon.pipeline.TaskParam {
@@ -954,6 +954,15 @@ support_environments typeOf simplon.pipeline.CatalogueTask {
   body = "simplon.tasks.env:environments"
   help = "List the environments and the backend each targets"
   details = "Marks the active one."
+  unattended = true
+}
+
+// si#1399. DECLARED, NOT PLACED: the pins are the kernel's, so only the kernel's repository has a use for it.
+support_pins typeOf simplon.pipeline.CatalogueTask {
+  key = "support:pins"
+  body = "simplon.tasks.pinreport:report"
+  help = "List newer versions of the actions and images simplon pins"
+  details = "Asks GitHub and the registries for each and changes nothing. Red only when one could not be asked."
   unattended = true
 }
 

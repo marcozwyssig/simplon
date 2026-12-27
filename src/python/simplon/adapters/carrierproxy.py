@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Callable, Mapping, NamedTuple
 
 import yaml
 
-from simplon.adapters import docker, portainer
+from simplon.adapters import pins, portainer
 from simplon.kernel import log
 from simplon.manifest import context
 
@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
 #: The stack on the carrier, and the volume beside it that keeps the routes when the stack goes.
 STACK = "simplon-proxy"
-IMAGE = docker.pinned_image("traefik:v3.8.3", "simplon.adapters.carrierproxy")
+IMAGE = pins.image("traefik")
 HTTP_PORT = 80
 HTTPS_PORT = 443
 #: Traefik's read-only API, on 127.0.0.1 alone: how the kernel asks from inside the container what is loaded.

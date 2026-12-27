@@ -50,7 +50,7 @@ from typing import IO, TYPE_CHECKING, Callable, Iterable, Mapping
 
 import yaml
 
-from simplon.adapters import docker, instancerecord
+from simplon.adapters import instancerecord, pins
 from simplon.manifest import context, environments
 
 if TYPE_CHECKING:  # local: keeps the module head free of the manifest layer, the way `backend` does
@@ -1818,9 +1818,7 @@ def _install(directory: "Directory") -> str:
 #: What the directories are made with: `install` and nothing it needs from outside. The same pin as
 #: `tasks.imagefile.FILE_TEST_IMAGE` (an adapter does not import a task); the index digest, so each
 #: platform resolves to its own manifest.
-INSTALL_IMAGE = docker.pinned_image(
-    "busybox:1.37.0-musl@sha256:5cec3fc171c87218698e85a52af7087de727372aae264a787b8112901a5b0092",
-    "simplon.adapters.portainer")
+INSTALL_IMAGE = pins.image("busybox")
 
 #: The reference Docker's API is given: name and digest. The tag is for the reader; the digest is the pin.
 _INSTALL_REFERENCE = INSTALL_IMAGE.split(":", 1)[0] + "@" + INSTALL_IMAGE.split("@", 1)[1]

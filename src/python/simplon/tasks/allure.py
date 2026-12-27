@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from xml.etree import ElementTree
 
-from simplon.adapters import docker, hostpath
+from simplon.adapters import docker, hostpath, pins
 from simplon.kernel import log
 from simplon.kernel.run import run
 
@@ -44,7 +44,7 @@ from simplon.kernel.run import run
 #: 2.44.0 is what ':latest' resolved to when the pin was written (both tags,
 #: sha256:dc171ec796d58e133f0258d4934066747434c99bc2e35ff561269b81b27285b1), so the pin changed the
 #: guarantee and not the bytes. Bump it deliberately, the way `DOCKER_CLI_VERSION` is bumped.
-IMAGE = docker.pinned_image("frankescobar/allure-docker-service:2.44.0", "simplon.tasks.allure")
+IMAGE = pins.image("allure")
 
 
 def report_filename(now: datetime | None = None, *, prefix: str = "allure") -> str:
