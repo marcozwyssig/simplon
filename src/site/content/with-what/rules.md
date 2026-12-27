@@ -71,9 +71,11 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 675 | nothing - the declaration had no working meaning |
+| diagnosis | 676 | nothing - the declaration had no working meaning |
 | expression rule | 93 | something it could otherwise have said |
-| **all load-time refusals** | **768** | |
+| **all load-time refusals** | **769** | |
+
+si#1389 added one diagnosis: a workflow file over 500 KB, of which GitHub starts no job.
 
 si#1371 added two diagnoses around a `kind: file` entry's `executable:`: a value that is neither true nor false, and the
 key on an entry without `url:`, which nothing reads.
