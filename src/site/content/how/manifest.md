@@ -2841,7 +2841,8 @@ file and named there, since a member cannot declare `ci: { skip: }`.
 **`test:model-verify` runs before what regenerates** (si#1242). It compares the committed firn output with
 its model and writes nothing, and the leaves of a run share one checkout. So it moves in front of the first
 `test:generated` leaf, and of the first `build:model` leaf with the same `cwd`: after either of them it
-would compare the regenerated tree with itself. In an aggregate of your own you write the order, so put it
+would compare the regenerated tree with itself. `test:model-projects` with the step `verify` does the same, in front of
+`build:model` in any directory and of `build:model-projects` with the step `gen` (si#692). In an aggregate of your own you write the order, so put it
 before those two there.
 
 **A leaf whose task needs a parameter nothing binds is refused** (si#887). A derived step runs the

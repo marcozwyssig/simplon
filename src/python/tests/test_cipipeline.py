@@ -660,6 +660,25 @@ def test_model_verify_runs_before_what_regenerates(cwd, runs):
     assert _runs(doc) == runs
 
 
+@pytest.mark.parametrize("steps,runs", [
+    ("[verify, fmt]", ["build binary", "test every", "build all", "build model", "test one", "test check"]),
+    ("[validate]", ["build binary", "build all", "build model", "test one", "test every", "test check"]),
+], ids=["verifies", "verifies-nothing"])
+def test_a_check_of_every_firn_project_runs_before_what_regenerates_one_of_them(steps, runs):
+    """si#692: `test:model-projects` with `verify` compares what `build:model-projects` with `gen`, and `build:model` in
+    any directory, write."""
+    text = _VERIFIED % "other"
+    text = text.replace("              model:", """              all: { task: "build:model-projects", unattended: true, with: { image: "ghcr.io/o/firn:v1", steps: [gen] } }
+              model:""")
+    text = text[:text.index("              drift:")] + f"""              every: {{ task: "test:model-projects", unattended: true, with: {{ image: "ghcr.io/o/firn:v1", steps: {steps} }} }}
+              check: {{ task: "test:generated", unattended: true }}
+        """
+    text = text.replace("""              check: { task: "test:generated", unattended: true }
+              every""", "              every")
+    doc, _ = _rendered(text, _generated_by("support completion"))
+    assert _runs(doc) == runs
+
+
 def test_model_verify_runs_before_what_regenerates_in_a_gates_file():
     """si#1242: a gate's members share one checkout too."""
     doc, _ = _gate_file(_GATED_PRODUCER.replace("""              lab:""", """              drift: { task: "test:model-verify", unattended: true, with: { image: "ghcr.io/o/firn:v1" } }

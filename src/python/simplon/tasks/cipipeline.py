@@ -101,6 +101,8 @@ STALENESS_TASK = "test:generated"
 
 #: The catalogue task that compares the committed firn output with its model (si#1242), and the one that rewrites it.
 VERIFY_TASK, GENERATE_TASK = "test:model-verify", "build:model"
+#: The two that do so in every firn project, with the step `verify` and the step `gen` among their `steps:` (si#692).
+VERIFY_ALL_TASK, GENERATE_ALL_TASK = "test:model-projects", "build:model-projects"
 
 #: Why a `generated:` producer is not in a run that holds the staleness gate (si#886); `{gate}` is its words.
 REGENERATED = ("it is the `by:` of a `generated:` entry, which `{gate}` (`" + STALENESS_TASK + "`) regenerates and "
@@ -244,18 +246,27 @@ def _without_producers_of_compared(chosen: list[Leaf], data: Mapping[str, object
 
 def _verify_before_regenerating(leaves: Sequence[Leaf]) -> list[Leaf]:
     """`leaves` with every `test:model-verify` in front of the first leaf that rewrites what it compares (si#1242):
-    `test:generated`, and `build:model` over the same firn project. The leaves of a run share one checkout, so after
+    `test:generated`, `build:model` over the same firn project, and `build:model-projects`; and every
+    `test:model-projects` that verifies in front of any of these (si#692). The leaves of a run share one checkout, so after
     either of them it would compare the regenerated tree with itself, green whatever the commit held. Where neither
     stands in front of it, nothing moves."""
     out = list(leaves)
     for leaf in leaves:
-        if leaf.spec.task != VERIFY_TASK:
+        every = _steps_hold(leaf, VERIFY_ALL_TASK, "verify")
+        if leaf.spec.task != VERIFY_TASK and not every:
             continue
         at = out.index(leaf)
         first = next((i for i, other in enumerate(out[:at]) if other.spec.task == STALENESS_TASK
-                      or (other.spec.task == GENERATE_TASK and _firn_project(other) == _firn_project(leaf))), at)
+                      or _steps_hold(other, GENERATE_ALL_TASK, "gen")
+                      or (other.spec.task == GENERATE_TASK and (every or _firn_project(other) == _firn_project(leaf)))), at)
         out.insert(first, out.pop(at))
     return out
+
+
+def _steps_hold(leaf: Leaf, task: str, step: str) -> bool:
+    """Whether `leaf` runs `task` with `step` among its `steps:`."""
+    steps = {**leaf.spec.with_, **leaf.spec.ci.params}.get("steps")
+    return leaf.spec.task == task and isinstance(steps, (list, tuple)) and step in steps
 
 
 def _firn_project(leaf: Leaf) -> str:

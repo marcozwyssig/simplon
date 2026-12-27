@@ -44,6 +44,10 @@ submodules: { task: "vcs:submodules" }`. One that hid the command that way may d
   instead of `adds()` and `adds() [2]`. For TRX files and raw Allure results it also ends a loss: allure took two such
   results for retries of one test and showed only the last, so a red test could stand there green. The exit code of the
   test command was right all along. With one module nothing changes.
+- **New tasks `build:model-projects` and `test:model-projects`** (si#692) run firn's steps in every project that
+  `firn-workspace.toml` lists, with one verdict per project
+  ([with what](../../with-what/phases/#test)). A derived CI can call them at the root, where the tasks for one project
+  are red for want of a `firn.toml`.
 
 **Also in this release:** the kernel pins its own 0.92.0 image (TODO-PIN-PR: the number of the pin pull request that
 follows v0.92.0).
