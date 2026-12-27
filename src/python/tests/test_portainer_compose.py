@@ -135,11 +135,17 @@ def test_a_value_with_a_dollar_is_sent_doubled_and_read_back_as_it_was(product, 
     monkeypatch.setenv("SHOP_WORD", "a$b$$c")
     # act
     portainer.PortainerBackend().deploy(env, VERSION)
-    # assert: a cloned stack was sent its values as they are
+    # assert
     sent = next(body for method, _, body in calls[1] if method == "POST")["env"]
     assert {"name": "SHOP_WORD", "value": "a$$b$$$$c"} in sent
     assert portainer.stack_env({"Env": sent})["SHOP_WORD"] == "a$b$$c"
-    assert portainer.stack_env({"Env": sent, "GitConfig": {"URL": "x"}})["SHOP_WORD"] == "a$$b$$$$c"
+    assert portainer.stack_env({"Env": sent, "GitConfig": {"URL": "x"}})["SHOP_WORD"] == "a$b$$c"
+
+
+@pytest.mark.parametrize("value", ["#abc", "a\t#b", "a#b", "a\rb"])
+def test_a_value_that_arrives_is_not_refused(value):
+    # act / assert: only ` #` begins a comment and only a line feed ends a value (si#1412, measured)
+    assert portainer.written({"SHOP_WORD": value}) == {"SHOP_WORD": value}
 
 
 def test_a_stack_portainer_could_not_bring_up_is_red(product, calls):

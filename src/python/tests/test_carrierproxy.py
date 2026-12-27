@@ -461,7 +461,7 @@ def test_a_value_arrives_as_it_is_or_is_refused(held, monkeypatch) -> None:
 
     # assert
     assert held["values"] == {"CF_DNS_API_TOKEN": "a$$b$$$$c"}
-    for value in ("a #b", "a\nb", "'a'", '"a"', "#a"):
+    for value in ("a #b", "a\nb", "'a'", '"a"'):
         monkeypatch.setenv("CF_DNS_API_TOKEN", value)
         with pytest.raises(portainer.PortainerError, match="value of CF_DNS_API_TOKEN would not arrive") as refused:
             carrierproxy.install(TARGET, CERTIFICATES)

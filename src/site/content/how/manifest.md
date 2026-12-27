@@ -4322,7 +4322,7 @@ carriers:
       token_from: PROXMOX       # a PREFIX -> PROXMOX_API_TOKEN; never the token itself
       ca_file: deploy/pve-root-ca.pem   # who signed Proxmox's certificate; see below
       node: pve1
-      kind: lxc                 # or vm - the choice is per environment
+      kind: lxc                 # a container on the node; the only kind so far
       template: local:vztmpl/debian-13-standard_amd64.tar.zst
       storage: local-lvm
       cores: 2                  # these three may be left out
@@ -4428,6 +4428,11 @@ is `/etc/pve/pve-root-ca.pem` on the node. The kernel and Pulumi trust it beside
 server signed by anybody else, before anything is made. The name in `endpoint:` has to be one the certificate is for. Without
 `ca_file:` and with a certificate no known authority signed, `insecure: true` goes on as before, and nobody checks whom the kernel
 talks to. The two together are refused. Measured with the pinned Pulumi image and its provider against a local TLS server.
+
+**Pulumi's Proxmox provider is loaded once per machine** (si#1413), from its release page and not through GitHub's API, whose limit used to
+turn runs red. It is checked against a sha256 the kernel pins, in every run, and kept outside the tree: in `DELIVERY_DIR_CACHE`, else
+`$RUNNER_TOOL_CACHE/simplon/caches` on a CI runner, else `~/.cache/simplon/caches`. The Python packages beside it still come from PyPI in every
+run.
 
 **A container deleted by hand in Proxmox** is named by the run, with the one file of Pulumi's state to delete. The run after that makes a
 new container. A container that was moved to another node, or that the token may not see, looks the same to the run, so look in Proxmox
@@ -4669,6 +4674,11 @@ that runs and is not backed up is this project's recurring defect exactly: green
 every missing value is named, all of them at once - repairing eight variables one run at a time is the
 kernel's work handed to an operator.
 
+**With `backend: portainer` a value arrives as it was given, or the deployment is refused** (si#1412), on both ways, `repository:` and
+`compose:`. Portainer hands the values to compose, which reads some characters in them. A `$` is therefore sent doubled, and Portainer's
+web page shows it like that. Refused, before anything is changed and by the name of the variable: a value with a line
+break or with ` #` in it, one that starts with a quote, and one with a blank at an end.
+
 **A name that is not in the list does not reach the deployment**, which is what keeps the manifest
 readable as the answer to "what goes over". And a manifest names variables here, never holds one:
 `TOGGL_API_TOKEN=4c2b9f` is refused rather than read as a name with an equals sign in it.
@@ -4787,7 +4797,7 @@ carriers:
       endpoint: https://10.0.0.6:8006/
       token_from: PROXMOX
       node: pve-2
-      kind: vm
+      kind: lxc
       template: local:vztmpl/debian-13-standard_amd64.tar.zst
       storage: local-zfs
       ssh_key: "ssh-ed25519 AAAAC3Nz... you@host"
@@ -4798,6 +4808,8 @@ installed on it"*. What runs there is your own to deploy, through a backend you 
 the `portainer:` block was required, which made *carrier* and *Portainer host* the same word: an
 apt -> Docker -> Portainer playbook ran at the end of every run with no branch in it, so a product that
 wanted a machine got a workload it never asked for - and on a machine without `apt`, a red run.
+
+**`kind: vm` is refused** (si#1423): a carrier is an LXC today. It used to be accepted, and an LXC was made.
 
 **`backend: portainer` pointed at such a carrier is refused by name**, because that backend has nowhere
 to put its stack. The refusal names the carrier and both ways out.

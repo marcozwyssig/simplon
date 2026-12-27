@@ -54,7 +54,7 @@ def test_the_endpoint_a_carrier_does_not_state_is_portainers_own_default():
     """A single-host install has exactly one endpoint and Portainer numbers it 1. A carrier that says
     nothing means that one, rather than being refused for not repeating a constant."""
     # arrange
-    spec = {"proxmox": {"node": "pve1", "kind": "vm"}, "portainer": {"url_from": "P"}}
+    spec = {"proxmox": {"node": "pve1", "kind": "lxc"}, "portainer": {"url_from": "P"}}
 
     # act
     carrier = carrierspec.declared({"carriers": {"c": spec}}, "x")["c"]
@@ -105,7 +105,7 @@ def test_a_secret_typed_into_the_manifest_is_refused_rather_than_ignored():
     ({}, "says nothing that can be acted on"),
     ({"proxmox": {"node": "", "kind": "lxc"}, "portainer": {"url_from": "P"}}, "no host is named"),
     ({"proxmox": {"node": "pve1", "kind": "container"}, "portainer": {"url_from": "P"}},
-     "a container on the node, a"),
+     "a container on the node"),
     ({"proxmox": {"node": "pve1", "kind": "lxc"}, "portainer": {"url_from": ""}},
      "It is a PREFIX, not a value"),
     ({"proxmox": {"node": "pve1", "kind": "lxc"}, "portainer": {"url_from": "P", "endpoint": "one"}},
@@ -285,7 +285,7 @@ def test_a_carrier_may_declare_a_machine_and_nothing_to_put_on_it():
     it. A product that wanted a machine got a workload it never asked for, and on a machine with no apt, a
     red run."""
     # arrange
-    machine = {"proxmox": {"node": "pve-2", "kind": "vm"}}
+    machine = {"proxmox": {"node": "pve-2", "kind": "lxc"}}
 
     # act
     carrier = carrierspec.declared({"carriers": {"lab": machine}}, "x")["lab"]
@@ -303,7 +303,7 @@ def test_the_portainer_backend_refuses_a_carrier_that_carries_no_portainer():
     from simplon.adapters import portainer
 
     machine = carrierspec.Carrier(name="lab",
-                                  proxmox=carrierspec.Proxmox(node="pve-2", kind="vm"))
+                                  proxmox=carrierspec.Proxmox(node="pve-2", kind="lxc"))
 
     # act / assert
     with pytest.raises(portainer.PortainerError) as refused:
@@ -630,3 +630,14 @@ def test_a_firewall_that_would_shut_deploy_carrier_out_is_refused(halves, ports,
         return
     with pytest.raises(ValueError, match=f"lets nobody in at port {missing}"):
         _with_firewall(rules, **halves)
+
+
+def test_a_virtual_machine_is_refused_when_the_manifest_is_read():
+    """si#1423. Both forms of a manifest, YAML and firn, arrive as the document this reads."""
+    # arrange
+    data = _document(dev={"backend": "portainer", "carrier": "lab", "stack": "s"})
+    data["carriers"] = {"lab": {"proxmox": {"node": "pve1", "kind": "vm"}, "portainer": {"url_from": "P"}}}
+
+    # act / assert
+    with pytest.raises(ValueError, match="got 'vm'.*A carrier is an LXC today"):
+        environments.parse_data(data)

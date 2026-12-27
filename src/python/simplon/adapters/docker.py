@@ -885,6 +885,14 @@ def refused_pull(err: str, image: str = "") -> str:
             f"`gh auth token | docker login ghcr.io -u <you> --password-stdin`")
 
 
+def image_not_loaded(result: Result) -> bool:
+    """Whether a captured `docker run` ended because its image is not here and could not be fetched (si#1415).
+
+    docker says 125 for every error of the daemon, a refused mount among them, so the first line of a pull has to be
+    there as well, and the line that ends a good one must not be."""
+    return result.rc == 125 and _NOT_LOCAL.search(result.err) is not None and "Status: Downloaded" not in result.err
+
+
 @contextmanager
 def stopped_on_interrupt(name: str) -> Iterator[None]:
     """STOP the container called `name` if this process is interrupted while the block runs (si#409).

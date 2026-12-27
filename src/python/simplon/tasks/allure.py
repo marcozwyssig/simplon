@@ -31,7 +31,7 @@ from datetime import datetime
 from xml.etree import ElementTree
 
 from simplon.adapters import docker, hostpath, pins
-from simplon.kernel import log
+from simplon.kernel import log, secrets
 from simplon.kernel.run import run
 
 
@@ -45,6 +45,9 @@ from simplon.kernel.run import run
 #: sha256:dc171ec796d58e133f0258d4934066747434c99bc2e35ff561269b81b27285b1), so the pin changed the
 #: guarantee and not the bytes. Bump it deliberately, the way `DOCKER_CLI_VERSION` is bumped.
 IMAGE = pins.image("allure")
+
+#: How much of what a failed render in docker said is repeated (si#1415).
+TAIL_LINES = 20
 
 
 def report_filename(now: datetime | None = None, *, prefix: str = "allure") -> str:
@@ -615,14 +618,18 @@ def render_report(report_dir: str, results: str | None = None, *, prefix: str = 
         # here the label's value is empty - `docker.lifecycle` says why that and not a refusal.
         container, lifecycle = docker.lifecycle()
         with docker.stopped_on_interrupt(container):
-            ok = run(["docker", "run", "--rm", *lifecycle, *docker.user_args(),
-                      "-v", f"{hostpath.translate(report_dir)}:/work", "-w", "/work",
-                      "--entrypoint", "allure", IMAGE,
-                      "generate", "--single-file", "--clean",
-                      os.path.join("/work", os.path.relpath(results, report_dir)),
-                      "-o", "/work/allure-report"]).ok
-        if not ok:
-            log.error(f"docker allure render failed; no report archived for this run. {hint}")
+            result = run(["docker", "run", "--rm", *lifecycle, *docker.user_args(),
+                          "-v", f"{hostpath.translate(report_dir)}:/work", "-w", "/work",
+                          "--entrypoint", "allure", IMAGE,
+                          "generate", "--single-file", "--clean",
+                          os.path.join("/work", os.path.relpath(results, report_dir)),
+                          "-o", "/work/allure-report"])
+        if not result.ok:
+            why = (f"the image {IMAGE} could not be loaded" if docker.image_not_loaded(result)
+                   else f"docker allure render failed with rc {result.rc}")
+            # si#1415: redacted before it is cut, and here too, not only in the sinks of a command's run.
+            said = secrets.redact(f"{result.out}\n{result.err}").strip().splitlines()[-TAIL_LINES:]
+            log.error("\n".join([f"{why}; no report archived for this run. {hint}", *(f"  {line}" for line in said)]))
             return Render(tool=tool)
     else:
         log.info("install allure (your product's `install` command, or 'brew install allure') for the report")
