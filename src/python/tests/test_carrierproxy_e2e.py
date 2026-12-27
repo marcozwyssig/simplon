@@ -251,6 +251,11 @@ def test_the_real_port_443_is_not_written_into_the_redirect(lab, monkeypatch) ->
     carrierproxy.withdraw(proxy, "p", "real")
 
 
+def _running(target) -> list[tuple[str, bool]]:
+    """Which containers the stack runs. Not their `state` text: it counts the seconds ("Up 2 seconds")."""
+    return [(one.id, one.state.startswith("Up")) for one in portainer.stack_instance(target).containers]
+
+
 def test_deploy_up_and_down_of_the_shipped_backend(lab, monkeypatch, tmp_path) -> None:
     # arrange: a product whose `up` replaces the second stack, and whose name p prod holds at first
     stack, ports, names, _ = lab
@@ -281,11 +286,12 @@ def test_deploy_up_and_down_of_the_shipped_backend(lab, monkeypatch, tmp_path) -
     monkeypatch.setattr(portainer, "check_registry_access", lambda *a: None)
     monkeypatch.setenv("HAUS_URL", proxy.url)
     monkeypatch.setenv("HAUS_TOKEN", proxy.token)
-    before = portainer.stack_instance(second).containers
+    before = _running(second)
+    assert before
 
     # act / assert: a held name leaves the containers that run
     assert up(product("plain.lan", f"127.0.0.1:{ports['open']}")) != 0
-    assert portainer.stack_instance(second).containers == before
+    assert _running(second) == before
     # an open port is red and the name leads nowhere
     assert up(product("two.lan", str(ports["open"]))) != 0
     assert _ask(ports["http"], "two.lan")[0] == 404
@@ -294,9 +300,10 @@ def test_deploy_up_and_down_of_the_shipped_backend(lab, monkeypatch, tmp_path) -
     assert _ask(ports["http"], "two.lan")[0] == 404
     # a port that a route left behind leads to is refused with the stack untouched
     carrierproxy.register(proxy, Route("left.lan", "gone", "prod", "gone-prod", ports["open"]))
-    before = portainer.stack_instance(second).containers
+    before = _running(second)
+    assert before
     assert up(product("two.lan", f"127.0.0.1:{ports['open']}")) != 0
-    assert portainer.stack_instance(second).containers == before
+    assert _running(second) == before
     assert carrierproxy.withdraw(proxy, "gone", "prod") == "left.lan"
     # closed, it is reached by name; and `down` frees it
     env = product("two.lan", f"127.0.0.1:{ports['open']}")
