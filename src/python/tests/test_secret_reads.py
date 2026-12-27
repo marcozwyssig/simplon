@@ -411,6 +411,7 @@ PLAIN: dict[str, str] = {
     "SUDO": "the command that escalates, `sudo` by default",
     "XDG_CACHE_HOME": _PATH,
     "XDG_CONFIG_HOME": _PATH,
+    "SSL_CERT_FILE": _PATH,
 }
 
 #: Reads whose name the walk cannot resolve, by (module, function), with what the name is and why its

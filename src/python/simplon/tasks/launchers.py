@@ -211,21 +211,30 @@ GET_PIP = (
 #: PIP THROUGH THE NETWORK'S PACKAGE SERVER (si#1053), `simplon.adapters.nexusclient` for the moment before there is a
 #: kernel to import: with DELIVERY_NEXUS_URL set and no PIP_INDEX_URL it loads one file as pip would, and starts the
 #: command given to it with that index. Any other answer is one sentence and the command as it is. A file and not a list,
-#: because a server whose licence nobody accepted gives lists and no file. Only plain http makes the host a trusted one:
-#: on https pip would stop checking the certificate. Same constraints as USERBASE_CHECK. argv: product, the command.
+#: because a server whose licence nobody accepted gives lists and no file. OVER HTTPS ONLY, since pip installs without
+#: hashes here, and no host is ever named to pip as trusted. An address with a login, or that is none, stops the run and is
+#: not shown; any other is built again from its parts. Same constraints as USERBASE_CHECK. argv: product, the command.
 PIP_INDEX = (
     "import os,subprocess,sys,urllib.request as r; from urllib.parse import urlsplit as u; "
     "from concurrent.futures import ThreadPoolExecutor as T; prod,cmd,env=sys.argv[1],sys.argv[2:],dict(os.environ); "
-    f"base=env.get('{nexusclient.VARIABLE}','').strip().rstrip('/'); repo=base+'/repository/pypi/'; "
+    f"raw=env.get('{nexusclient.VARIABLE}','').strip(); "
+    "at=T(1).submit(lambda: (lambda s: (s.scheme,s.hostname or '',s.port,s.path.rstrip('/')))(u(raw))); "
+    "known=not at.exception() and '@' not in raw and at.result()[0] in ('http','https') and at.result()[1]; "
+    f"raw and not known and sys.exit(prod+': {nexusclient.NO_ADDRESS}'); "
+    "scheme,host,port,path=at.result() if raw else ('','',None,''); "
+    "base=scheme+'://'+('['+host+']' if ':' in host else host)+(':'+str(port) if port else '')+path; "
+    "repo=base+'/repository/pypi/'; tls=scheme=='https'; "
     f"ask=lambda: [r.urlopen(repo+p,timeout={nexusclient.TIMEOUT_S:g}).read(1) "
     f"for p in ('{nexusclient.LISTS['pypi']}','{nexusclient.PROBES['pypi']}')]; "
-    "want=bool(base) and not env.get('PIP_INDEX_URL'); bad=T(1).submit(ask).exception() if want else None; "
+    "want=bool(raw) and not env.get('PIP_INDEX_URL'); bad=T(1).submit(ask).exception() if want and tls else None; "
     "text=bad.read().decode(errors='replace').lower() if hasattr(bad,'read') else ''; "
-    f"why='nobody has accepted its licence' if '{nexusclient.LICENCE_TEXT}' in text else str(bad); "
-    "bad and print(prod+': '+base+' gives no Python package ('+why+'), so pip loads from the internet',file=sys.stderr); "
-    "want and not bad and env.update(PIP_INDEX_URL=repo+'simple'); "
-    "want and not bad and u(base).scheme=='http' and "
-    "env.update(PIP_TRUSTED_HOST=(env.get('PIP_TRUSTED_HOST','')+' '+u(base).netloc).strip()); "
+    "code=getattr(bad,'code',None); root=getattr(bad,'reason',None) or bad; "
+    f"why='pip {nexusclient.PLAIN_HTTP}' if not tls else 'nobody has accepted its licence' if "
+    f"'{nexusclient.LICENCE_TEXT}' in text else 'HTTP '+str(code) if code else "
+    "str(root) if isinstance(root,OSError) else type(bad).__name__; "
+    "want and (bad or not tls) and print(prod+': '+base+' gives no Python package ('+why+'), so pip loads from the internet',file=sys.stderr); "
+    "good=want and tls and not bad; good and env.update(PIP_INDEX_URL=repo+'simple'); "
+    "good and env.get('SSL_CERT_FILE') and env.setdefault('PIP_CERT',env['SSL_CERT_FILE']); "
     "os.name=='nt' and sys.exit(subprocess.call(cmd,env=env)); os.execvpe(cmd[0],cmd,env)"
 )
 

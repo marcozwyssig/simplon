@@ -463,8 +463,21 @@ def test_the_status_of_a_machine_with_an_address_asks_every_repository(monkeypat
     # assert
     said = capsys.readouterr().out
     assert rc == 1
+    assert "http://n:8081 is plain HTTP" in said and "needs HTTPS or hashes" in said
     assert "npm at http://n:8081: answers and does not serve the file (HTTP 404)" in said
     assert said.count("serves files") == len(nexusclient.PROBES) - 1
+
+
+def test_the_status_refuses_an_address_with_a_login_and_does_not_show_it(monkeypatch, tmp_path, capsys) -> None:
+    # arrange
+    _product(monkeypatch, tmp_path, "https://me:hunter2@n:8081")
+
+    # act
+    rc = carriernexus.dispatch("status")
+
+    # assert
+    said = "".join(capsys.readouterr())
+    assert rc == 1 and nexusclient.VARIABLE in said and "hunter2" not in said
 
 
 def test_a_member_only_an_own_service_has_is_refused(monkeypatch, tmp_path, capsys) -> None:

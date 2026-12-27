@@ -4869,10 +4869,16 @@ simplon does neither. Sign in as the message says, decide, and run the command a
 of the kernel has given a file. A run after that writes only what differs from the model, and says so when nothing does. What
 somebody added by hand is named and stays.
 
-**On each machine that should use it**, set `DELIVERY_NEXUS_URL=http://<name>:8081`. Without it a machine loads from the
+**On each machine that should use it**, set `DELIVERY_NEXUS_URL` to its address, `https://<name>`. Without it a machine loads from the
 internet, as before. The first thing that uses it is pip (si#1053): the launcher on both routes, and the venvs of the test
 suites. Each asks for one file first. When the server gives none, one line says why, and pip loads from the internet. A
 `PIP_INDEX_URL` of your own wins.
+
+**Over plain `http://` only what a checkout verifies itself may come from the server**: a file with its sha256 in the manifest, an image by
+digest, packages with their hashes in a lock file. pip installs without hashes, so with an `http://` address it loads from the internet and
+says "needs HTTPS or hashes". The kernel sets up no certificate: `deploy carrier` gives a server that speaks HTTP, and HTTPS needs a proxy with
+a certificate in front of it. With an authority of your own, `SSL_CERT_FILE` names its certificate. Use a name in the address, not a
+number: pip cannot do HTTPS on a number. An address with a login in it is refused and not shown.
 
 **`support nexus status`** (the task `support:nexus`) says how the server is doing: licence, components and requests
 against the limits of the edition (40,000 and 100,000 a day; above either it stores nothing new), the disk, and a file of each

@@ -23,7 +23,7 @@ version, and one with those of 0.94.0 to see the old behaviour.
 | # | Do | Expected |
 |---|---|---|
 | 7 | delete `.venv`, run without `DELIVERY_NEXUS_URL` | installs, no message about a server |
-| 8 | the same with `DELIVERY_NEXUS_URL=http://127.0.0.1:9` | one line that names the address and the reason, then the install |
+| 8 | the same with `DELIVERY_NEXUS_URL=https://127.0.0.1:9` | one line that names the address and the reason, then the install |
 | 9 | a requirement that does not exist | red with pip's own message, and no `.deps-stamp` |
 | 10 | `layout: python_roots:` with one directory, `support launchers`, a command that imports from it | the import works |
 

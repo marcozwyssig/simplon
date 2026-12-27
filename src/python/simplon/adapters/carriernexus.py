@@ -448,7 +448,11 @@ def dispatch(member: "str | None") -> int:
     ctx = context.current()
     servers = [(one, one.nexus) for one in carrierspec.declared(ctx.manifest_data(), ctx.manifest_path.name).values()
                if one.nexus is not None]
-    url, well = nexusclient.address(), True
+    try:
+        url, well = nexusclient.address(), True
+    except nexusclient.AddressError as error:
+        log.error(str(error))
+        return 1
     if not servers and not url:
         log.error(f"no package server: no carrier here declares `nexus:`, and {nexusclient.VARIABLE} is not set on this "
                   f"machine, so everything is loaded from the internet")
@@ -465,6 +469,9 @@ def dispatch(member: "str | None") -> int:
     if not url:
         print(f"this machine: {nexusclient.VARIABLE} is not set, so it loads from the internet")
         return 0 if well else 1
+    if not url.startswith("https:"):
+        print(f"this machine: {url} is plain HTTP, so only what a checkout verifies itself may come from it; the rest "
+              f"{nexusclient.PLAIN_HTTP} and is loaded from the internet")
     for name in nexusclient.PROBES:
         verdict = nexusclient.check(url, name)
         well = well and verdict.serves is nexusclient.Serves.YES

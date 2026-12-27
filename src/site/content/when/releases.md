@@ -39,8 +39,9 @@ them where one of these covers it: a package index through `DELIVERY_NEXUS_URL`,
   ([how](../../how/manifest/#nexus-on-a-carrier---the-networks-package-server)). A person accepts its licence in the browser;
   simplon never does. `support nexus status` shows how much of the edition's limits is used. Nothing but
   pip loads through it yet: the builds follow with si#1054.
-- **pip loads through that server** (si#1053) on a machine with `DELIVERY_NEXUS_URL`, in the launcher on both routes and for the venvs of
-  the test suites. The server has to give a file first; otherwise one line says why and pip loads from the internet.
+- **pip loads through that server** (si#1053) on a machine whose `DELIVERY_NEXUS_URL` is an `https://` address, in the launcher on both routes and for the venvs of
+  the test suites. The server has to give a file first; otherwise one line says why and pip loads from the internet. Over plain `http://` only what
+  a checkout verifies itself may come from the server, and pip installs without hashes, so there it loads from the internet.
 - **`layout: python_roots: [<directory>]`** (si#1053) puts further directories on the import path in both launchers.
 - **The launcher loads one fixed `get-pip.py`** (si#1399), checked by its sha256, on a host whose Python has no pip. It no longer
   needs curl for it.

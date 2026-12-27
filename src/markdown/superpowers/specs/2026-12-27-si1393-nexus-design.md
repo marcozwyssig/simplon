@@ -31,12 +31,57 @@ means measured on that day with the real image, before its licence was accepted.
 | 3 | Cleanup through the public task API | a version whose task list no longer has "delete unused components" |
 | 4 | A machine of its own | none seen; a stack beside others works and warns |
 | 5 | The estate repository declares it | a second network, which gets a server and a repository of its own |
-| 6 | HTTP first, for reading public packages. HTTPS before any login crosses the network | the first login over the network: a private upstream, or a repository somebody writes to |
+| 6 | Changed the same day: over plain HTTP only what the checkout verifies itself. Everything else over HTTPS, or from the internet. See "What may come over HTTP" | the way to HTTPS is still to be chosen, see "HTTPS from the start" |
 | 7 | Products declare nothing | a product that must not load through the server although its machine does |
 | 8 | PostgreSQL | Sonatype supports another database in a container |
 
+### What may come over HTTP (decision 6, changed on 2026-12-27)
+
+The first form of decision 6 allowed HTTP for every public package. What changed it: a tool that does not check what it loads
+would then rest on the network alone, and what it loads is run. So over plain HTTP a client uses the server only when the checkout holds the
+checksums. Otherwise it loads from the internet as before, and one line says why: "needs HTTPS or hashes". Over HTTPS every client may use
+it. No client is ever told to trust a host or to skip a certificate.
+
+| Client | Over HTTP | What the checkout has to hold |
+|---|---|---|
+| `build:fetch` | yes | the sha256 in the manifest, which is required |
+| pip | no | hashes for every package; no install of the kernel has them. si#1403 opens this |
+| npm | `npm ci` only | a lock file in which every package from a registry has `integrity`. `npm install` may change the lock file: no |
+| Gradle | when the file is there | `gradle/verification-metadata.xml` with checksums and `verify-metadata` on. The distribution itself needs `distributionSha256Sum` |
+| Maven | no | the project has no such file for the kernel to read; the checksums Maven compares come from the same server |
+| NuGet | in locked mode only | a `packages.lock.json` with `contentHash` for every project, restored with `--locked-mode` |
+| An image the kernel pulls | by digest only | the digest beside the name |
+| BuildKit `mirrors`, dockerd `registry-mirrors` | no | nothing would do: the setting holds for a whole registry, so a name with a tag would be asked there too |
+| uv | not decided | `uv.lock` holds hashes; how it reacts to another index is not measured |
+
+pip is built this way. The others come with si#1054 and need this check in front of them. npm, Gradle and NuGet are written here from what
+their files hold; that each one stops on a wrong file from the server has to be seen red first.
+
+### HTTPS from the start: for the maintainer to decide
+
+Nexus itself stays on HTTP inside its stack, and a proxy in front of it holds the certificate. The kernel has Traefik already (`CarrierProxy`), but
+that one passes HTTPS through and holds no certificate, on purpose (si#1338). So each way needs a second small Traefik in the Nexus stack.
+
+| Way | Takes | Against |
+|---|---|---|
+| (a) a public name, certificate from a public authority through a DNS entry | a domain whose DNS provider has an interface, one token for that zone, the server reaching the internet. Renewal runs by itself | the name stands in the public certificate logs; the token has to be kept on the server |
+| (b) an own authority | a key somebody keeps, and its certificate on every machine, in every container and in the stores of Java and Node | each new tool and image is a new place to forget; without it the client goes to the internet |
+| (c) a certificate made elsewhere and put on the proxy | the file and its key at each renewal | a person has to think of it, or it runs out |
+
+**Recommended: (a).** Every client trusts it as it is, in containers too, and nobody has to renew anything. The server needs no port
+open to the internet: the proof is a DNS entry. What it costs is a domain and a token limited to one zone. A name that says nothing keeps the public
+log harmless. Take (b) when no domain is there.
+
+What works today, whichever way is chosen: `DELIVERY_NEXUS_URL=https://<name>`. With an own authority also `SSL_CERT_FILE`, which pip gets as
+`PIP_CERT`; the launcher's container route does not hand that file in yet, so there pip loads from the internet and says so. The address has
+to be a name: pip 25 stops at HTTPS on a number (measured).
+
+Not built: the proxy and its certificate. Until then the server speaks HTTP, and pip does not use it.
+
 ## Changed while building
 
+- **An address with a login in it is refused**, and so is one that is none. The message names the variable and never shows the value. Every other
+  address is built again from scheme, host, port and path before it is used or shown.
 - **The person signs in through ssh.** Signing in at the web page is a login over HTTP, so the message gives an
   `ssh -L` line. Otherwise the licence itself would have broken decision 6.
 - `password_from` is a key of the block: nothing in the first draft said where the password is read.
@@ -77,7 +122,7 @@ means measured on that day with the real image, before its licence was accepted.
 | 3 | How are old packages removed? | (a) the public task API; (b) cleanup policies through an internal API, as `support:nexus cleanup` does today; (c) policies made by hand in the web page | (a) |
 | 4 | Where does it run? | (a) a machine of its own; (b) a stack on an existing Portainer | (a) |
 | 5 | Which repository declares it? | (a) the estate repository; (b) one product; (c) simplon | (a) |
-| 6 | HTTP or HTTPS inside the network? | (a) HTTP, for reading public packages only; (b) HTTPS with a certificate every machine trusts | (a) first; (b) before any login is used over the network |
+| 6 | HTTP or HTTPS inside the network? | (a) HTTP, for reading public packages only; (b) HTTPS with a certificate every machine trusts | (a) first; (b) before any login is used over the network. Withdrawn, see "Decided" |
 | 7 | Does a product declare that it uses Nexus? | (a) no, the machine decides; (b) yes, a switch in each model | (a) |
 | 8 | Which database? | (a) PostgreSQL; (b) the built-in H2 | (a) |
 
@@ -235,8 +280,8 @@ Then:
 2. The person opens the web page, signs in and accepts, or does not.
 3. The same command again: opens anonymous reading, downloads one small file per format and is green. A third run changes
    nothing and says so.
-4. On each machine that shall use it: `DELIVERY_NEXUS_URL=http://<name>:8081`.
-5. `./<product>.sh build all` on such a machine loads through Nexus.
+4. On each machine that shall use it: `DELIVERY_NEXUS_URL=https://<name>`, or `http://<name>:8081` while there is no certificate.
+5. `./<product>.sh build all` on such a machine loads through Nexus what decision 6 allows.
 
 In step 1 the machine exists although the run is red. The message has to say which phases are done.
 
@@ -288,10 +333,7 @@ repositories, tasks. The answer per item is "created", "changed", "as declared" 
   Hub must therefore be one without private images; the kernel cannot check that and says it.
 - Nobody writes packages. The first repository of our own needs a login per writer, HTTPS (decision 6) and a backup.
 
-**HTTP (decision 6).** Images pinned by digest, npm lock files and `build:fetch` check the bytes themselves. pip without
-hashes and Maven without verification do not: over HTTP, they trust the local network. Docker and pip each need the
-address named as trusted. With HTTPS that goes away, but somebody has to own a certificate and its renewal, which
-si#1338 left out on purpose.
+**HTTP (decision 6).** See "What may come over HTTP" and "HTTPS from the start" above.
 
 ## How products and CI find it (decision 7)
 
@@ -300,21 +342,21 @@ si#1338 left out on purpose.
 - The address never stands in a product's repository, an image, a lock file or a workflow.
 - A GitHub-hosted runner cannot reach the network, has no variable and works as today.
 - `deploy:carrier` with `runner:` writes it into the runner's environment, and si#1392 into each fresh machine.
-- For dockerd the same step writes `registry-mirrors` and `insecure-registries`. On a developer's machine that is a
+- For dockerd the same step writes `registry-mirrors`, with HTTPS only. On a developer's machine that is a
   person's step; the kernel does not change a daemon it did not set up.
 
 A switch per product (option b) would be a line in every product that changes nothing on a machine without the variable.
 
 | Tool | How it gets the address |
 |---|---|
-| pip | `PIP_INDEX_URL`, `PIP_TRUSTED_HOST` |
+| pip | `PIP_INDEX_URL` |
 | npm | `NPM_CONFIG_REGISTRY` |
 | Maven, Gradle | a generated settings file and init script, mounted read-only |
 | NuGet | a generated `nuget.config` |
 | BuildKit | `mirrors` in the builder's `buildkitd.toml` |
 | `build:fetch` | asks Nexus after its own cache and before `url:`; the sha256 decides. An entry with `token_from:` never asks |
 
-An explicit setting by the person (`PIP_INDEX_URL` already set) wins.
+Over plain HTTP each only as "What may come over HTTP" says. An explicit setting by the person (`PIP_INDEX_URL` already set) wins.
 
 **Three traps, each with a rule:**
 
@@ -422,7 +464,8 @@ routes. Outdated in the text: the index "from the `nexus:` section", and netctl'
 check would choose a server without a licence, and pip would be red. The check runs with the `python3` this route has
 anyway, so it needs no curl.
 
-**si#1054, tools through Nexus. Fourth, needs step 5 to build and step 6 to finish.** `toolchain:run` hands over the
+**si#1054, tools through Nexus. Fourth, needs step 5 to build and step 6 to finish.** Each tool first gets the check of "What
+may come over HTTP". `toolchain:run` hands over the
 settings of the table above; `build:image` gets the builder's mirrors and the secret mount. With `network: none` nothing is
 handed over. Outdated: the `nexus:` section as the source. Its open contradiction with si#673 is decision 2. The
 builder is compared by its name servers only today, so a changed mirror would not be noticed; the comparison has to cover

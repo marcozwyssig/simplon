@@ -6,6 +6,13 @@ product writes nothing, so its repository never holds the address.
 THE CHECK FETCHES A FILE. Measured 2026-12-27 on 3.99.2: until a person accepts the licence, the lists of npm, PyPI and
 NuGet answer 200 and every file behind them 403. A check of a list, or one that takes any answer, would send pip to a server
 that gives it nothing.
+
+OVER PLAIN HTTP ONLY WHAT THE CHECKOUT VERIFIES ITSELF COMES FROM THE SERVER: a file whose sha256 the manifest names, an image
+by digest, packages whose lock file holds their hashes. Everything else needs HTTPS, or it goes to the internet as before.
+pip installs without hashes today (si#1403), so it is of the second kind.
+
+AN ADDRESS IS NEVER PRINTED AS IT WAS GIVEN, because somebody may have written a login into it. `address` refuses that one and
+builds every other again from its parts, and `_why` shows only errors that cannot repeat it.
 """
 from __future__ import annotations
 
@@ -22,6 +29,11 @@ from simplon.kernel import log
 VARIABLE = "DELIVERY_NEXUS_URL"
 #: How long the server may take. It stands in the same network, and an answer later than this is a reason to go past it.
 TIMEOUT_S = 3.0
+#: Why an address is refused. Without the value: it may hold a password.
+NO_ADDRESS = (f"{VARIABLE} is not an address like https://packages.example:8443 without a login; it is not shown here, because it "
+              f"may hold a password")
+#: Why a tool that does not check what it loads goes past the server.
+PLAIN_HTTP = "needs HTTPS or hashes"
 #: What Nexus says instead of a file until its licence is accepted.
 LICENCE_TEXT = "end user license agreement"
 
@@ -59,13 +71,37 @@ class Verdict(NamedTuple):
     said: str
 
 
+class AddressError(ValueError):
+    """The machine's address is none, or holds a login."""
+
+
 #: (status code or None when nothing answered, body) of a GET.
 Fetch = Callable[[str], "tuple[int | None, str]"]
 
 
 def address(environ: "Mapping[str, str] | None" = None) -> str:
-    """The server's address on this machine without a trailing slash, or "" when the machine names none."""
-    return (os.environ if environ is None else environ).get(VARIABLE, "").strip().rstrip("/")
+    """The server's address on this machine without a trailing slash, or "" when the machine names none. Built from
+    scheme, host, port and path; anything else raises `AddressError`. An `@` anywhere counts as a login, because a password
+    with a slash in it ends the host early."""
+    given = (os.environ if environ is None else environ).get(VARIABLE, "").strip()
+    if not given:
+        return ""
+    try:
+        parts = urllib.parse.urlsplit(given)
+        scheme, host, port = parts.scheme, parts.hostname, parts.port
+    except ValueError:  # its text repeats the value
+        raise AddressError(NO_ADDRESS) from None
+    if "@" in given or scheme not in ("http", "https") or not host:
+        raise AddressError(NO_ADDRESS)
+    return (f"{scheme}://{f'[{host}]' if ':' in host else host}{f':{port}' if port else ''}"
+            f"{parts.path.rstrip('/')}")
+
+
+def _why(error: Exception) -> str:
+    """The reason of a fetch that got no answer. Only the system's own errors are shown: a text of urllib's may repeat the
+    address it was given."""
+    reason = getattr(error, "reason", None) or error
+    return str(reason) if isinstance(reason, OSError) else type(error).__name__
 
 
 def repository(url: str, name: str) -> str:
@@ -96,7 +132,7 @@ def fetched(url: str, seconds: float = TIMEOUT_S) -> "tuple[int | None, str]":
         except OSError:
             return error.code, ""
     except (OSError, ValueError) as error:  # a refused connection, a name nobody knows, a limit reached, no address at all
-        return None, str(getattr(error, "reason", None) or error)
+        return None, _why(error)
 
 
 def check(url: str, name: str, fetch: Fetch = fetched) -> Verdict:
@@ -108,8 +144,9 @@ def check(url: str, name: str, fetch: Fetch = fetched) -> Verdict:
 
 @functools.cache
 def _pip_verdict(url: str) -> Verdict:
-    """Asked once per run, and said once when the answer is no."""
-    verdict = check(url, "pypi")
+    """Asked once per run, and said once when the answer is no. Over plain http nobody is asked."""
+    verdict = (check(url, "pypi") if url.startswith("https:") else
+               Verdict(Serves.NOT_THIS, f"pip {PLAIN_HTTP}"))
     if verdict.serves is not Serves.YES:
         log.warn(f"{url} gives no Python package ({verdict.said}), so pip loads from the internet")
     return verdict
@@ -119,11 +156,13 @@ def pip_environment(environ: "Mapping[str, str] | None" = None) -> dict[str, str
     """What pip needs in its environment to load through the server, or nothing: no address, a PIP_INDEX_URL of the
     caller's own, or a server that gives no file. The launchers' `PIP_INDEX` is the same rule for before the kernel."""
     env = os.environ if environ is None else environ
-    url = address(env)
+    try:
+        url = address(env)
+    except AddressError as error:
+        log.die(str(error))
     if not url or env.get("PIP_INDEX_URL") or _pip_verdict(url).serves is not Serves.YES:
         return {}
     index = {"PIP_INDEX_URL": repository(url, "pypi") + "simple"}
-    where = urllib.parse.urlsplit(url)
-    if where.scheme == "http":  # on https a trusted host would no longer have its certificate checked
-        index["PIP_TRUSTED_HOST"] = f"{env.get('PIP_TRUSTED_HOST', '')} {where.netloc}".strip()
+    if env.get("SSL_CERT_FILE") and not env.get("PIP_CERT"):  # what the check trusted; an older pip does not read it
+        index["PIP_CERT"] = env["SSL_CERT_FILE"]
     return index
