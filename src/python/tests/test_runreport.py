@@ -453,6 +453,7 @@ def test_a_level_another_job_ran_names_that_job_and_one_nobody_ran_is_not_run(pr
     assert tree["system: RAN IN release-linux-arm64"][0][1] == "unknown"
     said = capsys.readouterr()
     assert "RAN ELSEWHERE - ran in the job release-linux-arm64, which ended green before this job started" in said.out + said.err
+    assert "its output is in that job's log" in said.out + said.err
 
 
 @pytest.mark.parametrize("ran_here", [True, False])

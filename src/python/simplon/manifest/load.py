@@ -1425,7 +1425,8 @@ def _ci_release(spec: "_CommandSpecModel", where: str) -> CiRelease:
         return CiRelease()
     runner = _ci_runner(raw, where)
     return CiRelease(emulates=_ci_emulates(raw.get("emulates"), where),
-                     native=_ci_emulates(raw.get("native"), where, "native"),
+                     # A platform is one machine, however often it is written.
+                     native=tuple(dict.fromkeys(_ci_emulates(raw.get("native"), where, "native"))),
                      timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where),
                      artifacts_timeout_minutes=_ci_timeout(raw.get("artifacts_timeout_minutes"), where,
                                                            "artifacts_timeout_minutes"),

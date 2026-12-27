@@ -77,10 +77,16 @@ commit ─┬─ release-linux-arm64   the plan's leaves for linux/arm64: build,
 - `release` builds a part itself, in the archive's own place, and joins it with the ones under `build/cells/`. A whole archive
   left over there is a platform built twice, and red. The other job's part has its own directory even when it is the only
   one: `release` would write over it.
-- The parts are joined before the tag: `release` runs the push with `--dry-run` ahead of `release tag`, on a real run too.
+- A file is made once. A `test:file` of a file `release` makes itself (cross-compiled) or a preparation makes stays in
+  `release`, emulated, so the copy that is attached is the copy that was tested. After the tag the file crosses from
+  `artifacts` and the native machine tests it. `ci: prepare:` is offered as a way out only for what is neither published nor
+  a test record (`handoff.published`).
+- The parts are joined before anything is out: `release` runs the push with `--dry-run` ahead of the first step that
+  publishes, on a real run too, once this job has made its inputs. What the plan publishes before the build is out by then;
+  not refused, because such a release works, and does the same without the key.
   `test_release_native_e2e.py` plays every rendered step of such a release, on both hand-off routes.
 - What cannot move is refused when the workflows are generated, by name and with the way out: a push without `archive:` (it
-  bakes again on its own machine), a mount of a path the plan makes elsewhere or of a directory above one, a copy out of the published image, a
+  bakes again on its own machine), a mount of a path another job makes or of a directory above one, a copy out of the published image, a
   pinned command listed after the push, and an input `release` makes (a loop of jobs). Not seen: an input no declaration
   names. The command is red there when it needs it, and nothing says so when it does not.
 - `with: { platform: native }` on a product's own test runs it on every machine; a command that makes a file runs once,

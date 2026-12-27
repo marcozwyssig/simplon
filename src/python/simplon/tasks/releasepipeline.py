@@ -54,7 +54,7 @@ from simplon.manifest import load as manifest_load
 from simplon.manifest.load import Manifest
 from simplon.model import artifactschema, task, workflowschema
 from simplon.model.command import AggregateCommand, CiMatrix, CiRelease, EnvValue, ReleaseCommand, TaskCommand
-from simplon.tasks import cachehandoff, cipipeline, homebrewbinary, hostnative, image, runreport, site, taskgen, vsix
+from simplon.tasks import cachehandoff, cipipeline, handoff, homebrewbinary, hostnative, image, runreport, site, taskgen, vsix
 from simplon.tasks import workflowgen
 from simplon.tasks import release as release_task
 from simplon.tasks.docs_site import DocsSite
@@ -947,6 +947,10 @@ REGISTRY_SKIPPED_SUMMARY = ("- **{job}**: skipped, nothing published - {variable
 PROMOTED_SECRETS_NOTE = ("si#916: {words} runs in a promotion job of its own, after the tag; its secrets are "
                          "checked here, so a missing one stops the release before the tag is cut.")
 
+#: si#1321: the same for the jobs that build on the tag what a promotion publishes.
+REBUILT_SECRETS_NOTE = ("si#1321: {words} runs in a job after the tag, for what is published from there; its secrets are "
+                        "checked here, so a missing one stops the release before the tag is cut.")
+
 #: si#916 (Marco, 2026-12-08): said on the `release` job for each `left_to_a_person`, as si#920's `LEFT_OUT_NOTE`
 #: is for a producer left off the tag.
 MANUAL_NOTE = """si#916: '{words}' publishes and runs in no job of this workflow, and the kernel derives none for
@@ -1320,7 +1324,8 @@ def derive(manifest: Manifest, data: Mapping[str, object],
                     if pair[0] not in elsewhere)
     # si#1321: what the plan holds for a platform of `ci: native:` runs on that machine, before this job.
     placed = _on_machines([cipipeline.Leaf(*pair) for pair in planned], spec.ci.native, artifacts, where,
-                          workflowgen.RELEASE_JOB)
+                          workflowgen.RELEASE_JOB, {name for _, leaf in _preparations(manifest, where)
+                                                    for names in leaf.produces.values() for name in names})
     natives = {platform: on for platform, on in placed.items() if platform and on}
     _refuse_what_cannot_move(manifest, data, planned, natives, where)
     leaves = tuple((leaf.words, leaf.spec) for leaf, _ in placed[""])
@@ -1334,6 +1339,9 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     passes_secrets = any(cipipeline.passed_secrets(leaf.spec, leaf.words, f"release job '{_job_key(leaf)}'")
                          or registry_of(leaf.spec, data) != vsix.OPEN_VSX
                          for leaf in _promotions(manifest, (words, spec), entry)) or any(map(_passes_secrets, prepares))
+    # si#1321: and so are those of the jobs that build on the tag what a promotion pushes.
+    passes_secrets = passes_secrets or any(cipipeline.passed_secrets(leaf.spec, leaf.words, f"release job '{ARTIFACTS_JOB}'")
+                                           for leaf in _on_tag(manifest, data)[0])
     for line, leaf in planned:
         if leaf.unattended is not True:
             raise ValueError(
@@ -1350,7 +1358,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
             produced = leaf.produces.get("release-notes", ())
             notes = artifacts[produced[0]].path if produced and produced[0] in artifacts else ""
     if natives:
-        steps = _joined_before_the_tag(steps, natives, where)
+        steps = _joined_before_anything_is_out(steps, natives)
     steps[lifted:lifted] = [workflowschema.Step(kernel_step=RELEASE_CUT), workflowschema.Step(kernel_step=RELEASE_STAMP)]
     # si#1170: the commit is fixed and checked out before the launcher is provisioned, so nothing in the job runs on
     # another commit than the release's.
@@ -1880,7 +1888,8 @@ _ON_FILES = ("build:image-file", "test:file")
 
 
 def _on_machines(selected: Sequence[cipipeline.Leaf], native: Sequence[str],
-                 artifacts: Mapping[str, artifactsection.Declared], where: str, beside: str = ARTIFACTS_JOB
+                 artifacts: Mapping[str, artifactsection.Declared], where: str, beside: str = ARTIFACTS_JOB,
+                 prepared: Set[str] = frozenset()
                  ) -> dict[str, list[tuple[cipipeline.Leaf, tuple[workflowschema.StepParam, ...]]]]:
     """si#1321: which of `selected` run on which machine: a platform of `native` -> its leaves, "" -> those of the job
     `beside`, each with the parameters that narrow it.
@@ -1892,6 +1901,10 @@ def _on_machines(selected: Sequence[cipipeline.Leaf], native: Sequence[str],
     any toolchain does). What publishes stays, and all else does too; what a native job
     takes of it is handed over like any other artifact, so a toolchain needs no image for the other platform.
 
+    A file goes out once, so its test is of the copy that goes out. A platform's job of the aggregate runs before `release`
+    and can be handed nothing of it: the `test:file` of a file `release` makes itself (cross-compiled, say), or that the
+    preparations of every job make (`prepared`), stays in `release`. After the tag such a file crosses, and the test moves.
+
     The refusals are DIAGNOSES: a platform GitHub hosts no Linux machine for, and an image with more platforms left than
     the one a job builds."""
     placed: dict[str, list[tuple[cipipeline.Leaf, tuple[workflowschema.StepParam, ...]]]] = {
@@ -1901,6 +1914,10 @@ def _on_machines(selected: Sequence[cipipeline.Leaf], native: Sequence[str],
         if platform not in NATIVE_CELLS:
             raise ValueError(f"{where} declares `ci: native: [{platform}]`, and GitHub has no hosted Linux machine for "
                              f"{platform} - it has them for {', '.join(NATIVE_CELLS)}. Register it with `ci: emulates:`")
+    # The files `beside` makes itself, whatever the order they are listed in.
+    kept = prepared | {name for leaf in selected if leaf.spec.task not in _ON_FILES
+                       and not (str(leaf.spec.with_.get("platform") or "") in native and not leaf.spec.publishes)
+                       for names in leaf.spec.produces.values() for name in names}
     for leaf in selected:
         bound = [name for names in (*leaf.spec.produces.values(), *leaf.spec.consumes.values()) for name in names]
         pinned = str(leaf.spec.with_.get("platform") or "")
@@ -1916,8 +1933,9 @@ def _on_machines(selected: Sequence[cipipeline.Leaf], native: Sequence[str],
             continue
         if leaf.spec.task not in _PER_PLATFORM:
             files = {artifacts[name].platform for name in bound if name in artifacts and artifacts[name].platform}
-            only = [platform for platform in native if files == {platform}] if leaf.spec.task in (
-                _ON_FILES) else []
+            stays = beside == workflowgen.RELEASE_JOB and leaf.spec.task == "test:file" and kept & set(bound)
+            only = [platform for platform in native if files == {platform}] if (
+                leaf.spec.task in _ON_FILES and not stays) else []
             placed[only[0] if only else ""].append((leaf, ()))
             continue
         # The image it is about is bound, or named in `with:`; the archive and the record beside it have no platforms.
@@ -1961,13 +1979,14 @@ def _levels_elsewhere(manifest: Manifest, data: Mapping[str, object], early: Seq
     return (workflowschema.RunnerEnv(env_name=runreport.ELSEWHERE_ENV, env_value=json.dumps(said)),) if said else ()
 
 
-def _joined_before_the_tag(steps: Sequence[workflowschema.Step],
-                           natives: Mapping[str, Sequence[tuple[cipipeline.Leaf, tuple[workflowschema.StepParam, ...]]]],
-                           where: str) -> list[workflowschema.Step]:
+def _joined_before_anything_is_out(steps: Sequence[workflowschema.Step],
+                                    natives: Mapping[str, Sequence[tuple[cipipeline.Leaf, tuple[
+                                        workflowschema.StepParam, ...]]]]) -> list[workflowschema.Step]:
     """si#1321: `steps` with the `--dry-run` of each `release:image` whose image a job of `natives` builds a part of, on
-    a real run and on a rehearsal, before the tag is on origin. It joins the parts and holds them against their records,
-    and a missing one is red while nothing is out. No token: it asks no registry. It stands after what this job makes of
-    the push's inputs, and there is none where `with:` pins `dry_run`."""
+    a real run and on a rehearsal, before the first step that publishes - the tag, or another package. It joins the parts and
+    holds them against their records, and a missing one is red while nothing is out. No token: it asks no registry. It
+    needs what this job makes of the push's inputs, so what the aggregate publishes before it builds them is out by then, as
+    without the key; that is not refused, since such a release works. There is none where `with:` pins `dry_run`."""
     parted = {name for on in natives.values() for leaf, _ in on if leaf.spec.task == "build:image"
               for name in leaf.spec.produces.get("image", ())}
     found = list(steps)
@@ -1979,13 +1998,53 @@ def _joined_before_the_tag(steps: Sequence[workflowschema.Step],
         inputs = {name for names in leaf.consumes.values() for name in names}
         made = [at + 1 for at, step in enumerate(found) if isinstance(step.command, TaskCommand)
                 and inputs & {name for names in step.command.produces.values() for name in names}]
-        first = next(at for at, step in enumerate(found) if step is push
-                     or (isinstance(step.command, TaskCommand) and step.command.task == TAG_TASK))
+        first = next(at for at, step in enumerate(found) if isinstance(step.command, TaskCommand) and step.command.publishes)
         found.insert(max([first, *made]), replace(
             push, condition="", env=tuple(each for each in push.env
                                           if not _is_passed_secret(each) and each.env_name != _GITHUB_TOKEN),
             params=(*push.params, workflowschema.StepParam(param_name=DRY_RUN_PARAM, param_value="true"))))
     return found
+
+
+def _preparations(manifest: Manifest, where: str) -> list[tuple[str, TaskCommand]]:
+    """Every leaf the commands of `ci: prepare:` run, which every job of a release runs first."""
+    return [pair for words in manifest.prepare
+            for pair in workflowgen._leaves(manifest, workflowgen.Step(command=words), where)]
+
+
+def _refuse_unmounted(manifest: Manifest, artifacts: Mapping[str, artifactsection.Declared],
+                      together: Sequence[tuple[str, TaskCommand]],
+                      natives: Mapping[str, Sequence[tuple[cipipeline.Leaf, tuple[workflowschema.StepParam, ...]]]],
+                      where: str, beside: str) -> None:
+    """si#1321: a leaf of `natives` that mounts a path another leaf of `together` makes in the job `beside`, or a directory
+    above it. A mount is no declared input, so nothing hands it over and docker makes an empty directory of it. A DIAGNOSIS.
+    Out of `artifacts` a declared input crosses, and that is the way out; `release` comes after the machine, so there a
+    preparation is, for what a release does not need one copy of (`handoff.published`)."""
+    prepared = {words for words, _ in _preparations(manifest, where)}
+    single = handoff.published(spec for members in manifest.commands.values() for spec in members.values()
+                               if isinstance(spec, TaskCommand))
+    for platform, on in natives.items():
+        here = {leaf.words for leaf, _ in on} | prepared
+        makes = [(name, artifacts[name].path, words) for words, spec in together if words not in here
+                 for names in spec.produces.values() for name in names if name in artifacts and artifacts[name].path]
+        for leaf, _ in on:
+            source = posixpath.normpath(str(leaf.spec.with_.get("mount") or "").partition(":")[0] or ".")
+            handed = ({name for names in leaf.spec.consumes.values() for name in names} if beside == ARTIFACTS_JOB else set())
+            for name, path, maker in makes if source != "." else ():
+                made = posixpath.normpath(path)
+                if name in handed or not (source == made or source.startswith(made + "/") or made.startswith(source + "/")):
+                    continue
+                before = "" if beside == ARTIFACTS_JOB else " before it"
+                out = (f"Bind '{name}' as an input too, as in `consumes: {{ source: {name} }}`, which hands it over"
+                       if beside == ARTIFACTS_JOB else
+                       f"'{name}' goes out with the release or is the record of a test, so it is made once: mount only what is "
+                       f"committed, or take the key off" if name in single else
+                       f"Name '{maker}' in `ci: prepare:`, whose commands run on every machine, or mount only what is "
+                       f"committed")
+                raise ValueError(
+                    f"{where} declares `ci: native: [{', '.join(natives)}]`, and '{leaf.words}' mounts '{source}', which "
+                    f"{'holds what ' if made.startswith(source + '/') else ''}'{maker}' makes in the `{beside}` job. "
+                    f"'{leaf.words}' runs{before} on the machine for {platform}, where nothing is mounted. {out}")
 
 
 def _refuse_what_cannot_move(manifest: Manifest, data: Mapping[str, object], planned: Sequence[tuple[str, TaskCommand]],
@@ -1996,8 +2055,7 @@ def _refuse_what_cannot_move(manifest: Manifest, data: Mapping[str, object], pla
 
     - a `release:image` without `archive:` of an image built in parts: it bakes every platform again from its own
       machine's builder, which holds one of them;
-    - a moved leaf that mounts a path another leaf of the plan makes elsewhere, or a directory above it: a mount is no declared
-      input, so nothing hands it over and docker makes an empty directory of it;
+    - a moved leaf that mounts what another leaf of the plan makes elsewhere (`_refuse_unmounted`);
     - a moved copy out of the image that would read the published one (`REHEARSED_FROM_THE_BUILD`): nothing is published
       when it runs.
 
@@ -2017,23 +2075,9 @@ def _refuse_what_cannot_move(manifest: Manifest, data: Mapping[str, object], pla
                     f"`archive:`, so it would build every platform again on its own machine, emulated. Bind one `kind: "
                     f"directory` artifact as `produces: {{ archive: }}` on the command that builds '{name}' and as "
                     f"`consumes: {{ archive: }}` on '{line}': each machine then hands on its part")
-    prepared = {path for words in manifest.prepare
-                for path, _ in workflowgen._leaves(manifest, workflowgen.Step(command=words), where)}
+    _refuse_unmounted(manifest, artifacts, planned, natives, where, workflowgen.RELEASE_JOB)
     for platform, on in natives.items():
-        here = {leaf.words for leaf, _ in on} | prepared
-        makes = [(artifacts[name].path, words) for words, spec in planned if words not in here
-                 for names in spec.produces.values() for name in names if name in artifacts and artifacts[name].path]
         for leaf, _ in on:
-            source = posixpath.normpath(str(leaf.spec.with_.get("mount") or "").partition(":")[0] or ".")
-            for path, maker in makes if source != "." else ():
-                made = posixpath.normpath(path)
-                if source == made or source.startswith(made + "/") or made.startswith(source + "/"):
-                    raise ValueError(
-                        f"{where} declares `ci: native: [{', '.join(natives)}]`, and '{leaf.words}' mounts '{source}', which "
-                        f"{'holds what ' if made.startswith(source + '/') else ''}'{maker}' makes in the "
-                        f"`{workflowgen.RELEASE_JOB}` job. '{leaf.words}' runs before it, on the "
-                        f"machine for {platform}, where nothing is mounted. Name '{maker}' in `ci: prepare:`, whose "
-                        f"commands run on every machine, or mount only what is committed")
             earlier = planned[:[words for words, _ in planned].index(leaf.words)]
             pushed = next((words for words, spec in earlier if spec.task == PUBLISHER_AND_PORT[0]), "")
             if pushed and leaf.spec.task not in (*_PER_PLATFORM, *_ON_FILES):
@@ -2113,11 +2157,13 @@ def _artifacts(manifest: Manifest, data: Mapping[str, object], aggregate: tuple[
     _refuse_unbuilt_on_tag(left_out, selected)
     where = f"the release aggregate '{words}'"
     placed = _on_machines(selected, spec.ci.native, artifactsection.declared(data), where)
+    _refuse_unmounted(manifest, artifactsection.declared(data), [(leaf.words, leaf.spec) for leaf, _ in placed[""]],
+                      {platform: on for platform, on in placed.items() if platform and on}, where, ARTIFACTS_JOB)
     idle = [platform for platform in spec.ci.native if not placed[platform] and platform not in planned]
     if idle:
         raise ValueError(f"{where} declares `ci: native: [{', '.join(idle)}]`, and nothing the release builds or tests is "
                          f"for {', '.join(idle)}, so the key would shape nothing. Take it off, or add the platform to the "
-                         f"image's `platforms:`")
+                         f"image's `platforms:`; a file the `{workflowgen.RELEASE_JOB}` job makes itself is tested there")
     return tuple(_artifacts_job(manifest, spec, release, platform, leaves)
                  for platform, leaves in placed.items() if leaves)
 
@@ -2956,13 +3002,14 @@ def to_workflow(model: workflowschema.Workflow, manifest: Manifest, data: Mappin
     # website or `artifacts` job is derived, a promotion may bear that name (`_promotion_jobs`).
     promotions = {_job_key(leaf) for leaf in _promotions(manifest, (words, spec), entry)}
     promoted = tuple(job for job in model.job[1:] if job.key in promotions)
-    release = _to_job(model.job[0], manifest, data, spec, product=product, checked=promoted,
+    on_tag = frozenset((ARTIFACTS_JOB, *map(native_job, spec.ci.native)))
+    built = tuple(job for job in model.job[1:] if job.key in on_tag - promotions)
+    release = _to_job(model.job[0], manifest, data, spec, product=product, checked=(*built, *promoted),
                       gated=gates(manifest, data), planned=_planned_natives(model, spec))
     # si#1167: the jobs that run a nightly file, right after `release`.
     calls = tuple(_call_job(job) for job in model.job[1:] if job.call is not None)
     if not calls:
         release = replace(release, note="\n\n".join(p for p in (release.note, NO_NIGHTLY_NOTE) if p))
-    on_tag = frozenset((ARTIFACTS_JOB, *map(native_job, spec.ci.native)))
     planned = _planned_natives(model, spec)
     rest = [_to_job(job, manifest, data, spec, product=product, promotion=job.key in promotions, on_tag=on_tag,
                     planned=planned)
@@ -3055,7 +3102,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
     model's runner: its labels, and the kind's own `env:` beside the job's. `spec` is the release aggregate
     `to_workflow` derived from, whose `ci: emulates:` the emulation step registers, else `emulates` (si#1286, a job
     after the release's cells). A job with a `matrix` is those cells: machine, shell and launcher are the row's. The secrets check also
-    covers the command steps of the `checked` jobs (si#916: the promotions, checked in `release`). `promotion`
+    covers the command steps of the `checked` jobs (si#916, si#1321: the promotions and the jobs `on_tag`, checked in `release`). `promotion`
     says the job is one of those, whatever its name. `gated` (si#1122, `gates`) are the checked jobs skipped while
     a variable is unset: what only they need is checked only while it is set, and the job's outputs carry each
     variable's verdict to their `if:`. `on_tag` (si#1321) are the jobs that run the release's producers, `planned` those
@@ -3091,7 +3138,10 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
     for at, step in enumerate(job.step):
         if step.kernel_step == PASS_SECRETS_CHECK:
             steps.append(_pass_secrets_check(needed, later=tuple(
-                step.command_words for other in checked for step in other.step if step.command is not None),
+                step.command_words for other in checked if other.key not in on_tag
+                for step in other.step if step.command is not None), rebuilt=tuple(
+                step.command_words for other in checked if other.key in on_tag
+                for step in other.step if step.command is not None),
                 waits=waits, skips=skips))
         elif step.kernel_step == EMULATION:
             steps.append(workflowgen.emulation_step(spec.ci.emulates if spec is not None else emulates)._replace(note=(
@@ -3432,12 +3482,13 @@ def _docs_note(job: workflowschema.Job) -> str:
                                    break_on_hyphens=False))
 
 
-def _pass_secrets_check(needed: Mapping[str, Sequence[str]], later: Sequence[str] = (), *,
+def _pass_secrets_check(needed: Mapping[str, Sequence[str]], later: Sequence[str] = (), *, rebuilt: Sequence[str] = (),
                         waits: Mapping[str, Set[str]] | None = None,
                         skips: Mapping[str, tuple[str, str, str]] | None = None) -> workflowgen.Step:
     """si#836: the release job's step that is red when a secret an `env: pass:` leaf is handed is not set,
     naming each missing one. si#574's shape: true/false, never the value. `later` are the command words of the
-    promotion jobs' steps (si#916), whose secrets are checked here too; the note says so where one passes any.
+    promotion jobs' steps (si#916), whose secrets are checked here too, and `rebuilt` those of the
+    jobs that build on the tag (si#1321); the note says so where one passes any.
 
     si#1122: `skips` are the promotion jobs skipped while a variable is unset (`gates`), and `waits` the
     variables each secret waits for ("" for a step that always runs). A secret only skipped jobs need is checked
@@ -3493,12 +3544,14 @@ def _pass_secrets_check(needed: Mapping[str, Sequence[str]], later: Sequence[str
                                       "name": PASS_SECRETS_CHECK_NAME, "env": env,
                                       "run": "\n".join(script) + "\n"},
                             note=PASS_SECRETS_NOTE.format(needs=needs) + _promoted_secrets_note(
-                                [words for words in leaves if words in later]) + gated)
+                                [words for words in leaves if words in later]) + _promoted_secrets_note(
+                                [words for words in leaves if words in rebuilt], REBUILT_SECRETS_NOTE) + gated)
 
 
-def _promoted_secrets_note(promoted: Sequence[str]) -> str:
-    """si#916: the sentence the secrets check's note adds for the promotion commands among what it checks."""
+def _promoted_secrets_note(promoted: Sequence[str], note: str = PROMOTED_SECRETS_NOTE) -> str:
+    """si#916: the sentence the secrets check's note adds for the promotion commands among what it checks, or another
+    `note` for commands of another job (si#1321)."""
     if not promoted:
         return ""
-    return "\n" + "\n".join(textwrap.wrap(PROMOTED_SECRETS_NOTE.format(
+    return "\n" + "\n".join(textwrap.wrap(note.format(
         words=", ".join(f"'{words}'" for words in promoted)), 104, break_on_hyphens=False))

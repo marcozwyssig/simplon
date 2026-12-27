@@ -569,7 +569,7 @@ def assemble(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, object]]],
         for job in filter(None, jobs):
             how = ("as advisory, so it may have been red there" if jobs[job] == "advisory" else
                    "which ended green before this job started")
-            said = f"ran in the job {job}, {how}; its results are in that job"
+            said = f"ran in the job {job}, {how}; its output is in that job's log"
             _statement(dst, f"{entry.heading}: RAN IN {job}", "unknown", said)
             lines.append(Line(f"{entry.heading} ({job})", RAN_ELSEWHERE, said))
         if entry.slug not in there and (not jobs or "" in jobs):

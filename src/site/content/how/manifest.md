@@ -1275,7 +1275,7 @@ RUN --mount=type=secret,id=MAVEN_TOKEN,env=MAVEN_TOKEN ./gradlew build
 The value goes to docker through the environment, as a build secret: it stands in no build argument, layer,
 history entry or bake file, for whatever platform the build is. It is read from the variable of the same name; a
 derived workflow fills that from the Actions secret of the same name, for the steps that build this image and no
-others. `GITHUB_TOKEN` is the token the kernel uses anyway (the variable, else `gh`). A variable that is not set,
+others. The launcher carries the name, so re-render the launchers after adding or changing one. `GITHUB_TOKEN` is the token the kernel uses anyway (the variable, else `gh`). A variable that is not set,
 or empty, is red before the build, because docker would mount an empty secret and stay green. What your own `RUN`
 line prints or writes is yours: a tool that copies the token into a file leaves it in the layer. A new value alone does
 not run a cached line again.
@@ -2466,7 +2466,7 @@ its Python text.
 
 **A release aggregate derives `.github/workflows/release.yml`, the whole dispatch release** (si#490,
 si#862). The aggregate under `ci: release:` that `produces: { release: <artifact> }` (a ReleaseCommand) is
-all it takes: no `workflows:` entry names it. Its `ci:` holds three keys, as on a CI leaf:
+all it takes: no `workflows:` entry names it. Its `ci:` holds the machine, the platforms and the time limits:
 
 ```yaml
 ci:
@@ -2539,15 +2539,24 @@ What the kernel writes:
   ```
 
   - **What moves:** `build:image`, `test:image` and `test:image-provenance` of every image that declares the platform, for
-    that platform; `build:image-file` and `test:file` of a file entry whose `platform:` names it; and any other command that
+    that platform (a `test:image-provenance` runs in a release only when the aggregate plans it); `build:image-file` and
+    `test:file` of a file entry whose `platform:` names it; and any other command that
     pins it in `with: { platform: }` and publishes nothing, a task of your own included. `platform: native` runs on every
     machine, unless the command makes a file: that runs once. No other command of the release moves.
+  - **A cross-compiled file** (`platform: linux/arm64` on the entry, made by a toolchain on the release's own machine) is
+    built once, and the copy that goes out is the copy that was tested. What `artifacts` makes is handed to the native job
+    and tested there. What `release` makes, or a preparation, is tested in `release`: that `test:file` runs the file there,
+    emulated, so keep `emulates:` for the platform beside `native:`, or the emulator on an LXC runner.
   - **Every native job is prepared as the others are**: it runs each command of `ci: prepare:` first, on its own machine. A
-    preparation that works on amd64 alone is red there.
+    preparation that works on amd64 alone is red there. Each preparation costs its time in every job of the workflows, so
+    keep in `prepare:` what every job needs. One that pulls an image from ghcr.io, named in its `with: { image: }`, does so logged in.
   - **What a moved command reads** has to be there. What it `consumes:` is handed over from `artifacts`, and the job then starts
     after `artifacts`, not beside it. `release-linux-arm64` runs before `release`, so nothing `release` makes can reach
-    it. A command that makes such an input goes into `ci: prepare:`. Refused when the workflows are generated, naming the
-    command and what to change: a `mount:` of a path the aggregate makes or of a directory above one, a `release:image` in
+    it. A command that makes such an input can go into `ci: prepare:`, and then every job makes its own. That is no way for
+    what is published or is the record of a test, because the copy that goes out would not be the one that was tested: there,
+    take the key off, or let nothing on the native machine read it. Refused when the workflows are generated, naming the
+    command and what to change: a `mount:` of a path another job makes or of a directory above one (what `artifacts` makes is
+    handed over once the command also `consumes:` it), a `release:image` in
     the aggregate without `archive:`, a copy out of the image the aggregate has published, and a pinned command listed after
     the push, which would run before it. An input that is declared nowhere is not seen: a mount of the whole checkout, or a
     file a command of yours opens by itself. Such a command is red in the native job when it needs the file, and says nothing
@@ -2555,12 +2564,14 @@ What the kernel writes:
   - **One tag over all of them.** Each job hands on its archive and its test record. `release:image` checks each archive
     against its own record, puts them together into one index, holds every platform against its test, pushes, and reads
     the index back, in the `release` job as in a promotion's. A platform that is missing, or that was built twice, is red
-    before the push, in a dry run too. Where the aggregate itself pushes, that is before the tag as well: `release` runs the push
-    with `--dry-run` first, in every release. Where a promotion job pushes, `artifacts` builds on the tag, so the tag is
+    before the push, in a dry run too. Where the aggregate itself pushes, that is before anything else is out as well: in
+    every release, `release` runs the push with `--dry-run` as soon as the parts are there, ahead of the first command that
+    publishes: the tag, or another package. What `depends_on:` lists before the build of the image, a tag or a package, is
+    out before the parts can be joined, so list what publishes after the build and its tests. Where a promotion job pushes, `artifacts` builds on the tag, so the tag is
     already out. The image has to cross as an archive: `archive:` on the build and on the push.
   - **A `test:report` in the aggregate** holds the results of its own job. A test level that ran in the native job, or in the
     job of another host, stands there as "ran in" with that job's name: it was green, or the release job would not have
-    started, and its results are in that job. An `advisory: true` one may have been red there, and the report says so. A level that ran nowhere is still "NOT RUN".
+    started, and its output is in that job's log. An `advisory: true` one may have been red there, and the report says so. A level that ran nowhere is still "NOT RUN".
   - **Machines and cost.** `linux/arm64` runs on `ubuntu-24.04-arm`, `linux/amd64` on `ubuntu-24.04`. They are free for a
     public repository; a private one pays for the minutes, which is why the kernel does not choose it for you. Name all
     but one platform of the image. A base image has to exist for the platform, as under emulation.

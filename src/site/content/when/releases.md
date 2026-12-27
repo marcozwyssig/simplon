@@ -27,22 +27,29 @@ it is the one section held only to existing.
 
 This is M4.2 (images for every platform).
 
-**What a product has to do:** nothing, with one exception. Each key below is opt-in, and a product that writes none of them
-generates the workflows it had, unless its release aggregate runs `test:report` and a test level of it runs on another
-host: that product runs `support github workflows` and commits the result. The report then names the job that ran the
-level, where it said "NOT RUN".
+**What a product has to do:** each key below is opt-in, and most products that write none of them generate the workflows
+they had. Three do something:
+
+- A product whose release aggregate runs `test:report`, and a test level of it on another host, runs
+  `support github workflows` and commits the result. The report then names the job that ran the level, where it said "NOT RUN".
+- So does a product with a command that is built again on the tag, after the `release` job, and has secrets under
+  `env: pass:`. The `release` job now checks before the tag that they are set. Until now only the job after the tag did.
+- A product that commits the page of `docs:reference` runs that command again: the `platform:` of the image commands has a new
+  text, and `build:image` a new option.
 
 **What a product can use now:**
 
 - **A release builds each platform on a machine that is it** (si#1321): `ci: { native: [linux/arm64] }` on the release
   aggregate, in place of `emulates:` for that platform. The derived release.yml builds and tests it in jobs of their own on
   GitHub's arm64 machine, what the release aggregate itself plans included, and publishes one tag over all platforms. A missing
-  platform is red before the tag where the aggregate itself pushes. An
+  platform is red before the tag, and before another package is pushed, where the aggregate itself pushes and builds first. A
+  cross-compiled file is tested in the job that makes it and publishes it. An
   aggregate that pushes the image needs `archive:` on the build and on the push
   ([how](../../how/manifest/#workflows---the-ci-files-generated-from-this-same-manifest)). On a private repository those minutes are billed.
 - **An image's build can read a private registry** (si#1360): `secrets: [MAVEN_TOKEN]` on the image, and
   `RUN --mount=type=secret` in the Dockerfile, for every platform. The value stands in no layer, argument or bake file. A
-  variable that is not set is red before the build
+  variable that is not set is red before the build, and in a release before the tag. Run `support launchers` after
+  adding a name, as with `token_from:`
   ([how](../../how/manifest/#kind-image---the-container-image)).
 - **`platform: native`** (si#675) on `build:image` and `test:image` is the docker daemon's own platform, so one command
   serves an amd64 and an arm64 machine, whatever `DOCKER_DEFAULT_PLATFORM` says.

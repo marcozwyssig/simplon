@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Iterable, Mapping, Sequence, Set
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -134,6 +134,12 @@ def _evidence(spec: "TaskCommand") -> list[str]:
     ports = {port.name for port in artifactschema.PORTS.get(spec.task, ())
              if port.direction == "input" and port.accepts == "test-result"}
     return [artifact for port, names in spec.consumes.items() if port in ports for artifact in names]
+
+
+def published(specs: Iterable["TaskCommand"]) -> set[str]:
+    """si#1321: the artifacts of which a release needs one copy: what a publishing command consumes, and the test results
+    anything reads as evidence. Made again in a second job, the copy that was tested need not be the one that goes out."""
+    return {name for spec in specs for name in (_bound(spec.consumes) if spec.publishes else _evidence(spec))}
 
 
 def _pinned(spec: "TaskCommand | None", artifacts: Mapping[str, "Declared"]) -> str:
@@ -239,6 +245,7 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
     cells: dict[str, dict[str, tuple[str, ...]]] = {run.job: {} for run in runs}
     parts: dict[str, dict[str, tuple[str, ...]]] = {run.job: {} for run in runs}
     partial = {run.job for run in runs if run.part}
+    carried: dict[tuple[str, str], dict[str, str]] = {}    # (consuming job, its source) -> artifact -> who makes it there
     for run in runs:
         fetched: set[str] = set()
         for at, leaves in enumerate(run.steps):
@@ -325,6 +332,7 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
                         if taken:
                             cells[run.job][artifact] = run.takes
                             cells[source][artifact] = tuple(dict.fromkeys((*cells[source].get(artifact, ()), *run.takes)))
+                        carried.setdefault((run.job, source), {})[artifact] = first[artifact][source][1]
                         if artifact not in fetched:
                             fetched.add(artifact)
                             downloads[run.job].setdefault(0, []).append(artifact)
@@ -334,7 +342,7 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
                             needs[run.job].append(source)
                             added[run.job].add(source)
     _acyclic(workflow, {run.job: (*run.needs, *needs[run.job]) for run in runs}, added,
-             partial - {"release", "artifacts"})
+             partial - {"release", "artifacts"}, carried, published(specs.values()))
     return {run.job: Handoff(tuple(needs[run.job]),
                              {at: tuple(names) for at, names in uploads[run.job].items()},
                              {at: tuple(names) for at, names in downloads[run.job].items()}, cells[run.job], parts[run.job])
@@ -342,10 +350,13 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
 
 
 def _acyclic(workflow: str, needs: Mapping[str, tuple[str, ...]], added: Mapping[str, set[str]],
-             parts: Set[str] = frozenset()) -> None:
+             parts: Set[str] = frozenset(), carried: Mapping[tuple[str, str], Mapping[str, str]] | None = None,
+             single: Set[str] = frozenset()) -> None:
     """Refuse jobs that wait for each other, through the hand-off or the product's own `needs:`. `added` is the
     edges the hand-off contributed (job -> jobs it was made to wait for); a loop with none of them is the
-    product's own, and is not blamed on artifacts. `parts` are the jobs a release's `ci: native:` derived (si#1321)."""
+    product's own, and is not blamed on artifacts. `parts` are the jobs a release's `ci: native:` derived (si#1321),
+    `carried` what crosses on each edge and who makes it, and `single` what must be made once (`published`): only for the
+    rest is a preparation, which makes it in every job, a way out."""
     done: set[str] = set()
 
     def visit(job: str, trail: tuple[str, ...]) -> None:
@@ -358,10 +369,17 @@ def _acyclic(workflow: str, needs: Mapping[str, tuple[str, ...]], added: Mapping
                 raise ValueError(f"{head} - the jobs' own `needs:` form the loop; remove one of them")
             if parts & set(loop):
                 # Point at the key, not at the jobs: the product wrote neither of them.
+                inputs = {name: maker for a, b in zip(loop, loop[1:]) if a in parts
+                          for name, maker in (carried or {}).get((a, b), {}).items()}
+                said = ", ".join(f"'{name}' (made by '{maker}')" for name, maker in inputs.items())
+                once = sorted(single & inputs.keys())
+                out = (f"{', '.join(repr(name) for name in once)} goes out with the release or is the record of a test, so it "
+                       f"is made once: take the key off, or let nothing on that machine consume it" if once else
+                       "Name the command that makes it in `ci: prepare:`, whose commands run on every machine, or take "
+                       "the key off")
                 raise ValueError(
                     f"{head} - the release aggregate's `ci: native:` put {', '.join(sorted(parts & set(loop)))} on a machine "
-                    f"of its own, and something there consumes what a job after it makes. Name the command that makes it in "
-                    f"`ci: prepare:`, whose commands run on every machine, or take the key off")
+                    f"of its own, and something there consumes what a job after it makes: {said}. {out}")
             raise ValueError(
                 f"{head} - an artifact one of them consumes is produced by a job that waits for it; move a "
                 f"producer or a consumer so the jobs form a chain")

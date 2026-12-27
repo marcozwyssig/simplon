@@ -324,7 +324,9 @@ def test_an_input_the_release_job_makes_is_a_loop_and_the_message_names_the_key(
                            "consumes: { image: app, source: fixture }, produces: { test-result: runs-arm64 }")
     with pytest.raises(ValueError, match="jobs need each other") as refused:
         _text(text)
-    assert "ci: native:" in str(refused.value) and "ci: prepare:" in str(refused.value)
+    assert "ci: native:" in str(refused.value)
+    # Nothing publishes the fixture, so each machine may make its own.
+    assert "'fixture' (made by 'build fixture')" in str(refused.value) and "ci: prepare:" in str(refused.value)
 
 
 def test_a_test_of_the_machines_own_platform_runs_on_each_machine():
@@ -344,10 +346,13 @@ def test_the_other_machines_part_lands_beside_the_release_jobs_own_and_not_on_it
     assert where["Take bin-arm64 into the checkout"] is None
 
 
+JOIN = "exec ./demo.sh release push --tag \"$RELEASE_VERSION\" --dry-run"
+
+
 def test_the_parts_are_joined_before_the_tag_is_cut_on_a_real_run_and_on_a_dry_run():
     steps = _jobs(PLANNED)["release"]["steps"]
     lines = [str(step.get("run", "")) for step in steps]
-    joined = lines.index("exec ./demo.sh release push --tag \"$RELEASE_VERSION\" --dry-run")
+    joined = lines.index(JOIN)
     assert "if" not in steps[joined] and "GITHUB_TOKEN" not in steps[joined].get("env", {})
     assert joined < next(at for at, line in enumerate(lines) if "./demo.sh release tag" in line)
     assert joined > next(at for at, line in enumerate(lines) if "test runs-amd64" in line)
@@ -394,6 +399,129 @@ def test_the_native_job_holds_no_write_scope_whatever_its_commands_ask_for(monke
     asked = cipipeline.scopes_of
     monkeypatch.setattr(cipipeline, "scopes_of", lambda spec: {**asked(spec), "checks": "write"})
     assert "write" not in _jobs(PLANNED)[BEFORE]["permissions"].values()
+
+
+# --- the third review ---------------------------------------------------------------------------------------------------
+
+#: The other platform's file is compiled by a toolchain on the release's machine, not copied out of the image.
+CROSS_MAKER = """      bin-arm64: { task: "toolchain:run", produces: { out: bin-arm64 }, with: { image: "busybox:1", argv: [cross] }, ci: { skip: "the release" } }
+"""
+CROSS = re.sub(r"      bin-arm64: \{ task: \"build:image-file\".*\n", lambda _: CROSS_MAKER, PLANNED)
+
+
+def _taken(job: dict) -> set[str]:
+    return {step["with"]["name"] for step in job["steps"] if "download-artifact" in str(step.get("uses"))}
+
+
+def test_a_cross_compiled_file_is_tested_in_the_job_that_makes_it_and_attaches_it():
+    """One copy: the job that made the file tests and attaches it."""
+    jobs = _jobs(CROSS)
+    assert not any("bin-arm64" in each for each in _commands(jobs[BEFORE])) and "bin-arm64" not in _taken(jobs["release"])
+    order = [each for each in _short(jobs["release"]) if each in ("build bin-arm64", "test bin-arm64", "release attach")]
+    assert order == ["build bin-arm64", "test bin-arm64", "release attach"]
+
+
+def test_a_cross_compiled_file_of_a_preparation_is_tested_where_it_is_attached():
+    jobs = _jobs(CROSS.replace("prepare: [build tools]", "prepare: [build tools, build bin-arm64]"))
+    assert "test bin-arm64" in _short(jobs["release"]) and "test bin-arm64" not in _short(jobs[BEFORE])
+
+
+def test_a_cross_compiled_file_the_artifacts_job_makes_is_handed_to_the_native_machine():
+    """After the tag the file can cross, so the machine of its platform tests the one copy there is."""
+    text = re.sub(r"      bin-arm: \{ task: \"build:image-file\".*\n",
+                  lambda _: CROSS_MAKER.replace("bin-arm64", "bin-arm").replace(', ci: { skip: "the release" }', ""), DEMO)
+    text = text.replace("kind: file, path: build/bin/app-arm64", "kind: file, asset_name: app-arm64, path: build/bin/app-arm64")
+    text = text.replace("      push-app:", """      attach: { task: "release:github-attach", consumes: { files: [bin-arm], evidence: [bin-arm-check] } }
+      push-app:""")
+    jobs = _jobs(text)
+    assert "test bin-arm" in _short(jobs[NATIVE]) and "bin-arm" in _taken(jobs[NATIVE])
+    assert "build bin-arm" in _short(jobs["artifacts"]) and "build bin-arm" not in _short(jobs[NATIVE])
+
+
+def _input(name: str) -> str:
+    """The arm64 test of the image reads `name`, which the release job makes."""
+    text = CROSS.replace("consumes: { image: app }, produces: { test-result: runs-arm64 }",
+                         f"consumes: {{ image: app, source: {name} }}, produces: {{ test-result: runs-arm64 }}")
+    assert text != CROSS
+    return text
+
+
+def _attached(text: str, record: str) -> str:
+    """`fixture` on the GitHub release as well, on the test result `record`."""
+    return text.replace("files: [bin-amd64, bin-arm64], evidence: [", f"directories: [fixture], files: [bin-amd64, bin-arm64], evidence: [{record}, ")
+
+
+def test_what_is_published_is_never_offered_a_second_build():
+    text = _attached(_input("fixture"), "runs-arm64")
+    with pytest.raises(ValueError, match="jobs need each other") as refused:
+        _text(text)
+    assert "ci: prepare:" not in str(refused.value) and "'fixture' (made by 'build fixture')" in str(refused.value)
+
+
+def test_a_mount_of_what_is_published_is_not_offered_a_preparation():
+    mounted = "with: { platform: linux/arm64, mount: \"build/fixture:/work\" }"
+    text = PLANNED.replace("test-result: runs-arm64 }, with: { platform: linux/arm64 }", f"test-result: runs-arm64 }}, {mounted}")
+    assert text != PLANNED
+    with pytest.raises(ValueError, match="mounts 'build/fixture'") as offered:
+        _text(text)
+    assert "ci: prepare:" in str(offered.value)
+    with pytest.raises(ValueError, match="mounts 'build/fixture'") as refused:
+        _text(_attached(text.replace("consumes: { image: app }, produces: { test-result: runs-amd64 }",
+                                     "consumes: { image: app, source: fixture }, produces: { test-result: runs-amd64 }"), "runs-amd64"))
+    assert "ci: prepare:" not in str(refused.value)
+
+
+def test_a_build_secret_of_a_promoted_image_is_checked_before_the_tag():
+    text = DEMO.replace("  app: { kind: image,", "  app: { kind: image, secrets: [MAVEN_TOKEN],", 1)
+    steps = _jobs(text)["release"]["steps"]
+    checked = next(at for at, step in enumerate(steps) if "SET_MAVEN_TOKEN" in step.get("env", {}))
+    assert checked < next(at for at, step in enumerate(steps) if "./demo.sh" in str(step.get("run")))
+    assert "'build app'" in _text(text).partition("jobs:")[2].partition("Checked here:")[2][:200]
+
+
+def test_a_mount_of_what_the_artifacts_job_makes_is_refused_and_consuming_it_is_the_way_out():
+    text = DEMO.replace("produces: { test-result: app-check } }",
+                        "produces: { test-result: app-check }, with: { mount: \"build/lib:/lib\" } }")
+    assert NATIVE in _jobs(text)    # it consumes `lib`, so it is handed over
+    with pytest.raises(ValueError, match="'test app' mounts 'build/lib', which 'build lib' makes in the `artifacts` job") as refused:
+        _text(text.replace(", source: lib", "").replace("consumes: { image: one }, produces", "consumes: { image: one, source: lib }, produces"))
+    assert "consumes: { source: lib }" in str(refused.value) and "ci: prepare:" not in str(refused.value)
+
+
+#: A package beside the image, pushed by the release command before the image is.
+PACKAGE = PLANNED.replace("  fixture: { kind: directory, path: build/fixture }",
+                          "  fixture: { kind: directory, path: build/fixture, registry: ghcr.io, repository: owner/fixture }").replace(
+    "      push: {", "      package: { task: \"release:artifact\", consumes: { directory: fixture, evidence: [runs-amd64] } }\n      push: {").replace(
+    "consumes: { image: app }, produces: { test-result: runs-amd64 }", "consumes: { image: app, source: fixture }, produces: { test-result: runs-amd64 }").replace(
+    "attach, tag, release push", "release package, attach, tag, release push")
+
+
+def test_the_parts_are_joined_before_another_package_is_pushed():
+    lines = [str(step.get("run", "")) for step in _jobs(PACKAGE)["release"]["steps"]]
+    assert lines.index(JOIN) < next(at for at, line in enumerate(lines) if "release package" in line)
+
+
+def test_a_release_that_tags_before_it_builds_joins_the_parts_as_soon_as_they_are_there():
+    """The tag is out before the build with or without `native:`; the join still stands before the push."""
+    text = PLANNED.replace("attach, tag, release push", "attach, release push").replace("draft, build fixture", "tag, draft, build fixture")
+    lines = [str(step.get("run", "")) for step in _jobs(text)["release"]["steps"]]
+    joined = lines.index(JOIN)
+    assert joined > next(at for at, line in enumerate(lines) if "test runs-amd64" in line)
+    assert joined < next(at for at, line in enumerate(lines) if "release attach" in line)
+
+
+def test_a_platform_written_twice_counts_once():
+    for text in (PLANNED, DEMO):
+        assert _text(text.replace("native: [linux/arm64]", "native: [linux/arm64, linux/arm64]")) == _text(text)
+
+
+def test_a_preparation_on_the_native_machine_pulls_a_private_image_logged_in():
+    text = PLANNED.replace("produces: { out: tools }, with: { image: \"busybox:1\"", "produces: { out: tools }, with: { image: \"ghcr.io/owner/tools:1\"")
+    native = _jobs(text)[BEFORE]
+    lines = [str(step.get("run", "")) for step in native["steps"]]
+    pull = next(at for at, step in enumerate(native["steps"]) if step.get("env", {}).get("IMAGES") == "ghcr.io/owner/tools:1")
+    assert pull < next(at for at, line in enumerate(lines) if "build tools" in line)
+    assert native["permissions"]["packages"] == "read"
 
 
 # --- what a `test:report` of the release says about a level that moved ------------------------------------------------

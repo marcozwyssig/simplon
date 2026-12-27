@@ -79,7 +79,8 @@ si#1321 added three diagnoses around a release aggregate's `ci: { native: }`: a 
 a platform nothing in the release is built for, and an image with more than one platform left for the `artifacts` job,
 whose archive and test record would then hold two builds under one name.
 Four more name what the release aggregate plans and that machine cannot do before `release`: a push without `archive:`, a mount
-of a path the plan makes elsewhere, a copy out of the published image, and an input `release` makes. **Expression rule:** a
+of a path another job makes, a copy out of the published image, and an input `release` makes.
+A tag or a package listed before the build is not refused, because such a release works: it is out before the parts are joined. **Expression rule:** a
 command pinned to the platform and listed after the push. It would run before the push, so as a check of what was published
 it would be green about nothing. One that needs only the build would have worked, and moves up in `depends_on:`.
 

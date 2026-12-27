@@ -1942,7 +1942,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("releasepipeline", "_on_machines", "one job builds one platform"): DIAGNOSIS,
     ("releasepipeline", "_artifacts", "and nothing the release builds or tests is for"): DIAGNOSIS,
     ("releasepipeline", "_refuse_what_cannot_move", "would build every platform again on its own machine"): DIAGNOSIS,
-    ("releasepipeline", "_refuse_what_cannot_move", "where nothing is mounted"): DIAGNOSIS,
+    ("releasepipeline", "_refuse_unmounted", "where nothing is mounted"): DIAGNOSIS,
     ("releasepipeline", "_refuse_what_cannot_move", "before anything is published"): DIAGNOSIS,
     # A command pinned to the platform and listed after the push. As a check of what was published it would be green about
     # nothing; one that needs only the build would have worked, which is what makes it an expression rule.

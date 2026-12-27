@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -59,9 +60,30 @@ RUN printf '#!/bin/sh\\necho "demo %s on $(uname -m)"\\n' "$VERSION" > /app && c
 """
 
 
+#: What the shape of `PLANNED` lacks (the third review): a file of the other platform that a toolchain on the release's
+#: machine makes, tested and attached; and a package this release command pushes before it pushes the image.
+ADDED = (
+    ("path: build/fixture }", "path: build/fixture, registry: \"{address}\", repository: owner/fixture, media_type: application/vnd.demo.fixture.v1+zip }"),
+    ("  assets: {", "  cross-arm64: { kind: file, path: build/bin/cross-arm64, asset_name: cross-arm64, platform: linux/arm64 }\n"
+                    "  cross-check: { kind: test-result, path: build/test/cross.json }\n  assets: {"),
+    ("  test:\n    commands:\n", "      cross: { task: \"toolchain:run\", produces: { out: cross-arm64 }, ci: { skip: \"the release\" }, "
+     "with: { image: \"busybox:1\", argv: [sh, -c, \"mkdir -p build/bin && cp /bin/busybox build/bin/made && "
+     "printf '#!/bin/sh\\necho crossed on $(uname -m)\\n' > build/bin/cross-arm64 && chmod 0755 build/bin/cross-arm64\"] } }\n"
+     "  test:\n    commands:\n      cross: { task: \"test:file\", consumes: { file: cross-arm64 }, "
+     "produces: { test-result: cross-check }, with: { expect: \"on aarch64\", timeout: 60 }, ci: { skip: \"the release\" } }\n"),
+    ("consumes: { image: app }, produces: { test-result: runs-amd64 }",
+     "consumes: { image: app, source: fixture }, produces: { test-result: runs-amd64 }"),
+    ("files: [bin-amd64, bin-arm64], evidence: [", "files: [bin-amd64, bin-arm64, cross-arm64], evidence: [cross-check, "),
+    ("      push: {", "      package: { task: \"release:artifact\", consumes: { directory: fixture, evidence: [runs-amd64] } }\n      push: {"),
+    ("test bin-arm64, attach, tag, release push,",
+     "test bin-arm64, build cross, test cross, release package, attach, tag, release push,"),
+)
+
+
 def _manifest(address: str, *, handoffs: str = "", red: bool = False) -> str:
     text = derived.PLANNED
     for before, after in (
+            *((before, after.replace("{address}", address)) for before, after in ADDED),
             ("registry: ghcr.io,", f"registry: \"{address}\","),
             ("path: build/tools }", "path: build/prepared }"),
             ("argv: [make, tools]", "argv: [sh, -c, \"mkdir -p build/prepared && date > build/prepared/made\"]"),
@@ -267,7 +289,9 @@ def _git(at: Path, *argv: str) -> str:
 class Release:
     """One release run: the runner after it, and what origin, the registry and GitHub hold."""
 
-    def __init__(self, tmp: Path, address: str, *, dry_run: bool, handoffs: str = "", red: bool = False) -> None:
+    def __init__(self, tmp: Path, address: str, *, dry_run: bool, handoffs: str = "", red: bool = False,
+                 after=lambda runner, job: None) -> None:
+        """`after` is called with the runner once a job has ended."""
         text = _manifest(address, handoffs=handoffs, red=red)
         source, self.origin = tmp / "source", tmp / "origin.git"
         (source / ".github/workflows").mkdir(parents=True)
@@ -291,7 +315,7 @@ class Release:
         self.github = githubstandin.state(runs=[{
             "id": 1, "head_sha": self.head, "event": "push", "head_branch": "main", "status": "completed", "conclusion": "success",
             "html_url": "https://github.example/run/1"}])
-        self.address = address
+        self.address, self.after = address, after
         api, stop = githubstandin.serve(self.github)
         real = Path(os.environ.get("DOCKER_CONFIG") or Path.home() / ".docker")
         self.runner = Runner(workflow, tmp, self.origin, {
@@ -303,7 +327,8 @@ class Release:
         finally:
             stop()
 
-    def _another_machine(self, _job: str) -> None:
+    def _another_machine(self, job: str) -> None:
+        self.after(self.runner, job)
         held = subprocess.run(["docker", "image", "ls", "--format", "{{.Repository}}:{{.Tag}}"], check=True,
                               capture_output=True, text=True).stdout.split()
         mine = [each for each in held if each.startswith(f"{self.address}/")]
@@ -351,9 +376,14 @@ def test_a_real_release_tags_once_and_publishes_both_platforms_under_one_tag(tmp
         m["platform"]["architecture"] for m in index["manifests"] if m["platform"]["os"] != "unknown") == ["amd64", "arm64"]
     [released] = done.github["releases"]
     assert not released["draft"]
-    assert {"app-amd64", "app-arm64"} <= {each["name"] for each in done.github["assets"]}
-    order = [each for each in done.runner.ran["release"] if "release push" in each or "./demo.sh release tag" in each]
-    assert ["--dry-run" in order[0], "release tag" in order[1], "--dry-run" in order[2]] == [True, True, False]
+    assert set(done.pushed()) == {"owner/app", "owner/fixture"}
+    # One copy of the cross-compiled file: made, tested and attached in `release`.
+    assert [job for job, lines in done.runner.ran.items() if any("build cross" in each or "test cross" in each for each in lines)] == ["release"]
+    assert {"app-amd64", "app-arm64", "cross-arm64"} <= {each["name"] for each in done.github["assets"]}
+    order = [each.split("./demo.sh ")[1] for each in done.runner.ran["release"]
+             if re.search(r"\./demo\.sh release (push|package|tag)\b", each)]
+    assert [(each.split(" --")[0], "--dry-run" in each) for each in order] == [
+        ("release push", True), ("release package", False), ("release tag", False), ("release push", False)]
 
 
 @pytest.mark.parametrize("handoffs", ["", "cache"], ids=["artifact-storage", "cache"])
@@ -371,3 +401,26 @@ def test_a_red_test_on_the_other_machine_stops_the_release_before_anything_is_ou
 
     assert done.results == {"commit": "success", derived.BEFORE: "failure", "release": "skipped"}, done.said
     assert (done.tags(), done.branches(), done.pushed(), done.github["releases"]) == ([], ["main"], [], [])
+
+
+def _without_its_archive(runner: Runner, job: str) -> None:
+    """What the other machine handed on as its part holds no archive."""
+    if job != derived.BEFORE:
+        return
+    [handed] = (runner.artifacts / f"app-oci@{job}").iterdir()
+    kept = handed.with_suffix(".new")
+    with tarfile.open(handed) as was, tarfile.open(kept, "w") as now:
+        for member in was.getmembers():
+            if member.isdir():
+                now.addfile(member)
+    kept.replace(handed)
+
+
+def test_parts_that_do_not_join_stop_the_release_before_the_package_is_pushed(tmp_path, registry):  # noqa: F811
+    done = Release(tmp_path, registry, dry_run=False, after=_without_its_archive)
+
+    assert done.results == {"commit": "success", derived.BEFORE: "success", "release": "failure"}, done.said
+    assert any("release push" in each and "--dry-run" in each for each in done.runner.ran["release"]), done.said
+    assert not any("release package" in each for each in done.runner.ran["release"])
+    assert (done.tags(), done.branches(), done.pushed()) == ([], ["main"], [])
+    assert not done.github["assets"] and all(each["draft"] for each in done.github["releases"])
