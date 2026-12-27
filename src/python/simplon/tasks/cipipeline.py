@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import dataclasses
 import fnmatch
+import hashlib
 import json
 import posixpath
 import re
@@ -2891,6 +2892,8 @@ def _leaf_ids(words: Sequence[str]) -> dict[str, str]:
     taken: set[str] = set(PREPARE.values())
     for line in words:
         base = "leaf_" + re.sub(r"[^A-Za-z0-9_]", "_", line)
+        if len(base) > workflowgen.MAX_ID - 4:       # room for the `_2` below (si#1411)
+            base = f"{base[:workflowgen.MAX_ID - 13]}_{hashlib.sha256(line.encode()).hexdigest()[:8]}"
         candidate, n = base, 1
         while candidate in taken:
             n += 1

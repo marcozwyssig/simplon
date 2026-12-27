@@ -1664,6 +1664,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("workflowgen", "_cleanup_job", "the name of the job"): DIAGNOSIS,
     # A diagnosis: GitHub starts no job of such a file, whatever stands in it.
     ("workflowgen", "_within_the_limit", "bytes, and GitHub starts no job"): DIAGNOSIS,
+    ("workflowgen", "_ids_fit", "characters, and GitHub starts no job"): DIAGNOSIS,
 
     # --- tasks/site.py: the `site:` section (three products declare one) ------------------------------
     ("site", "declared", "section is missing or is not a mapping - declare the pinned hugo image"):

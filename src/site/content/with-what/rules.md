@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 695 | nothing - the declaration had no working meaning |
+| diagnosis | 696 | nothing - the declaration had no working meaning |
 | expression rule | 100 | something it could otherwise have said |
-| **all load-time refusals** | **795** | |
+| **all load-time refusals** | **796** | |
 
 si#1149 added six diagnoses and six expression rules around `build:library`. The diagnoses: a name nothing declares, a
 manifest without a deployment to pack, and a release that pushes the library before the image it deploys. The rules: a

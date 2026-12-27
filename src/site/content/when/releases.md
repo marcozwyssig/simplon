@@ -57,6 +57,10 @@ volumes stay, and data in an anonymous volume is left behind, as with every depl
   and removes it, as before.
 - **`deploy up` through Portainer names a container that ended with an error** (si#1149). It looks once, right after the
   start, and stays green.
+- **A generated workflow has no id that GitHub refuses** (si#1411): with `handoffs: cache` and long names of jobs and
+  artifacts a step id reached 100 characters, and the workflow never started. A long one is cut and carries a digest
+  now, and any id over 99 characters is refused when the file is written. Ids that fit are what they were. The way out
+  for a product that had this: bump, run `support github workflows`, commit.
 - **`context.work` is where a product's task writes** (si#1149), beside `context.root`, where it reads. In a checkout
   both are the same directory.
 
