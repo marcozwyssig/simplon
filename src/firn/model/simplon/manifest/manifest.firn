@@ -307,6 +307,11 @@ CarrierProxmox typeOf firn.core.Class extends simplon.pipeline.Keyed {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
+  // si#1410: the certificate authority that signed Proxmox's certificate.
+  property ca_file typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
   property node typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
@@ -338,6 +343,24 @@ CarrierProxmox typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property ssh_key typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
+  }
+  // si#1409: who gets in; left out, the kernel leaves the firewall alone.
+  property firewall typeOf firn.core.Composition {
+    range = simplon.manifest.CarrierFirewallRule
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+}
+
+// One `proxmox: firewall:` rule (si#1409): the TCP ports, and the networks that get in at them.
+CarrierFirewallRule typeOf firn.core.Class extends simplon.pipeline.ListEntry {
+  property ports typeOf firn.core.Attribute {
+    range = firn.core.IntegerLiteral
+    subjectCardinality = 0..N
+  }
+  property from typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
   }
 }
 

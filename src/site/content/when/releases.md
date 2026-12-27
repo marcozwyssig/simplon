@@ -37,7 +37,8 @@ section of its own runs `nexus cleanup` once more (see below). A product that ad
 them where one of these covers it: a package index through `DELIVERY_NEXUS_URL`, and `layout: python_roots:`. A `toolchain:run`
 command that is green while what it declares under `produces:` is not there is now red in every run, and not only in a job that can
 publish (si#672). A file of an earlier run counts as there. A product that commits the page of `docs:reference` runs that command again: `toolchain:run` has
-new parameters, and there is a new task.
+new parameters, and there is a new task. A product with a `proxmox:` carrier that installs something commits `deploy/carriers/<carrier>.known_hosts` after its next
+`deploy carrier` (si#1410). When that run says the key is unchecked, compare it once with the container's console.
 
 **What a product can use now:**
 
@@ -56,6 +57,13 @@ new parameters, and there is a new task.
   ([how](../../how/manifest/#nexus-on-a-carrier---the-networks-package-server)). A person accepts its licence in the browser;
   simplon never does. `support nexus status` shows how much of the edition's limits is used and when its certificate ends. Nothing but
   pip loads through it yet: the builds follow with si#1054.
+- **The carrier's firewall stands in the manifest** (si#1409): `proxmox: firewall: [{ ports: [80, 443], from: 192.0.2.0/24 }]`. Nobody else gets
+  in. A product that made its rules by hand writes them there. Then, in Proxmox, it switches the container's firewall off first, removes the
+  rules, and runs `deploy carrier`, which restarts the container once. In the other order nobody gets in meanwhile. Without `firewall:` nothing changes, and a switch set by hand now stays
+  ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)).
+- **`deploy carrier` knows whom it talks to** (si#1410). `proxmox: ca_file:` names the authority that signed Proxmox's certificate, in
+  place of `insecure: true`. The container's SSH host key is compared with the log of its creation, kept, and
+  checked in every run ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)).
 - **pip loads through that server** (si#1053) on a machine whose `DELIVERY_NEXUS_URL` is an `https://` address, in the launcher on both routes and for the venvs of
   the test suites. The server has to give a file first; otherwise one line says why and pip loads from the internet. When pip then
   fails all the same, it runs once more without the server. **Nothing uses a server that only speaks HTTP for content that is not

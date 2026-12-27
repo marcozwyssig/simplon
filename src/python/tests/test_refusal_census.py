@@ -460,6 +460,18 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("carrierspec", "_carrier", "so no host is named"): DIAGNOSIS,
     ("carrierspec", "_carrier", "is a container on the node, a"): DIAGNOSIS,
     ("carrierspec", "_carrier", "so nothing says where the URL and the token are read from"): DIAGNOSIS,
+    # si#1410: one of the two is never read, and which one the author meant decides whether anybody checks Proxmox.
+    ("carrierspec", "_proxmox", "`insecure: true` and a `ca_file:`"): DIAGNOSIS,
+    # si#1409: a rule nothing could be let in by. Two are expression rules: a misspelt key would open more than was meant,
+    # and a carrier shut at 9443 would work where Portainer is reached some other way (owner: the machine that runs
+    # `deploy carrier` must not lock itself out). At 22 nothing could be installed.
+    ("carrierspec", "_firewall", "must be a list of rules"): DIAGNOSIS,
+    ("carrierspec", "_firewall", "does not take"): EXPRESSION,
+    ("carrierspec", "_firewall", "`ports:` must be a list of numbers"): DIAGNOSIS,
+    ("carrierspec", "_firewall", "names no `from:`"): DIAGNOSIS,
+    ("carrierspec", "_firewall", "is no network ("): DIAGNOSIS,
+    ("carrierspec", "_firewall", "is no network Proxmox knows"): DIAGNOSIS,
+    ("carrierspec", "_carrier", "lets nobody in at port"): EXPRESSION,
     ("carrierspec", "_carrier", "must be a number, got"): DIAGNOSIS,
     ("carrierspec", "_block", "so nothing says"): DIAGNOSIS,
     # si#1338: the proxy is a stack in the carrier's Portainer, so without one nothing could set it up.
@@ -2551,6 +2563,8 @@ REACH: dict[tuple[str, str, str], str] = {
     ("environments", "_login", "does not take"): REACH_MERGED,
     # si#1393: every carrier of a document, simplon's own if it declared one.
     ("carrierspec", "_certificates", "does not take"): REACH_MERGED,
+    ("carrierspec", "_firewall", "does not take"): REACH_MERGED,
+    ("carrierspec", "_carrier", "lets nobody in at port"): REACH_MERGED,
     ("carrierspec", "_nexus_repository", "does not take"): REACH_MERGED,
     ("carrierspec", "_nexus_repository", "carries a login"): REACH_MERGED,
     # si#1313: the servers of any environment, simplon's own `cd:` too if it declared some.

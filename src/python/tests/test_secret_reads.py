@@ -644,6 +644,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.carrier", "_ansible"):
         "the plays, the inventory and the `!unsafe` vars file: names and manifest values (`manifest_values`); "
         "the secrets cross by `docker run -e NAME` (si#819)",
+    ("simplon.tasks.carrier", "_recognise"): "the container's SSH host key: a public one (si#1410)",
     ("simplon.tasks.carrier", "render"): _GENERATED,
     ("simplon.tasks.ciarm64", "_write_if_changed"): _HOST,
     ("simplon.tasks.cidisk", "_write_if_changed"): _HOST,
