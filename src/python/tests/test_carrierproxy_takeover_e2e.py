@@ -171,7 +171,7 @@ def test_a_move_that_ends_red_lets_nobody_in_and_says_so(lab, capfd) -> None:
         up(_moved(ports), _stack(opened))
 
     # assert
-    assert {status for status, _ in somebody.got} <= {401, 403}, somebody.got
+    assert {403} <= {status for status, _ in somebody.got} <= {401, 403}, somebody.got
     assert (_ask()[0], _ask(cookie="session=good")[0]) == (403, 403)
     assert "what the name does now" in (said := "".join(capfd.readouterr())) and "SHUT, nobody passes" in said
 
@@ -200,6 +200,28 @@ def test_the_move_from_the_own_proxy_is_closed_from_its_first_moment_to_its_last
         time.sleep(1)
 
     # assert
-    assert rc == 0 and {status for status, _ in somebody.got} <= {401, 403}, somebody.got
+    assert rc == 0 and {403} <= {status for status, _ in somebody.got} <= {401, 403}, somebody.got
     assert _ask()[0] == 401 and _ask(cookie="session=good") == (200, "front for somebody")
     assert _ask("/api/x", "session=good") == (200, "back for somebody")
+
+
+@pytest.mark.parametrize("login", ["refuses", "says yes"])
+def test_a_red_deployment_with_the_same_login_leaves_the_name_open_only_when_the_login_refuses(lab, capfd, login) -> None:
+    # arrange: the name is open, and the new version's back end is open past the proxy
+    up, ports = lab
+    opened = _stack({**_local(ports), "back": str(ports["back"])})
+    if login == "says yes":
+        opened = opened.replace("KIND: login", "KIND: anybody")
+    before = _ask()[0], _ask(cookie="session=good")[0]
+
+    # act
+    with pytest.raises(portainer.PortainerError, match="is open on"):
+        up(_moved(ports), opened)
+
+    # assert
+    said = "".join(capfd.readouterr())
+    assert before == (401, 200) and "what the name does now" in said
+    if login == "refuses":
+        assert (_ask()[0], _ask(cookie="session=good")[0]) == (401, 200)
+    else:
+        assert (_ask()[0], _ask(cookie="session=good")[0]) == (403, 403) and "says yes to somebody who has not signed in" in said

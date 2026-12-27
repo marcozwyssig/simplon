@@ -78,7 +78,7 @@ def digest(where: str, inputs: Sequence[str], made: Sequence[str], line: object)
         if not os.path.lexists(at):
             raise ValueError(f"{where}: its input '{path}' is not there, so nothing can say whether the output is up to date")
         try:
-            for one, content, runs in _files(at, left_out - {at}, set()):
+            for one, content, runs in _files(at, _without(left_out, at), set()):
                 name = one.relative_to(root).as_posix().encode(errors="surrogateescape")
                 total.update(b"%d:%s%d:" % (len(name), name, runs))
                 total.update(hashlib.sha256(content).digest())
@@ -86,13 +86,20 @@ def digest(where: str, inputs: Sequence[str], made: Sequence[str], line: object)
             raise ValueError(f"{where}: its input '{path}' could not be read, so nothing can say whether the output is up to date: "
                              f"{error}") from error
         except _Unseen as link:
-            raise ValueError(f"{where}: its input '{path}' holds the link {link}, which leads to a directory outside of the product. "
-                             f"Nothing says when that changes; name inputs without it") from link
+            raise ValueError(f"{where}: its input '{path}' holds the link {link}. Name inputs without it") from link
     return total.hexdigest()
 
 
+def _without(left_out: "set[Path]", named: Path) -> "set[Path]":
+    """`left_out` without what the input `named` lies in or, being a link, leads into: whoever names it means its content."""
+    root = context.current().root
+    real, inside = named.resolve(), root.resolve()
+    there = root / real.relative_to(inside) if named.is_symlink() and real.is_relative_to(inside) else named
+    return {one for one in left_out if one != named and not there.is_relative_to(one)} | {outputs.root() / DIRECTORY}  # its own records
+
+
 class _Unseen(Exception):
-    """A link to a directory outside of the product, by its path."""
+    """A link whose content is not read, by its path and why."""
 
 
 def _files(at: Path, left_out: "set[Path]", entered: "set[Path]") -> "Iterator[tuple[Path, bytes, bool]]":
@@ -108,13 +115,16 @@ def _files(at: Path, left_out: "set[Path]", entered: "set[Path]") -> "Iterator[t
         real, inside = at.resolve(), root.resolve()
         if not real.is_relative_to(inside):
             if real.is_dir():
-                raise _Unseen(at.relative_to(root).as_posix())
+                raise _Unseen(f"{at.relative_to(root).as_posix()}, which leads to a directory outside of the product, and nothing says when "
+                              f"that changes")
             if real.is_file():
                 yield at, real.read_bytes(), os.access(real, os.X_OK)
             return
         there = root / real.relative_to(inside)
-        if there in entered or any(one in left_out for one in (there, *there.parents)):
+        if there in entered:
             return
+        if any(one in left_out for one in (there, *there.parents)):
+            raise _Unseen(f"{at.relative_to(root).as_posix()}, which leads to what is built here, and that is no input unless it is named")
         entered.add(there)
         yield from _files(there, left_out, entered)
     elif at.is_dir():

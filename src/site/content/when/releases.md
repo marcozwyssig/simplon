@@ -50,8 +50,8 @@ new parameters, and there is a new task. A product with a `proxmox:` carrier tha
   ([how](../../how/manifest/#paths)).
 - **The proxy asks the product's login before each request** (si#1408): `proxy: login:` names the address that is asked, the paths
   that need none and the headers it sets ([how](../../how/manifest/#login)). A product with a front end, a back end and a login of its own no longer
-  needs a proxy in its stack. While a login is introduced the name is shut until the deployment is green, and it opens only
-  after the login was seen refusing somebody who has not signed in.
+  needs a proxy in its stack. While a login is introduced the name is shut until the deployment is green and
+  the login was seen refusing somebody who has not signed in. With the same login the name stays open, and the login is asked at the end.
 - **One Nexus for the network** (si#1393): the repository that describes the network writes `nexus` at a carrier, and
   `deploy carrier` sets the server up behind that proxy: its database, the repositories, who may read, and the nightly cleanup
   ([how](../../how/manifest/#nexus-on-a-carrier---the-networks-package-server)). A person accepts its licence in the browser;

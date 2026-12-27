@@ -1172,7 +1172,7 @@ test-frontend:
   under `up-to-date/` in the output directory. With the same digest and the output still there the command says *"up to date, nothing was run"*
   and is green. It needs a declared output. The kernel does not see that a variable from `env: pass:` has another value, or that somebody
   edited the output; remove the output to run again. A symbolic link counts with what it leads to; one to a directory outside of the
-  product is refused by name.
+  product is refused by name, and so is one to what is built here, unless the link itself is the input.
 - **`prepare:`** runs its line first, in the same container settings, when its inputs changed or what it `makes:` is gone. Several commands
   with the same `makes:` share it, and one process at a time makes it.
 - **In a job that can publish nothing is skipped**: what is published there is built there.

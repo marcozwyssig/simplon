@@ -1511,7 +1511,11 @@ class PortainerBackend:
         def directories() -> None:
             check_directories(target, env, create=not _built_by_kernel(env), values=values)
 
+        begun = False
+
         def stack() -> None:
+            nonlocal begun
+            begun = True
             if repository:
                 log.info(f"{env.stack} <- {_shown(repository.url)} ({repository.ref}), {repository.compose}")
                 message = deploy_from_repository(target, repository, credential, env_vars=values)
@@ -1542,13 +1546,9 @@ class PortainerBackend:
                 log.warn(f"{route.host} names no `networks:`, so every client that reaches the carrier reaches it")
             log.ok(route.said())
 
-        tightened = False
-
         def closed_first() -> None:
-            nonlocal tightened
             assert proxy is not None and route is not None
-            tightened = carrierproxy.tighten(proxy, route)
-            if tightened:
+            if carrierproxy.tighten(proxy, route):
                 log.info(f"{route.host}: what the manifest does not let in is kept out from now on")
 
         before = [Phase("name", lambda: carrierproxy.check(proxy, route), f"The name {route.host} is free on the carrier")
@@ -1567,9 +1567,8 @@ class PortainerBackend:
                       "Portainer may pull the stack's images"),
                 *tight, Phase("stack", stack, f"Portainer brings {env.stack} up from {'its repository' if repository else env.compose}"), *after])
         finally:
-            if rc != 0 and tightened:
-                assert proxy is not None and route is not None
-                log.error(f"what the name does now: {carrierproxy.state(proxy, route)}")
+            if rc != 0 and proxy is not None and route is not None:
+                log.error(f"what the name does now: {carrierproxy.after_red(proxy, route, begun)}")
         return rc
 
     def destroy(self, env: "Environment") -> int:

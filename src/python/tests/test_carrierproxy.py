@@ -421,7 +421,7 @@ def held(monkeypatch):
 
     def deploy(target, text, values, *, pull):
         assert not pull, "a proxy that is there would need the registry"
-        it.update(text=text, values=values)
+        it.update(text=text, values=portainer.written(values))
         return "stack updated"
 
     monkeypatch.setattr(portainer, "find_stack", lambda target: None if it["text"] is None else {
@@ -460,7 +460,7 @@ def test_a_value_arrives_as_it_is_or_is_refused(held, monkeypatch) -> None:
     assert held["values"] == {"CF_DNS_API_TOKEN": "a$$b$$$$c"}
     for value in ("a #b", "a\nb", "'a'", '"a"', "#a"):
         monkeypatch.setenv("CF_DNS_API_TOKEN", value)
-        with pytest.raises(carrierproxy.ProxyError, match="value of CF_DNS_API_TOKEN would not reach") as refused:
+        with pytest.raises(portainer.PortainerError, match="value of CF_DNS_API_TOKEN would not arrive") as refused:
             carrierproxy.install(TARGET, CERTIFICATES)
         assert value not in str(refused.value)
 
@@ -830,20 +830,58 @@ def test_a_name_somebody_holds_leaves_the_stack_untouched(calls, monkeypatch) ->
     assert rc != 0 and seen == []
 
 
-def test_a_red_deployment_says_what_a_stricter_name_does_now(calls, monkeypatch, capsys) -> None:
+@pytest.mark.parametrize(("red", "deployed"), [("check", False), ("tighten", False), ("stack", True), ("closed", True), ("register", True)])
+def test_every_red_deployment_says_what_the_name_does_and_whether_the_stack_was_touched(calls, monkeypatch, capsys, red, deployed) -> None:
     # arrange
-    write, seen = calls
-    monkeypatch.setattr(carrierproxy, "tighten", lambda *_: True)
-    monkeypatch.setattr(carrierproxy, "state", lambda *_: "SHUT, nobody passes")
+    write, _ = calls
+    asked: "list[tuple[str, bool]]" = []
+    monkeypatch.setattr(carrierproxy, "after_red", lambda _, route, begun: asked.append((route.host, begun)) or "this and that")
 
     def refused(*_, **__):
         raise portainer.PortainerError("no")
-    monkeypatch.setattr(portainer, "deploy_from_repository", refused)
+    monkeypatch.setattr(*((portainer, "deploy_from_repository") if red == "stack" else (carrierproxy, red)), refused)
 
     # act / assert
     with pytest.raises(portainer.PortainerError, match="^no$"):
         _deploy(write(NAMED))
-    assert "what the name does now: SHUT, nobody passes" in "".join(capsys.readouterr())
+    assert asked == [("app.lan", deployed)] and "what the name does now: this and that" in "".join(capsys.readouterr())
+
+
+@pytest.mark.parametrize(("status", "off", "deployed", "shut"), [
+    (200, False, True, True), (0, False, True, True), (503, False, True, True), (401, False, True, False), (302, False, True, False),
+    (200, True, True, False), (200, False, False, False)])
+def test_a_red_deployment_leaves_an_open_name_only_when_its_login_refuses(monkeypatch, status, off, deployed, shut) -> None:
+    # arrange
+    route = ROUTE._replace(login=LOGIN._replace(may_be_off=off))
+    proxy = Proxy(monkeypatch, [route])
+    asked: "list[int]" = []
+    monkeypatch.setattr(carrierproxy, "_login_says", lambda *_: asked.append(1) or status)
+
+    # act
+    said = carrierproxy.after_red(TARGET, route, deployed)
+
+    # assert: asked once, and `state` asks for its own line where nothing was shut
+    assert _shut(proxy.loaded[ROUTE.file]) is shut and ("SHUT, nobody passes" in said) is shut
+    assert len(asked) == (1 if shut or not deployed else 2)
+
+
+def test_a_name_that_could_not_be_shut_is_said_to_be_open(monkeypatch) -> None:
+    # arrange: the proxy cannot be asked, and cannot be told
+    route = ROUTE._replace(login=LOGIN)
+    proxy = Proxy(monkeypatch, [route])
+
+    def silent(*_) -> None:
+        raise carrierproxy.ProxyError("the proxy could not be asked")
+    monkeypatch.setattr(carrierproxy, "_login_says", silent)
+    shut = carrierproxy.after_red(TARGET, route, True)
+    proxy.files[ROUTE.file] = carrierproxy.rendered(route)
+    monkeypatch.setattr(carrierproxy, "_write", silent)
+
+    # act
+    said = carrierproxy.after_red(TARGET, route, True)
+
+    # assert
+    assert "SHUT" in shut and "it may be OPEN" in said and "could not be asked" in said
 
 
 def test_an_open_port_writes_no_route(calls, monkeypatch) -> None:

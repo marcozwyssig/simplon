@@ -285,13 +285,34 @@ def test_a_change_behind_a_link_makes_it_run_again(product, daemon, links, chang
     assert first == [0, 0] and before == 1 and again == 0 and len(daemon.ran) == 2
 
 
-def test_a_link_that_leads_nowhere_in_a_circle_or_to_the_output_ends(product, daemon):
+def test_a_link_that_leads_nowhere_or_in_a_circle_ends(product, daemon):
     # arrange
-    for at, to in {"src/none": "gone", "src/round": "round", "src/self": ".", "src/made": "../gen"}.items():
+    for at, to in {"src/none": "gone", "src/round": "round", "src/self": "."}.items():
         _link(product / at, to)
 
     # act / assert
     assert [_run(inputs=["src"]), _run(inputs=["src"])] == [0, 0] and daemon.ran == ["make"]
+
+
+@pytest.mark.parametrize("to", ["../gen/out", "../build", "../build/deep", "../.git"])
+def test_a_link_into_what_is_built_is_refused_among_the_inputs_and_followed_as_one(product, daemon, capsys, to):
+    # arrange
+    for name in ("build/deep", ".git", "gen"):
+        (product / name).mkdir(parents=True)
+    (product / "build" / "deep" / "a").write_text("1", encoding="utf-8")
+    (product / "gen" / "out").write_text("made", encoding="utf-8")
+    _link(product / "src" / "made", to)
+
+    # act
+    among = _run(inputs=["src"])
+    ran = list(daemon.ran)
+    named = [_run(inputs=["src/made"]), _run(inputs=["src/made"])]
+    (product / "build" / "deep" / "a").write_text("2", encoding="utf-8")
+    changed = _run(inputs=["src/made"])
+
+    # assert
+    assert among == 1 and ran == [] and "src/made, which leads to what is built here" in "".join(capsys.readouterr())
+    assert named == [0, 0] and changed == 0 and len(daemon.ran) == (2 if "build" in to else 1)
 
 
 def test_an_input_nobody_can_say_the_content_of_is_refused_by_name(product, daemon, monkeypatch, capsys):

@@ -4957,11 +4957,15 @@ The proxy can ask the product before each request whether it may pass (si#1408).
   backslash or a sign outside of ASCII in it is asked for all the same; a blank, `%20`, is not one of them.
 - **Every path the login lives on needs its place in `paths:`** when it is not on `port:`. Many a front end answers any path with its page and a 200, and a
   login asked there would let everybody in.
-- **The name opens only after the login was seen refusing** somebody who has not signed in, with a 3xx, a 401 or a 403. `deploy up` asks the address
+- **A name that is shut, or new, opens only after the login was seen refusing** somebody who has not signed in, with a 3xx, a 401 or a 403. `deploy up` asks the address
   itself and gives a product five minutes to start. A 2xx, another answer or none is red, and nobody passes; the next `deploy up` asks again. A product
   that can switch its login off says `may_be_off: true`; then the name opens, and every deployment and `monitor status` warn instead.
 - **A login that is new or changed shuts the name while the stack is deployed**, with a 403 for everybody, and narrower `networks:` hold from before the stack is
   touched. Another `port:` or other `paths:` on a name with a login count as a changed one. When the deployment ends red, that stays, and the message says what the name does. The next green one opens it.
+- **A name that is open with the same login stays open while the stack is deployed**, since every deployment would be an outage otherwise. The login is
+  asked at the end, also when the deployment ends red, and the name is shut unless it refuses. Until then a new version whose login says yes to everybody
+  lets everybody in. A run that is killed in between leaves it so until the next one; `monitor status` shows it.
+- **Do not deploy one environment twice at the same time.** The run that ends later can open a name for a moment that the other one shut.
 - **`headers:` are taken from the answer of the login only.** What a caller sends under such a name reaches the product on no path, the open ones
   included, and neither does the same name with `_` in place of `-`. A header the product relies on and that does not stand here comes from the caller. `Authorization` and `Cookie` may stand here: the login
   still gets the caller's, and the product what the login sets.
@@ -5023,7 +5027,7 @@ comes. So the proxy waits for `wait:` and lets Let's Encrypt decide. Raise it wh
 - **Traefik renews a certificate by itself**, 30 days before it ends. They are on a volume of their own and survive a new version of the proxy.
   `monitor status` shows the day each one ends, and says so when fewer than 14 days are left.
 - **A new `host:`** serves once it has its certificate. The name before goes on until then, and stays when there is none, unless the new route
-  lets in fewer people.
+  lets in fewer people or the environment has another `port:` too. Then the name before ends at once.
 - **Who runs `deploy carrier` without `certificates:` leaves them as they are.** Several manifests can name one carrier, and one of them
   has to say it. Two that say different things are refused while names of the other product have a certificate there. simplon before 0.95.0 does not know this: do not run its `deploy carrier` on such a carrier.
 - **A container on the carrier reaches a name as everybody does**, over its public name on port 443, when its DNS knows the name. A product

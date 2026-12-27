@@ -508,9 +508,9 @@ def _serves(proxy: portainer.PortainerTarget, container: str, text: str) -> bool
     return bool(named) and all(_loaded(proxy, container, name, kind) for name, kind in named)
 
 
-def _still(proxy: portainer.PortainerTarget, container: str, owner: str) -> "set[str]":
-    """The routers of this environment that the proxy has loaded, whatever their content was."""
-    found: set[str] = set()
+def _still(proxy: portainer.PortainerTarget, container: str, owner: str) -> "dict[str, str]":
+    """The routers of this environment that the proxy has loaded, whatever their content was, and the state of each."""
+    found: dict[str, str] = {}
     for kind in ("http", "tcp"):
         code, said = _inside(proxy, container, ["wget", "-q", "-O", "-", f"http://{_LOOPBACK}:{API_PORT}/api/{kind}/"
                                                                          f"routers?per_page=1000&search={owner}"])
@@ -520,7 +520,8 @@ def _still(proxy: portainer.PortainerTarget, container: str, owner: str) -> "set
             listed = None
         if not isinstance(listed, list):
             raise ProxyError(f"the proxy does not say which names it serves: {said.strip()[:200] or f'wget exited {code}'}")
-        found |= {name for one in listed if (name := str(one.get("name")).partition("@")[0]).startswith(f"{owner}-")}
+        found.update((name, str(one.get("status"))) for one in listed
+                     if (name := str(one.get("name")).partition("@")[0]).startswith(f"{owner}-"))
     return found
 
 
@@ -691,7 +692,7 @@ def _local(ip: str) -> bool:
 
 def tighten(proxy: portainer.PortainerTarget, route: Route) -> bool:
     """Before the stack is touched: what stands under this environment's name may let in nobody the declared route would not.
-    Whether that is so because of this deployment or one before it, so that a red one says what the name does now.
+    Whether that is so because of this deployment or one before it.
 
     THE FILE OF AN ENVIRONMENT, and what each half of a deployment makes of it. A run that is killed leaves one of these, never
     anything between them, and the next run goes on from there:
@@ -702,7 +703,9 @@ def tighten(proxy: portainer.PortainerTarget, route: Route) -> bool:
     | both, a killed run    | as if the name before stood alone         | the same                                         |
     | shut                  | shut                                      | open                                             |
 
-    `register` shuts what has a login that was not seen refusing, and opens nothing that somebody else holds."""
+    `register` shuts what has a login that was not seen refusing, and opens nothing that somebody else holds. A deployment that ends
+    red before it does so asks the login too (`after_red`). An open name whose login did not change stays open until then: shutting it
+    would make every deployment an outage."""
     container = _running(proxy)
     text = files(proxy, container).get(route.file)
     if text is None:
@@ -728,9 +731,9 @@ def _put(proxy: portainer.PortainerTarget, container: str, text: str) -> None:
     if held:
         _strike(proxy, container, names[0].file)
         raise ProxyError(f"{names[0].host} was not registered, because this changed while the deployment ran: {held}")
-    routers = {name for part in json.loads(text.partition("\n")[2]).values() for name in part.get("routers", {})}
+    routers = {name: "enabled" for part in json.loads(text.partition("\n")[2]).values() for name in part.get("routers", {})}
     owner = _of_owner(names[0].product, names[0].environment)
-    if not _until(lambda: _still(proxy, container, owner) == routers and _serves(proxy, container, text), LOAD_S):
+    if not _until(lambda: _still(proxy, container, owner) == routers, LOAD_S):
         raise ProxyError(f"the proxy did not take {names[0].host} over within {LOAD_S:.0f}s; {_complaint(proxy, container)}")
 
 
@@ -821,6 +824,27 @@ def register(proxy: portainer.PortainerTarget, route: Route) -> None:
     unknown = unknown_here(route.host)
     if unknown:
         log.warn(unknown)
+
+
+def after_red(proxy: portainer.PortainerTarget, route: Route, deployed: bool) -> str:
+    """What the name does after a deployment that ended red, for its message. Once the stack was touched (`deployed`) another version
+    may answer behind an open name, so its login is asked once, and the name is shut unless it refuses."""
+    if deployed and route.login is not None:
+        try:
+            container = _running(proxy)
+            text = files(proxy, container).get(route.file)
+            if text is not None and not _stands(text)[1]:
+                try:
+                    status = _login_says(proxy, container, route)
+                except ProxyError:
+                    status = 0
+                wrong, may_open = _login_stands(route, status)
+                if not may_open:
+                    _put(proxy, container, _shut(route))
+                    return f"{route.url}: SHUT, nobody passes: {wrong}. `deploy:up` opens it when it is green"
+        except portainer.PortainerError as error:
+            return f"{route.url}: it may be OPEN with a login nobody has checked, because it could not be shut: {error}"
+    return state(proxy, route)
 
 
 def _staying(text: str, route: Route) -> "Route | None":
