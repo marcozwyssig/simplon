@@ -727,8 +727,8 @@ takes a file of yours instead:
    `npm pack flexsearch@0.8.143` fetches one, and npm checks it. The version the theme would load stands in its
    `layouts/_partials/scripts/search.html`; for Mermaid take the one of the image that checks your diagrams, which the
    build names when it runs it.
-2. Put them under `assets/js/` in the site directory, each with the `LICENSE` of its package beside it, and commit them.
-   Mermaid is about 3.5 MB, and about 1 MB in git.
+2. Put them under `assets/js/` in the site directory, and the `LICENSE` of each package under `static/js/`, for example as
+   `mermaid-11.17.0.LICENSE`: Hugo then publishes it beside the script, as the licences ask of a copy. Commit all four. Mermaid is about 3.5 MB, and about 1 MB in git.
 3. Name them in `hugo.yaml`:
 
 ```yaml
