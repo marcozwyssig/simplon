@@ -121,6 +121,14 @@ def test_a_value_that_would_not_arrive_is_refused_before_anything_is_asked(produ
     assert "SHOP_WORD" in str(refused.value) and value not in str(refused.value) and calls[1] == []
 
 
+@pytest.mark.parametrize("value", [" a", "a ", "a\t", "\u00a0a"])
+def test_a_value_with_a_blank_at_an_end_is_refused(value):
+    # act / assert: it is dropped on the way, or compose fails when the document was sent
+    with pytest.raises(portainer.PortainerError, match="SHOP_WORD would not arrive"):
+        portainer.written({"SHOP_WORD": value})
+    assert portainer.written({"SHOP_WORD": "a b", "EMPTY": ""}) == {"SHOP_WORD": "a b", "EMPTY": ""}
+
+
 def test_a_value_with_a_dollar_is_sent_doubled_and_read_back_as_it_was(product, calls, monkeypatch):
     # arrange
     env = product(_document(required=["SHOP_WORD"]))
@@ -132,14 +140,6 @@ def test_a_value_with_a_dollar_is_sent_doubled_and_read_back_as_it_was(product, 
     assert {"name": "SHOP_WORD", "value": "a$$b$$$$c"} in sent
     assert portainer.stack_env({"Env": sent})["SHOP_WORD"] == "a$b$$c"
     assert portainer.stack_env({"Env": sent, "GitConfig": {"URL": "x"}})["SHOP_WORD"] == "a$$b$$$$c"
-
-
-@pytest.mark.parametrize("value", [" a", "a ", "a\t", "\u00a0a"])
-def test_a_value_with_a_blank_at_an_end_is_refused(value):
-    # act / assert: it is dropped on the way, or compose fails when the document was sent
-    with pytest.raises(portainer.PortainerError, match="SHOP_WORD would not arrive"):
-        portainer.written({"SHOP_WORD": value})
-    assert portainer.written({"SHOP_WORD": "a b", "EMPTY": ""}) == {"SHOP_WORD": "a b", "EMPTY": ""}
 
 
 def test_a_stack_portainer_could_not_bring_up_is_red(product, calls):
