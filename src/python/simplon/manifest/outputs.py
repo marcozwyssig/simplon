@@ -90,7 +90,7 @@ def root() -> Path:
     (`tests/test_refusal_census.py`). A caller that already holds the document calls `declared` instead.
     """
     ctx = context.current()
-    return ctx.root / declared(ctx.manifest_data(), str(ctx.manifest_path))
+    return ctx.work / declared(ctx.manifest_data(), str(ctx.manifest_path))
 
 
 def for_kind(kind: str, project: str | None = None) -> Path:
@@ -120,7 +120,7 @@ def for_kind(kind: str, project: str | None = None) -> Path:
     ctx = context.current()
     declared_dir = layout.declared(ctx.manifest_data(), str(ctx.manifest_path)).outputs.get(f"{kind}/{project}")
     if declared_dir is not None:
-        return ctx.root / declared_dir
+        return ctx.work / declared_dir
     return root() / kind / project
 
 
@@ -174,7 +174,7 @@ def home_in_container(mount_point: str) -> str:
 def in_container(mount_point: str, *parts: str) -> str:
     """`<mount point>/<output>/<parts...>`: a path under the output root in CONTAINER coordinates. Pure."""
     ctx = context.current()
-    relative = root().relative_to(ctx.root).as_posix()
+    relative = root().relative_to(ctx.work).as_posix()
     return "/".join([mount_point.rstrip('/'), relative, *parts])
 
 
@@ -224,10 +224,10 @@ def log_directory() -> Path | None:
         # unregistered case is: there is nothing to honour, so the convention applies and nobody needs
         # telling. The kernel is registered against trees that carry no manifest - a scaffolder run
         # mid-write, a unit test - and a line of narration there would be noise on every step.
-        return ctx.root / DEFAULT / "logs"
+        return ctx.work / DEFAULT / "logs"
     try:
         return for_kind("logs")
     except (RuntimeError, ValueError) as broken:
         _warn_once(f"step logs and the run transcript go to '{DEFAULT}/logs' rather than where "
                    f"'{KEY}:' points: {broken}")
-        return ctx.root / DEFAULT / "logs"
+        return ctx.work / DEFAULT / "logs"

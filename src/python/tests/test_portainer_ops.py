@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import io
 
+from types import SimpleNamespace
+
 import pytest
 
-from simplon.adapters import portainer
+from simplon.adapters import instancerecord, portainer
 from simplon.kernel import secrets
 from simplon.manifest import context
 from simplon.tasks import deploy
@@ -27,7 +29,8 @@ TARGET = portainer.PortainerTarget("https://portainer.local", "t", 3, "app-prod"
 
 
 def _stack(status: int, **extra: object) -> dict:
-    return {"Name": "app-prod", "EndpointId": 3, "Id": 7, "Status": status, **extra}
+    return {"Name": "app-prod", "EndpointId": 3, "Id": 7, "Status": status,
+            "Env": [{"name": "SIMPLON_VERSION", "value": "1.4.0"}], **extra}
 
 
 class Stacks(Recorder):
@@ -297,6 +300,8 @@ def _portainer_env(monkeypatch, recorder) -> None:
     env = environments.Environment(name="prod", backend=portainer.BACKEND, description="", stack="app-prod")
     monkeypatch.setattr(deploy, "_portainer_target", lambda where: (env, TARGET))
     monkeypatch.setattr(portainer, "_request", recorder)
+    monkeypatch.setattr(instancerecord, "current_estate", lambda environment: "")
+    monkeypatch.setattr(context, "current", lambda: SimpleNamespace(name="app"))
 
 
 def test_a_stopped_precondition_naming_no_service_of_the_stack_is_refused(monkeypatch) -> None:
@@ -315,7 +320,7 @@ def test_a_run_beside_a_service_that_must_be_stopped_is_refused_with_the_way_to_
     _portainer_env(monkeypatch, Recorder({"/stacks/7/file": {"StackFileContent": DOCUMENT},
                                           "/stacks": [_stack(portainer.STATUS_UP)]}))
     monkeypatch.setattr(portainer, "running_services", lambda _t: {"backend", "proxy"})
-    monkeypatch.setattr(deploy, "_bound_command", lambda task, env: {
+    monkeypatch.setattr(deploy.environments, "bound_command", lambda task, env: {
         "deploy:stop": "./acme.sh prod deploy stop", "deploy:start": "./acme.sh prod deploy start"}[task])
     started: list = []
     monkeypatch.setattr(portainer, "run_once", lambda *a, **k: started.append(a) or 0)
@@ -333,7 +338,7 @@ def test_with_no_stop_command_bound_the_hint_names_the_coordinate_and_portainer(
     # arrange
     from simplon.manifest import environments
 
-    monkeypatch.setattr(deploy, "_bound_command", lambda task, env: "")
+    monkeypatch.setattr(deploy.environments, "bound_command", lambda task, env: "")
     env = environments.Environment(name="prod", backend=portainer.BACKEND, description="", stack="app-prod")
 
     # act

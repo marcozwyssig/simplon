@@ -64,7 +64,7 @@ def collect_logs(into: str = "") -> int:
     except (instancerecord.Unreadable, portainer.PortainerError) as error:
         log.error(f"what runs in '{env.name}' could not be read, so no log was collected: {error}")
         return 1
-    directory = Path(context.current().root) / (into or LOG_DIR)
+    directory = Path(context.current().work) / (into or LOG_DIR)
     for old in directory.glob(f"*{_SUFFIX}"):  # an earlier run's log would read as this one's
         old.unlink()
     if not found.containers:

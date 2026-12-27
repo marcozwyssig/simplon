@@ -42,19 +42,21 @@ SECTION = "artifacts"
 ENTRY = artifactschema.DirectoryEntry
 
 
-def _declared(document: Mapping[str, Any], name: str) -> artifactschema.DirectoryEntry:
+def _declared(document: Mapping[str, Any], name: str,
+              coordinate: str = "release:artifact") -> artifactschema.DirectoryEntry:
     ctx = context.current()
     section = (document.get(SECTION) or {})
     if name not in section:
         raise ValueError(
             f"no artifact '{name}' in {ctx.manifest_path.name}'s `{SECTION}:` section; declared are: "
             f"{', '.join(sorted(section)) or '(none)'}")
-    return artifactsection.entry(section, name, ENTRY, ctx.manifest_path.name, "release:artifact")
+    return artifactsection.entry(section, name, ENTRY, ctx.manifest_path.name, coordinate)
 
 
-def _to_publish(document: Mapping[str, Any], name: str, tag: str) -> tuple[artifactschema.DirectoryEntry, str]:
-    """`release:artifact`'s manifest half, decided with nothing running (si#928): the entry and its tag."""
-    spec, ctx = _declared(document, name), context.current()
+def to_publish(document: Mapping[str, Any], name: str, tag: str,
+               coordinate: str = "release:artifact") -> tuple[artifactschema.DirectoryEntry, str]:
+    """`release:artifact`'s (and, si#1149, `release:library`'s) manifest half, decided with nothing running (si#928): the entry and its tag."""
+    spec, ctx = _declared(document, name, coordinate), context.current()
     given = artifactsection.tag_from(spec.tag, spec.tag_from, f"{ctx.manifest_path.name}: '{SECTION}.{name}'")
     resolved = tag or spec.tag or (artifactsection.read_tag(given, ctx.root) if given is not None else "")
     if not resolved:
@@ -76,7 +78,7 @@ def publish(name: str = "", tag: str = "", also: list[str] | None = None) -> int
     if not name:
         raise ValueError(f"which artifact? pin one with `with: {{ name: ... }}` from the `{SECTION}:` "
                          f"section, or pass --name")
-    spec, resolved = _to_publish(context.current().manifest_data(), name, tag)
+    spec, resolved = to_publish(context.current().manifest_data(), name, tag)
     root = context.current().root
     # `registry`, `repository`, `media_type` and `path` are there: `release:artifact` NEEDS them, and
     # `artifactsection.entry` refused the entry otherwise (si#344 B2). `or ""` is for the type checker.

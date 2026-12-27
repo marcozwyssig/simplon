@@ -2297,7 +2297,7 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
                              product=product, workflow=workflow.key, workflow_extras=workflow.extras, conditions={})
     text = _scripts_once("\n".join(lines).rstrip("\n") + "\n")
 
-    validate(text, where=f"workflow '{workflow.key}'")
+    _ids_fit(validate(text, where=f"workflow '{workflow.key}'"), f"workflow '{workflow.key}'")
     _within_the_limit(text, f"workflow '{workflow.key}'")
     return text
 
@@ -2314,6 +2314,19 @@ def _within_the_limit(text: str, where: str) -> None:
                          f"(500 KB). Take commands out of it: a command with a `ci: {{ cadence: ... }}` gets a workflow file "
                          f"of its own, and jobs declared under `workflows:` can be split over two entries. Each file "
                          f"that crosses between two jobs adds steps on both sides, so fewer of those help too")
+
+
+#: The longest id GitHub takes: it refused a file with a step id of 100 characters and took it with 99 (si#1411).
+MAX_ID = 99
+
+
+def _ids_fit(document: Mapping, where: str) -> None:
+    for name, job in document["jobs"].items():
+        steps = [step.get("id") or "" for step in job.get("steps") or []]
+        if long := next((each for each in (str(name), *steps) if len(each) > MAX_ID), ""):
+            raise ValueError(f"{where}: the id '{long}' in job '{name}' has {len(long)} characters, and GitHub starts no "
+                             f"job of a workflow file with an id over {MAX_ID}. It is made of the names of a job, a "
+                             f"command or an artifact: give the longest of them a shorter one")
 
 
 #: Stands before the name `_dumped_step` gives a script, until `_scripts_once` has read it. YAML writes this character only

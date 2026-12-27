@@ -460,7 +460,7 @@ def test_a_product_that_registered_nothing_is_not_refused_any_more() -> None:
 @pytest.mark.parametrize("environment, fragment", [
     (_environment(carrier=""), "nothing says which Portainer"),
     (_environment(stack=""), "nothing says what the deployment is called"),
-    (_environment(repository=None), "this backend deploys by handing Portainer one to clone"),
+    (_environment(repository=None), "names no `repository:` and no `compose:`"),
 ])
 def test_half_a_chain_is_refused_by_the_key_that_is_missing(environment, fragment) -> None:
     # act / assert

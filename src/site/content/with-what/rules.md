@@ -71,9 +71,21 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 685 | nothing - the declaration had no working meaning |
-| expression rule | 94 | something it could otherwise have said |
-| **all load-time refusals** | **779** | |
+| diagnosis | 696 | nothing - the declaration had no working meaning |
+| expression rule | 100 | something it could otherwise have said |
+| **all load-time refusals** | **796** | |
+
+si#1149 added six diagnoses and six expression rules around `build:library`. The diagnoses: a name nothing declares, a
+manifest without a deployment to pack, and a release that pushes the library before the image it deploys. The rules: a
+library deploys through the backends `portainer` and `docker`, an environment in it has no `proxy:`, whose host is an
+address of one estate, one for Portainer brings its compose file along instead of naming a repository, and a host address
+in `ports:`, a path on the host in `volumes:` or in `directories:` is read from a variable, since it is a place of one
+estate.
+
+si#1149 added one diagnosis: a carrier's `from_estate:` that is neither true nor false.
+
+si#1149 added three diagnoses around `compose:`, the file the kernel sends to Portainer itself: a value that is no path,
+one beside a `repository:`, and one on a backend of the kernel that sends none or without a `stack:`.
 
 si#1321 added three diagnoses around a release aggregate's `ci: { native: }`: a platform GitHub hosts no Linux machine for,
 a platform nothing in the release is built for, and an image with more than one platform left for the `artifacts` job,
@@ -731,7 +743,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 | reach | count | meaning |
 | --- | --- | --- |
 | the kernel is held to it too | 86 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
-| a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
+| a statement about the platform/product seam | 14 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
 **That last row used to say one, and how it got to zero is the point of measuring it.** The rule was
@@ -754,7 +766,7 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **123** coordinates and its own tree places
+rule is asked what it was actually handed. The catalogue holds **125** coordinates and its own tree places
 **20** of them; those 20 are the platform's half - in the merged tree because the catalogue put them there,
 not because this product asked - and all 20 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown

@@ -89,6 +89,7 @@ def test_deploy_run_hands_the_callers_words_on_whole(build, monkeypatch, typed, 
     # arrange: only Portainer is replaced; the CLI and the body are the real ones
     env = environments.Environment(name="prod", backend=portainer.BACKEND, description="", stack="demo")
     monkeypatch.setattr(deploy, "_portainer_target", lambda where: (env, None))
+    monkeypatch.setattr(portainer, "held", lambda target: None)
     seen: list = []
     monkeypatch.setattr(portainer, "run_once", lambda target, service, argv, **k: seen.append(argv) or 0)
 

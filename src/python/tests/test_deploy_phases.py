@@ -178,6 +178,8 @@ def stack(monkeypatch, product):  # noqa: F811
     monkeypatch.setattr(portainer, "check_registry_access", lambda *a: did.append("registry"))
     monkeypatch.setattr(portainer, "deploy_from_repository", lambda *a, **k: did.append("stack") or "stack redeployed")
     monkeypatch.setattr(portainer, "check_stack_access", lambda *a: did.append("access"))
+    monkeypatch.setattr(portainer, "_say_what_ended", lambda *a: None)
+    monkeypatch.setattr(portainer, "find_stack", lambda *a: None)
     monkeypatch.setattr(deploy, "_environment", lambda: env)
     monkeypatch.setattr(deploy, "_estate", lambda: None)
     monkeypatch.setattr(deploy.deployment, "declared", lambda: type("S", (), {"application": "server"})())
@@ -197,7 +199,7 @@ def test_a_red_registry_stops_deploy_up_before_the_stack(capsys, stack, terminal
         raise portainer.PortainerError("no registry entry for ghcr.io")
 
     monkeypatch.setattr(portainer, "check_registry_access", refuse)
-    with pytest.raises(portainer.PortainerError, match="no registry entry"):
+    with pytest.raises(TaskRefused, match="no registry entry"):
         deploy.up("1.4.0")
     assert _states(terminal[0]) == [("registry", "failed"), ("stack", "skipped")] and stack == []
     assert "why deploy:up registry crashed" in capsys.readouterr().out

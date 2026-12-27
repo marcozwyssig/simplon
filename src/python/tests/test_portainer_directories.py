@@ -207,6 +207,8 @@ class FakeDaemon:
 
     def __call__(self, target, method: str, path: str, body: "bytes | None" = None,
                  content_type: str = "application/json") -> io.BytesIO:
+        if path.startswith("/containers/json?all=1"):       # si#1149: the look at the stack once it is up
+            return io.BytesIO(b"[]")
         self.calls.append((method, path))
         for prefix, code in self.fail.items():
             if path.startswith(prefix):

@@ -91,7 +91,7 @@ def test_every_reader_names_a_catalogue_coordinate_a_kind_and_needs_of_that_kind
              for c, needs in artifactschema.NEEDS.items()}
 
     # assert
-    assert len(artifactschema.READERS) == 24
+    assert len(artifactschema.READERS) == 25
     assert unknown == []
     assert set(artifactschema.READERS.values()) <= set(artifactschema.REFINES)
     assert set(artifactschema.NEEDS) == set(artifactschema.READERS)
@@ -117,6 +117,7 @@ def test_a_reader_needs_what_its_body_checked_before_si344_b2():
         "build:nuget-config": ("registry",),
         "build:nuget-restore": ("registry", "image", "project"),
         "build:nuget-pack": ("image", "project", "path"),
+        "release:library": ("registry", "repository", "path"),   # si#1149
         "build:vsix-pack": ("path", "image", "extension"),
         "test:nuget": ("image", "path"),   # si#1315
         "release:nuget": ("registry", "path"),
@@ -224,6 +225,8 @@ def test_every_reader_in_the_model_is_a_coordinate_whose_body_reads_that_kind():
             continue  # shares tasks.choco (ENTRY: the nuget package `build:choco-pack` binds by `name`) and binds `file`
         if coordinate == "test:vsix":
             continue  # tasks.vsix has ENTRY (the vsix `build:vsix-pack` binds by `name`) and `test:vsix` binds `file`, not `name`
+        if coordinate == "build:library":
+            continue  # shares tasks.library (ENTRY: the folder `release:library` binds by `name`) and binds `library`
         if section == "artifacts" and hasattr(module, "ENTRY"):
             readers[coordinate] = module.ENTRY.KIND
 

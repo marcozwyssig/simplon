@@ -43,8 +43,12 @@ LABEL = "simplon.deployment"
 #: The same fields as a Portainer stack's variables. The version is `SIMPLON_VERSION`, which was there before.
 VARIABLE = "SIMPLON_DEPLOYMENT_"
 
-#: Fields an instance need not have: the product declares no `instance:`, or no `cd: estates:`.
-_OPTIONAL = ("instance", "estate")
+#: Fields an instance need not have: the product declares no `instance:`, no `cd: estates:`, or it ran from a
+#: checkout and not from a library.
+_OPTIONAL = ("instance", "estate", "library")
+
+#: si#1149: the library a run came from, `<registry>/<repository>:<version>@<digest>`; the launcher of an estate sets it.
+LIBRARY_ENV = "DELIVERY_LIBRARY"
 
 #: How long docker may take to list containers, and to hand out one container's log.
 _ASK_S = 60.0
@@ -67,6 +71,7 @@ class Record:
     started: str
     instance: str = ""
     estate: str = ""
+    library: str = ""
 
     @property
     def key(self) -> str:
@@ -85,7 +90,8 @@ class Record:
         """The record as a person reads it."""
         return (f"{self.version} since {self.started}, {self.backend}"
                 + (f", instance {self.instance}" if self.instance else "")
-                + (f", estate {self.estate}" if self.estate else ""))
+                + (f", estate {self.estate}" if self.estate else "")
+                + (f", from {self.library}" if self.library else ""))
 
     def _set(self) -> list[tuple[str, str]]:
         return [(field.name, value) for field in fields(self) if (value := getattr(self, field.name))]
@@ -117,6 +123,15 @@ class Found(NamedTuple):
         return self.log(container) if self.log is not None else local_log(container)
 
 
+class Held(NamedTuple):
+    """What lies under the name a deployment is about to take (si#1149): what it is, the record it carries, and whether
+    simplon deployed it at all, which one from before the record says with its version alone."""
+
+    what: str
+    record: "Record | None"
+    simplon: bool
+
+
 # --- writing ----------------------------------------------------------------------------------------
 
 
@@ -125,7 +140,8 @@ def current(env: "Environment", version: "Version") -> Record:
     return Record(product=context.current().name, environment=env.name, backend=env.backend,
                   version=version.tag or version.selector,
                   started=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                  instance=labinstance.declared(), estate=_estate(env.name))
+                  instance=labinstance.declared(), estate=current_estate(env.name),
+                  library=os.environ.get(LIBRARY_ENV, "").strip())
 
 
 def key(environment: str) -> str:
@@ -133,7 +149,7 @@ def key(environment: str) -> str:
     return "/".join(part for part in (context.current().name, environment, labinstance.declared()) if part)
 
 
-def _estate(environment: str) -> str:
+def current_estate(environment: str) -> str:
     """The name of the estate this run deploys, or "" for a product that declares none."""
     document = context.current().manifest_data()
     spec = estates.declared(document)

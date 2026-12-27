@@ -78,6 +78,8 @@ NOT_A_SURFACE = {
     "manifest.load": "asks whether a group is a collapsed flat group or a group-default namesake, to build "
                      "the argv a qualified `depends_on` word runs by (si#580, `Manifest.argv_for`) - it "
                      "renders nothing",
+    "cli.library": "asks which command a line names, to check the values it needs before it runs (si#1149) - it "
+                   "renders no group description",
 }
 
 #: The platform's tree. Every group lives here because that is what the kernel's own catalogue does and

@@ -12,7 +12,8 @@ Resolution honours two kernel-owned env vars (the DELIVERY_* namespace, netctl#5
 OVERRIDE the product-derived defaults:
   - ``DELIVERY_PRODUCT_ROOT`` - the repo root (a relocated checkout, or a test harness pointing at a
     fixture tree);
-  - ``DELIVERY_MANIFEST``     - the manifest file path.
+  - ``DELIVERY_MANIFEST``     - the manifest file path;
+  - ``DELIVERY_WORK_ROOT``    - where a run writes, when that is not the root (si#1149).
 Product toggles keep their own ``<PRODUCT>_*`` namespace and never leak in here.
 
 A PRODUCT WRITES ITS MANIFEST AS YAML OR AS A FIRN MODEL (si#1333), never both. `<root>/<product>.yaml` is
@@ -41,6 +42,8 @@ from simplon.manifest import treeform as _treeform
 
 ROOT_ENV = "DELIVERY_PRODUCT_ROOT"
 MANIFEST_ENV = "DELIVERY_MANIFEST"
+#: si#1149: where a run writes, for a product whose root is an installed library and read-only.
+WORK_ENV = "DELIVERY_WORK_ROOT"
 
 #: The ACTIVE environment's name, mirrored into the kernel's own namespace by ``simplon.cli.main``
 #: (si#148 item 4). Unlike the two above it is not a resolution INPUT and overrides nothing - it is a
@@ -252,6 +255,13 @@ class ProductContext:
     name: str
     root: Path
     manifest_path: Path
+    work_root: Path | None = None
+
+    @property
+    def work(self) -> Path:
+        """The directory a run WRITES below; `root` is the one it reads (si#1149). The same in a checkout. A command
+        run from a published library has its root in the installed package, which stays as it was fetched."""
+        return self.work_root or self.root
 
     def manifest_data(self) -> dict:
         """The RAW manifest mapping, for the product's OWN build-data sections that the CLI engine ignores
@@ -384,13 +394,15 @@ class ProductContext:
         env_root = os.environ.get(ROOT_ENV, "").strip()
         env_manifest = os.environ.get(MANIFEST_ENV, "").strip()
         root = Path(env_root) if env_root else root
+        env_work = os.environ.get(WORK_ENV, "").strip()
+        work = Path(env_work) if env_work else None
         if env_manifest:
-            return cls(name=name, root=root, manifest_path=Path(env_manifest))
+            return cls(name=name, root=root, manifest_path=Path(env_manifest), work_root=work)
         # A product that builds its context by hand still names `<product>.yaml`; with a model there and no such
         # file, the model is the manifest (si#1333).
         if not manifest_path.is_file():
             manifest_path = model_path(name, root) or manifest_path
-        return cls(name=name, root=root, manifest_path=manifest_path)
+        return cls(name=name, root=root, manifest_path=manifest_path, work_root=work)
 
 
 _current: ProductContext | None = None
