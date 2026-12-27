@@ -754,7 +754,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `lab_egress:` | the lab egress helper | the host interface a lab reaches the outside through |
 | `layout:` | `build:toolchain`, `test:*`, `docs:acceptance` | where inside your tree a containerised command runs, and which directory holds the tests above the acceptance line, and (si#936) the `src/<technology>/<project>` template and its project maps |
 | `merge:` | the derived auto-merge workflow (si#874) | `auto`, the only value: the kernel derives `auto-merge.yml`, which merges a labelled pull request once every run for its commit is green |
-| `nexus:` | the `nexus` commands | the proxy repositories, the compose file and the container this product runs |
+| `nexus:` | the `nexus` commands of a product that runs a Nexus of its own | the proxy repositories, the compose file and the container this product runs |
 | `node:` | `support:install` | only with `node` in `toolchains:`, and then required (si#921): `version:`, the Node release (`x.y.z`) `support install` puts into `build/tools/node-v<version>/`, with `node`, `npm` and `npx` linked into `build/tools/bin`. The kernel pins no Node of its own, so `node` declared without a version is refused naming the section, and so is a version that is not `x.y.z` and a `node:` section without the toolchain |
 | `output:` | every producing coordinate | the one directory this product's build writes into, as `<output>/<kind>/`. Defaults to `build` |
 | `releases:` | `test:release-notes` | `page:`, `from:` and `complete_from:`, the three values that gate says what it measures against |
@@ -4816,6 +4816,65 @@ What to know before using it:
   `X-Forwarded-For`; over `https_port:` it does not reach the product.
 - `networks:` judges the address that reaches the carrier. Behind another proxy or NAT that is the other machine's.
 - Not measured: a proxy inside an unprivileged LXC, and a client on another machine.
+
+### `nexus:` on a carrier - the network's package server
+
+One server in the network keeps a copy of every public package and image the builds load (si#1393): Sonatype Nexus Repository,
+Community Edition, with a PostgreSQL beside it. **One repository declares it**, the one that describes the network; a
+product declares nothing.
+
+```firn
+carriers machines typeOf Carriers {
+  key = "carriers"
+  entry packages typeOf Carrier {
+    key = "packages"
+    portainer portainer typeOf CarrierPortainer { url_from = "PACKAGES" }
+    nexus server typeOf CarrierNexus {
+      port = 8081
+      keep_days = 30
+      password_from = "PACKAGES_NEXUS"
+    }
+  }
+}
+```
+
+A `proxmox` block beside them makes the machine too. **Give it a machine of its own:** Nexus only warns when it is full, so
+the disk is the one limit that holds. 4 CPUs, 6 GB of memory and 200 GB of disk are a reasonable start.
+
+| key | meaning |
+| --- | --- |
+| `port` | where the server answers, over HTTP. Required |
+| `keep_days` | after how many days without a request a package is removed. Required |
+| `password_from` | a PREFIX: `PACKAGES_NEXUS` reads the administrator's password from `PACKAGES_NEXUS_PASSWORD`. Required |
+| `docker_hub_from` | a PREFIX for an account at Docker Hub, `_USER` and `_PASSWORD`. Everybody in the network reads what this account can read, so take one without private images; the kernel cannot check that |
+| `repositories` | further ones, each with `name`, `format` (docker, maven, npm, nuget, pypi, raw) and `upstream` |
+
+Every server has `docker-hub`, `ghcr`, `npm`, `pypi`, `maven-central`, `gradle-plugins`, `nuget`, `files-github` and
+`files-nodejs`. The names are fixed, because everybody who loads through the server derives an address from them.
+
+**`deploy carrier` does all of it, except agreeing.** The first run brings the server up, sets the password, creates the
+repositories, lets everybody read them and sets up the nightly cleanup. It then ends red with *"it waits for a person"*:
+Nexus gives out no file before somebody has accepted its licence and the notice that it sends usage data to Sonatype.
+simplon does neither. Sign in as the message says, decide, and run the command again. It is green when every repository
+of the kernel has given a file. A run after that writes only what differs from the model, and says so when nothing does. What
+somebody added by hand is named and stays. With `docker_hub_from` that repository is written each time, since Nexus does not show the
+password it has.
+
+**On each machine that should use it**, set `DELIVERY_NEXUS_URL=http://<name>:8081`. Without it a machine loads from the
+internet, as before.
+
+**`support nexus status`** (the task `support:nexus`) says how the server is doing: licence, components and requests
+against the limits of the edition (40,000 and 100,000 a day; above either it stores nothing new), the disk, and a file of each
+repository. It is red when one of them is not well. In a product it says what this machine gets from the address it was given.
+
+What to know before using it:
+
+- **It holds copies of public packages only.** Private images and packages are loaded from where they are, with the job's own token.
+- **No backup is needed.** After a loss run `deploy carrier` again and accept the licence again. Before a newer Nexus starts,
+  its database is dumped into the volume `simplon-nexus-dumps`; Nexus has no way back but that dump.
+- **It needs the internet, also for itself.** After 30 days in which it could not report its usage it stores nothing new.
+- A repository added with `repositories` is not checked with a file, because the kernel knows none.
+- Not measured: everything behind the licence, and a server inside an unprivileged LXC.
 
 ### `deploy:` - which version a deployment is deploying
 

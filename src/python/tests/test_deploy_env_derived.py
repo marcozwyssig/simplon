@@ -88,6 +88,8 @@ def test_the_coordinates_are_read_off_the_catalogues_body_table():
     assert deploy.READS == {deploy_up.DeployUp.KEY: "simplon.tasks.deploy:up",
                             deploy_down.DeployDown.KEY: "simplon.tasks.deploy:down",
                             deploy_carrier.DeployCarrier.KEY: "simplon.tasks.carrier:up",
+                            # si#1393: its `status` asks the declared package server
+                            "support:nexus": "simplon.tasks.nexus:nexus_cmd",
                             # si#922: the stack operations
                             deploy_stop.DeployStop.KEY: "simplon.tasks.deploy:stop",
                             deploy_start.DeployStart.KEY: "simplon.tasks.deploy:start",

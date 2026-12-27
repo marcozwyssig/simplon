@@ -48,7 +48,7 @@ from typing import Callable, Iterator, Mapping
 
 from simplon.model import carrierspec
 from simplon.manifest import context, environments
-from simplon.adapters import carrierproxy, docker, hostpath, portainer
+from simplon.adapters import carriernexus, carrierproxy, docker, hostpath, nexusapi, nexusclient, portainer
 from simplon.kernel import log, run, secrets, steps
 from simplon.tasks import proxmoxapi
 
@@ -144,7 +144,7 @@ def _carrier_of(document: dict, env_name: str = "") -> ("tuple[environments.Envi
     """The environment being targeted and the carrier it points at, or a refusal that says which is
     missing. Both halves are read from the ONE manifest, so nothing here can disagree with `support
     environments`. Handed the DOCUMENT, so the refusal census walks it (si#928). The machine is None on a carrier
-    somebody else built that declares a `proxy:` (si#1338), which is then all there is to set up."""
+    somebody else built that declares a `proxy:` (si#1338) or a `nexus:` (si#1393), which is then all there is to set up."""
     where = context.current().manifest_path.name
     declared = carrierspec.declared(document, where)
 
@@ -160,7 +160,7 @@ def _carrier_of(document: dict, env_name: str = "") -> ("tuple[environments.Envi
                 f"carrier is declared once under `{carrierspec.SECTION}:` and pointed at from here")
         raise SystemExit(1)
     carrier = declared[environment.carrier]
-    if carrier.proxmox is None and not carrier.proxy:
+    if carrier.proxmox is None and not carrier.proxy and carrier.nexus is None:
         # si#280: a carrier may now be a Portainer somebody else built. Every other command reaching a
         # carrier goes through `carrier.portainer`; this one is the machine-maker, so it is the one
         # place the absence has to be a refusal - and it names the alternative, because the reader is
@@ -168,7 +168,7 @@ def _carrier_of(document: dict, env_name: str = "") -> ("tuple[environments.Envi
         log.die(f"carrier '{carrier.name}' declares no `proxmox:`, so there is no machine for this "
                 f"command to make - it names a Portainer that already exists. Deploy to it with "
                 f"`deploy up` and leave the machine to whoever built it; add `proxmox:` only if you "
-                f"want the kernel to create one, or `proxy: {{}}` to have the shared proxy set up there")
+                f"want the kernel to create one, or `proxy: {{}}` or `nexus:` to have the shared proxy or the package server set up there")
         raise SystemExit(1)
     # The machine travels with the carrier rather than being read off it again downstream. That is
     # what makes the refusal above a NARROWING and not an assertion nobody can ever see fail: every
@@ -204,7 +204,7 @@ def variable_roles(document: dict) -> dict[str, str]:
     that is exactly the launcher whose operator needs to hear it is gone. Every environment's
     carrier counts, whatever backend drives the environment, because the launcher is rendered once for all
     of them; a carrier with no `proxmox:` reads its Portainer's address and token when it declares a `proxy:`
-    (si#1338), and nothing otherwise, since `_carrier_of` refuses it. A carrier this document does not declare is left to `_carrier_of` to refuse.
+    (si#1338) or a `nexus:` (si#1393), and nothing otherwise, since `_carrier_of` refuses it. A carrier this document does not declare is left to `_carrier_of` to refuse.
     """
     if environments.matrix_section(document)["environments"] is None:
         return {}
@@ -213,8 +213,10 @@ def variable_roles(document: dict) -> dict[str, str]:
     roles: dict[str, str] = {}
     for environment in registry.environments.values():
         carrier = declared.get(environment.carrier) if environment.carrier else None
-        if carrier is not None and carrier.proxy and carrier.portainer is not None:
+        if carrier is not None and carrier.portainer is not None and (carrier.proxy or carrier.nexus is not None):
             roles.update(portainer.target_roles(carrier.portainer.url_from))
+        if carrier is not None and carrier.nexus is not None:
+            roles.update(carriernexus.variable_roles(carrier.nexus))
         if carrier is None or carrier.proxmox is None:
             continue
         if carrier.portainer is not None:
@@ -1281,8 +1283,16 @@ def up(environment: str = "") -> int:
     implementation that named the machine after the environment would have quietly ruled that out.
     """
     environment_, carrier, machine = _carrier_of(context.current().manifest_data(), environment)
+    stacks = [_proxy_phase(carrier)] if carrier.proxy else []
+    if carrier.nexus is not None:
+        try:
+            stacks += _nexus_phases(carrier, carrier.nexus, carriernexus.password(carrier.nexus),
+                                    carriernexus.docker_hub(carrier.nexus))
+        except portainer.PortainerError as error:  # asked before anything is made
+            log.die(f"carrier '{carrier.name}': {error}")
+            return 1
     if machine is None:
-        return steps.run_phases("deploy:carrier", [_proxy_phase(carrier)])
+        return steps.run_phases("deploy:carrier", stacks)
     check_no_password(machine)
     # Called for its REFUSALS, not for its value: the password now reaches Ansible through the
     # environment, and what this returns is thrown away. Reading it here all the same is what stops a
@@ -1354,8 +1364,7 @@ def up(environment: str = "") -> int:
     if halves:
         phases += [steps.Phase("address", reached, "The address Proxmox reports for it"),
                    steps.Phase("docker", installed, f"Ansible installs docker, {', '.join(halves)}")]
-    if carrier.proxy:
-        phases.append(_proxy_phase(carrier))
+    phases += stacks
     try:
         rc = steps.run_phases("deploy:carrier", phases)
     finally:
@@ -1373,17 +1382,23 @@ def up(environment: str = "") -> int:
     return rc
 
 
+def _stack_target(carrier: carrierspec.Carrier, stack: str, what: str) -> "portainer.PortainerTarget | None":
+    """Where the carrier's own `stack` goes, or None after saying why it cannot be set up yet."""
+    try:
+        # `from_carrier` lets an exported PORTAINER_STACK win, and that names an application's stack
+        return replace(portainer.PortainerTarget.from_carrier(carrier, stack), stack_name=stack)
+    except portainer.PortainerError as error:
+        log.error(f"{what} is not set up yet: {error} On a carrier made just now the token is the one shown at the end of "
+                  f"this run; set it and run this command again")
+        return None
+
+
 def _proxy_phase(carrier: carrierspec.Carrier) -> steps.Phase:
     """The shared proxy as a stack in the carrier's Portainer (si#1338). Through Portainer's API and not by a play,
     so a Portainer somebody else built gets it too."""
     def proxied() -> int:
-        try:
-            # `from_carrier` lets an exported PORTAINER_STACK win, and that names an application's stack
-            target = replace(portainer.PortainerTarget.from_carrier(carrier, carrierproxy.STACK),
-                             stack_name=carrierproxy.STACK)
-        except portainer.PortainerError as error:
-            log.error(f"the proxy is not set up yet: {error} On a carrier made just now the token is the one shown at the "
-                      f"end of this run; set it and run this command again")
+        target = _stack_target(carrier, carrierproxy.STACK, "the proxy")
+        if target is None:
             return 1
         try:
             log.ok(carrierproxy.install(target))
@@ -1393,6 +1408,57 @@ def _proxy_phase(carrier: carrierspec.Carrier) -> steps.Phase:
         return 0
 
     return steps.Phase("proxy", proxied, "The shared proxy answers on the carrier")
+
+
+def _nexus_phases(carrier: carrierspec.Carrier, nexus: carrierspec.Nexus, secret: str,
+                  login: "tuple[str, str] | None") -> "list[steps.Phase]":
+    """The network's package server as a stack in the carrier's Portainer (si#1393): up, as declared, and serving. The last
+    one is red until a person has agreed to what only a person may agree to."""
+    waiting: list[str] = []
+
+    def within(work: "Callable[[portainer.PortainerTarget], int]") -> int:
+        target = _stack_target(carrier, carriernexus.STACK, "the package server")
+        if target is None:
+            return 1
+        try:
+            return work(target)
+        except portainer.PortainerError as error:
+            log.error(f"carrier '{carrier.name}': {error}")
+            return 1
+
+    def started(target: portainer.PortainerTarget) -> int:
+        if carrier.proxmox is None:
+            log.warn("the package server shares this machine's disk with everything else on it. Nexus only warns when it "
+                     "is full, so a machine of its own is the safer place")
+        log.ok(carriernexus.bring_up(target, nexus))
+        return 0
+
+    def declared(target: portainer.PortainerTarget) -> int:
+        nonlocal waiting
+        done = carriernexus.set_up(target, nexus, secret, login)
+        waiting = done.waiting
+        for item in done.items:
+            (log.error if item.failed else log.ok if item.wrote else log.info)(item.line())
+        for note in done.notes:
+            log.warn(note)
+        if nexusapi.failures(done.items):
+            return 1
+        if not any(item.wrote for item in done.items):
+            log.ok("the package server is as declared, nothing was changed")
+        return 0
+
+    def serving(target: portainer.PortainerTarget) -> int:
+        if waiting:
+            log.error(carriernexus.please_agree(target, nexus, waiting))
+            return 1
+        served = carriernexus.proven(target)
+        for name, verdict in served:
+            (log.ok if verdict.serves is nexusclient.Serves.YES else log.error)(f"repository {name}: {verdict.said}")
+        return 0 if all(verdict.serves is nexusclient.Serves.YES for _, verdict in served) else 1
+
+    return [steps.Phase("nexus", lambda: within(started), "Nexus and its database run and take writes"),
+            steps.Phase("repositories", lambda: within(declared), "What the model declares is on the server"),
+            steps.Phase("serving", lambda: within(serving), "Everybody can load one file of each repository")]
 
 
 def _address(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token: str) -> str:

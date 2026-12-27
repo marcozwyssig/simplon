@@ -46,6 +46,7 @@ general list stays the way out if a third arrives that it cannot carry.
 from __future__ import annotations
 
 import re
+import urllib.parse
 from typing import Mapping, NamedTuple
 
 #: The manifest section this module owns.
@@ -76,6 +77,16 @@ PORTAINER_KEYS = ("url_from", "endpoint", "insecure")
 RUNNER_KEYS = ("repository", "labels", "token_from")
 #: si#1338. The block is the switch and takes no key: the proxy listens on 80 and 443, or it is not shared.
 PROXY_KEYS: tuple[str, ...] = ()
+#: si#1393. `password_from:` and `docker_hub_from:` are PREFIXES: `PACKAGES` reads `PACKAGES_PASSWORD`, `HUB` reads
+#: `HUB_USER` and `HUB_PASSWORD`.
+NEXUS_KEYS = ("port", "keep_days", "password_from", "docker_hub_from", "repositories")
+NEXUS_REPOSITORY_KEYS = ("name", "format", "upstream")
+#: What `format:` may say: the formats the kernel knows how to create. apt is not among them, because an apt repository
+#: also needs a distribution, and every Dockerfile would have to be told about it.
+NEXUS_FORMATS = ("docker", "maven", "npm", "nuget", "pypi", "raw")
+
+#: Nexus' own rule for a repository's name.
+_NEXUS_NAME = re.compile(r"[A-Za-z0-9-][A-Za-z0-9._-]*")
 
 #: GitHub's own characters for `owner/name` (si#815): an owner is letters, digits and `-`, a repository's
 #: name adds `.` and `_`.
@@ -159,6 +170,39 @@ class Runner(NamedTuple):
     token_from: str
 
 
+class NexusRepository(NamedTuple):
+    """One repository of the package server: a copy of what `upstream` serves, filled as it is asked for."""
+
+    name: str
+    format: str
+    upstream: str
+
+
+#: The repositories every server the kernel sets up has. THE NAMES ARE FIXED, because everybody who loads through the
+#: server derives an address from them.
+NEXUS_REPOSITORIES: tuple[NexusRepository, ...] = (
+    NexusRepository("docker-hub", "docker", "https://registry-1.docker.io"),
+    NexusRepository("ghcr", "docker", "https://ghcr.io"),
+    NexusRepository("npm", "npm", "https://registry.npmjs.org/"),
+    NexusRepository("pypi", "pypi", "https://pypi.org/"),
+    NexusRepository("maven-central", "maven", "https://repo1.maven.org/maven2/"),
+    NexusRepository("gradle-plugins", "maven", "https://plugins.gradle.org/m2/"),
+    NexusRepository("nuget", "nuget", "https://api.nuget.org/v3/index.json"),
+    NexusRepository("files-github", "raw", "https://github.com/"),
+    NexusRepository("files-nodejs", "raw", "https://nodejs.org/dist/"),
+)
+
+
+class Nexus(NamedTuple):
+    """The package server's half (si#1393). `repositories` are the kernel's and then the added ones."""
+
+    port: int
+    keep_days: int
+    password_from: str
+    docker_hub_from: str = ""
+    repositories: tuple[NexusRepository, ...] = NEXUS_REPOSITORIES
+
+
 class Carrier(NamedTuple):
     """One named carrier: a machine, and what the kernel installs on it - and either half may be absent.
 
@@ -196,6 +240,8 @@ class Carrier(NamedTuple):
     runner: "Runner | None" = None
     #: Whether this carrier has the shared proxy (si#1338), so that its environments can be reached under names.
     proxy: bool = False
+    #: The network's package server, when it stands on this carrier (si#1393).
+    nexus: "Nexus | None" = None
 
 
 def _block(spec: Mapping, key: str, allowed: tuple[str, ...], where: str) -> Mapping:
@@ -222,7 +268,8 @@ def _what(key: str) -> str:
     return {"proxmox": "which node the carrier stands on",
             "portainer": "where the Portainer on it answers",
             "runner": "which repository the runner on it registers on",
-            "proxy": "whether it has the shared proxy (write `proxy: {}`)"}.get(key, f"the `{key}:` half")
+            "proxy": "whether it has the shared proxy (write `proxy: {}`)",
+            "nexus": "how the package server on it is set up"}.get(key, f"the `{key}:` half")
 
 
 def _carrier(name: str, spec: object, where: str) -> Carrier:
@@ -271,6 +318,14 @@ def _carrier(name: str, spec: object, where: str) -> Carrier:
                 f"{where} declares a `proxy:` and no `portainer:`. The proxy is a stack in that Portainer, so nothing "
                 f"could set it up; add the `portainer:` half, or strike `proxy:`")
 
+    nexus = None
+    if "nexus" in spec:
+        nexus = _nexus(_block(spec, "nexus", NEXUS_KEYS, where), where)
+        if "portainer" not in spec:
+            raise ValueError(
+                f"{where} declares a `nexus:` and no `portainer:`. The package server is a stack in that Portainer, so "
+                f"nothing could set it up; add the `portainer:` half, or strike `nexus:`")
+
     if "portainer" not in spec:
         if machine is None:
             # NEITHER HALF. Each absence is a statement on its own; both at once state nothing at all,
@@ -309,7 +364,65 @@ def _carrier(name: str, spec: object, where: str) -> Carrier:
     return Carrier(name=name, proxmox=machine,
                    portainer=Portainer(url_from=url_from, endpoint=endpoint,
                                        insecure=_insecure(portainer, "portainer", where)),
-                   runner=runner, proxy="proxy" in spec)
+                   runner=runner, proxy="proxy" in spec, nexus=nexus)
+
+
+def _nexus(block: Mapping, where: str) -> Nexus:
+    """The package server's half, validated (si#1393). No default for the port and the days: the first is what everybody
+    else has to write down, the second decides what is deleted."""
+    at = f"{where}'s `nexus:`"
+    if block.get("port") is None:
+        raise ValueError(f"{at} declares no `port:`, so nothing says where the server answers")
+    port = block["port"]
+    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+        raise ValueError(f"{at} `port:` must be a number from 1 to 65535, got {port!r}")
+    if block.get("keep_days") is None:
+        raise ValueError(f"{at} declares no `keep_days:`, so nothing says after how many days without a request a "
+                         f"package is removed")
+    keep = block["keep_days"]
+    if not isinstance(keep, int) or isinstance(keep, bool) or keep < 1:
+        raise ValueError(f"{at} `keep_days:` must be a whole number of days, at least 1, got {keep!r}")
+    password_from = str(block.get("password_from") or "").strip()
+    if not password_from:
+        raise ValueError(f"{at} declares no `password_from:`, so nothing says where the administrator's password is read "
+                         f"from. It is a PREFIX, not a value: `password_from: PACKAGES` means PACKAGES_PASSWORD")
+    added = block.get("repositories") or ()
+    if not isinstance(added, (list, tuple)) or not all(isinstance(entry, Mapping) for entry in added):
+        raise ValueError(f"{at} `repositories:` must be a list of `{{name, format, upstream}}` entries")
+    repositories: tuple[NexusRepository, ...] = NEXUS_REPOSITORIES
+    for entry in added:
+        one = _nexus_repository(entry, at)
+        # Nexus compares names without their case
+        if any(one.name.lower() == known.name.lower() for known in repositories):
+            raise ValueError(f"{at} `repositories:` names {one.name} twice; the kernel's own are "
+                             f"{', '.join(known.name for known in NEXUS_REPOSITORIES)}")
+        repositories = (*repositories, one)
+    return Nexus(port, keep, password_from, str(block.get("docker_hub_from") or "").strip(), repositories)
+
+
+def _nexus_repository(entry: Mapping, at: str) -> NexusRepository:
+    """One added repository."""
+    unknown = sorted(str(key) for key in entry if key not in NEXUS_REPOSITORY_KEYS)
+    if unknown:
+        raise ValueError(f"{at}: an entry of `repositories:` does not take {', '.join(unknown)}, it takes "
+                         f"{', '.join(NEXUS_REPOSITORY_KEYS)}")
+    said = {key: str(entry.get(key) or "").strip() for key in NEXUS_REPOSITORY_KEYS}
+    for key, value in said.items():
+        if not value:
+            raise ValueError(f"{at}: an entry of `repositories:` ({said['name'] or 'without a name'}) names no `{key}:`")
+    if not _NEXUS_NAME.fullmatch(said["name"]):
+        raise ValueError(f"{at}: {said['name']!r} is no name Nexus accepts for a repository: letters, digits, `-`, `_` "
+                         f"and `.`, not starting with `_` or `.`")
+    if said["format"] not in NEXUS_FORMATS:
+        raise ValueError(f"{at}: the repository {said['name']} has the format {said['format']!r}, and the kernel does not "
+                         f"know how to create it; it takes {', '.join(NEXUS_FORMATS)}")
+    address = urllib.parse.urlsplit(said["upstream"])
+    if address.scheme not in ("http", "https") or not address.hostname:
+        raise ValueError(f"{at}: the `upstream:` of {said['name']} is no http address")
+    if address.username is not None or address.password is not None:
+        raise ValueError(f"{at}: the `upstream:` of {said['name']} carries a login. Everybody in the network may read what "
+                         f"the server copies, so only public packages belong there")
+    return NexusRepository(said["name"], said["format"], said["upstream"])
 
 
 def _runner(block: Mapping, name: str, where: str) -> Runner:

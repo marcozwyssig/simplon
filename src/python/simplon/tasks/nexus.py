@@ -23,8 +23,11 @@ def nexus_cmd(member: str | None = None) -> int:
     """Drive the LAN Sonatype Nexus artefact proxy (netctl#948): `up` / `down` start and stop the
     long-lived service from the compose file the manifest names, `status` reports container state AND
     whether the EULA is accepted and anonymous read enabled (a GREEN container that answers 403 is the
-    failure mode people hit), `repos` creates the proxy repositories this product needs, `cleanup` sets the
-    Nexus cleanup policies that keep the blob-store volume from growing unbounded (netctl#994). A bare
+    failure mode people hit), `repos` creates the proxy repositories this product needs, `cleanup` sets
+    up the nightly tasks that keep the blob-store volume from growing unbounded (netctl#994).
+
+    A product without a `nexus:` section has no service of its own, and `status` then answers for the network's package
+    server (si#1393): as its administrator in the repository that declares it, as anybody elsewhere. A bare
     call lists the members - pure group logic, no default action.
 
     `status` asks its reachability question from BOTH vantage points and reports them separately

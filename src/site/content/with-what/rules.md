@@ -71,9 +71,13 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 685 | nothing - the declaration had no working meaning |
-| expression rule | 94 | something it could otherwise have said |
-| **all load-time refusals** | **779** | |
+| diagnosis | 697 | nothing - the declaration had no working meaning |
+| expression rule | 96 | something it could otherwise have said |
+| **all load-time refusals** | **793** | |
+
+si#1393 added twelve diagnoses and two expression rules around `nexus:`, the network's package server on a carrier. The
+diagnoses: a server nothing could be set up from. The expression rules: a key an added repository does not take, and an
+upstream address with a login in it, since everybody in the network may read what the server copies.
 
 si#1321 added three diagnoses around a release aggregate's `ci: { native: }`: a platform GitHub hosts no Linux machine for,
 a platform nothing in the release is built for, and an image with more than one platform left for the `artifacts` job,
@@ -730,7 +734,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 86 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 88 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

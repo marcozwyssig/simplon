@@ -265,6 +265,15 @@ adapters typeOf simplon.architecture.Component {
   module m_adapters_carrierproxy typeOf simplon.architecture.Module {
     path = "adapters.carrierproxy"
   }
+  module m_adapters_carriernexus typeOf simplon.architecture.Module {
+    path = "adapters.carriernexus"
+  }
+  module m_adapters_nexusapi typeOf simplon.architecture.Module {
+    path = "adapters.nexusapi"
+  }
+  module m_adapters_nexusclient typeOf simplon.architecture.Module {
+    path = "adapters.nexusclient"
+  }
   module m_adapters_instancerecord typeOf simplon.architecture.Module {
     path = "adapters.instancerecord"
   }

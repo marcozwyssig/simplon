@@ -464,6 +464,23 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("carrierspec", "_block", "so nothing says"): DIAGNOSIS,
     # si#1338: the proxy is a stack in the carrier's Portainer, so without one nothing could set it up.
     ("carrierspec", "_carrier", "declares a `proxy:` and no `portainer:`"): DIAGNOSIS,
+    # si#1393: the same for the package server, and then what a server could not be set up with. Two are expression
+    # rules: a misspelt key would leave a wrong word unread, and an upstream with a login would work, and show everybody
+    # in the network what that login may see.
+    ("carrierspec", "_carrier", "declares a `nexus:` and no `portainer:`"): DIAGNOSIS,
+    ("carrierspec", "_nexus", "declares no `port:`"): DIAGNOSIS,
+    ("carrierspec", "_nexus", "a number from 1 to 65535"): DIAGNOSIS,
+    ("carrierspec", "_nexus", "declares no `keep_days:`"): DIAGNOSIS,
+    ("carrierspec", "_nexus", "a whole number of days, at least 1"): DIAGNOSIS,
+    ("carrierspec", "_nexus", "declares no `password_from:`"): DIAGNOSIS,
+    ("carrierspec", "_nexus", "`repositories:` must be a list of"): DIAGNOSIS,
+    ("carrierspec", "_nexus", "twice; the kernel's own are"): DIAGNOSIS,
+    ("carrierspec", "_nexus_repository", "does not take"): EXPRESSION,
+    ("carrierspec", "_nexus_repository", "names no `{key}:`"): DIAGNOSIS,
+    ("carrierspec", "_nexus_repository", "is no name Nexus accepts"): DIAGNOSIS,
+    ("carrierspec", "_nexus_repository", "does not know how to create it"): DIAGNOSIS,
+    ("carrierspec", "_nexus_repository", "is no http address"): DIAGNOSIS,
+    ("carrierspec", "_nexus_repository", "carries a login"): EXPRESSION,
     ("carrierspec", "_block", "must be a mapping, not"): DIAGNOSIS,
     ("carrierspec", "_block", "does not take"): EXPRESSION,
 
@@ -2505,6 +2522,9 @@ REACH: dict[tuple[str, str, str], str] = {
     ("environments", "parse_data", "an environment takes"): REACH_MERGED,
     ("environments", "_container", "`container:` does not take"): REACH_MERGED,
     ("environments", "_proxy", "`proxy:` does not take"): REACH_MERGED,
+    # si#1393: every carrier of a document, simplon's own if it declared one.
+    ("carrierspec", "_nexus_repository", "does not take"): REACH_MERGED,
+    ("carrierspec", "_nexus_repository", "carries a login"): REACH_MERGED,
     # si#1313: the servers of any environment, simplon's own `cd:` too if it declared some.
     ("devservers", "_server", "unknown key"): REACH_MERGED,
     ("devservers", "_cwd", "must be a plain relative path under the product root"): REACH_MERGED,

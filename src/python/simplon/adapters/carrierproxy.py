@@ -218,19 +218,10 @@ def _running(proxy: portainer.PortainerTarget) -> str:
 
 def _inside(proxy: portainer.PortainerTarget, container: str, argv: "list[str]") -> "tuple[int, str]":
     """Run one command inside the proxy's container: its exit code and what it said."""
-    made = portainer._docker_json(proxy, "POST", f"/containers/{container}/exec",
-                                  {"AttachStdout": True, "AttachStderr": True, "Cmd": argv})
-    ident = str(made["Id"]) if isinstance(made, dict) else ""
     try:
-        with portainer._docker(proxy, "POST", f"/exec/{ident}/start", b'{"Detach": false, "Tty": false}') as answer:
-            said = portainer._demuxed(answer.read())
-    except (urllib.error.HTTPError, OSError) as error:
-        raise ProxyError(f"{argv[0]} could not be run in the proxy: {portainer._said(error)}") from error
-    ended = portainer._docker_json(proxy, "GET", f"/exec/{ident}/json")
-    code = ended.get("ExitCode") if isinstance(ended, dict) else None
-    if not isinstance(code, int):
-        raise ProxyError(f"{argv[0]} was started in the proxy, and Docker does not say how it ended")
-    return code, said
+        return portainer.run_inside(proxy, container, argv)
+    except portainer.PortainerError as error:
+        raise ProxyError(f"the proxy could not be asked: {error}") from error
 
 
 def files(proxy: portainer.PortainerTarget, container: str) -> dict[str, str]:
@@ -249,17 +240,10 @@ def files(proxy: portainer.PortainerTarget, container: str) -> dict[str, str]:
 
 
 def _write(proxy: portainer.PortainerTarget, container: str, file: str, text: str) -> None:
-    packed = io.BytesIO()
-    with tarfile.open(fileobj=packed, mode="w") as archive:
-        entry = tarfile.TarInfo(file)
-        entry.size, entry.mode = len(text.encode()), 0o644
-        archive.addfile(entry, io.BytesIO(text.encode()))
     try:
-        with portainer._docker(proxy, "PUT", f"/containers/{container}/archive?path={ROUTES}", packed.getvalue(),
-                               "application/x-tar") as answer:
-            answer.read()
-    except (urllib.error.HTTPError, OSError) as error:
-        raise ProxyError(f"the route could not be written: {portainer._said(error)}") from error
+        portainer.write_inside(proxy, container, ROUTES, file, text)
+    except portainer.PortainerError as error:
+        raise ProxyError(f"the route could not be written: {error}") from error
 
 
 def _strike(proxy: portainer.PortainerTarget, container: str, file: str) -> None:

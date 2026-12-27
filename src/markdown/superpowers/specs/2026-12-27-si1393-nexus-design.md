@@ -1,6 +1,7 @@
 # One Nexus for the network (si#1393), and what the rest of M4.3 needs from it
 
-Design. Nothing here is built. Sources were read on 2026-12-27 and are listed at the end as [S1] and so on. "Measured"
+The decisions were taken on 2026-12-27; steps 1 to 5 are built (`adapters/carriernexus.py`, `nexusapi.py`,
+`nexusclient.py`), and "Changed while building" says where they differ from this text. Sources were read on 2026-12-27 and are listed at the end as [S1] and so on. "Measured"
 means measured on that day with the real image, before its licence was accepted.
 
 ## Decided before this document
@@ -21,7 +22,42 @@ means measured on that day with the real image, before its licence was accepted.
 - **How it is found:** one variable per machine, `DELIVERY_NEXUS_URL`. A product writes nothing.
 - **When it is down:** a build says so once and loads from the internet.
 
-## Decisions for the maintainer
+## Decided on 2026-12-27
+
+| # | Decision | What reopens it |
+|---|---|---|
+| 1 | Nexus with its licence. The maintainer accepts it in person when the server is set up | a change of the licence or of the telemetry terms, or a limit of the edition reached twice |
+| 2 | Nexus unreachable: load from the internet and say so clearly | a fresh machine (si#1392) found loading from the internet unnoticed |
+| 3 | Cleanup through the public task API | a version whose task list no longer has "delete unused components" |
+| 4 | A machine of its own | none seen; a stack beside others works and warns |
+| 5 | The estate repository declares it | a second network, which gets a server and a repository of its own |
+| 6 | HTTP first, for reading public packages. HTTPS before any login crosses the network | the first login over the network: a private upstream, or a repository somebody writes to |
+| 7 | Products declare nothing | a product that must not load through the server although its machine does |
+| 8 | PostgreSQL | Sonatype supports another database in a container |
+
+## Changed while building
+
+- **The person signs in through ssh.** Signing in at the web page is a login over HTTP, so the message gives an
+  `ssh -L` line. Otherwise the licence itself would have broken decision 6.
+- `password_from` and `docker_hub_from` are keys of the block: nothing in the first draft said where the two are read.
+- Everybody may read from the first run on, not from the second: before the licence nothing is given out anyway, and the
+  role is the narrow one.
+- No soft limit on the blob store. It only warns inside Nexus, where nobody looks. `status` reads how full the disk is, and is red
+  from 80 %.
+- PostgreSQL gets `max_connections=200`. Nexus opens up to 100, which is PostgreSQL's own limit, and then the dump before an
+  upgrade is refused (measured).
+- PostgreSQL takes every login and is reachable from its stack's network only. A password would stand in the same document.
+- Nexus creates `pg_trgm` itself (measured).
+- The calls are made with the curl in Nexus' own image, so no container beside it is needed.
+- An upstream whose name does not resolve is refused when the repository is created (measured).
+- A list that Nexus has to fetch first can take longer than the 3 seconds of the check (measured). `deploy:carrier` therefore loads
+  every file the check asks for once.
+- Nexus names itself "using the default encryption key" in its health list. The one secret it encrypts is the Docker Hub
+  password. Left as it is while decision 6 holds.
+- Not built, because nothing loads through the server yet: the warning of a build and its repetition at the end of the run (si#1054),
+  and the variable in a runner's environment (si#1392).
+
+## The options that were decided on
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|

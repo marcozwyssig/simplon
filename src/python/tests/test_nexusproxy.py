@@ -1,6 +1,6 @@
 """Unit tests for the `nexus` group's PURE decisions (#948, #994, #996): where the API is addressed, how a
 docker inspect line and an HTTP answer are classified, what `status` is allowed to claim, how the two
-reachability vantage points are reported, and how the blob store and the cleanup policies are decided. No
+reachability vantage points are reported, and how the blob store is read and what `cleanup` leaves on the server. No
 docker, no network, no subprocess; AAA throughout, negative cases included.
 
 The load-bearing case here is a NEGATIVE one: a GREEN container that answers 403 or 401 is a FAILURE, not
@@ -21,16 +21,19 @@ product that is NOT netctl: a report that still read `netctl` anywhere would be 
 this move exists to remove. Which repositories a PARTICULAR product declares, and whether its declaration
 agrees with its own create-repositories.sh, is a product-side test.
 """
+import dataclasses
 import json
 from pathlib import Path
 
 import pytest
 
+from nexusfake import FakeNexus
 from simplon.adapters import nexusproxy
+from simplon.adapters.nexusapi import Answer
 
 # The product DATA a manifest supplies, as one fixture value the pure decisions are asked with. `democtl`
 # rather than `netctl` on purpose (see the module docstring), and the two maven2 repositories are kept
-# because the format-scoped cleanup policy has to collapse them onto one.
+# because their path in the API differs from their format.
 CFG = nexusproxy.NexusConfig(
     cli="democtl",
     container="democtl-nexus",
@@ -771,117 +774,103 @@ def test_cleanup_days_ignores_a_non_numeric_override():
     assert nexusproxy.cleanup_days(env) == nexusproxy.DEFAULT_CLEANUP_DAYS
 
 
-def test_policy_name_is_stable_across_retention_changes():
-    # arrange / act: the days live in the criteria, not in the name, so a re-run with a different window
-    # UPDATES one policy instead of leaving a trail of them attached to the same repository
-    name = nexusproxy.policy_name(CFG, "maven2")
+@pytest.fixture
+def server(monkeypatch):
+    """The product's running Nexus, in memory, asked the way the group asks it."""
+    fake = FakeNexus(["maven-central", "npm-proxy"], ["default"])
+    for name, fmt in (("maven-central", "maven"), ("npm-proxy", "npm")):
+        fake.things[f"/service/rest/v1/repositories/{fmt}/proxy/{name}"] = {"name": name, "cleanup": None}
+    monkeypatch.setattr(nexusproxy, "_require_docker", lambda: None)
+    monkeypatch.setattr(nexusproxy, "_admin_password", lambda cfg, required=True: "pw")
+    monkeypatch.setattr(nexusproxy, "_inspect_container",
+                        lambda cfg: nexusproxy.ContainerVerdict(present=True, state="running", health="healthy"))
+    monkeypatch.setattr(nexusproxy, "_service_curl", lambda cfg, password, path, method="GET", data=None, timeout=5.0:
+                        tuple(fake(method, path, data)))
+    monkeypatch.delenv(nexusproxy.CLEANUP_DAYS_ENV_VAR, raising=False)
+    return fake
+
+
+def test_cleanup_makes_the_disk_smaller_and_not_only_marks(server):
+    # act: si#1393. A repository nobody created yet is skipped
+    rc = nexusproxy.cleanup(CFG)
+
+    # assert: 3.99.2 has no task that frees the disk until somebody makes one
+    assert rc == 0
+    assert {(task["type"], tuple(task["properties"].values())) for task in server.tasks} == {
+        ("repository.purge-unused", ("maven-central", "30")), ("repository.purge-unused", ("npm-proxy", "30")),
+        ("blobstore.compact", ("default", "0"))}
+
+
+def test_cleanup_asks_only_the_public_api(server):
+    # act
+    nexusproxy.cleanup(CFG)
 
     # assert
-    assert name == "democtl-maven2-lastdownload"
-    assert "30" not in name
+    assert server.writes and all(write.split()[1].startswith("/service/rest/v1/") for write in server.writes)
 
 
-def test_cleanup_formats_collapses_the_two_maven_repositories_onto_one_policy():
-    # arrange / act: a cleanup policy is FORMAT-scoped, and maven-central + gradle-plugins-proxy are both
-    # maven2, so creating one policy per repository would create a duplicate
-    formats = nexusproxy.cleanup_formats(CFG)
-
-    # assert: distinct, and every configured repository's format is covered
-    assert len(formats) == len(set(formats))
-    assert set(formats) == {repo.fmt for repo in CFG.proxy_repositories}
-
-
-def test_policy_body_carries_the_last_downloaded_criterion_in_days_and_nothing_else():
-    # arrange / act
-    body = json.loads(nexusproxy.policy_body(CFG, "npm", 45))
-
-    # assert: exactly one criterion is set; the others stay null so the policy says one thing
-    assert (body["format"], body["criteriaLastDownloaded"]) == ("npm", 45)
-    assert body["criteriaLastBlobUpdated"] is None
-    assert body["criteriaAssetRegex"] is None
-
-
-def test_policy_verdict_treats_an_existing_policy_as_an_update_not_an_error():
-    # arrange: the measured pair - POST answers 400 "Name is already used", PUT on the name answers 200
-    # and really does change the criteria (verified 30 -> 45 days, read back)
-    ok, outcome = nexusproxy.policy_verdict(post_code=400, put_code=200)
-
-    # assert
-    assert ok is True
-    assert outcome == "updated"
-
-
-def test_policy_verdict_reports_a_failed_update_of_an_existing_policy_as_a_failure():
-    # arrange: the name is taken but the update was refused, so the retention window is NOT what was asked
-    # for - reporting "exists" as success would hide that
-    ok, outcome = nexusproxy.policy_verdict(post_code=400, put_code=403)
-
-    # assert
-    assert ok is False
-    assert "403" in outcome
-
-
-def test_policy_verdict_reports_no_answer_as_a_failure():
-    # arrange: the API did not answer at all
-    ok, outcome = nexusproxy.policy_verdict(post_code=None)
-
-    # assert
-    assert ok is False
-    assert "no answer" in outcome
-
-
-def test_cleanup_patch_adds_the_policy_to_a_repository_that_has_none():
-    # arrange: the live GET body of a proxy repository, whose `cleanup` key is null until something sets it
-    repo_body = ('{"name":"npm-proxy","cleanup":null,'
-                 '"negativeCache":{"enabled":true,"timeToLive":1},"format":"npm","type":"proxy"}')
+def test_cleanup_twice_writes_once_and_other_days_change_the_tasks(server, monkeypatch):
+    # arrange
+    nexusproxy.cleanup(CFG)
+    server.writes.clear()
 
     # act
-    patched, outcome = nexusproxy.cleanup_patch(repo_body, "democtl-npm-lastdownload")
-
-    # assert: the policy is attached and NOTHING else in the configuration changed - a re-render of the
-    # canonical body would silently undo an operator's raised negativeCache TTL
-    assert outcome == "attach"
-    parsed = json.loads(patched)
-    assert parsed["cleanup"] == {"policyNames": ["democtl-npm-lastdownload"]}
-    assert parsed["negativeCache"] == {"enabled": True, "timeToLive": 1}
-
-
-def test_cleanup_patch_keeps_a_policy_someone_else_attached():
-    # arrange: an operator's own policy is already on the repository. Replacing policyNames would silently
-    # delete their retention rule
-    repo_body = '{"name":"npm-proxy","cleanup":{"policyNames":["ops-own-policy"]}}'
-
-    # act
-    patched, outcome = nexusproxy.cleanup_patch(repo_body, "democtl-npm-lastdownload")
-
-    # assert: a UNION, in order
-    assert outcome == "attach"
-    assert json.loads(patched)["cleanup"]["policyNames"] == ["ops-own-policy", "democtl-npm-lastdownload"]
-
-
-def test_cleanup_patch_is_a_no_op_when_the_policy_is_already_attached():
-    # arrange: a re-run. It must perform no PUT at all, not an identical one
-    repo_body = '{"name":"npm-proxy","cleanup":{"policyNames":["democtl-npm-lastdownload"]}}'
-
-    # act
-    patched, outcome = nexusproxy.cleanup_patch(repo_body, "democtl-npm-lastdownload")
+    nexusproxy.cleanup(CFG)
+    again = list(server.writes)
+    monkeypatch.setenv(nexusproxy.CLEANUP_DAYS_ENV_VAR, "90")
+    nexusproxy.cleanup(CFG)
 
     # assert
-    assert patched is None
-    assert outcome == "already"
+    assert again == []
+    assert server.writes == ["PUT /service/rest/v1/tasks/t0", "PUT /service/rest/v1/tasks/t1"]
+    assert [task["properties"].get("lastUsed") for task in server.tasks] == ["90", "90", None]
 
 
-def test_cleanup_patch_refuses_to_put_back_a_body_it_could_not_read():
-    # arrange: an HTML error page from a proxy in front instead of the repository configuration. PUTting a
-    # guessed body would REPLACE the whole repository configuration
-    repo_body = "<html>502 Bad Gateway</html>"
+def test_cleanup_takes_the_policy_an_older_simplon_attached_off_and_leaves_somebody_elses(server):
+    # arrange: with its own number of days it would go on deleting beside the task
+    path = "/service/rest/v1/repositories/npm/proxy/npm-proxy"
+    server.things[path]["cleanup"] = {"policyNames": ["ops-own-policy", "democtl-npm-lastdownload"]}
 
     # act
-    patched, outcome = nexusproxy.cleanup_patch(repo_body, "democtl-npm-lastdownload")
+    nexusproxy.cleanup(CFG)
 
     # assert
-    assert patched is None
-    assert outcome == "unreadable"
+    assert server.things[path]["cleanup"] == {"policyNames": ["ops-own-policy"]}
+
+
+def test_cleanup_is_red_when_the_server_refuses_a_task(server, capsys):
+    # arrange
+    real = server._task
+    server._task = lambda method, path, said: Answer(403, "no") if method == "POST" else real(method, path, said)
+
+    # act / assert
+    with pytest.raises(SystemExit):
+        nexusproxy.cleanup(CFG)
+    assert "HTTP 403 no" in "".join(capsys.readouterr())
+
+
+def test_repos_does_not_blame_the_licence_for_a_failed_creation(server, monkeypatch, tmp_path, capsys):
+    # arrange: measured 2026-12-27 on 3.99.2, every creation answers 201 before the licence is accepted
+    script = tmp_path / "create.sh"
+    script.write_text("exit 1\n", encoding="utf-8")
+
+    # act / assert
+    with pytest.raises(SystemExit):
+        nexusproxy.repos(dataclasses.replace(CFG, repositories_script=script))
+    assert "EULA" not in "".join(capsys.readouterr())
+
+
+def test_status_says_how_near_the_limits_the_server_is(server):
+    # arrange
+    server.usage = {"components": [{"date": "2026-12-26", "value": 39000}, {"date": "2026-12-27", "value": 41000}],
+                    "requests": [{"date": "2026-12-27", "value": 10}, {"date": "2026-12-27", "value": 250}]}
+
+    # act
+    report = "\n".join(nexusproxy._blob_store_report(CFG, container_running=True))
+
+    # assert
+    assert "components: 41000 of 40000 (102 %); ABOVE THE LIMIT" in report
+    assert "requests on 2026-12-27: 250 of 100000 (0 %)" in report
 
 
 def test_curl_stdin_config_keeps_the_credential_out_of_argv():
@@ -911,36 +900,6 @@ def test_curl_stdin_config_escapes_a_password_containing_a_quote():
     # act / assert
     assert config == 'user = "admin:we\\"ird"\n'
 
-
-def test_dry_run_line_reports_how_many_components_would_be_deleted():
-    # arrange: the live dryRun answer - it evaluates the attached policies synchronously and deletes
-    # nothing (verified 2026-08-05)
-    body = '{"repository":"npm-proxy","status":"COMPLETED","componentCount":17,"dryRun":true}'
-
-    # act
-    line = nexusproxy.dry_run_line("npm-proxy", 200, body)
-
-    # assert: a count, and named as what the shipped task WOULD do, never as something already done
-    assert "17 component(s) would be deleted" in line
-    assert nexusproxy.CLEANUP_TASK_NAME in line
-
-
-def test_dry_run_line_reports_an_absent_repository_as_nothing_to_evaluate():
-    # arrange: a partially provisioned instance answers 404 for a repository `nexus repos` never created
-    # act / assert: not an error - this command must work before every repository exists
-    assert "absent" in nexusproxy.dry_run_line("nodejs-proxy", 404, "")
-
-
-def test_dry_run_line_does_not_invent_a_count_from_an_answer_without_one():
-    # arrange: a 200 whose body is not the execution status (a proxy in front, a version change)
-    line = nexusproxy.dry_run_line("npm-proxy", 200, "<html>ok</html>")
-
-    # act / assert
-    assert "no componentCount" in line
-    assert "would be deleted" not in line
-
-
-# --- pure group logic -------------------------------------------------------------------------------
 
 def test_member_listing_names_every_member():
     # arrange / act: the bare `netctl nexus` call lists its members; no default action shadows the group

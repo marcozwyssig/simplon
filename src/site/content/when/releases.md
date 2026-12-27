@@ -23,6 +23,27 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.95.0
+
+This is M4.3 (one package server for the network).
+
+**What a product has to do:** nothing, unless it has a `nexus:` section of its own. Such a product runs `nexus cleanup` once
+more (see below).
+
+**What a product can use now:**
+
+- **One Nexus for the network** (si#1393): the repository that describes the network writes `nexus` at a carrier, and
+  `deploy carrier` sets the server up: its database, the repositories, who may read, and the nightly cleanup
+  ([how](../../how/manifest/#nexus-on-a-carrier---the-networks-package-server)). A person accepts its licence in the browser;
+  simplon never does. `support nexus status` shows how much of the edition's limits is used. No build loads through it yet: that follows
+  with si#1054.
+- **`nexus cleanup` now frees the disk** (si#1393). It used to attach cleanup policies, and these only mark. It now creates two kinds of nightly
+  task on the server and takes its old policies off. It asks only the public interface of Nexus, as the licence demands. `nexus status`
+  also shows components and requests against the limits.
+
+**Also in this release:** the kernel pins its own 0.94.0 image (TODO-PIN-PR: the number of the pin pull request that
+follows v0.94.0).
+
 ## 0.94.0
 
 This is M4.2 (images for every platform).

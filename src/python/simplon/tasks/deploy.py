@@ -35,7 +35,7 @@ from pathlib import Path
 
 import typer
 
-from simplon.adapters import backend, devcontainer, estates, githubpackages, instancerecord, portainer
+from simplon.adapters import backend, carriernexus, devcontainer, estates, githubpackages, instancerecord, portainer
 from simplon.manifest import artifactsection, context, deployment, environments, launcherenv, treeform, vsixregistry
 from simplon.manifest import load as manifest_load
 from simplon.kernel import log, secrets
@@ -365,6 +365,8 @@ def run_once(ctx: typer.Context, service: str = "", argv: list[str] | None = Non
 #: The body each derived task runs, as `artifactschema.BODIES` spells it.
 _UP, _DOWN = f"{__name__}:{up.__name__}", f"{__name__}:{down.__name__}"
 _CARRIER = f"{carrier.__name__}:{carrier.up.__name__}"
+#: si#1393: its `status` asks the declared package server as the administrator.
+_NEXUS = "simplon.tasks.nexus:nexus_cmd"
 #: si#922: the stack operations read the carrier's target and nothing else, as a destroy does.
 _OPERATIONS = tuple(f"{__name__}:{body.__name__}" for body in (stop, start, version, run_once))
 
@@ -381,7 +383,7 @@ _HANDED_NEWEST = (f"{image.__name__}:{image.release.__name__}", "simplon.tasks.g
 #: si#1015: they ask the target what runs, so they read what a destroy reads to find it.
 _STATUS, _LOGS = "simplon.tasks.monitor:status", "simplon.tasks.monitor:collect_logs"
 READS: dict[str, str] = {coordinate: ref for coordinate, ref in artifactschema.BODIES.items()
-                         if ref in (_UP, _DOWN, _STATUS, _LOGS, _CARRIER, *_OPERATIONS, _VSIX_PUBLISH, _RELEASE_TAG, *_HANDED_NEWEST)}
+                         if ref in (_UP, _DOWN, _STATUS, _LOGS, _CARRIER, _NEXUS, *_OPERATIONS, _VSIX_PUBLISH, _RELEASE_TAG, *_HANDED_NEWEST)}
 
 
 def variables_read(data: Mapping[str, object], task: str) -> tuple[str, ...]:
@@ -423,6 +425,8 @@ def variable_roles(data: Mapping[str, object], task: str) -> dict[str, str]:
     body = READS.get(task)
     if body == _CARRIER:
         return carrier.variable_roles(dict(data))
+    if body == _NEXUS:
+        return carriernexus.status_roles(data)
     if body == _VSIX_PUBLISH:
         return vsixregistry.variable_roles(data)
     if body == _RELEASE_TAG:

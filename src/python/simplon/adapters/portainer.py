@@ -1144,6 +1144,48 @@ def _demuxed(raw: bytes) -> str:
     return out.decode(errors="replace")
 
 
+def run_inside(target: PortainerTarget, container: str, argv: "list[str]") -> "tuple[int, str]":
+    """Run one command inside a running container: its exit code and what it said on either stream."""
+    made = _docker_json(target, "POST", f"/containers/{container}/exec",
+                        {"AttachStdout": True, "AttachStderr": True, "Cmd": argv})
+    ident = str(made["Id"]) if isinstance(made, dict) else ""
+    try:
+        with _docker(target, "POST", f"/exec/{ident}/start", b'{"Detach": false, "Tty": false}') as answer:
+            said = _demuxed(answer.read())
+    except (urllib.error.HTTPError, OSError) as error:
+        raise PortainerError(f"{argv[0]} could not be run in container {container[:12]}: {_said(error)}") from error
+    ended = _docker_json(target, "GET", f"/exec/{ident}/json")
+    code = ended.get("ExitCode") if isinstance(ended, dict) else None
+    if not isinstance(code, int):
+        raise PortainerError(f"{argv[0]} was started in container {container[:12]}, and Docker does not say how it ended")
+    return code, said
+
+
+def write_inside(target: PortainerTarget, container: str, directory: str, name: str, text: str, *, mode: int = 0o644,
+                 owner: int = 0) -> None:
+    """Put one file into a directory of a container."""
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w") as archive:
+        entry = tarfile.TarInfo(name)
+        entry.size, entry.mode, entry.uid, entry.gid = len(text.encode()), mode, owner, owner
+        archive.addfile(entry, io.BytesIO(text.encode()))
+    try:
+        with _docker(target, "PUT", f"/containers/{container}/archive?path={directory}", packed.getvalue(),
+                     "application/x-tar") as answer:
+            answer.read()
+    except (urllib.error.HTTPError, OSError) as error:
+        raise PortainerError(f"{directory}/{name} could not be written: {_said(error)}") from error
+
+
+def stack_text(target: PortainerTarget) -> "str | None":
+    """The compose document the stack was made from, or None when there is no such stack."""
+    stack = find_stack(target)
+    if stack is None:
+        return None
+    content = _request(target, "GET", f"/stacks/{stack['Id']}/file")
+    return str(content.get("StackFileContent") or "") if isinstance(content, dict) else ""
+
+
 def stack_instance(target: PortainerTarget, secret: "Iterable[str]" = ()) -> instancerecord.Found:
     """What the stack runs: its record, and its containers, stopped ones too and one-offs not (si#1015).
 
