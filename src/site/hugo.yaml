@@ -75,3 +75,11 @@ params:
     enable: false
   theme:
     default: "system"
+  # The two scripts the theme would fetch from a public CDN while Hugo builds, read from assets/ instead (si#1424). Each is the file
+  # the npm package of that version carries, unchanged, with its licence beside it. Mermaid is at the version of the image that checks the
+  # diagrams (`pins.py`), so the browser draws with what the build checked; a test holds the two together.
+  search:
+    flexsearch:
+      js: "js/flexsearch-0.8.143.min.js"
+  mermaid:
+    js: "js/mermaid-11.17.0.min.js"

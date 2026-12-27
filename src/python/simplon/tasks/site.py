@@ -480,6 +480,27 @@ def _hugo(cfg: Site, root: Path, argv: list[str]) -> bool:
                     "--entrypoint", "hugo", cfg.image, *argv], capture=False).ok
 
 
+def _drop_refusals(cache: Path) -> None:
+    """Take the refused downloads out of Hugo's cache, so that this build asks again (si#1424).
+
+    Hugo 0.148.2 keeps a 403 as the answer to `resources.GetRemote` and never asks again: one refusal, and every later build on this
+    machine is red, also when the server answers. Measured: a 404, a 429 and a 500 are not kept. An entry is the answer as it came,
+    so its first line says which it is; what does not start as an HTTP answer is left alone. An entry that cannot be removed is said, and
+    hugo then decides whether this build needs it.
+    """
+    for entry in sorted(cache.glob("*/filecache/getresource/*")):
+        try:
+            with entry.open("rb") as answer:
+                status = re.match(rb"HTTP/[\d.]+ ([45]\d\d[^\r\n]*)", answer.readline(200))
+            if status is None:
+                continue
+            entry.unlink()
+        except OSError as exc:
+            log.warn(f"a refused download may be kept in hugo's cache and could not be removed ({exc}); hugo does not ask again for one")
+            continue
+        log.info(f"hugo's cache held a refused download ({status[1].decode('ascii', 'replace').strip()}); dropped, so this build asks again")
+
+
 def _wipe(out: Path, cfg: Site) -> bool:
     """Clear the destination before the build, and say whether it is actually gone.
 
@@ -694,6 +715,7 @@ def build_site(cfg: Site, root: Path) -> Build:
     if cfg.base_url:
         # Only when declared. An empty --baseURL would override the site's own configuration with nothing.
         argv += ["--baseURL", cfg.base_url]
+    _drop_refusals(root / CACHE_DIR)
     log.info(f"building the site with hugo in {cfg.image}: {cfg.source}/ -> {cfg.output}/")
     if not _hugo(cfg, root, argv):
         log.error(f"hugo failed in {cfg.image}; no site was built to {cfg.output}/ (see output above). "

@@ -61,6 +61,8 @@ red; `npm install` does that when it adds a package. Run such a line with `DELIV
   before anything is changed.
 - **A failed Allure report through docker says why** (si#1415): the last lines of what docker and Allure said, with secrets blackened. An
   image that could not be loaded is named as such.
+- **A site build is no longer red for good after one refused download** (si#1424): Hugo keeps a 403 and never asks again, so the kernel drops it.
+  A site can also [bring the theme's scripts itself](../../how/manifest/#a-site-without-a-cdn), as simplon's own does now.
 
 ## 0.95.0
 
