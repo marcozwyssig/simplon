@@ -409,6 +409,20 @@ def test_a_fetch_that_broke_off_says_so_and_leaves_nothing(tmp_path, cache, zstd
     assert _left(consumer) == []
 
 
+def test_a_whole_entry_without_a_hit_is_not_called_broken_off(tmp_path, cache, zstd):
+    # arrange
+    _, needs = _sent(tmp_path, cache)
+    consumer = Runner(tmp_path, "consumer", cache, needs)
+    look_up, check, _, take = _parts()[2]
+    consumer.all([look_up, check])
+    (consumer.temp / "simplon-whole" / "entry").write_text("whole")
+
+    # act / assert
+    assert consumer.run(take) != 0 and "broke off" not in consumer.said
+    assert "is not in the Actions cache any more" in consumer.said and "Re-run all jobs" in consumer.said
+    assert _left(consumer) == []
+
+
 def test_a_check_that_breaks_off_leaves_the_real_zstd(tmp_path, cache, zstd):
     # arrange: no directory for the small archive
     _, needs = _sent(tmp_path, cache)
@@ -804,9 +818,10 @@ def _saved(tmp_path, cache):
     first = Runner(tmp_path, "first", cache)
     before, after = _downloads()
     assert first.all(before) == (len(before), True), first.said
-    assert "::" not in first.said and first.steps[before[2]["id"]]["cache-hit"] == ""
+    assert first.run(after[0]) == 0  # nothing fetched, nothing to save, and nothing said
+    assert first.steps[after[0]["id"]] == {} and "::" not in first.said and first.steps[before[2]["id"]]["cache-hit"] == ""
     _fetched(first)
-    first.all(after)
+    assert first.all(after) == (2, True), first.said
     shutil.rmtree(first.tools)  # the next machine starts without it, under the same path
     (entry,) = cache.iterdir()
     with tarfile.open(entry) as made:
@@ -881,10 +896,11 @@ def test_a_download_entry_over_the_ceiling_is_not_taken(tmp_path, cache, zstd):
     _saved(tmp_path, cache)
     second = Runner(tmp_path, "second", cache)
     steps = _downloads()[0]
-    steps[3]["run"] = steps[3]["run"].replace(str(cachehandoff.DOWNLOAD_MOST), "2000")
+    steps[3]["run"] = steps[3]["run"].replace(str(cachehandoff.DOWNLOAD_MOST), "5")
 
     # act / assert
-    assert second.all(steps) == (4, False) and "or unpacks to more than 2000 bytes" in second.said
+    assert second.all(steps) == (4, False) and "or is larger than 5 bytes" in second.said
+    assert "Delete the entry" not in second.said
     assert not second.tools.exists() and _left(second) == []
 
 
@@ -917,6 +933,40 @@ def test_a_machine_that_would_not_keep_the_entry_restores_none_and_saves_none(tm
     assert before[3]["if"] == f"${{{{ always() && steps.{kept}.outcome == 'success' }}}}"
     assert after[0]["if"] == (f"${{{{ always() && steps.{kept}.outcome == 'success' "
                               f"&& steps.{restore}.outputs.cache-hit != 'true' }}}}")
+    assert after[1]["if"] == f"${{{{ always() && steps.{after[0]['id']}.outputs.save == 'yes' }}}}"
+
+
+@pytest.mark.parametrize("change, said", [
+    (lambda held, step: step.update(run=step["run"].replace(str(cachehandoff.DOWNLOAD_MOST), "5")),
+     "is not saved: j.zip is larger than 5 bytes"),
+    (lambda held, step: (held / "j.zip.abc.partial").write_text("half"), "is not saved: its directory holds other files"),
+    (lambda held, step: (held / "j.zip.url").unlink(), "is not saved: its directory holds other files")])
+def test_a_download_no_run_would_take_is_not_saved(tmp_path, cache, zstd, change, said):
+    """Its entry would be refused in every run, and stay in the way."""
+    # arrange
+    job = Runner(tmp_path, "first", cache)
+    look, _ = _downloads()[1]
+    _fetched(job)
+    change(job.tools / "simplon" / "dist" / SHA, look)
+
+    # act
+    rc = job.run(look)
+
+    # assert: said, and no verdict
+    assert rc != 0 and job.steps[look["id"]] == {} and look["continue-on-error"] is True
+    assert f"::warning::the download cache for jdk {said}" in job.said
+
+
+def test_a_download_kept_whole_without_a_hit_is_said(tmp_path, cache, zstd):
+    # arrange
+    job = Runner(tmp_path, "first", cache)
+    ready, check, _, take = _downloads()[0]
+    job.all([ready, check])
+    (job.temp / "simplon-whole" / "entry").write_text("whole")
+
+    # act / assert
+    assert job.run(take) != 0 and _left(job) == []
+    assert "::warning::the download cache for jdk is no hit" in job.said and "broke off" not in job.said
 
 
 def test_the_real_zstd_is_back_after_a_miss(tmp_path, cache, zstd):
@@ -929,6 +979,36 @@ def test_the_real_zstd_is_back_after_a_miss(tmp_path, cache, zstd):
 
     # assert
     assert out.stdout == "abc", out.stderr
+
+
+def test_each_script_stands_once_in_a_file_and_every_step_runs_it():
+    """GitHub starts no run for a file over 500 KB, and a job takes one file after another."""
+    # arrange: three jobs that take the same file
+    take = SPLIT[SPLIT.index("      release:"):]
+    body = SPLIT + take.replace("      release:", "      second:") + take.replace("      release:", "      third:")
+
+    # act
+    text = _text(body)
+    jobs = yaml.safe_load(text)["jobs"]
+
+    # assert: the text once, under a name, and the same script in every job when the file is read
+    for name, script in (("handoff-look-up", cachehandoff.ASK_SCRIPT), ("handoff-check", cachehandoff.KEPT_SCRIPT),
+                         ("handoff-take", cachehandoff.TAKE_SCRIPT)):
+        assert text.count(f"run: &{name} |\n") == 1 and text.count(f"run: *{name}\n") == 2
+        assert sum(str(step.get("run", "")).startswith(script) for job in jobs.values() for step in job["steps"]) == 3
+    assert "&handoff-pack" not in text  # one step runs it, so it needs no name
+
+
+def test_a_file_github_would_not_start_is_refused_with_its_size(monkeypatch):
+    # arrange
+    size = len(_text().encode())
+    monkeypatch.setattr(workflowgen, "MAX_BYTES", size)
+    assert _text()
+    monkeypatch.setattr(workflowgen, "MAX_BYTES", size - 1)
+
+    # act / assert
+    with pytest.raises(ValueError, match=rf"(?s)workflow 'ci' is {size:,} bytes.*no job.*{size - 1:,}.*cadence"):
+        _text()
 
 
 def test_the_cache_action_is_pinned_by_commit_with_its_version_beside_it():

@@ -55,7 +55,11 @@ commits the result.
   anything of it is written into the checkout. Each consuming job gets one more step, which checks that this holds on its
   machine ([how](../../how/manifest/#handoffs---files-between-jobs-through-the-actions-cache)).
 - **A hosted platform cell takes a toolchain file from the run's cache only when the entry holds exactly the expected
-  files** (si#1389). Otherwise a warning says so and the file is downloaded, as from an empty cache.
+  files** (si#1389). Otherwise a warning says so and the file is downloaded, as from an empty cache. A file over 2 GiB is
+  not saved there.
+- **A generated workflow over 500 KB is refused with its size and the way out** (si#1389): GitHub starts no job of such a
+  file. The scripts of the steps above stand once in a file, under a YAML anchor, and every further step names it. An
+  `actionlint` before 1.7.10 reports those lines as errors.
 - **Generated workflows pin `actions/cache` by commit, with the version beside it** (si#1389), because these checks are
   written against what that version does. A tool that updates it in a generated file turns `test generated` red; it moves
   with the kernel.

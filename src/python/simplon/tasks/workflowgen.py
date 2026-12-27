@@ -64,6 +64,7 @@ import re
 import shlex
 import textwrap
 import urllib.parse
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
@@ -2148,8 +2149,8 @@ retried: Marco chose the cache over a retry policy (si#1265); a stall on a cold 
 attempt and the time it took."""
 DIST_CACHE_SAVE_NOTE = """si#1265: the download cache directory saved under its key when the restore above
 missed, whatever the job's verdict: `build:fetch` writes an entry there only after the sha256 matched, so a
-download a later step failed after is still kept. Nothing to save (the fetch failed, or never ran) is a warning of
-the action's, never the job's verdict."""
+download a later step failed after is still kept. Nothing to save (the fetch failed, or never ran) saves nothing. What
+no run would take again is not saved either, and a warning says so. Neither is the job's verdict."""
 
 
 def toolchain_files(manifest: Manifest, steps: "Sequence[Step]", where: str) -> tuple[str, ...]:
@@ -2187,11 +2188,12 @@ def dist_cache_steps(names: "Sequence[str]",
         step_id = f"dist_{sha256[:12]}_{source}"
         cache = {"path": DIST_CACHE_PATH.format(sha256=sha256), "key": DIST_CACHE_KEY.format(sha256=sha256, source=source)}
         said = ", ".join(named)
-        made, when = cachehandoff.restore_download(said, step_id, cache, sha256=sha256, file=files[sha256, source],
-                                                   note=DIST_CACHE_RESTORE_NOTE.format(names=said))
+        made, savable, when = cachehandoff.restore_download(
+            said, step_id, cache, sha256=sha256, file=files[sha256, source],
+            note=DIST_CACHE_RESTORE_NOTE.format(names=said), save_note=DIST_CACHE_SAVE_NOTE)
         restores += _steps_of(made)
-        saves.append(Step(note=DIST_CACHE_SAVE_NOTE,
-                          verbatim={"name": f"Save the download cache for {said}",
+        saves += _steps_of([savable])
+        saves.append(Step(verbatim={"name": f"Save the download cache for {said}",
                                     "if": when, "uses": CACHE_SAVE_ACTION, "with": cache}))
     return restores, saves
 
@@ -2291,10 +2293,46 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
         lines += _render_job(_cleanup_job(jobs, workflow.key), expanded=(Step(verbatim=cleanup.body),),
                              crossing=handoff.Handoff((), {}, {}, {}), artifacts={}, manifest=manifest,
                              product=product, workflow=workflow.key, workflow_extras=workflow.extras, conditions={})
-    text = "\n".join(lines).rstrip("\n") + "\n"
+    text = _scripts_once("\n".join(lines).rstrip("\n") + "\n")
 
     validate(text, where=f"workflow '{workflow.key}'")
+    _within_the_limit(text, f"workflow '{workflow.key}'")
     return text
+
+
+#: "Each workflow file in the .github/workflows directory must be 500 KB or smaller to trigger a run" (GitHub's limits page,
+#: read 2026-12-27). Read as the smaller of the two meanings of KB; a file of 684,562 bytes was refused that day.
+MAX_BYTES = 500_000
+
+
+def _within_the_limit(text: str, where: str) -> None:
+    size = len(text.encode())
+    if size > MAX_BYTES:
+        raise ValueError(f"{where} is {size:,} bytes, and GitHub starts no job of a workflow file over {MAX_BYTES:,} bytes "
+                         f"(500 KB). Take commands out of it: a command with a `ci: {{ cadence: ... }}` gets a workflow file "
+                         f"of its own, and jobs declared under `workflows:` can be split over two entries. Each file "
+                         f"that crosses between two jobs adds steps on both sides, so fewer of those help too")
+
+
+_ANCHORED = re.compile(r"^( +)run: &([\w-]+) \|\n((?:\1 +.*\n|\n)+)", re.M)
+
+
+def _scripts_once(text: str) -> str:
+    """`text` with each script `_dumped_step` gave an anchor written where it first stands, and named after that."""
+    count = Counter(found[2] for found in _ANCHORED.finditer(text))
+    written: dict[str, str] = {}
+
+    def once(found: "re.Match[str]") -> str:
+        indent, name, body = found.groups()
+        if count[name] == 1:
+            return f"{indent}run: |\n{body}"
+        if name not in written:
+            written[name] = body.rstrip()
+            return found[0]
+        assert written[name] == body.rstrip(), f"two scripts are called {name}"
+        # The blank line the renderer puts between two jobs belongs to the file, not to the script.
+        return f"{indent}run: *{name}\n" + "\n" * (len(body) - len(body.rstrip("\n")) - 1)
+    return _ANCHORED.sub(once, text)
 
 
 #: What the generated file says about the two steps nobody wrote in the manifest. Emitted as a comment
@@ -3102,6 +3140,8 @@ def _dumped_step(step: Mapping[str, object], indent: str) -> list[str]:
     """One verbatim step as a YAML list item, dumped so a multi-line `run:` block keeps its shape."""
     text = yaml.dump([_plain(step)], Dumper=_BlockDumper, sort_keys=False, default_flow_style=False,
                      allow_unicode=True, width=100)
+    if anchor := cachehandoff.anchor(step.get("run")):
+        text = text.replace("  run: |\n", f"  run: &{anchor} |\n", 1)
     version = cachehandoff.PINNED_VERSIONS.get(str(step.get("uses")))
     if version:
         text = text.replace(f"uses: {step['uses']}\n", f"uses: {step['uses']} # {version}\n", 1)

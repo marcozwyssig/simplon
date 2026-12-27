@@ -459,8 +459,9 @@ def test_a_host_job_restores_its_toolchain_cache_by_sha256_before_its_leaves_and
     assert restore < next(at for at, name in enumerate(names) if "build native-macos-bin" in str(name))
     assert save == len(steps) - 1
     assert steps[save]["uses"] == workflowgen.CACHE_SAVE_ACTION and steps[save]["with"] == cache
-    assert steps[save]["if"] == (f"${{{{ always() && steps.{steps[ready + 1]['id']}.outcome == 'success' "
-                                 f"&& steps.{steps[restore]['id']}.outputs.cache-hit != 'true' }}}}")
+    assert steps[save - 1]["if"] == (f"${{{{ always() && steps.{steps[ready + 1]['id']}.outcome == 'success' "
+                                     f"&& steps.{steps[restore]['id']}.outputs.cache-hit != 'true' }}}}")
+    assert steps[save]["if"] == f"${{{{ always() && steps.{steps[save - 1]['id']}.outputs.save == 'yes' }}}}"
 
 
 def test_each_host_job_caches_the_toolchains_its_own_leaves_name_and_no_other_job_caches_any(tmp_path):
@@ -493,7 +494,7 @@ def test_a_toolchain_name_that_is_no_pinned_file_gets_no_cache_and_one_sha256_ge
 
     assert [step.verbatim["with"]["key"] for step in restores if "with" in step.verbatim] == [_key("a" * 64, "https://x/j.zip", "jdk.zip")]
     assert restores[2].verbatim["name"] == "Restore the download cache for jdk, jdk-again"
-    assert len(saves) == 1
+    assert len(saves) == 2
     assert workflowgen.dist_cache_steps(["bin", "undeclared"], artifacts) == ([], [])
 
 

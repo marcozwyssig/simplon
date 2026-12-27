@@ -204,7 +204,7 @@ trap clean EXIT
 rm -f -- "$keep/on"
 upto() { head -c "$(($1 + 1))" > "$2" && [ "$(wc -c < "$2")" -le "$1" ]; }
 entry="$keep/entry"
-if [ "$HIT" != true ] && { [ -e "$entry" ] || [ -e "$entry.part" ]; }; then
+if [ "$HIT" != true ] && [ -e "$entry.part" ]; then
   red "${FROM:+from $FROM }was found, and its fetch broke off; the step above says why, a full disk for example"
 fi
 """
@@ -255,11 +255,12 @@ DOWNLOAD_MOST = 2 * 1024 ** 3
 #: else. The names are computed and only compared with the entry's: the action names a path relative to the checkout, or
 #: absolute where none leads there (another drive on Windows). The files go into this machine's own download cache. The
 #: sha256 stays with `build:fetch`, which rules on its copy as before. A plain miss says nothing.
-DOWNLOAD_TAKE_SCRIPT = _HEAD + _OPEN + r"""if [ "$HIT" != true ]; then exit 0; fi
-none="so nothing of it is taken, and the file is downloaded"
+DOWNLOAD_TAKE_SCRIPT = _HEAD + _OPEN + r"""none="so nothing of it is taken, and the file is downloaded"
+if [ "$HIT" != true ] && [ -e "$entry" ]; then red "is no hit though an entry was fetched, $none"; fi
+if [ "$HIT" != true ]; then exit 0; fi
 again="$none. Delete the entry in the repository's Actions cache, and the next run saves a new one"
 if [ ! -f "$entry" ]; then red "was not kept whole by the step above, $none"; fi
-"$zstd" -d < "$entry" | upto @MOST@ "$entry.tar" || red "cannot be read, or unpacks to more than @MOST@ bytes, $again"
+"$zstd" -d < "$entry" | upto "$((@MOST@ + 102400))" "$entry.tar" || red "cannot be read, or unpacks to more than @MOST@ bytes, $none"
 rm -f -- "$entry"
 from="${GITHUB_WORKSPACE%/}"
 at="${RUNNER_TOOL_CACHE:?}/simplon/dist/$SHA256"
@@ -274,12 +275,25 @@ held="$(tar --ignore-zeros -P -tf - < "$entry.tar")" || red "cannot be read, and
 if [ "$(sort <<< "$held")" != "$(printf '%s\n' "$at/" "$at/$FILE" "$at/$FILE.url" | sort)" ]; then
   red "does not hold exactly the expected files, $again"
 fi
-tar -P -xOf - -- "$at/$FILE" < "$entry.tar" | upto @MOST@ "$keep/file" || red "cannot be read, $again"
+tar -P -xOf - -- "$at/$FILE" < "$entry.tar" | upto @MOST@ "$keep/file" || red "cannot be read, or is larger than @MOST@ bytes, $none"
 tar -P -xOf - -- "$at/$FILE.url" < "$entry.tar" | upto 8192 "$keep/record" || red "cannot be read, $again"
 mkdir -p -- "$into"
 mv -f -- "$keep/file" "$into/$FILE"
 mv -f -- "$keep/record" "$into/$FILE.url"
 echo "the download cache holds $FILE again"
+""".replace("@MOST@", str(DOWNLOAD_MOST))
+
+#: Before the download cache is saved: only what `DOWNLOAD_TAKE_SCRIPT` would take. Another entry would be refused in every
+#: run and never be replaced. Nothing fetched is nothing to save, and says nothing: the fetch did.
+DOWNLOAD_SAVE_SCRIPT = _HEAD + r"""at="${RUNNER_TOOL_CACHE:?}/simplon/dist/$SHA256"
+if [ ! -f "$at/$FILE" ]; then exit 0; fi
+if [ "$(wc -c < "$at/$FILE")" -gt @MOST@ ]; then
+  red "is not saved: $FILE is larger than @MOST@ bytes, so every run downloads it"
+fi
+if [ "$(ls -A -- "$at" | sort)" != "$(printf '%s\n' "$FILE" "$FILE.url" | sort)" ]; then
+  red "is not saved: its directory holds other files than $FILE and its record"
+fi
+echo "save=yes" >> "$GITHUB_OUTPUT"
 """.replace("@MOST@", str(DOWNLOAD_MOST))
 
 CLEANUP_JOB = "handoff-cleanup"
@@ -305,6 +319,19 @@ for id in $ids; do
 done
 echo "removed $removed hand-offs of this run from the Actions cache"
 """
+
+
+#: The scripts above by the name the renderer writes each under, once per file (`anchor`).
+_ANCHORS = {"handoff-pack": PACK_SCRIPT, "handoff-sent": SENT_SCRIPT, "handoff-look-up": ASK_SCRIPT,
+            "handoff-check": KEPT_SCRIPT, "handoff-take": TAKE_SCRIPT, "download-ready": DOWNLOAD_READY_SCRIPT,
+            "download-take": DOWNLOAD_TAKE_SCRIPT, "download-save": DOWNLOAD_SAVE_SCRIPT}
+
+
+def anchor(run: object) -> str:
+    """The YAML anchor of a script of this module, "" for any other `run:`. They differ between steps in their `env:` alone,
+    and a job runs one after another, so in full they would take a large release over GitHub's limit for one file. An
+    anchor and not a file that one step writes and the next ones run: no step of a job can change what the workflow says."""
+    return next((name for name, script in _ANCHORS.items() if str(run).startswith(script)), "")
 
 
 class Made(NamedTuple):
@@ -417,10 +444,11 @@ def receive(artifact: str, path: str, *, job: str, unpack: str, condition: str =
               "run": TAKE_SCRIPT + _joined(unpack) + "\n"})]
 
 
-def restore_download(named: str, ident: str, cache: Mapping[str, str], *, sha256: str, file: str, note: str,
-                     ) -> tuple[list[Made], str]:
-    """The steps that restore one directory of the download cache (si#1265), and the condition its save has. None of them
-    is a verdict: a machine that would not keep the entry whole restores none and saves none, and the file is downloaded."""
+def restore_download(named: str, ident: str, cache: Mapping[str, str], *, sha256: str, file: str, note: str, save_note: str,
+                     ) -> tuple[list[Made], Made, str]:
+    """The steps that restore one directory of the download cache (si#1265), the one before its save, and the condition
+    the save has. None of them is a verdict: a machine that would not keep the entry whole restores none and saves none,
+    and the file is downloaded."""
     says: dict[str, object] = {"WHAT": "the download cache for", "NAMED": named, "SAYS": "warning"}
     kept: dict[str, object] = {"if": f"${{{{ steps.{ident}-kept.outcome == 'success' }}}}", "continue-on-error": True}
     return [
@@ -434,8 +462,11 @@ def restore_download(named: str, ident: str, cache: Mapping[str, str], *, sha256
         Made({"name": f"Take the download cache for {named}", "id": f"{ident}-taken", "if": _after(ident),
               "continue-on-error": True, "shell": "bash",
               "env": {**says, "HIT": f"${{{{ steps.{ident}.outputs.cache-hit }}}}", "SHA256": sha256, "FILE": file},
-              "run": DOWNLOAD_TAKE_SCRIPT})], (
-        f"${{{{ always() && steps.{ident}-kept.outcome == 'success' && steps.{ident}.outputs.cache-hit != 'true' }}}}")
+              "run": DOWNLOAD_TAKE_SCRIPT})], Made(
+        {"name": f"See whether the download cache for {named} can be saved", "id": f"{ident}-savable",
+         "if": f"${{{{ always() && steps.{ident}-kept.outcome == 'success' && steps.{ident}.outputs.cache-hit != 'true' }}}}",
+         "continue-on-error": True, "shell": "bash", "env": {**says, "SHA256": sha256, "FILE": file},
+         "run": DOWNLOAD_SAVE_SCRIPT}, save_note), f"${{{{ always() && steps.{ident}-savable.outputs.save == 'yes' }}}}"
 
 
 def cleanup_step(workflow: str) -> Made:

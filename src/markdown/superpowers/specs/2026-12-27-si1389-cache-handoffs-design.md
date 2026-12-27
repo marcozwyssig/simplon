@@ -85,8 +85,7 @@ program of ours keeps the entry as it came and gives `tar` an empty archive. Fou
   after a fetch that failed, and gives the job its real zstd back. A fetch that broke off with part of an entry kept, by a
   full disk for example, is said in a line of its own.
 
-- **Rejected: a filter that passes the entry on when its listing is right.** `tar` would then read it again, and whether two
-  programs read one archive alike would matter. The sha256 is over the very bytes that go on.
+- **Rejected: a filter that passes the entry on when its listing is right.** The sha256 is over the very bytes that go on.
 - **Rejected: fetching without the action.** The cache service's interface is not documented for others, and has changed once.
 - **The small program is switched on by a file**, not by a variable: bsdtar starts it without any environment (measured with
   bsdtar 3.7.4). Outside the two steps it is the real zstd.
@@ -104,8 +103,15 @@ directory with the file and its record. It is taken only when it lists that dire
 directory's name differs per system (relative to the checkout, or absolute on Windows, where the tool cache is on another
 drive), so the step computes it from the two paths as the action does. The files are written into this machine's
 download cache by name. `build:fetch` rules on the sha256 as before. Nothing here is a verdict: a refused entry is a warning and the file is downloaded, a miss says nothing, and a
-machine that would not keep the entry whole restores none and saves none. A refused entry stays in the way until it is
+machine that would not keep the entry whole restores none and saves none. What no run would take, a file
+over the 2 GiB or a directory with other files in it, is not saved, with a warning. A refused entry stays in the way until it is
 deleted, because an entry cannot be written twice; the warning says so.
+
+**Each script stands once in a file.** GitHub starts no job of a workflow file over 500 KB, and the four steps in full came to
+about 13 KB per hand-off taken. The scripts differ between steps in their `env:` alone, so the first step carries the text under
+a YAML anchor and the others name it: about 2 KB each. The file reads the same to GitHub as with every text in full.
+Rejected: a script that one step writes and later ones run, because then a step between them could change it. A file that is
+still over the limit is refused by the generator, with its size and the way out.
 
 **`actions/cache` is pinned by commit** (v4.3.0), its version behind it as a comment. The check before a fetch repeats what that
 version calls, so it moves only with a look at the new bundle.
