@@ -451,7 +451,7 @@ def test_a_product_that_declares_no_certificates_leaves_those_of_the_carrier(hel
     assert held == before and held["values"] == {"CF_DNS_API_TOKEN": "the-token"} and "the-token" not in held["text"]
 
 
-def test_a_value_arrives_as_it_is_or_is_refused(held, monkeypatch) -> None:
+def test_a_value_is_written_for_compose_once(held, monkeypatch) -> None:
     # arrange
     monkeypatch.setenv("CF_DNS_API_TOKEN", "a$b$$c")
 
@@ -461,11 +461,9 @@ def test_a_value_arrives_as_it_is_or_is_refused(held, monkeypatch) -> None:
 
     # assert
     assert held["values"] == {"CF_DNS_API_TOKEN": "a$$b$$$$c"}
-    for value in ("a #b", "a\nb", "'a'", '"a"'):
-        monkeypatch.setenv("CF_DNS_API_TOKEN", value)
-        with pytest.raises(portainer.PortainerError, match="value of CF_DNS_API_TOKEN would not arrive") as refused:
-            carrierproxy.install(TARGET, CERTIFICATES)
-        assert value not in str(refused.value)
+    monkeypatch.setenv("CF_DNS_API_TOKEN", "a #b")
+    carrierproxy.install(TARGET, CERTIFICATES)
+    assert held["values"] == {"CF_DNS_API_TOKEN": '"a #b"'}
 
 
 @pytest.mark.parametrize("other", [{"dns_provider": "route53"}, {"dns_variables": ("OTHER",)}, {"staging": True}])

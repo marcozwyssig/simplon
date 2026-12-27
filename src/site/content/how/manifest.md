@@ -4431,7 +4431,7 @@ talks to. The two together are refused. Measured with the pinned Pulumi image an
 
 **Pulumi's Proxmox provider is loaded once per machine** (si#1413), from its release page and not through GitHub's API, whose limit used to
 turn runs red. It is checked against a sha256 the kernel pins, in every run, and kept outside the tree: in `DELIVERY_DIR_CACHE`, else
-`$RUNNER_TOOL_CACHE/simplon/caches` on a CI runner, else `~/.cache/simplon/caches`. The Python packages beside it still come from PyPI in every
+`$RUNNER_TOOL_CACHE/simplon/caches` on a CI runner, else `${XDG_CACHE_HOME:-~/.cache}/simplon/caches`. The Python packages beside it still come from PyPI in every
 run.
 
 **A container deleted by hand in Proxmox** is named by the run, with the one file of Pulumi's state to delete. The run after that makes a
@@ -4674,10 +4674,11 @@ that runs and is not backed up is this project's recurring defect exactly: green
 every missing value is named, all of them at once - repairing eight variables one run at a time is the
 kernel's work handed to an operator.
 
-**With `backend: portainer` a value arrives as it was given, or the deployment is refused** (si#1412), on both ways, `repository:` and
-`compose:`. Portainer hands the values to compose, which reads some characters in them. A `$` is therefore sent doubled, and Portainer's
-web page shows it like that. Refused, before anything is changed and by the name of the variable: a value with a line
-break or with ` #` in it, one that starts with a quote, and one with a blank at an end.
+**With `backend: portainer` a value arrives as it was given** (si#1412), on both ways, `repository:` and `compose:`: a `$`, a `#`, a quote, a
+line break in the middle. Only blanks and line breaks at its two ends are cut off, also the last one of a PEM key. Nothing in a value is
+expanded: `${NAME}` in one arrives as these characters. Portainer hands the values to compose in an env file, so the kernel writes them for
+that: a `$` twice, and a value with a line break, with ` #` or with a quote at its start in double quotes. Portainer's web page shows
+them like that.
 
 **A name that is not in the list does not reach the deployment**, which is what keeps the manifest
 readable as the answer to "what goes over". And a manifest names variables here, never holds one:

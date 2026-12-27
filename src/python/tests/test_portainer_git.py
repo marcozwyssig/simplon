@@ -641,38 +641,21 @@ def test_the_whole_module_never_writes_a_compose_document(monkeypatch, target) -
     assert not any("stackFileContent" in (body or {}) for _m, _p, body in recorder.calls)
 
 
-# --- a value arrives as it was given, or is refused (si#1412) ----------------------------------------
+# --- a value arrives as it was given (si#1412) ------------------------------------------------------
 
 @pytest.mark.parametrize("there", [False, True])
-def test_a_value_with_a_dollar_is_sent_doubled_on_the_git_route_too(monkeypatch, target, there) -> None:
+def test_values_are_written_for_compose_on_the_git_route_too(monkeypatch, target, there) -> None:
     # arrange
     stack = {"Name": "app-prod", "EndpointId": 3, "Id": 9, "Status": portainer.STATUS_UP, "GitConfig": git_config(REPOSITORY)}
     recorder = Recorder({"/stacks": [stack]}) if there else Creating(stack)
     monkeypatch.setattr(portainer, "_request", recorder)
 
     # act
-    portainer.deploy_from_repository(target, REPOSITORY, env_vars={"DB_PASSWORD": "a$b$$c"})
+    portainer.deploy_from_repository(target, REPOSITORY, env_vars={"DB_PASSWORD": "a$b$$c", "PEM": "l1\nl2"})
 
     # assert
     body = _sent(recorder, "PUT" if there else "POST")[2]
-    assert body["env"] == [{"name": "DB_PASSWORD", "value": "a$$b$$$$c"}]
-
-
-@pytest.mark.parametrize("value", ["x #y", "'x'", '"x', "two\nlines"])
-def test_a_value_that_would_arrive_changed_is_refused_by_its_name_before_portainer_is_asked(monkeypatch, value) -> None:
-    # arrange
-    target = portainer.PortainerTarget(url="http://portainer.invalid", token="t", endpoint_id=3, stack_name="app-prod")
-    recorder = Recorder({})
-    monkeypatch.setattr(portainer, "_request", recorder)
-    monkeypatch.setattr(portainer, "_target_for", lambda env: (target, REPOSITORY))
-    monkeypatch.setattr(portainer, "stack_values", lambda env: {"DB_PASSWORD": value})
-
-    # act
-    with pytest.raises(portainer.PortainerError) as refused:
-        portainer.PortainerBackend().deploy(_environment(), deployment.Version(selector="1.4.0", tag="1.4.0", builds=False))
-
-    # assert
-    assert "DB_PASSWORD" in str(refused.value) and value not in str(refused.value) and recorder.calls == []
+    assert body["env"] == [{"name": "DB_PASSWORD", "value": "a$$b$$$$c"}, {"name": "PEM", "value": '"l1\nl2"'}]
 
 
 # --- the values a deployment must be given (si#5, from biz-cockpit#263) ------------------------------
