@@ -294,6 +294,17 @@ def push(reference_: str, file_path: str, media_type: str) -> None:
         raise PackageError(f"oras push {reference_} failed (rc={rc})\n" + scope_advice())
 
 
+def push_files(reference_: str, directory: Path, artifact_type: str) -> None:
+    """Push every file of `directory` as one OCI artifact, each under its own name (si#1149)."""
+    require_oras()
+    names = sorted(path.name for path in directory.iterdir())
+    log.info(f"pushing {', '.join(names)} to {reference_}")
+    rc = run.stream(["oras", "push", "--artifact-type", artifact_type, reference_,
+                     *(f"{name}:application/octet-stream" for name in names)], cwd=str(directory))
+    if rc != 0:
+        raise PackageError(f"oras push {reference_} failed (rc={rc})\n" + scope_advice())
+
+
 def pull(reference_: str, destination: str) -> None:
     """Pull an artifact into `destination`, which must already exist."""
     require_oras()

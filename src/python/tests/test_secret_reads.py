@@ -367,6 +367,7 @@ PLAIN: dict[str, str] = {
                            "drops an output that holds a secret",
     "PYTEST_ADDOPTS": "pytest's own options; the kernel only asks whether `--junit` is among them",
     "DELIVERY_HOST_ROOT": _PATH,
+    "DELIVERY_LIBRARY_ESTATES": _PATH,
     "DELIVERY_LIBRARY": "si#1149: the published library a run came from, its reference with version and digest",
     "DELIVERY_MANIFEST": _PATH,
     "DELIVERY_MOUNT_ROOT": _PATH,
@@ -417,6 +418,10 @@ PLAIN: dict[str, str] = {
 #: Reads whose name the walk cannot resolve, by (module, function), with what the name is and why its
 #: value cannot reach a sink unregistered.
 READS_DYNAMIC: dict[tuple[str, str], str] = {
+    ("simplon.adapters.library", "missing"):
+        "si#1149: whether a name the deployment needs is set; the value is not kept",
+    ("simplon.cli.library", "give_values"):
+        "si#1149: whether an optional value the estate left out is set; the value is not kept",
     ("simplon.tasks.dockerdisk", "_enabled"):
         "the product's own switch for the disk guard (`enabled_env`), 0 or 1; a wrong value is quoted (si#1055)",
     ("simplon.tasks.dockerdisk", "_min_free"):
@@ -595,6 +600,10 @@ _PANE = ("the TUI's details pane, whose `_SelectableLog.write` redacts every lin
 #: Every output primitive whose own call does not redact, by (module, function), with why its text cannot
 #: carry a secret value - or where it is redacted instead.
 UNREDACTED: dict[tuple[str, str], str] = {
+    ("simplon.cli.library", "product_context"):
+        "si#1149: the library's manifest with the names of the estates; no value of the environment or the estate",
+    ("simplon.tasks.library", "build"): "si#1149: the product, a simplon version, an image and the NAMES of secrets",
+    ("simplon.tasks.library", "publish"): "si#1149: the note `build` wrote, and the version it is published under",
     ("simplon.adapters.checksum", "_write"): _RECORD,
     ("simplon.adapters.clabrender", "render_to_file"): _GENERATED,
     ("simplon.tasks.denylist", "_answer"):

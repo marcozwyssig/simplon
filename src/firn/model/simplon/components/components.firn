@@ -259,6 +259,9 @@ adapters typeOf simplon.architecture.Component {
   module m_adapters_labegress typeOf simplon.architecture.Module {
     path = "adapters.labegress"
   }
+  module m_adapters_library typeOf simplon.architecture.Module {
+    path = "adapters.library"
+  }
   module m_adapters_labhost typeOf simplon.architecture.Module {
     path = "adapters.labhost"
   }
@@ -439,6 +442,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_firnprojects typeOf simplon.architecture.Module {
     path = "tasks.firnprojects"
   }
+  module m_tasks_library typeOf simplon.architecture.Module {
+    path = "tasks.library"
+  }
   module m_tasks_m2library typeOf simplon.architecture.Module {
     path = "tasks.m2library"
   }
@@ -615,6 +621,9 @@ cli typeOf simplon.architecture.Component {
   }
   module m_cli_product typeOf simplon.architecture.Module {
     path = "cli.product"
+  }
+  module m_cli_library typeOf simplon.architecture.Module {
+    path = "cli.library"
   }
   module m_cli_surface typeOf simplon.architecture.Module {
     path = "cli.surface"

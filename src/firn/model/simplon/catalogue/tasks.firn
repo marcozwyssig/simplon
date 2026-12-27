@@ -2536,6 +2536,38 @@ release_artifact typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// si#1149: `release:artifact` pushes one zip, which a machine with only docker and a shell cannot open; this pushes the
+// wheel and its note as two files.
+release_library typeOf simplon.pipeline.CatalogueTask {
+  key = "release:library"
+  body = "simplon.tasks.library:publish"
+  help = "Publish the library that build:library packed"
+  unattended = true
+  publishes = true
+  token = "github"
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "write"
+    reason = "it pushes to GitHub Packages with the run's GITHUB_TOKEN"
+  }
+  params p_name typeOf simplon.pipeline.TaskParam {
+    key = "name"
+    help = "the directory artifact to publish (normally bound with `consumes:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the version to publish under; the images of the deployment are taken at the same tag"
+  }
+  input directory typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.Directory
+    param = "name"
+    needs = simplon.vocabulary.Artifact.registry, simplon.vocabulary.Directory.repository, simplon.vocabulary.Artifact.path
+  }
+  input evidence typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.TestResult
+  }
+}
+
 // The same act aimed at a PERSON rather than at a build. `release:artifact` puts a directory where a
 // consuming pipeline pulls it with its own token; this puts files where somebody clicks them. A product
 // may want both, one, or neither, and a public repository has a third answer - what its licence lets it
@@ -2603,6 +2635,44 @@ build_nuget_pack typeOf simplon.pipeline.CatalogueTask {
     accepts = simplon.vocabulary.Nuget
     param = "name"
     needs = simplon.vocabulary.Nuget.image, simplon.vocabulary.Nuget.project, simplon.vocabulary.Artifact.path
+  }
+}
+
+// si#1149 (Marco, 2026-12-25 to 2026-12-27): a product's deployment and commands as a wheel, which an operator runs from
+// a registry with neither the checkout nor a build. One `directory` artifact holds the wheel and a note a shell can
+// read, so no kind of its own. DECLARED, NOT PLACED: most products deploy from their checkout.
+build_library typeOf simplon.pipeline.CatalogueTask {
+  key = "build:library"
+  body = "simplon.tasks.library:build"
+  help = "Pack the deployment as a library an estate can run"
+  details = "A wheel with the manifest's deploy and monitor commands, the compose files and the names of the values an estate gives. It holds no value of an estate: a `proxy:` or a missing description of what the compose file reads is refused."
+  unattended = true
+  params p_library typeOf simplon.pipeline.TaskParam {
+    key = "library"
+    required = true
+    help = "the directory artifact the wheel is written to (normally bound with `produces:`)"
+  }
+  params p_environments typeOf simplon.pipeline.TaskParam {
+    key = "environments"
+    required = true
+    help = "the environments an estate may deploy, each on the backend portainer or docker"
+  }
+  params p_describe typeOf simplon.pipeline.TaskParam {
+    key = "describe"
+    help = "one sentence per value an estate gives, each `NAME the sentence`; `estate example` prints it"
+  }
+  params p_commands typeOf simplon.pipeline.TaskParam {
+    key = "commands"
+    help = "the product's own commands to pack beside the kernel's, each as it is typed, `deploy backup`"
+  }
+  params p_files typeOf simplon.pipeline.TaskParam {
+    key = "files"
+    help = "further files or folders below the product root the product's own commands read"
+  }
+  output library typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.Directory
+    param = "library"
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 

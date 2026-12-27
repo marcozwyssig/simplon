@@ -74,6 +74,8 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         "release:conan": (P("conan", "input", "conan", "name", OCI_NEEDS), EVIDENCE),
         "build:nuget-config": (P("nuget", "input", "nuget", "name", ("registry",)),),
         "build:nuget-restore": (P("nuget", "input", "nuget", "name", ("registry", "image", "project")),),
+        "build:library": (P("library", "output", "directory", "library", ("path",)),),     # si#1149
+        "release:library": (P("directory", "input", "directory", "name", ("registry", "repository", "path")), EVIDENCE),
         "build:nuget-pack": (P("nuget", "output", "nuget", "name", ("image", "project", "path")),),
         "release:notes": (P("release-notes", "output", "release-notes", "name", ("path",)),),
         "release:tag": (P("release-notes", "input", "release-notes", "", ()), P("tag", "output", "tag", "", ())),

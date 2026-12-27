@@ -35,7 +35,7 @@ from pathlib import Path
 
 import typer
 
-from simplon.adapters import backend, devcontainer, estates, githubpackages, instancerecord, portainer
+from simplon.adapters import backend, devcontainer, estates, githubpackages, instancerecord, library, portainer
 from simplon.manifest import artifactsection, context, deployment, environments, launcherenv, treeform, vsixregistry
 from simplon.manifest import load as manifest_load
 from simplon.kernel import log, secrets
@@ -161,6 +161,7 @@ def _serves(source: deployment.Source, tag: str) -> bool:
 def up(version: str = "") -> int:
     """Deploy `version` - `1.4.0`, `latest`, or `local` for the current code base."""
     source = deployment.declared()
+    version = library.version_to_deploy(version)
     if source.application == deployment.SERVER:
         # si#877: a missing `required:` value is refused here, by name, before ANY backend runs - a product's
         # own included, which the kernel cannot otherwise make ask. `stack_values` is the one reading of the

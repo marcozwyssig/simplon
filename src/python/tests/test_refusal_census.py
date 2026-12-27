@@ -292,6 +292,9 @@ READS_INLINE = {
     "adapters.labinstance": "`declared_id()` reads the `instance:` section only to tell `not declared` from a "
                             "refusal in a status header, and returns a string either way - it refuses nothing. "
                             "`spec` hands the document to `_spec`, which is walked (si#928)",
+    "cli.library": "`main` reads the environments' names for the first word of the line, and hands the document of a "
+                   "library, which `build:library` ruled on, to `launcherenv.declared`, `environments.parse_data` and "
+                   "`adapters.library`. What it refuses is decided on `estate.yaml` and the command line (si#1149)",
     "tasks.manifestmodel": "`_load()` fetches the document with `ctx.manifest_data()` only to hand it, "
                            "with the already-validated Manifest, to `manifestmodel.export` - the "
                            "validation is `ctx.manifest()`, which IS the walked seam, and the export's "
@@ -616,6 +619,19 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # value to keep out of the output - the declaration is inert, the typo it most likely is goes unseen.
     # Diagnosis. `secret:` itself goes through `_names`, so its shape refusals are the four above.
     ("environments", "parse_data", "in neither `required:` nor `optional:`"): DIAGNOSIS,
+    # si#1149, `build:library`. Diagnosis: a name nothing declares, and a manifest with no deployment to pack.
+    ("library", "_folder", "no artifact"): DIAGNOSIS,
+    ("library", "_cut", "`environments:` names"): DIAGNOSIS,
+    ("library", "_cut", "`commands:` names"): DIAGNOSIS,
+    ("library", "_cut", "so the library could deploy nothing"): DIAGNOSIS,
+    ("library", "_cut", "is client, which installs"): DIAGNOSIS,
+    # Three expression rules, all decided by Marco on 2026-12-27: each manifest deploys from its checkout, and could
+    # from a library. The backends: a first version covers the kernel's own that reach a target from anywhere.
+    # `proxy:`: its host is an address of one estate, and no value of an estate is packed. `compose:`: a repository
+    # Portainer clones is a second source beside the library's file, and needs a credential the estate would hold.
+    ("library", "_environment", "and a library deploys through"): EXPRESSION,
+    ("library", "_environment", "is an address of one estate"): EXPRESSION,
+    ("library", "_environment", "brings its compose file along"): EXPRESSION,
     # si#1149, three diagnoses around `compose:`: no path at all, two sources for one deployment, and a document on a
     # backend the kernel ships that sends none (or a stack without a name).
     ("environments", "_compose", "it is the path of the compose file below the product root"): DIAGNOSIS,
@@ -2144,7 +2160,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # not "what the reader was meant for". The `has no tag` refusals read both (`tag or spec.tag`), and the
     # way out they name is the manifest's `tag:`, so they are manifest refusals with a fallback.
     ("artifact", "_declared", "no artifact '{name}'"): DIAGNOSIS,
-    ("artifact", "_to_publish", "has no tag"): DIAGNOSIS,
+    ("artifact", "to_publish", "has no tag"): DIAGNOSIS,
     ("asset", "_declared", "no asset '{name}'"): DIAGNOSIS,
     ("asset", "_to_publish", "has no tag"): DIAGNOSIS,
     # si#685: what `release:asset` would attach, decided before GitHub is asked. A host no `{os}`/`{arch}` word
@@ -2402,6 +2418,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
 
 #: For each EXPRESSION rule only, the third kind `CLAUDE.md` names: how far the rule reaches.
 REACH: dict[tuple[str, str, str], str] = {
+    # si#1149: SEAM - about the environments a PRODUCT packs; the catalogue declares none.
+    ("library", "_environment", "and a library deploys through"): REACH_SEAM,
+    ("library", "_environment", "is an address of one estate"): REACH_SEAM,
+    ("library", "_environment", "brings its compose file along"): REACH_SEAM,
     # si#1167: MERGED - `gates` walks every aggregate of the merged tree's `ci build` and `ci test` groups, the
     # catalogue's placements included.
     ("cipipeline", "_refuse_publishing_member", "only the release publishes"): REACH_MERGED,
