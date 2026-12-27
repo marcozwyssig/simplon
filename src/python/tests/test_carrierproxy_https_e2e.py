@@ -25,7 +25,7 @@ import pytest
 
 from acmelab import PEBBLE, TEST_DNS, Zone, authority, free, machine, with_the_test_authority
 from conftest import docker_is_usable
-from portainerlab import docker, running_portainer
+from portainerlab import docker, load, running_portainer
 from simplon.adapters import carrierproxy, portainer
 from simplon.adapters.carrierproxy import Route
 from simplon.manifest.environments import Login
@@ -74,6 +74,13 @@ class Guarded(Backend):
     asked: "list[tuple[str, dict[str, str]]]" = []
 
     def _answer(self) -> None:
+        if self.path == "/api/auth/bearer":
+            good = self.headers.get("Authorization") == "Bearer of-the-caller" and self.headers.get("Cookie") == "session=good"
+            self.send_response(204 if good else 401)
+            self.send_header("Authorization", "Bearer of-the-login")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return None
         if self.path != "/api/auth/check":
             return super()._answer()
         headers = {key.lower(): value for key, value in self.headers.items()}
@@ -108,7 +115,7 @@ def lab(tmp_path_factory):
     mark = uuid.uuid4().hex[:6]
     stack, root = f"si1408proxy{mark}", tmp_path_factory.mktemp("proxy")
     for image in (carrierproxy.IMAGE, PEBBLE, TEST_DNS, CURL):
-        docker("pull", "-q", image, timeout=900)
+        load(image)
     app = serving("app")
     with pytest.MonkeyPatch.context() as patched, authority(mark, root) as (acme, provider, _), \
             running_portainer(f"si1408-e2e-{mark}", [stack]) as (url, token, endpoint):
@@ -218,7 +225,8 @@ def test_a_new_proxy_and_one_of_a_product_that_declares_nothing_keep_it(lab) -> 
     before = carrierproxy.certificate(proxy, carrierproxy._running(proxy), HOST)
     first = carrierproxy._running(proxy)
 
-    # act: the second is what a product with `proxy: {}` runs
+    # act: another document makes another container, and the last is what a product with `proxy: {}` runs
+    carrierproxy.install(proxy, OURS._replace(wait=5))
     carrierproxy.install(proxy, OURS)
     carrierproxy.install(proxy)
 
@@ -255,6 +263,21 @@ def test_host_origin_and_cookies_pass_unchanged(lab) -> None:
     assert came["host"] == [HOST] and came["origin"] == ["https://elsewhere.example"] and came["cookie"] == ["__Host-session=a"]
     assert headers["set-cookie"] == "__Host-session=a; Path=/; Secure; HttpOnly; SameSite=Lax"
     assert came["x-forwarded-for"] == ["127.0.0.1"] and came["x-forwarded-proto"] == ["https"]
+
+
+def test_what_a_caller_says_about_the_way_here_is_replaced_and_nothing_else(lab) -> None:
+    # arrange: the list the documentation gives
+    way = [f"X-Forwarded-{one}" for one in ("Proto", "Host", "Port", "Server", "Method", "Uri", "Prefix", "Tls-Client-Cert",
+                                            "Tls-Client-Cert-Info")] + ["X-Real-Ip"]
+    other = ["X-Forwarded-User", "Forwarded", "X-Original-Url"]
+
+    # act
+    came = reached(ask(lab, headers={**dict.fromkeys([*way, *(one.replace("-", "_") for one in way), *other], "evil"),
+                                     "X-Forwarded-For": "10.9.9.9"})[2])
+
+    # assert
+    assert {key for key, value in came.items() if "evil" in value} == {one.lower() for one in other}
+    assert came["x-forwarded-for"] == ["127.0.0.1"]
 
 
 def test_http_2_is_spoken_and_http_3_is_not_offered(lab) -> None:
@@ -341,16 +364,19 @@ def test_a_path_without_a_login_leads_to_its_own_port(lab, guarded) -> None:
     Guarded.asked.clear()
 
     # act
-    said = {path: json.loads(ask(lab, path=path)[2])["name"] for path in ("/oauth2/callback?code=1", "/oauth2", "/health")}
+    said = {path: json.loads(ask(lab, path=path)[2])["name"] for path in (
+        "/oauth2/callback?code=1", "/oauth2", "/oauth2/a%20b", "/health")}
 
     # assert
-    assert said == {"/oauth2/callback?code=1": "back", "/oauth2": "back", "/health": "app"} and Guarded.asked == []
+    assert said == {"/oauth2/callback?code=1": "back", "/oauth2": "back", "/oauth2/a%20b": "back", "/health": "app"}
+    assert Guarded.asked == []
 
 
 @pytest.mark.parametrize("path", [
     "/oauth2x", "/OAUTH2", "/oauth2/../api/x", "/oauth2/%2e%2e/api/x", "/oauth2/..%2fapi/x", "/oauth2/%2e%2e%2fapi/x",
     "/oauth2/..;/api/x", "/oauth2/..\\api/x", "/oauth2/..%5capi/x", "/oauth2/%252e%252e/api/x", "//oauth2/../api/x",
-    "/health/../../api/x", "/oauth2%2f..%2fapi", "/./oauth2/./../api"])
+    "/health/../../api/x", "/oauth2%2f..%2fapi", "/./oauth2/./../api",
+    "/oauth2/%c0%ae%c0%ae/api/x", "/oauth2/%09../api/x", "/oauth2/..%00/api/x", "/oauth2/%c3%a9"])
 def test_no_way_of_writing_a_path_gets_past_the_login(lab, guarded, path) -> None:
     # act / assert
     assert ask(lab, path=path)[0] in (400, 401)
@@ -366,8 +392,60 @@ def test_nobody_says_who_they_are_but_the_login(lab, guarded, header) -> None:
         {"x-auth-user": ["somebody"]}, {}]
 
 
-def test_a_login_that_does_not_answer_lets_nobody_in(lab, guarded) -> None:
+def test_nothing_that_tells_who_asks_comes_from_the_caller(lab, guarded) -> None:
     # arrange
+    names = [name for one in carrierproxy.IDENTITY for name in {one, one.replace("-", "_")}]
+
+    # act
+    Guarded.asked.clear()
+    behind = [reached(ask(lab, path=path, headers={**GOOD, **dict.fromkeys(names, "admin")})[2]) for path in ("/", "/oauth2/x")]
+
+    # assert
+    assert not [key for one in [*behind, {key: [value] for key, value in Guarded.asked[0][1].items()}]
+                for key, value in one.items() if "admin" in value]
+
+
+def test_a_login_that_sets_authorization_or_the_cookies_still_gets_those_of_the_caller(lab, guarded) -> None:
+    # arrange
+    proxy, _, _ = lab
+    asked, _ = guarded
+    assert asked.login is not None
+    carrierproxy.register(proxy, asked._replace(login=asked.login._replace(
+        path="/api/auth/bearer", headers=("Authorization", "Cookie"))))
+    mine = {**GOOD, "Authorization": "Bearer of-the-caller"}
+
+    # act
+    behind, opened = (reached(ask(lab, path=path, headers=mine)[2]) for path in ("/", "/oauth2/x"))
+    refused = ask(lab, headers={**GOOD, "Authorization": "Bearer other"})[0]
+    carrierproxy.register(proxy, asked)
+
+    # assert: the product hears the login only, and on an open path nobody
+    assert behind["authorization"] == ["Bearer of-the-login"] and "cookie" not in behind and refused == 401
+    assert not {"authorization", "cookie"} & set(opened)
+
+
+def test_an_address_that_says_yes_to_everybody_shuts_the_name(lab, guarded) -> None:
+    # arrange: a wrong path, which the front end answers like every other one
+    proxy, _, _ = lab
+    asked, _ = guarded
+    assert asked.login is not None
+    wrong = asked._replace(login=asked.login._replace(path="/auth/chekc"))
+
+    # act
+    with pytest.raises(carrierproxy.ProxyError, match="says yes to somebody who has not signed in"):
+        carrierproxy.register(proxy, wrong)
+    got = [ask(lab, path=path, headers=GOOD)[0] for path in ("/", "/oauth2/x", "/health")]
+    line, well = carrierproxy.standing(proxy, wrong)
+    carrierproxy.register(proxy, asked)
+
+    # assert: and the right one opens it again
+    assert got == [403, 403, 403] and not well and "SHUT, nobody passes" in line
+    assert ask(lab, headers=GOOD)[0] == 200
+
+
+def test_a_login_that_does_not_answer_lets_nobody_in(lab, guarded, monkeypatch) -> None:
+    # arrange
+    monkeypatch.setattr(carrierproxy, "LOGIN_S", 1.0)
     proxy, _, _ = lab
     asked, _ = guarded
     nobody = free()
@@ -419,6 +497,72 @@ def test_a_container_reaches_the_public_name_of_its_own_carrier(lab) -> None:
 
     # assert: turned away by its address, and with a certificate that was checked before that
     assert (asked.stdout, asked.returncode) == ("403", 0), asked.stderr
+
+
+@pytest.mark.parametrize("login", [None, Login("/check")])
+def test_a_new_name_without_a_certificate_leaves_the_old_one_unless_that_lets_in_more(lab, monkeypatch, login) -> None:
+    # arrange
+    proxy, route, _ = lab
+    carrierproxy.register(proxy, route)
+    monkeypatch.setattr(carrierproxy, "_login_says", lambda *_: 401)
+    monkeypatch.setattr(Zone, "answer", 403)
+    renamed = route._replace(host="new.example.org", login=login)
+
+    # act
+    with pytest.raises(carrierproxy.ProxyError) as failed:
+        carrierproxy.register(proxy, renamed)
+
+    # assert
+    if login is None:
+        assert f"The name before, https://{HOST}, goes on as it was" in str(failed.value) and ask(lab)[0] == 200
+    else:
+        assert "goes on" not in str(failed.value)
+        assert ask(lab)[0] == 404
+    monkeypatch.undo()
+    carrierproxy.register(proxy, route)
+
+
+def test_the_old_name_serves_until_the_new_one_has_its_certificate(lab) -> None:
+    # arrange
+    proxy, route, _ = lab
+    renamed = route._replace(host="next.example.org")
+    ended, seen = threading.Event(), []
+
+    def watch() -> None:
+        while not ended.is_set():
+            seen.append(ask(lab)[0])
+            time.sleep(0.2)
+    watcher = threading.Thread(target=watch)
+    watcher.start()
+    time.sleep(1)
+
+    # act
+    carrierproxy.register(proxy, renamed)
+    ended.set()
+    watcher.join()
+    served = ask(lab, host="next.example.org")[0]
+
+    # assert: the last look can already have met its end
+    assert served == 200 and len(seen) > 10 and set(seen[:-3]) == {200}
+    assert carrierproxy._until(lambda: carrierproxy.claimed(carrierproxy.files(proxy, carrierproxy._running(proxy))[route.file]) == renamed, 5)
+    assert ask(lab)[0] == 404
+    carrierproxy.register(proxy, route)
+
+
+def test_a_value_with_a_dollar_arrives(lab, monkeypatch) -> None:
+    # arrange
+    proxy, _, _ = lab
+    provider = portainer.stack_env(portainer.find_stack(proxy))["HTTPREQ_ENDPOINT"]
+    monkeypatch.setenv("HTTPREQ_ENDPOINT", "http://a$b$$c/${HOME}'\"#")
+
+    # act
+    carrierproxy.install(proxy, OURS)
+    env = json.loads(docker("inspect", carrierproxy._running(proxy)))[0]["Config"]["Env"]
+    monkeypatch.setenv("HTTPREQ_ENDPOINT", provider)
+    carrierproxy.install(proxy, OURS)
+
+    # assert
+    assert "HTTPREQ_ENDPOINT=http://a$b$$c/${HOME}'\"#" in env
 
 
 def test_what_the_provider_is_told_is_in_no_document_route_or_log(lab) -> None:

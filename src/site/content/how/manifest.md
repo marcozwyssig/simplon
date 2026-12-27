@@ -3826,10 +3826,10 @@ result.
   when the file is missing or is not that file. What crosses holds exactly the one expected file and is refused otherwise;
   nothing of it is written into the checkout before that is known. The run's summary names each file with its size, sha256 and job.
 - **Re-running only the failed jobs works** as long as GitHub holds the files. It removes what nobody read for 7 days. The
-  red job then says so, with the job that built the file. **The way out depends on what the run has published** (si#1404):
-  - **Nothing of that file yet:** re-run the job that built it, alone. GitHub then also re-runs every job that depends on it,
+  red job then says so, with the job that built the file. **The way out depends on whether one of those jobs has published** (si#1404):
+  - **None of the jobs that depend on it has published:** re-run the job that built it, alone. GitHub then also re-runs every job that depends on it,
     those that were green included. The others keep their results.
-  - **Something already:** do not re-run. The build gives other bytes, and the jobs that published would run again: a
+  - **One of those jobs has published already:** do not re-run. The build gives other bytes, and the jobs that published would run again: a
     registry that keeps a version refuses them or stays with the old ones, and an image's tag is overwritten. Release the
     next version.
 - **When no job failed or was cancelled**, the last job, `handoff-cleanup`, removes the run's files. Otherwise they stay, so
@@ -4835,7 +4835,11 @@ What to know before using it:
 - The product sees the proxy as its client and not the caller's address. Over HTTP the caller stands in
   `X-Forwarded-For`; over `https_port:` it does not reach the product.
 - `networks:` judges the address that reaches the carrier. Behind another proxy or NAT that is the other machine's.
-- Host, `Origin` and the cookies pass unchanged. What a caller says about itself in `X-Forwarded-*` is replaced by what the proxy saw.
+- Host, `Origin` and the cookies pass unchanged. The proxy replaces or removes what a caller sends as `X-Forwarded-For`, `-Proto`, `-Host`, `-Port`,
+  `-Server`, `-Method`, `-Uri`, `-Prefix`, `-Tls-Client-Cert` and `-Tls-Client-Cert-Info`, and `X-Real-Ip`. **Every other header arrives as the caller wrote it**, `X-Forwarded-User` and
+  `Forwarded` too, unless the name has a [`login:`](#login).
+- The proxy puts a path into its plain form before it looks for a route, and the product gets that form: `//a` becomes `/a`, `/a/../b` becomes `/b`, and `%61`
+  becomes `a`.
 - The proxy speaks HTTP/1.1, and HTTP/2 over HTTPS, both on TCP. It limits neither the size of an upload nor how long a request takes to arrive;
   Traefik itself would end one after 60 seconds.
 - Not measured: a proxy inside an unprivileged LXC, and a client on another machine.
@@ -4853,7 +4857,7 @@ One name can lead to several ports of an environment (si#1408), so a front end a
 ```
 
 A path means itself and everything below it: `/api` and `/api/users`, not `/apis`. The longest one that fits wins, in whatever order they
-stand. The path arrives unchanged. Every port is published on loopback only and checked like the first one. A name with
+stand. Apart from the plain form named above, it arrives as it is. Every port is published on loopback only and checked like the first one. A name with
 `https_port:` takes no paths, because the proxy does not open what it passes through.
 
 #### Login
@@ -4870,6 +4874,7 @@ The proxy can ask the product before each request whether it may pass (si#1408).
           path: /api/auth/check    # asked before each request, on the port this path leads to
           open: [/oauth2]          # what must work before somebody has signed in
           headers: [X-Auth-User]   # what the answer tells the product about who is asking
+          # may_be_off: true       # the product has a setting that lets everybody in, and that is meant
 ```
 
 - **The address gets a GET with the headers of the request**, cookies included, without its body. Method, host and path with its query stand in
@@ -4877,10 +4882,18 @@ The proxy can ask the product before each request whether it may pass (si#1408).
 - **Only an answer of 200 to 299 lets the request pass.** Every other one goes to the browser as it is, for example a 302 to the sign-in page,
   whose address may be a relative one, or a 401 with its text. Cookies that come with a 2xx are not passed on.
 - **When the address does not answer, nobody passes** and the browser gets an error.
-- **`open:` takes paths out of it**, each with everything below it, and works together with `paths:`. A path that is written with `%`, `;` or a backslash is
-  asked for all the same.
+- **`open:` takes paths out of it**, each with everything below it, and works together with `paths:`. A path in its plain form that still has a `%`, a `;`, a
+  backslash or a sign outside of ASCII in it is asked for all the same; a blank, `%20`, is not one of them.
+- **Every path the login lives on needs its place in `paths:`** when it is not on `port:`. Many a front end answers any path with its page and a 200, and a
+  login asked there would let everybody in. So `deploy up` asks the address once as somebody who has not signed in, before it opens the name. A 2xx
+  is red, and nobody passes. A product that can switch its login off says `may_be_off: true`; then every deployment and `monitor status` warn instead.
+- **A login that is new or changed shuts the name while the stack is deployed**, with a 403 for everybody, and narrower `networks:` hold from before the stack is
+  touched. When the deployment ends red, that stays, and the message says what the name does. The next green one opens it.
 - **`headers:` are taken from the answer of the login only.** What a caller sends under such a name reaches the product on no path, the open ones
-  included, and neither does the same name with `_` in place of `-`. A header the product relies on and that does not stand here comes from the caller.
+  included, and neither does the same name with `_` in place of `-`. A header the product relies on and that does not stand here comes from the caller. `Authorization` and `Cookie` may stand here: the login
+  still gets the caller's, and the product what the login sets.
+- **These are always taken from the caller** on a name with a login, on every path: `X-Forwarded-User`, `-Email`, `-Groups`, `-Preferred-Username`,
+  `-Access-Token` and `-Ssl`, `Forwarded`, `X-Original-Url` and `X-Rewrite-Url`.
 
 A container of the stack that is reached past the proxy asks nobody, which is why every port has to be on loopback. A name with `https_port:` takes no `login:`.
 
@@ -4918,7 +4931,10 @@ cd:
 3. For each name a DNS entry that leads to the carrier's address in the network. That may be a private one; at Cloudflare the entry is then
    "DNS only". Some routers hide a private address in such an answer until the name is allowed there.
 
-The token is set where `deploy carrier` runs. It is kept as a value of the proxy's stack in Portainer, and stands in no file, route or log.
+The token is set where `deploy carrier` runs. simplon writes it into no file of the product, no route and no log. **On the carrier it can be read:** it is a
+value of the proxy's stack in Portainer and stands in the environment of the proxy's container, so every administrator of that Portainer sees it,
+and whoever may use docker there. `deploy carrier` warns when the stack is open to more than the administrators. That is why the token should be able to do
+nothing but change that one zone. A value that starts with a quote, or has a line break or a ` #` in it, is refused, because it would not arrive as it is.
 
 The certificates come from Let's Encrypt, which checks an entry that the proxy writes into the zone, so nothing has to be reachable from the internet.
 A name appears in public lists of certificates; choose one that says nothing.
@@ -4933,8 +4949,10 @@ comes. So the proxy waits for `wait:` and lets Let's Encrypt decide. Raise it wh
   proxy sets no HSTS: a remembered one would lock people out when a version without HTTPS is back.
 - **Traefik renews a certificate by itself**, 30 days before it ends. They are on a volume of their own and survive a new version of the proxy.
   `monitor status` shows the day each one ends, and says so when fewer than 14 days are left.
+- **A new `host:`** serves once it has its certificate. The name before goes on until then, and stays when there is none, unless the new route
+  lets in fewer people.
 - **Who runs `deploy carrier` without `certificates:` leaves them as they are.** Several manifests can name one carrier, and one of them
-  has to say it. simplon before 0.95.0 does not know this: do not run its `deploy carrier` on such a carrier.
+  has to say it. Two that say different things are refused while names of the other product have a certificate there. simplon before 0.95.0 does not know this: do not run its `deploy carrier` on such a carrier.
 - **A container on the carrier reaches a name as everybody does**, over its public name on port 443, when its DNS knows the name. A product
   can read its own certificate that way. The proxy sees the container's address then: `networks:` answers its requests with 403 unless that
   one is allowed, and the certificate is shown all the same.

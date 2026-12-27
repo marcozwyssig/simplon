@@ -32,7 +32,7 @@ import yaml
 from acmelab import PEBBLE, TEST_DNS, authority, free, with_the_test_authority
 from conftest import docker_is_usable
 from portainerlab import docker as _docker
-from portainerlab import running_portainer
+from portainerlab import load, running_portainer
 from simplon.adapters import carriernexus, carrierproxy, nexusapi, nexusclient, portainer
 from simplon.manifest import context
 from simplon.model import carrierspec
@@ -58,7 +58,7 @@ def lab(tmp_path_factory):
     stack, shared, root = f"si1393nexus{mark}", f"si1393proxy{mark}", tmp_path_factory.mktemp("estate")
     resolved = socket.getaddrinfo
     for image in (carriernexus.IMAGE, carriernexus.DATABASE_IMAGE, carrierproxy.IMAGE, PEBBLE, TEST_DNS):
-        _docker("pull", "-q", image, timeout=900)
+        load(image)
     with pytest.MonkeyPatch.context() as patched, authority(mark, root) as (acme, provider, _), \
             running_portainer(f"si1393-e2e-{mark}", [stack, shared]) as (url, token, endpoint):
         document = {"carriers": {"packages": {

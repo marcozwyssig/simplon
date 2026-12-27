@@ -19,6 +19,12 @@ def docker(*args: str, timeout: float = 300) -> str:
     return subprocess.run(["docker", *args], check=True, capture_output=True, text=True, timeout=timeout).stdout
 
 
+def load(image: str) -> None:
+    """The image is on this machine. One that is there is not asked for again: Docker Hub and the way to it are not the subject."""
+    if subprocess.run(["docker", "image", "inspect", image], capture_output=True, timeout=60).returncode != 0:
+        docker("pull", "-q", image, timeout=900)
+
+
 def _call(url: str, method: str, path: str, body: dict | None = None, headers: dict | None = None) -> dict:
     request = urllib.request.Request(f"{url}/api{path}", method=method,
                                      data=None if body is None else json.dumps(body).encode(),

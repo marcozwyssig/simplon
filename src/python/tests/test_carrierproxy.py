@@ -15,6 +15,7 @@ import yaml
 from simplon.adapters import carrierproxy, portainer
 from simplon.adapters.carrierproxy import Route
 from simplon.manifest import context, deployment, environments
+from simplon.manifest.environments import Login
 from simplon.model import carrierspec
 from simplon.model.carrierspec import Certificates
 from simplon.tasks import carrier
@@ -75,6 +76,7 @@ def test_an_environment_and_a_carrier_without_the_block_have_no_proxy() -> None:
     ({**NAMED, "login": {"path": "/a", "open": "/b"}}, "must be a list"),
     ({**NAMED, "login": {"path": "/a", "open": None}}, "must be a list"),
     ({**NAMED, "login": {"path": "/a", "headers": ["X_User"]}}, "is no header such as"),
+    ({**NAMED, "login": {"path": "/a", "may_be_off": "yes"}}, "must be true or false"),
     ({**NAMED, "paths": {"/api": 0}}, "from 1 to 65535"),
     *(({**NAMED, "paths": {path: 1}}, "is no path such as") for path in (
         "/", "api", "/api/", "/api/*", "/a//b", "/a/../b", "/./a", "/a`) || Path(`/b", "/a%2fb", "/a b", 7)),
@@ -216,7 +218,7 @@ def test_each_path_leads_to_its_port_and_the_longest_one_wins() -> None:
 def test_a_login_is_asked_on_every_router_but_the_open_ones() -> None:
     # arrange
     proxy = _prod({**NAMED, "paths": {"/api": 8082, "/open/docs": 8083}, "login": {
-        "path": "/api/check", "open": ["/open"], "headers": ["X-User-Id"]}}).proxy
+        "path": "/api/check", "open": ["/open"], "headers": ["X-User-Id", "Cookie"]}}).proxy
     assert proxy is not None
     route = ROUTE._replace(paths=proxy.paths, login=proxy.login)
 
@@ -226,16 +228,18 @@ def test_a_login_is_asked_on_every_router_but_the_open_ones() -> None:
     # assert: the caller's own headers go on each of them, before the login is asked
     kinds = {one["rule"].removeprefix("Host(`app.lan`)"): [name.rsplit("-", 1)[1] for name in one["middlewares"]]
              for one in sorted(config["routers"].values(), key=lambda one: one["priority"])}
-    plain = " && !PathRegexp(`[%;\\\\]`)"
+    plain = " && !PathRegexp(`[%;\\\\]|[^ -~]`)"
     assert kinds == {
-        "": ["networks", "clean", "login"],
-        " && (Path(`/api`) || PathPrefix(`/api/`))": ["networks", "clean", "login"],
+        "": ["networks", "cleanasked", "login"],
+        " && (Path(`/api`) || PathPrefix(`/api/`))": ["networks", "cleanasked", "login"],
         " && (Path(`/open`) || PathPrefix(`/open/`))" + plain: ["networks", "clean"],
-        " && (Path(`/open/docs`) || PathPrefix(`/open/docs/`))": ["networks", "clean", "login"],
+        " && (Path(`/open/docs`) || PathPrefix(`/open/docs/`))": ["networks", "cleanasked", "login"],
         " && (Path(`/open/docs`) || PathPrefix(`/open/docs/`))" + plain: ["networks", "clean"]}
     assert config["middlewares"][f"{route.router}-login"]["forwardAuth"]["address"] == "http://127.0.0.1:8082/api/check"
-    assert set(config["middlewares"][f"{route.router}-clean"]["headers"]["customRequestHeaders"]) == {
-        "X-User-Id", "X_User-Id", "X-User_Id", "X_User_Id"}
+    taken = {kind: set(config["middlewares"][f"{route.router}-{kind}"]["headers"]["customRequestHeaders"])
+             for kind in ("clean", "cleanasked")}
+    assert taken["clean"] - taken["cleanasked"] == {"Cookie"}, "the login needs it to know who asks"
+    assert {"X-User-Id", "X_User-Id", "X-User_Id", "X_User_Id", "X-Forwarded-User", "X_Forwarded_User", "Forwarded"} < taken["cleanasked"]
     assert carrierproxy.claimed(carrierproxy.rendered(route)) == route
 
 
@@ -438,6 +442,43 @@ def test_a_product_that_declares_no_certificates_leaves_those_of_the_carrier(hel
     assert held == before and held["values"] == {"CF_DNS_API_TOKEN": "the-token"} and "the-token" not in held["text"]
 
 
+def test_a_value_arrives_as_it_is_or_is_refused(held, monkeypatch) -> None:
+    # arrange
+    monkeypatch.setenv("CF_DNS_API_TOKEN", "a$b$$c")
+
+    # act: the second is a product that declares nothing, and must not double it again
+    carrierproxy.install(TARGET, CERTIFICATES)
+    carrierproxy.install(TARGET)
+
+    # assert
+    assert held["values"] == {"CF_DNS_API_TOKEN": "a$$b$$$$c"}
+    for value in ("a #b", "a\nb", "'a'", '"a"', "#a"):
+        monkeypatch.setenv("CF_DNS_API_TOKEN", value)
+        with pytest.raises(carrierproxy.ProxyError, match="value of CF_DNS_API_TOKEN would not reach") as refused:
+            carrierproxy.install(TARGET, CERTIFICATES)
+        assert value not in str(refused.value)
+
+
+@pytest.mark.parametrize("other", [{"dns_provider": "route53"}, {"dns_variables": ("OTHER",)}, {"staging": True}])
+def test_another_way_to_certificates_is_refused_while_other_products_rest_on_it(held, monkeypatch, tmp_path, other) -> None:
+    # arrange
+    monkeypatch.setattr(context, "_current", context.ProductContext("q", tmp_path, tmp_path / "q.yaml"))
+    for name in ("CF_DNS_API_TOKEN", "OTHER"):
+        monkeypatch.setenv(name, "x")
+    carrierproxy.install(TARGET, CERTIFICATES)
+    before = dict(held)
+    names = {ROUTE.file: carrierproxy.rendered(ROUTE._replace(certified=True))}
+    monkeypatch.setattr(carrierproxy, "files", lambda target, container: names)
+
+    # act / assert: the owner of the names may, and so may anybody who says the same
+    with pytest.raises(carrierproxy.ProxyError, match="nothing was changed.*dns_provider: cloudflare.*app.lan of p prod.*proxy: {}"):
+        carrierproxy.install(TARGET, CERTIFICATES._replace(**other))
+    assert held == before
+    carrierproxy.install(TARGET, CERTIFICATES._replace(wait=5))
+    monkeypatch.setattr(context, "_current", context.ProductContext("p", tmp_path, tmp_path / "p.yaml"))
+    carrierproxy.install(TARGET, CERTIFICATES._replace(**other))
+
+
 def test_a_token_that_is_not_set_is_named_before_anything_is_made(held, monkeypatch) -> None:
     # arrange
     monkeypatch.delenv("CF_DNS_API_TOKEN", raising=False)
@@ -471,6 +512,60 @@ def test_what_is_said_of_a_certificate(days, trial, said, well) -> None:
 
     # assert
     assert said in shown.said() and shown.well is well
+
+
+LOGIN = Login("/check")
+
+
+@pytest.mark.parametrize(("there", "declared", "expected"), [
+    ({}, {"login": LOGIN}, "shut"), ({"login": LOGIN}, {"login": Login("/other")}, "shut"),
+    ({"login": Login("/check", ("/a",))}, {"login": LOGIN}, "shut"),
+    ({"networks": ()}, {}, "narrower"), ({"networks": ("10.0.0.0/8",)}, {}, "narrower"),
+    ({"networks": ("10.0.0.0/25", "10.0.0.128/25")}, {}, "as it was"), ({"networks": ("10.0.0.7/32",)}, {}, "as it was"),
+    ({"networks": ("fd00::/8",)}, {}, "narrower"), ({"login": LOGIN}, {}, "as it was"), ({}, {"networks": ()}, "as it was"),
+])
+def test_a_stricter_route_holds_before_the_stack_is_touched(monkeypatch, there, declared, expected) -> None:
+    # arrange
+    standing, route = ROUTE._replace(**there), ROUTE._replace(**declared)
+    proxy = Proxy(monkeypatch, [standing])
+
+    # act
+    changed = carrierproxy.tighten(TARGET, route)
+
+    # assert: a narrower one goes on leading to what runs now
+    now = proxy.loaded[ROUTE.file]
+    assert changed is (expected != "as it was")
+    assert carrierproxy._is_shut(now) is (expected == "shut")
+    if expected == "narrower":
+        assert carrierproxy.claimed(now) == standing._replace(networks=route.networks)
+    if expected == "shut":
+        assert "SHUT, nobody passes" in carrierproxy.state(TARGET, route) and "127.0.0.1" not in now
+        assert carrierproxy.tighten(TARGET, route), "the next red run has to say it again"
+
+
+@pytest.mark.parametrize(("status", "off", "passes"), [
+    (200, False, "nobody"), (204, False, "nobody"), (204, True, "everybody"), (302, False, "asked"), (401, True, "asked"),
+    (0, False, "asked"), (502, False, "asked")])
+def test_a_login_that_says_yes_to_everybody_opens_nothing_unless_that_is_meant(monkeypatch, capsys, status, off, passes) -> None:
+    # arrange
+    route = ROUTE._replace(login=LOGIN._replace(may_be_off=off))
+    proxy = Proxy(monkeypatch, [route])
+    monkeypatch.setattr(carrierproxy, "_login_says", lambda *_: status)
+    monkeypatch.setattr(carrierproxy, "LOGIN_S", 0.0)
+
+    # act
+    if passes == "nobody":
+        with pytest.raises(carrierproxy.ProxyError, match="says yes to somebody who has not signed in.*nobody passes"):
+            carrierproxy.register(TARGET, route)
+    else:
+        carrierproxy.register(TARGET, route)
+    printed = "".join(capsys.readouterr())
+    line, well = carrierproxy.standing(TARGET, route)
+
+    # assert
+    assert carrierproxy._is_shut(proxy.loaded[ROUTE.file]) is (passes == "nobody")
+    assert ("everybody passes" in printed) is off and ("everybody passes" in line) is off
+    assert ("so nobody passes" in printed) is (status in (0, 502)) and well is (status in (302, 401) or (off and status == 204))
 
 
 # --- the port behind the name -------------------------------------------------------------------------
@@ -550,6 +645,7 @@ def calls(monkeypatch, tmp_path):
     monkeypatch.setattr(portainer, "remove", lambda target: seen.append(f"remove {target.stack_name}") or "removed")
     monkeypatch.setattr(carrierproxy, "check", lambda target, route: seen.append(f"check {target.stack_name}"))
     monkeypatch.setattr(carrierproxy, "closed", lambda target, route: seen.append(f"closed {target.stack_name}"))
+    monkeypatch.setattr(carrierproxy, "tighten", lambda target, route: seen.append(f"tighten {route.host}") or False)
     monkeypatch.setattr(carrierproxy, "register", lambda target, route: seen.append(f"register {route.host}"))
     monkeypatch.setattr(carrierproxy, "withdraw", lambda target, product, env: seen.append(f"free {product} {env}") or "")
     return write, seen
@@ -567,7 +663,8 @@ def test_up_checks_the_name_first_and_registers_it_last(calls) -> None:
     rc = _deploy(write(NAMED))
 
     # assert
-    assert rc == 0 and seen == [f"check {carrierproxy.STACK}", "stack", "closed app-prod", "register app.lan"]
+    assert rc == 0 and seen == [f"check {carrierproxy.STACK}", "tighten app.lan", "stack", "closed app-prod",
+                                "register app.lan"]
 
 
 def test_a_name_somebody_holds_leaves_the_stack_untouched(calls, monkeypatch) -> None:
@@ -588,6 +685,22 @@ def test_a_name_somebody_holds_leaves_the_stack_untouched(calls, monkeypatch) ->
     assert rc != 0 and seen == []
 
 
+def test_a_red_deployment_says_what_a_stricter_name_does_now(calls, monkeypatch, capsys) -> None:
+    # arrange
+    write, seen = calls
+    monkeypatch.setattr(carrierproxy, "tighten", lambda *_: True)
+    monkeypatch.setattr(carrierproxy, "state", lambda *_: "SHUT, nobody passes")
+
+    def refused(*_, **__):
+        raise portainer.PortainerError("no")
+    monkeypatch.setattr(portainer, "deploy_from_repository", refused)
+
+    # act / assert
+    with pytest.raises(portainer.PortainerError, match="^no$"):
+        _deploy(write(NAMED))
+    assert "what the name does now: SHUT, nobody passes" in "".join(capsys.readouterr())
+
+
 def test_an_open_port_writes_no_route(calls, monkeypatch) -> None:
     # arrange
     write, seen = calls
@@ -603,7 +716,7 @@ def test_an_open_port_writes_no_route(calls, monkeypatch) -> None:
         rc = 1
 
     # assert
-    assert rc != 0 and seen == [f"check {carrierproxy.STACK}", "stack"]
+    assert rc != 0 and seen == [f"check {carrierproxy.STACK}", "tighten app.lan", "stack"]
 
 
 def test_an_environment_without_a_name_frees_an_older_one_and_one_without_a_proxy_asks_nothing(calls) -> None:

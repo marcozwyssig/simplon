@@ -84,7 +84,7 @@ class Directory(NamedTuple):
 
 #: What an environment's `proxy:` accepts (si#1338).
 PROXY_KEYS = ("host", "port", "https", "https_port", "networks", "paths", "login")
-LOGIN_KEYS = ("path", "open", "headers")
+LOGIN_KEYS = ("path", "open", "headers", "may_be_off")
 _HEADER = re.compile(r"[A-Za-z0-9]+(-[A-Za-z0-9]+)*")
 
 #: One path of a name (si#1408): plain segments, so that it means the same to the proxy and to what stands behind it.
@@ -96,11 +96,13 @@ _HOST = re.compile(rf"{_HOST_LABEL}(\.{_HOST_LABEL})*")
 
 class Login(NamedTuple):
     """Who may pass a name (si#1408): the proxy asks `path` of the environment before each request, except below `open`.
-    `headers` are those of its answer that tell the product who is asking."""
+    `headers` are those of its answer that tell the product who is asking. `may_be_off` says that the product may let everybody
+    in by a setting of its own, which is refused otherwise."""
 
     path: str
     open: tuple[str, ...] = ()
     headers: tuple[str, ...] = ()
+    may_be_off: bool = False
 
 
 class Proxy(NamedTuple):
@@ -397,8 +399,10 @@ def _login(raw: object, key: str) -> Login:
     for header in lists["headers"]:
         if not _HEADER.fullmatch(str(header)):
             raise ValueError(f"{key} `headers:` names {header!r}, which is no header such as `X-User`")
+    if not isinstance(raw.get("may_be_off", False), bool):
+        raise ValueError(f"{key} `may_be_off:` must be true or false, got {raw['may_be_off']!r}")
     return Login(_path(raw["path"], f"{key} `path:`"), tuple(_path(one, f"{key} `open:`") for one in lists["open"]),
-                 tuple(str(header) for header in lists["headers"]))
+                 tuple(str(header) for header in lists["headers"]), raw.get("may_be_off", False))
 
 
 def _published(port: object, key: str) -> int:

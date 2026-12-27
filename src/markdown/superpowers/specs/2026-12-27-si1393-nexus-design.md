@@ -93,6 +93,11 @@ With Traefik 3.8.3, `test_carrierproxy_https_e2e.py`; what is marked was seen re
   Traefik does that only where the login is asked (seen red).
 - Traefik cleans `..` in a path before it looks for a route and hands `%2F`, `%5C` and `%25` on as they are. So an open path in such a spelling is
   asked for the login (seen red).
+- A move from a proxy in the stack to the shared one was open for the time of the deployment, and for good when it ended red (seen red with a front end, a back end and a
+  login as containers). So a stricter route holds before the stack is touched.
+- A login that sets `Authorization` or `Cookie` still gets the caller's: Traefik takes them out after the question and before the product.
+- Compose reads `$` in a value of a stack as a variable; doubled it arrives. **The values of a product's own stack have the same fault**, by the git route
+  (measured: `a$b$$c` arrives as `a$c`, `x #y` as `x`). Not changed here.
 - A request that takes longer than 60 seconds to arrive is cut off by Traefik's own setting (seen red). An upload of 300 MB arrives.
 - HTTP/2 over TLS is on, HTTP/3 is off, and nothing listens on UDP.
 - A container on a bridge network reaches the public name on the machine's own address, with its own address as the client.

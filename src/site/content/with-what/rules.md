@@ -71,12 +71,12 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 716 | nothing - the declaration had no working meaning |
+| diagnosis | 717 | nothing - the declaration had no working meaning |
 | expression rule | 98 | something it could otherwise have said |
-| **all load-time refusals** | **814** | |
+| **all load-time refusals** | **815** | |
 
 si#1408 added three diagnoses around the paths of a name: a path that is none, a mapping that is none, and paths or a login beside an `https_port:`, where the proxy
-sees no request. It added three diagnoses and one expression rule around `login:`: one without an address, a list that is none, a header that is none, and a
+sees no request. It added four diagnoses and one expression rule around `login:`: one without an address, a list that is none, a header that is none, a flag that is none, and a
 key it does not take, since `login:` with a misspelt exception would lock people out silently. It added nine diagnoses and one expression rule around the certificates of a carrier's shared proxy: what could get none, a name nobody
 makes one for, a package server without them, and a key `certificates:` does not take.
 

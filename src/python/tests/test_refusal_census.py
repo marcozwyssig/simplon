@@ -780,6 +780,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("environments", "_login", "does not take"): EXPRESSION,
     ("environments", "_login", "must be a list, not"): DIAGNOSIS,
     ("environments", "_login", "which is no header"): DIAGNOSIS,
+    ("environments", "_login", "`may_be_off:` must be true or false"): DIAGNOSIS,
     ("environments", "_path", "is no path such as"): DIAGNOSIS,
     ("environments", "_paths", "must be a mapping such as"): DIAGNOSIS,
     # si#1408: `https:` beside `port:`, with a certificate the proxy gets.

@@ -990,6 +990,11 @@ EnvironmentLogin typeOf firn.core.Class extends simplon.pipeline.Keyed {
     range = firn.core.StringLiteral
     subjectCardinality = 0..N
   }
+  // The product may let everybody in by a setting of its own; without this a login that says yes to anybody is refused.
+  property may_be_off typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
 }
 
 // One `servers:` entry of an environment (si#881, si#934), by the server's name: every key

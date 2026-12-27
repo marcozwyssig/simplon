@@ -1385,17 +1385,35 @@ class PortainerBackend:
                 log.warn(f"{route.host} names no `networks:`, so every client that reaches the carrier reaches it")
             log.ok(route.said())
 
+        tightened = False
+
+        def closed_first() -> None:
+            nonlocal tightened
+            assert proxy is not None and route is not None
+            tightened = carrierproxy.tighten(proxy, route)
+            if tightened:
+                log.info(f"{route.host}: what the manifest does not let in is kept out from now on")
+
         before = [Phase("name", lambda: carrierproxy.check(proxy, route), f"The name {route.host} is free on the carrier")
                   ] if proxy is not None and route is not None else []
         after = [Phase("route", named, "The proxy knows the environment's name")] if proxy is not None else []
         # si#782, si#808 - the carrier is only asked about when there is something to check
         phases = [Phase("directories", directories, "The directories the stack mounts are on the carrier")
                   ] if env.directories else []
-        return run_phases("deploy:up", [
-            *before, *phases,
-            Phase("registry", lambda: check_registry_access(target, repository, values),
-                  "Portainer may pull the stack's images"),
-            Phase("stack", stack, f"Portainer brings {env.stack} up from its repository"), *after])
+        tight = [Phase("close", closed_first, "Nobody gets in meanwhile whom the manifest would not let in")
+                 ] if proxy is not None and route is not None else []
+        rc = 1
+        try:
+            rc = run_phases("deploy:up", [
+                *before, *phases,
+                Phase("registry", lambda: check_registry_access(target, repository, values),
+                      "Portainer may pull the stack's images"),
+                *tight, Phase("stack", stack, f"Portainer brings {env.stack} up from its repository"), *after])
+        finally:
+            if rc != 0 and tightened:
+                assert proxy is not None and route is not None
+                log.error(f"what the name does now: {carrierproxy.state(proxy, route)}")
+        return rc
 
     def destroy(self, env: "Environment") -> int:
         from simplon.adapters import carrierproxy
@@ -1452,11 +1470,16 @@ def check_stack_access(target: PortainerTarget, env: "Environment") -> None:
 
     THREE OUTCOMES, never two: administrators-only is silent, opened is a warning that says to whom, and a
     GET that could not answer says it could not tell - it is not read as "fine"."""
+    warn_of_readers(target, env.secret)
+
+
+def warn_of_readers(target: PortainerTarget, names: "Iterable[str]") -> None:
+    """`check_stack_access` for the values with these names."""
     from simplon.kernel import log
 
-    if not env.secret:
+    if not names:
         return
-    held = f"the value(s) of {', '.join(env.secret)}"
+    held = f"the value(s) of {', '.join(names)}"
     try:
         stack = find_stack(target)
     except PortainerError as error:
