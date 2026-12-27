@@ -773,7 +773,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("environments", "_proxy", "`proxy:` does not take"): EXPRESSION,
     ("environments", "_proxy", "it is the name the environment is reached under"): DIAGNOSIS,
     ("environments", "_proxy", "takes exactly one of"): DIAGNOSIS,
-    ("environments", "_proxy", "a number from 1 to 65535"): DIAGNOSIS,
+    ("environments", "_published", "a number from 1 "): DIAGNOSIS,
+    # si#1408: paths of a name. What is refused would mean one thing to the proxy and another behind it, or nothing.
+    ("environments", "_proxy", "names `paths:` and `https_port:`"): DIAGNOSIS,
+    ("environments", "_path", "is no path such as"): DIAGNOSIS,
+    ("environments", "_paths", "must be a mapping such as"): DIAGNOSIS,
     # si#1408: `https:` beside `port:`, with a certificate the proxy gets.
     ("environments", "_proxy", "it is `true` when the proxy is to speak HTTPS"): DIAGNOSIS,
     ("environments", "_proxy", "names `https: true` and `https_port:`"): DIAGNOSIS,

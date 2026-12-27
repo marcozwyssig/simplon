@@ -41,6 +41,8 @@ publish (si#672).
   `proxy: certificates:` names who serves the DNS zone, and `https: true` beside an environment's `port:` turns it on for that name
   ([how](../../how/manifest/#certificates)). `proxy: {}`, `port:` and `https_port:` go on as they were. The next `deploy carrier` changes one
   thing for all of them: the proxy no longer ends a request that takes longer than 60 seconds to arrive.
+- **One name leads to several ports of an environment** (si#1408): `proxy: paths: { /api: 8082 }`
+  ([how](../../how/manifest/#paths)).
 - **One Nexus for the network** (si#1393): the repository that describes the network writes `nexus` at a carrier, and
   `deploy carrier` sets the server up behind that proxy: its database, the repositories, who may read, and the nightly cleanup
   ([how](../../how/manifest/#nexus-on-a-carrier---the-networks-package-server)). A person accepts its licence in the browser;

@@ -71,11 +71,12 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 710 | nothing - the declaration had no working meaning |
+| diagnosis | 713 | nothing - the declaration had no working meaning |
 | expression rule | 97 | something it could otherwise have said |
-| **all load-time refusals** | **807** | |
+| **all load-time refusals** | **810** | |
 
-si#1408 added nine diagnoses and one expression rule around the certificates of a carrier's shared proxy: what could get none, a name nobody
+si#1408 added three diagnoses around the paths of a name: a path that is none, a mapping that is none, and paths beside an `https_port:`, where the proxy
+sees none. It added nine diagnoses and one expression rule around the certificates of a carrier's shared proxy: what could get none, a name nobody
 makes one for, a package server without them, and a key `certificates:` does not take.
 
 si#1393 added fourteen diagnoses and two expression rules around `nexus:`, the network's package server on a carrier. The

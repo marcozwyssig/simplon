@@ -962,6 +962,12 @@ EnvironmentProxy typeOf firn.core.Class extends simplon.pipeline.Keyed {
     range = firn.core.StringLiteral
     subjectCardinality = 0..N
   }
+  // si#1408: a path of the name by `name`, such as `/api`, and the port it leads to instead of `port`.
+  property paths typeOf firn.core.Composition {
+    range = simplon.pipeline.Value
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
 }
 
 // One `servers:` entry of an environment (si#881, si#934), by the server's name: every key

@@ -4799,6 +4799,7 @@ cd:
 | `port:` | exactly one of the two ports: the stack speaks HTTP there |
 | `https:` | `true` beside `port:`: the name answers over HTTPS, with a certificate the proxy gets and renews (see below). Left out, it answers over HTTP |
 | `https_port:` | the stack speaks HTTPS there. The proxy passes the connection through by its name and never opens it, so the certificate stays the product's; `http://` on that name is sent on to `https://` |
+| `paths:` | parts of the name that lead to another port than `port:`, see [Paths](#paths) |
 | `networks:` | the networks a client may come from; every other one is turned away. Left out, every client gets in, and `deploy up` says so |
 
 **The compose document publishes the port on loopback only**, as `127.0.0.1:8081:80`, so that the name is the one way
@@ -4837,6 +4838,22 @@ What to know before using it:
 - The proxy speaks HTTP/1.1, and HTTP/2 over HTTPS, both on TCP. It limits neither the size of an upload nor how long a request takes to arrive;
   Traefik itself would end one after 60 seconds.
 - Not measured: a proxy inside an unprivileged LXC, and a client on another machine.
+
+#### Paths
+
+One name can lead to several ports of an environment (si#1408), so a front end and a back end need no proxy of their own in front of them:
+
+```yaml
+      proxy:
+        host: myctl.example.org
+        port: 8081                 # everything else
+        paths:
+          /api: 8082
+```
+
+A path means itself and everything below it: `/api` and `/api/users`, not `/apis`. The longest one that fits wins, in whatever order they
+stand. The path arrives unchanged. Every port is published on loopback only and checked like the first one. A name with
+`https_port:` takes no paths, because the proxy does not open what it passes through.
 
 #### Certificates
 

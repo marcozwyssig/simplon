@@ -243,6 +243,25 @@ def test_http_2_is_spoken_and_http_3_is_not_offered(lab) -> None:
     assert spoken == "h2" and "alt-svc" not in ask(lab)[1]
 
 
+def test_a_path_leads_to_its_port_and_the_longest_one_wins(lab) -> None:
+    # arrange
+    proxy, route, _ = lab
+    api, docs = serving("api"), serving("docs")
+    parted = route._replace(paths=(("/api", api.server_port), ("/api/docs", docs.server_port)))
+
+    # act
+    carrierproxy.register(proxy, parted)
+    said = {path: json.loads(ask(lab, path=path)[2]) for path in (
+        "/", "/apis", "/API", "/api", "/api/a%20b?c=/api/docs", "/api/docs", "/api/docs/x", "/api/docsx")}
+    carrierproxy.register(proxy, route)
+
+    # assert
+    assert {path: one["name"] for path, one in said.items()} == {
+        "/": "app", "/apis": "app", "/API": "app", "/api": "api", "/api/a%20b?c=/api/docs": "api", "/api/docs": "docs",
+        "/api/docs/x": "docs", "/api/docsx": "api"}
+    assert [path for path, one in said.items() if one["path"] != path] == []
+
+
 def test_a_request_that_takes_longer_than_a_minute_and_a_late_answer_arrive(lab) -> None:
     # arrange: Traefik's own limit for reading a request is 60 s
     def dripping():

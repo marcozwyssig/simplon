@@ -32,7 +32,7 @@ import time
 import urllib.error
 import urllib.parse
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Callable, Mapping, NamedTuple
+from typing import TYPE_CHECKING, Any, Callable, Mapping, NamedTuple
 
 import yaml
 
@@ -90,6 +90,16 @@ class Route(NamedTuple):
     https: bool = False
     networks: tuple[str, ...] = ()
     certified: bool = False
+    paths: tuple[tuple[str, int], ...] = ()
+
+    @property
+    def ports(self) -> tuple[int, ...]:
+        """Every port the name leads to, the one without a path first."""
+        return tuple(dict.fromkeys((self.port, *(port for _, port in self.paths))))
+
+    def leads(self, path: str) -> int:
+        """The port a path leads to: the longest declared one that is it or lies above it."""
+        return max(((len(one), port) for one, port in self.paths if _under(path, one)), default=(0, self.port))[1]
 
     @property
     def owner(self) -> str:
@@ -112,7 +122,12 @@ class Route(NamedTuple):
 
     def said(self) -> str:
         allowed = ", ".join(self.networks) if self.networks else "every network"
-        return f"{self.url} -> {_LOOPBACK}:{self.port}, from {allowed}"
+        parts = "".join(f", {path} -> {port}" for path, port in self.paths)
+        return f"{self.url} -> {_LOOPBACK}:{self.port}{parts}, from {allowed}"
+
+
+def _under(path: str, above: str) -> bool:
+    return path == above or path.startswith(f"{above}/")
 
 
 def _of_owner(product: str, environment: str) -> str:
@@ -125,7 +140,7 @@ def of(env: "Environment") -> "Route | None":
     if env.proxy is None:
         return None
     return Route(env.proxy.host, context.current().name, env.name, env.stack, env.proxy.port, env.proxy.https,
-                 env.proxy.networks, env.proxy.certified)
+                 env.proxy.networks, env.proxy.certified, env.proxy.paths)
 
 
 # --- what is written ----------------------------------------------------------------------------------
@@ -196,6 +211,10 @@ def rendered(route: Route) -> str:
     name, limited = route.router, [f"{route.router}-networks"] if route.networks else []
     allow = {f"{name}-networks": {"ipAllowList": {"sourceRange": list(route.networks)}}} if route.networks else {}
     web: dict[str, object] = {"rule": f"Host(`{route.host}`)", "entryPoints": ["web"], "service": name}
+    opened = {**web, **_middlewares(limited)}
+    if route.certified:
+        opened |= {"entryPoints": ["websecure"], "tls": {"certResolver": "public", "options": name}}
+    parts = _parts(route, opened)
     config: dict[str, object]
     away = {f"{name}-https": {"redirectScheme": {"scheme": "https", "port": str(HTTPS_PORT)}}}
     if route.https:
@@ -209,17 +228,36 @@ def rendered(route: Route) -> str:
                            **_declared({**allow, **away})}}
     elif route.certified:
         config = {"http": {"routers": {
-            name: {**web, "entryPoints": ["websecure"], "tls": {"certResolver": "public", "options": name},
-                   **_middlewares(limited)},
-            f"{name}-web": {**web, "service": "noop@internal", **_middlewares([*limited, f"{name}-https"])}},
-            **_declared({**allow, **away}),
-            "services": {name: {"loadBalancer": {"servers": [{"url": f"http://{_LOOPBACK}:{route.port}"}]}}}},
+            **parts, f"{name}-web": {**web, "service": "noop@internal", **_middlewares([*limited, f"{name}-https"])}},
+            **_declared({**allow, **away}), "services": _services(route)},
                   "tls": {"options": {name: {"sniStrict": True, "minVersion": "VersionTLS12"}}}}
     else:
-        config = {"http": {"routers": {name: {**web, **_middlewares(limited)}}, **_declared(allow),
-                           "services": {name: {"loadBalancer": {"servers": [
-                               {"url": f"http://{_LOOPBACK}:{route.port}"}]}}}}}
+        config = {"http": {"routers": parts, **_declared(allow), "services": _services(route)}}
     return f"{_CLAIM}{json.dumps(route._asdict())}\n{json.dumps(config, indent=2)}\n"
+
+
+def _parts(route: Route, opened: "Mapping[str, object]") -> dict[str, object]:
+    """The routers of a name the proxy opens: one for the whole of it, and one for each path. THE LONGEST PATH WINS by its
+    priority; Traefik's own order goes by the length of the whole rule."""
+    found: dict[str, object] = {route.router: {**opened, "priority": 1}}
+    for number, (path, port) in enumerate(sorted(route.paths), start=1):
+        found[f"{route.router}-{number}"] = {**opened, "rule": f"{opened['rule']} && {_below(path)}",
+                                             "service": _service(route, port), "priority": 1 + len(path)}
+    return found
+
+
+def _below(path: str) -> str:
+    """The rule for a path and everything below it: `/api` is not `/apis`."""
+    return f"(Path(`{path}`) || PathPrefix(`{path}/`))"
+
+
+def _service(route: Route, port: int) -> str:
+    return route.router if port == route.port else f"{route.router}-{port}"
+
+
+def _services(route: Route) -> dict[str, object]:
+    return {_service(route, port): {"loadBalancer": {"servers": [{"url": f"http://{_LOOPBACK}:{port}"}]}}
+            for port in route.ports}
 
 
 def _middlewares(names: "list[str]") -> dict[str, object]:
@@ -239,7 +277,8 @@ def claimed(text: str) -> "Route | None":
         read = json.loads(first.removeprefix(_CLAIM))
         return Route(str(read["host"]), str(read["product"]), str(read["environment"]), str(read["stack"]),
                      int(read["port"]), bool(read["https"]), tuple(str(n) for n in read["networks"]),
-                     bool(read.get("certified", False)))  # a kernel before 0.95.0 wrote none
+                     bool(read.get("certified", False)),  # a kernel before 0.95.0 wrote none, nor what follows
+                     tuple((str(path), int(port)) for path, port in read.get("paths", ())))
     except (ValueError, KeyError, TypeError):
         return None
 
@@ -257,12 +296,15 @@ def conflict(files: "Mapping[str, str]", route: Route) -> str:
             return (f"the name {route.host} belongs to {claim.owner} (stack {claim.stack}) on this carrier. Take another "
                     f"`proxy: host:`, or free it with that environment's `deploy:down`; if that environment no longer "
                     f"exists, {by_hand}")
-        if claim is not None and claim.port == route.port:
-            return (f"port {route.port} is where the name {claim.host} of {claim.owner} (stack {claim.stack}) leads, so "
+        both = sorted(set(claim.ports) & set(route.ports)) if claim is not None else []
+        if claim is not None and both:
+            return (f"port {both[0]} is where the name {claim.host} of {claim.owner} (stack {claim.stack}) leads, so "
                     f"this environment would also answer under that name. Take another port, or free it with that "
                     f"environment's `deploy:down`; if that environment no longer exists, {by_hand}")
-        if claim is None and (f"(`{route.host}`)" in text.lower() or re.search(rf":{route.port}(?!\d)", text)):
-            return (f"the file {ROUTES}/{file}, which simplon did not write, names {route.host} or port {route.port}. Take "
+        if claim is None and (f"(`{route.host}`)" in text.lower()
+                              or any(re.search(rf":{port}(?!\d)", text) for port in route.ports)):
+            return (f"the file {ROUTES}/{file}, which simplon did not write, names {route.host} or port "
+                    f"{', '.join(map(str, route.ports))}. Take "
                     f"another one, or {by_hand}")
     return ""
 
@@ -443,7 +485,7 @@ def check(proxy: portainer.PortainerTarget, route: Route) -> None:
 
 
 def closed(stack: portainer.PortainerTarget, route: Route) -> None:
-    """Refuse a route whose port is open past the proxy, under whatever number, or that nothing listens on.
+    """Refuse a route with a port that is open past the proxy, under whatever number, or that nothing listens on.
 
     Read from what Docker publishes. A container on the host's network publishes nothing and may listen anywhere, so it is
     named in a warning."""
@@ -453,29 +495,35 @@ def closed(stack: portainer.PortainerTarget, route: Route) -> None:
         raise ProxyError(f"Docker did not list the containers of stack {stack.stack_name}")
     ports = {(str(p.get("IP") or ""), int(p["PublicPort"])) for one in listed for p in one.get("Ports") or []
              if p.get("PublicPort") and p.get("Type") == "tcp"}
-    outside = sorted({ip or "every address" for ip, port in ports if port == route.port and not _local(ip)})
-    remedy = f"publish it as `{_LOOPBACK}:{route.port}:<container port>` in the compose document"
-    if outside:
-        raise ProxyError(f"port {route.port} of stack {stack.stack_name} is open on {', '.join(outside)}, so everybody "
-                         f"reaches it past the proxy. The stack is up and {route.host} was not registered; {remedy}")
-    if (_LOOPBACK, route.port) not in ports:
-        raise ProxyError(f"no running container of stack {stack.stack_name} publishes {_LOOPBACK}:{route.port}, so "
-                         f"{route.host} would lead nowhere and was not registered; {remedy}")
-    again = sorted({int(p["PublicPort"]) for one in listed for inner in _behind(one, route.port)
-                    for p in one.get("Ports") or [] if p.get("PublicPort") and p.get("Type") == "tcp"
-                    and p.get("PrivatePort") == inner and not _local(str(p.get("IP") or ""))})
-    if again:
-        raise ProxyError(f"what {route.host} leads to is also published on port {', '.join(map(str, again))} for "
-                         f"everybody, past the proxy. The stack is up and {route.host} was not registered; publish that "
-                         f"container port on {_LOOPBACK} only")
+    for port in route.ports:
+        _closed(stack, route.host, port, listed, ports)
     on_host = sorted(str((one.get("Names") or [one["Id"]])[0]).lstrip("/") for one in listed
                      if (one.get("HostConfig") or {}).get("NetworkMode") == "host")
     if on_host:
         log.warn(f"{', '.join(on_host)} of stack {stack.stack_name} is on the host's network, where Docker does not say "
                  f"what it listens on; whether it is open past the proxy was not checked")
-    others = sorted({port for ip, port in ports if port != route.port and not _local(ip)})
+    others = sorted({port for ip, port in ports if port not in route.ports and not _local(ip)})
     if others:
         log.warn(f"stack {stack.stack_name} also publishes {', '.join(map(str, others))} past the proxy")
+
+
+def _closed(stack: portainer.PortainerTarget, host: str, port: int, listed: "list[dict[str, Any]]",
+            ports: "set[tuple[str, int]]") -> None:
+    outside = sorted({ip or "every address" for ip, at in ports if at == port and not _local(ip)})
+    remedy = f"publish it as `{_LOOPBACK}:{port}:<container port>` in the compose document"
+    if outside:
+        raise ProxyError(f"port {port} of stack {stack.stack_name} is open on {', '.join(outside)}, so everybody "
+                         f"reaches it past the proxy. The stack is up and {host} was not registered; {remedy}")
+    if (_LOOPBACK, port) not in ports:
+        raise ProxyError(f"no running container of stack {stack.stack_name} publishes {_LOOPBACK}:{port}, so "
+                         f"{host} would lead nowhere and was not registered; {remedy}")
+    again = sorted({int(p["PublicPort"]) for one in listed for inner in _behind(one, port)
+                    for p in one.get("Ports") or [] if p.get("PublicPort") and p.get("Type") == "tcp"
+                    and p.get("PrivatePort") == inner and not _local(str(p.get("IP") or ""))})
+    if again:
+        raise ProxyError(f"what {host} leads to is also published on port {', '.join(map(str, again))} for "
+                         f"everybody, past the proxy. The stack is up and {host} was not registered; publish that "
+                         f"container port on {_LOOPBACK} only")
 
 
 def _behind(one: "Mapping[str, object]", port: int) -> "set[object]":

@@ -66,6 +66,11 @@ def test_an_environment_and_a_carrier_without_the_block_have_no_proxy() -> None:
     ({**NAMED, "networks": ["fe80::1%eth0"]}, "interface"),
     ({**NAMED, "https": "yes"}, "proxy: https:"), ({"host": "app.lan", "https_port": 1, "https": True}, "`https_port:`"),
     ({"host": "app", "port": 1, "https": True}, "needs a public name"),
+    ({**NAMED, "paths": {}}, "such as `{/api: 8082}`"), ({**NAMED, "paths": ["/api"]}, "such as `{/api: 8082}`"),
+    ({"host": "app.lan", "https_port": 1, "paths": {"/api": 2}}, "it sees no path there"),
+    ({**NAMED, "paths": {"/api": 0}}, "from 1 to 65535"),
+    *(({**NAMED, "paths": {path: 1}}, "is no path such as") for path in (
+        "/", "api", "/api/", "/api/*", "/a//b", "/a/../b", "/./a", "/a`) || Path(`/b", "/a%2fb", "/a b", 7)),
 ])
 def test_a_name_that_could_not_be_served_is_refused_at_load(proxy, said) -> None:
     # act / assert
@@ -183,11 +188,29 @@ def test_a_route_file_is_valid_and_says_who_claims_the_name(route) -> None:
             assert [m for m in router.get("middlewares", []) if m.endswith("-networks")] == limited[:1]
 
 
+def test_each_path_leads_to_its_port_and_the_longest_one_wins() -> None:
+    # arrange
+    route = ROUTE._replace(certified=True, paths=(("/api", 8082), ("/api/docs", 8083), ("/static", 8081)))
+
+    # act
+    config = yaml.safe_load(carrierproxy.rendered(route))["http"]
+
+    # assert: every one of them has the certificate and the networks
+    opened = {name: one for name, one in config["routers"].items() if one["entryPoints"] == ["websecure"]}
+    ordered = sorted(opened.values(), key=lambda one: -one["priority"])
+    assert [config["services"][one["service"]]["loadBalancer"]["servers"][0]["url"][-4:] for one in ordered] == [
+        "8083", "8081", "8082", "8081"]
+    assert "(Path(`/api`) || PathPrefix(`/api/`))" in ordered[2]["rule"]
+    assert all(one["tls"] and one["middlewares"] and "Host(`app.lan`)" in one["rule"] for one in opened.values())
+    assert [route.leads(path) for path in ("/", "/apis", "/api", "/api/x", "/api/docs/x")] == [8081, 8081, 8082, 8082, 8083]
+    assert carrierproxy.claimed(carrierproxy.rendered(route)) == route
+
+
 def test_a_claim_of_an_earlier_kernel_is_read_and_is_the_same_route() -> None:
     # arrange: what 0.89.0 to 0.94.0 wrote
     first, _, rest = carrierproxy.rendered(ROUTE).partition("\n")
     old = json.loads(first.removeprefix("# simplon: "))
-    del old["certified"]
+    del old["certified"], old["paths"]
 
     # act / assert
     assert carrierproxy.claimed(f"# simplon: {json.dumps(old)}\n{rest}") == ROUTE
@@ -278,6 +301,20 @@ def test_a_port_another_name_leads_to_is_refused_before_and_after_the_deployment
         carrierproxy.check(TARGET, ROUTE)
     Proxy(monkeypatch, [old._replace(port=80810)])
     carrierproxy.check(TARGET, ROUTE)
+
+
+def test_a_port_behind_a_path_is_held_and_checked_like_the_other_one(monkeypatch) -> None:
+    # arrange
+    other = Route("api.lan", "q", "prod", "q-prod", 9000, paths=(("/api", 8081),))
+    listed = [{"Id": "c", "Ports": [{"IP": "127.0.0.1", "PublicPort": 9000, "PrivatePort": 80, "Type": "tcp"},
+                                    {"IP": "0.0.0.0", "PublicPort": 8081, "PrivatePort": 81, "Type": "tcp"}]}]
+    monkeypatch.setattr(portainer, "_docker_json", lambda *a: listed)
+
+    # act / assert
+    assert "port 8081 is where the name app.lan of p prod" in carrierproxy.conflict(
+        {ROUTE.file: carrierproxy.rendered(ROUTE)}, other)
+    with pytest.raises(carrierproxy.ProxyError, match="port 8081 of stack .* is open on 0.0.0.0"):
+        carrierproxy.closed(TARGET, other)
 
 
 def test_a_name_is_free_only_when_the_proxy_has_let_it_go(monkeypatch) -> None:
