@@ -1425,6 +1425,11 @@ ci:
   is not there"; a repository that does not exist and one the token may not see are one answer from GitHub. A url that is
   no release asset on github.com refuses the key. What "Only `build:fetch` holds that token" and "Not covered" say above
   holds for this token too, except that a `ci: prepare:` command gets it (si#1370).
+- **`executable: true`** is optional (si#1371): `build:fetch` leaves the file executable for everybody who may read it,
+  for a tool a later step runs. It holds after a download, out of the download cache and for a file already in place.
+  Without the key the file keeps the mode a plain write gives, because an image build's layer cache counts the mode; so
+  adding the key rebuilds, once, the layers of an image that takes the file. On Windows the file's suffix decides whether
+  it runs, and the key changes nothing. An entry without `url:` is refused with it, since nothing would read it.
 - **The sha256 belongs to one file.** When the version moves, the download arrives with another
   checksum. Nothing is stored, and the run is red and names both the checksum and where the version was
   read from.

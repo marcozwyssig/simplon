@@ -18,7 +18,7 @@ from simplon.manifest import catalogue
 
 MODULE = Path(artifactschema.__file__)
 KINDS_MODEL = Path(__file__).resolve().parents[2] / "firn" / "model" / "simplon" / "vocabulary" / "kinds.firn"
-SHAPES = {"text", "texts", "table", "untyped"}
+SHAPES = {"text", "texts", "table", "flag", "untyped"}
 
 
 def _model_kinds() -> set[str]:

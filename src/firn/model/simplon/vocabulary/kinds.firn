@@ -141,6 +141,12 @@ File typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
   }
+  // si#1371 (firn-migrate): whether `build:fetch` leaves the file executable. Without it the mode stays a plain
+  // `open()`'s, because BuildKit's layer key holds the mode (firn, si#600).
+  property executable typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
   property version_from typeOf firn.core.Composition {
     range = simplon.pipeline.Value
     subjectCardinality = 0..N

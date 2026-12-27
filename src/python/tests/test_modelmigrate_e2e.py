@@ -210,7 +210,7 @@ def test_a_value_that_counts_as_nothing_is_one_shape(tmp_path, shape):
 # --- an artifact is of its kind (si#647) ----------------------------------------------------------------------
 
 #: A value of each shape the schema gives a key, as a manifest writes it.
-OF_SHAPE = {"text": "x", "texts": ["a", "b"], "table": {"a": "b", "c.d": 1}, "untyped": ["thing", 1]}
+OF_SHAPE = {"text": "x", "texts": ["a", "b"], "table": {"a": "b", "c.d": 1}, "flag": True, "untyped": ["thing", 1]}
 
 
 @needs_docker

@@ -122,6 +122,9 @@ def check(document: Mapping[str, object], kinds: Mapping[str, str], source: str)
         entry_of = _validated(kind, body, where)
         tag_from(getattr(entry_of, "tag", None), getattr(entry_of, "tag_from", None), where)
         token_from(getattr(entry_of, "token_from", None), getattr(entry_of, "url", None), where)
+        if getattr(entry_of, "executable", None) is not None and not getattr(entry_of, "url", None):
+            raise ValueError(f"{where}: `executable:` is read by `build:fetch`, which fetches `url:`, and the entry writes "
+                             f"none, so the key does nothing - delete it")
 
 
 def check_assets_tag_from(document: Mapping[str, object], source: str) -> None:

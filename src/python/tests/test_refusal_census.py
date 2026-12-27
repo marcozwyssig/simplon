@@ -1602,6 +1602,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("artifactschema", "_typed", "must be a list of non-empty strings"): DIAGNOSIS,
     ("artifactschema", "_typed", "must be a mapping of name to value"): DIAGNOSIS,
     ("artifactschema", "_typed", "must be a scalar, not"): DIAGNOSIS,
+    # si#1371: a yes that is neither true nor false says nothing, and `executable:` without a url reaches no reader
+    ("artifactschema", "_typed", "must be true or false"): DIAGNOSIS,
+    ("artifactsection", "check", "`executable:` is read by `build:fetch`"): DIAGNOSIS,
 
     # --- manifest/sources.py: the `sources:` section, the submodules a job checks out (si#873) --------
     # Every one is a diagnosis: a scalar, an unknown key, a path outside the checkout or a path twice is a
