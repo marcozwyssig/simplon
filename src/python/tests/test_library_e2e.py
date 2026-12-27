@@ -77,8 +77,10 @@ def _digest(reference: str) -> str:
 
 
 @pytest.fixture
-def published(product, registry, kernel):     # noqa: F811
-    """The library in both versions; the name of its stack is this run's own."""
+def published(product, registry, kernel, monkeypatch):     # noqa: F811
+    """The library in both versions; the name of its stack is this run's own. The image it asks for is public, so nobody logs in
+    to ghcr.io: the job that runs the suite has no token."""
+    monkeypatch.setattr(task.githubpackages, "login", lambda registry: None)
     data = document()
     stack = f"si1149-e2e-{uuid.uuid4().hex[:8]}"
     data["cd"]["environments"]["prod"].update({"stack": stack, "optional": []})
