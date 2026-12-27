@@ -16,6 +16,7 @@ which turns out to be a different act entirely, for a reason that has nothing to
 | a .NET library | `build:nuget-pack`, `test:nuget`, then `release:nuget` | `build:nuget-config`, then an ordinary restore |
 | a Conan package | `release:conan` | `build:conan-cache`, then `conan cache restore` |
 | a VS Code extension | `build:vsix-pack`, `test:vsix`, then `release:open-vsx` | the editor, from Open VSX |
+| the product's own deployment | `build:library`, `test:directory`, then `release:library` | [two files and docker](../../how/library/) |
 | a Python wheel (your own build) | `test:wheel`, then `release:pypi` | `pip install`, from PyPI |
 
 Each reads the manifest's existing `artifacts:` section - the same one `release:artifact` reads. There is

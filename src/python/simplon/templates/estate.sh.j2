@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+# {{ product }} for one estate: runs the published library of {{ product }} that estate.yaml names.
+# Written by `simplon init {{ product }} --estate`; the same file for every version. It needs docker and curl.
+#
+#   ./{{ product }}.sh use v1.4.0                          take this version: writes `library:` in estate.yaml
+#   ./{{ product }}.sh estate example                      the values an estate gives, to fill in
+#   ./{{ product }}.sh prod deploy --estate <name> up      deploy it
+#   ./{{ product }}.sh help                                every command
+set -euo pipefail
+
+PRODUCT={{ product }}
+HERE="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+FILE="$HERE/estate.yaml"
+WORK="$HERE/.simplon"
+CACHE="${XDG_CACHE_HOME:-${HOME:?}/.cache}/simplon"
+LAUNCHER=1      # what this file and simplon.cli.library agree on; a library that needs another says so
+
+die() { printf '%s\n' "$PRODUCT: $*" >&2; exit 1; }
+
+command -v docker >/dev/null 2>&1 || die "docker is not on this machine, and a library runs in a container"
+[ -f "$FILE" ] || die "$FILE is not there; it names the library in a line \`library: <registry>/<repository>:<version>@<digest>\`"
+
+PINNED="$(sed -n "s/^library:[[:space:]]*//p" "$FILE" | sed "s/[[:space:]]#.*//; s/[[:space:]\"']//g")"
+[ -n "$PINNED" ] || die "estate.yaml has no line \`library: ...\`, so no library is named"
+[ "$(printf '%s\n' "$PINNED" | wc -l)" -eq 1 ] || die "estate.yaml has more than one line \`library: ...\`"
+NAMED="${PINNED%%@*}"
+VERSION="${NAMED##*/}"
+case "$VERSION" in *:*) VERSION="${VERSION##*:}" ;; *) VERSION="" ;; esac
+REPOSITORY="${NAMED%":$VERSION"}"
+DIGEST=""
+case "$PINNED" in *@*) DIGEST="${PINNED#*@}" ;; esac
+
+# oras, pinned, fetched once into the user's cache and checked against its sha256 before it is used.
+oras() {
+    local bin="$CACHE/oras/{{ oras_version }}/oras" host sum part
+    if [ ! -x "$bin" ]; then
+        case "$(uname -s)-$(uname -m)" in
+{{ oras_hosts }}
+            *) die "there is no oras for $(uname -s) $(uname -m)" ;;
+        esac
+        command -v curl >/dev/null 2>&1 || die "curl is not on this machine; oras, which fetches the library, is downloaded with it once"
+        mkdir -p "$CACHE/oras/{{ oras_version }}"
+        part="$(mktemp -d "$CACHE/oras/part.XXXXXX")"
+        curl -fsSL --retry 2 --connect-timeout 20 -o "$part/oras.tar.gz" \
+            "{{ oras_releases }}/v{{ oras_version }}/oras_{{ oras_version }}_$host.tar.gz" \
+            || { rm -rf "$part"; die "oras could not be downloaded from github.com"; }
+        [ "$( (sha256sum "$part/oras.tar.gz" 2>/dev/null || shasum -a 256 "$part/oras.tar.gz") | cut -d' ' -f1)" = "$sum" ] \
+            || { rm -rf "$part"; die "the downloaded oras is not the pinned file, so it is not used"; }
+        tar -xzf "$part/oras.tar.gz" -C "$part" oras
+        mv -f "$part/oras" "$bin"
+        rm -rf "$part"
+    fi
+    "$bin" "$@"
+}
+
+note() { sed -n "s/^$1=//p" "$2/library.txt"; }
+
+in_container() {    # the kernel image with nothing of this machine but what the caller adds
+    docker run --rm --init --user "$(id -u):$(id -g)" -e HOME=/tmp --label "simplon.run=$PRODUCT" "$@"
+}
+
+# The library REPOSITORY@$2 as version $1: fetched, checked and installed beside its place, then moved there whole.
+fetch() {
+    local version="$1" digest="$2" part image kernel answer
+    LIBRARY="$CACHE/libraries/$PRODUCT/${digest#sha256:}"
+    if [ -d "$LIBRARY" ]; then
+        [ "$(note version "$LIBRARY")" = "$version" ] || die "$REPOSITORY@$digest is version $(note version "$LIBRARY"), not $version: estate.yaml names two versions. Run ./$PRODUCT.sh use <version>"
+        return 0
+    fi
+    mkdir -p "$CACHE/libraries/$PRODUCT"
+    part="$(mktemp -d "$CACHE/libraries/$PRODUCT/part.XXXXXX")"
+    # shellcheck disable=SC2064
+    trap "rm -rf '$part'" EXIT
+    printf '%s\n' "$PRODUCT: fetching $REPOSITORY:$version" >&2
+    answer="$(oras pull "$REPOSITORY@$digest" -o "$part" 2>&1)" || die "$REPOSITORY:$version could not be fetched, and it is not in the cache of this machine.
+$answer
+Either this version is not there, or the registry was not reached, or it wants a login: docker login ${REPOSITORY%%/*}"
+    [ -f "$part/library.txt" ] || die "$REPOSITORY@$digest is no library of a product"
+    [ "$(note product "$part")" = "$PRODUCT" ] || die "$REPOSITORY is the library of $(note product "$part"), not of $PRODUCT"
+    [ "$(note launcher "$part")" = "$LAUNCHER" ] || die "this library needs another $PRODUCT.sh. Write it again with simplon $(note kernel "$part"): simplon init $PRODUCT --estate --dir ."
+    [ "$(note version "$part")" = "$version" ] || die "$REPOSITORY@$digest is version $(note version "$part"), not $version: estate.yaml names two versions. Run ./$PRODUCT.sh use <version>"
+    image="$(note image "$part")"
+    kernel="$(note kernel "$part")"
+    answer="$(in_container "$image" python -I -c 'import importlib.metadata as m; print(m.version("simplon"))')" \
+        || die "the image $image did not start"
+    [ "$answer" = "$kernel" ] || die "the library was built for simplon $kernel, and $image holds $answer"
+    printf '%s\n' "$PRODUCT: installing it for simplon $kernel" >&2
+    in_container -v "$part:/library" -e PYTHONUSERBASE=/library/python "$image" sh -c \
+        'pip install --user -q --no-cache-dir --disable-pip-version-check --no-warn-script-location /library/*.whl' \
+        || die "the library could not be installed, so nothing was started"
+    [ -d "$LIBRARY" ] || mv "$part" "$LIBRARY" || die "$LIBRARY could not be written"
+    rm -rf "$part"
+    trap - EXIT
+}
+
+use() {
+    local version="$1" digest part
+    [ -n "$version" ] || die "which version? ./$PRODUCT.sh use v1.4.0"
+    digest="$(oras resolve "$REPOSITORY:$version" 2>&1)" || die "$REPOSITORY has no version $version for this machine: $digest
+The version is not there, or the registry was not reached, or it wants a login: docker login ${REPOSITORY%%/*}"
+    fetch "$version" "$digest"
+    part="$(mktemp)"
+    sed "s|^library:.*|library: $REPOSITORY:$version@$digest|" "$FILE" > "$part"
+    cat "$part" > "$FILE"
+    rm -f "$part"
+    printf '%s\n' "$PRODUCT: estate.yaml names $version now. Read the change and commit it."
+}
+
+if [ "${1:-}" = use ]; then
+    use "${2:-}"
+    exit 0
+fi
+[ -n "$VERSION" ] || die "estate.yaml names no version of $REPOSITORY. Run ./$PRODUCT.sh use <version>"
+[ -n "$DIGEST" ] || die "estate.yaml names $VERSION without its digest, and a version in a registry can be moved. Run ./$PRODUCT.sh use $VERSION"
+fetch "$VERSION" "$DIGEST"
+
+# The one login the deployment asks its registry with, out of this user's docker login; no other one crosses.
+IMAGE="$(note image "$LIBRARY")"
+REGISTRY="$(note registry "$LIBRARY")"
+CONFIG="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+DELIVERY_LIBRARY_LOGIN=""
+if [ -f "$CONFIG" ]; then
+    LOGIN="$(in_container -i --network none "$IMAGE" python -I -c '
+import json, sys
+held, host = json.load(sys.stdin), sys.argv[1]
+helper = (held.get("credHelpers") or {}).get(host) or held.get("credsStore") or ""
+auth = ((held.get("auths") or {}).get(host) or {}).get("auth") or ""
+print("helper " + helper if helper else "auth " + auth if auth else "")' "$REGISTRY" < "$CONFIG")" \
+        || die "$CONFIG could not be read"
+    case "$LOGIN" in
+        "auth "*) DELIVERY_LIBRARY_LOGIN="${LOGIN#auth }" ;;
+        "helper "*)
+            HELPER="docker-credential-${LOGIN#helper }"     # it prints a login as JSON, and what went wrong on stdout too
+            # the helper's own verdict: under pipefail one that ends without reading its input counted as failed
+            if SAID="$(set +o pipefail; printf '%s' "$REGISTRY" | "$HELPER" get 2>/dev/null)"; then
+                case "$SAID" in
+                    "{"*) DELIVERY_LIBRARY_LOGIN="$SAID" ;;
+                    *) printf '%s\n' "$PRODUCT: $HELPER answered with no login, so $REGISTRY is asked without one" >&2 ;;
+                esac
+            else
+                case "$SAID" in
+                    *"credentials not found"*) ;;       # no login there, which a public package does not need
+                    *) printf '%s\n' "$PRODUCT: $HELPER failed, so $REGISTRY is asked without a login: ${SAID:-it is not there, or says nothing}" >&2 ;;
+                esac
+            fi ;;
+    esac
+fi
+export DELIVERY_LIBRARY_LOGIN
+
+mkdir -p "$WORK"
+[ -f "$WORK/.gitignore" ] || printf '*\n' > "$WORK/.gitignore"
+RUN=(-v "$LIBRARY:/library:ro" -v "$HERE:/estates:ro" -v "$WORK:/work" -w /work
+     -e PYTHONUSERBASE=/library/python -e PYTHONDONTWRITEBYTECODE=1
+     -e "DELIVERY_LIBRARY=$NAMED@$DIGEST" -e DELIVERY_LIBRARY_ESTATES=/estates -e DELIVERY_WORK_ROOT=/work
+     -e DELIVERY_ROUTE=inside -e "DELIVERY_HOST_ROOT=$WORK" -e DELIVERY_MOUNT_ROOT=/work
+     -e DELIVERY_ESTATES_MOUNT=/estates -e "DELIVERY_ESTATES_HOST=$HERE" -e DELIVERY_LIBRARY_LOGIN)
+if [ "$(uname -s)" = Linux ] && [ -e "$CACHE/oras/{{ oras_version }}/oras" ]; then
+    RUN+=(-v "$CACHE/oras/{{ oras_version }}:/tools:ro" -e DELIVERY_LIBRARY_TOOLS=/tools)
+fi
+if [ -t 0 ]; then RUN+=(-i); fi
+if [ -t 0 ] && [ -t 1 ]; then RUN+=(-t); fi
+if [ -S /var/run/docker.sock ]; then
+    GID="$(stat -c '%g' /var/run/docker.sock 2>/dev/null || stat -f '%g' /var/run/docker.sock)"
+    RUN+=(-v /var/run/docker.sock:/var/run/docker.sock --group-add "$GID")
+fi
+for name in DELIVERY_ESTATE DELIVERY_ENVIRONMENT {{ forwarded }} $(note secrets "$LIBRARY"); do
+    if printenv "$name" >/dev/null; then RUN+=(-e "$name"); fi
+done
+exec docker run --rm --init --user "$(id -u):$(id -g)" -e HOME=/tmp --label "simplon.run=$PRODUCT" "${RUN[@]}" "$IMAGE" \
+    python -u -m simplon.cli.library "$@"

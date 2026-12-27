@@ -74,7 +74,7 @@ KINDS = (LXC, VM)
 PROXMOX_KEYS = ("endpoint", "token_from", "insecure", "ca_file", "node", "kind",
                 "template", "storage", "cores", "memory", "disk", "ssh_key", "firewall")
 FIREWALL_KEYS = ("ports", "from")
-PORTAINER_KEYS = ("url_from", "endpoint", "insecure")
+PORTAINER_KEYS = ("url_from", "endpoint", "insecure", "from_estate")
 #: si#781. `token_from:` is a PREFIX like Proxmox's: `token_from: COCKPIT` reads `COCKPIT_RUNNER_TOKEN`.
 RUNNER_KEYS = ("repository", "labels", "token_from")
 #: si#1338. The block is the switch: the proxy listens on 80 and 443, or it is not shared. `certificates:` (si#1408) lets it
@@ -193,6 +193,9 @@ class Portainer(NamedTuple):
     url_from: str
     endpoint: int
     insecure: bool = False
+    #: si#1149, written by `build:library`: which Docker environment, and whether its certificate is checked, are the
+    #: estate's to say, in `<url_from>_ENDPOINT` and `<url_from>_INSECURE`.
+    from_estate: bool = False
 
 
 class Runner(NamedTuple):
@@ -420,10 +423,16 @@ def _carrier(name: str, spec: object, where: str) -> Carrier:
         raise ValueError(
             f"{where}'s `portainer: endpoint:` must be a number, got {raw_endpoint!r} - it is "
             f"Portainer's own id for the Docker environment it manages") from None
+    from_estate = portainer.get("from_estate", False)
+    if not isinstance(from_estate, bool):
+        raise ValueError(
+            f"{where}'s `portainer: from_estate:` must be true or false, got {from_estate!r} - with it, "
+            f"{url_from}_ENDPOINT names the Docker environment, and without it `endpoint:` does")
 
     return Carrier(name=name, proxmox=machine,
                    portainer=Portainer(url_from=url_from, endpoint=endpoint,
-                                       insecure=_insecure(portainer, "portainer", where)),
+                                       insecure=_insecure(portainer, "portainer", where),
+                                       from_estate=from_estate),
                    runner=runner, proxy="proxy" in spec, certificates=certificates, nexus=nexus)
 
 

@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import http.client
 import json
 import os
 import posixpath
@@ -107,6 +108,9 @@ _POLL_S = 2.0
 #: reads them, and `variables_read`, which tells the launcher to forward them (si#810).
 URL_SUFFIX = "_URL"
 TOKEN_SUFFIX = "_TOKEN"
+#: si#1149: what an estate says about its Portainer beside the address, for a carrier with `from_estate:`.
+ENDPOINT_SUFFIX = "_ENDPOINT"
+INSECURE_SUFFIX = "_INSECURE"
 
 
 def target_variables(url_from: str) -> "tuple[str, str]":
@@ -159,8 +163,10 @@ class PortainerTarget:
             carrier.name, stack_name, environ=source,
             secrets_hint=f"The carrier names `url_from: {prefix}`, so it is read from "
                          f"{url_var} and {token_var}.")
-        return replace(target, endpoint_id=carrier.portainer.endpoint,
-                       insecure=carrier.portainer.insecure,
+        endpoint, insecure = carrier.portainer.endpoint, carrier.portainer.insecure
+        if carrier.portainer.from_estate:
+            endpoint, insecure = _said_by_the_estate(prefix, source)
+        return replace(target, endpoint_id=endpoint, insecure=insecure,
                        registry_from=registry_prefix(prefix))
 
     @staticmethod
@@ -202,6 +208,19 @@ class PortainerTarget:
         )
 
 
+def _said_by_the_estate(prefix: str, source: "Mapping[str, str]") -> "tuple[int, bool]":
+    """Which Docker environment of its Portainer an estate names, and whether the certificate goes unchecked (si#1149).
+    Without a number there is no answer: 1 would put the stack on another docker host than the one meant."""
+    endpoint, insecure = (str(source.get(prefix + end) or "").strip() for end in (ENDPOINT_SUFFIX, INSECURE_SUFFIX))
+    if not endpoint.isdecimal():
+        raise PortainerError(f"{prefix}{ENDPOINT_SUFFIX} is {endpoint or 'not set'!r}, and it is the number of the Docker "
+                             f"environment in Portainer: Environments, and the number in the address of the one meant")
+    if insecure not in ("", "true", "false"):
+        raise PortainerError(f"{prefix}{INSECURE_SUFFIX} is {insecure!r}; it is `true` for a Portainer whose certificate "
+                             f"nobody signed, or `false`")
+    return int(endpoint), insecure == "true"
+
+
 def _context(target: PortainerTarget) -> "ssl.SSLContext | None":
     """The TLS context a target needs, or None for the default verifying one.
 
@@ -215,25 +234,29 @@ def _context(target: PortainerTarget) -> "ssl.SSLContext | None":
 
 
 def _request(target: PortainerTarget, method: str, path: str, body: dict | None = None) -> object:
-    request = urllib.request.Request(
-        f"{target.url}/api{path}",
-        method=method,
-        data=None if body is None else json.dumps(body).encode(),
-        headers={
-            "X-API-Key": target.token,
-            **({"Content-Type": "application/json"} if body is not None else {}),
-        },
-    )
     try:
+        request = urllib.request.Request(
+            f"{target.url}/api{path}",
+            method=method,
+            data=None if body is None else json.dumps(body).encode(),
+            headers={
+                "X-API-Key": target.token,
+                **({"Content-Type": "application/json"} if body is not None else {}),
+            },
+        )
         with urllib.request.urlopen(  # noqa: S310
                 request, timeout=_TIMEOUT_S, context=_context(target)) as response:
             payload = response.read()
     except urllib.error.HTTPError as error:
         detail = _shown(error.read().decode(errors="replace"))[:400]
         raise PortainerError(f"Portainer answered {error.code} to {method} {path}: {detail}")
-    except OSError as error:
+    except (OSError, http.client.HTTPException, ValueError) as error:    # ValueError: the address has no scheme
         raise PortainerError(f"Portainer unreachable at {target.url}: {error}") from error
-    return json.loads(payload) if payload else None
+    try:
+        return json.loads(payload) if payload else None
+    except ValueError as error:
+        raise PortainerError(f"{target.url} answered {method} {path} with something that is not Portainer's, so another "
+                             f"service may stand at that address") from error
 
 
 def find_stack(target: PortainerTarget) -> dict | None:
@@ -456,9 +479,75 @@ def _compose_text(repository: "Repository") -> "str | None":
         return None
 
 
-def check_registry_access(target: PortainerTarget, repository: "Repository",
-                          values: "Mapping[str, str]") -> None:
-    """Refuse a stack naming a private ghcr.io image Portainer holds no registry entry for (si#785).
+#: What a service, or the document, takes from a file beside it (si#1149).
+_BESIDE_SERVICE = ("build", "env_file", "extends")
+_BESIDE_TOP = ("configs", "secrets")
+
+
+#: `${NAME}` of a compose document with what stands after the name, `:-./data`; no other brace inside.
+_BRACED = re.compile(r"\$\{([A-Za-z_]\w*)(?:(:?[-+?])([^{}]*))?\}")
+
+
+def parts(entry: str) -> list[str]:
+    """`entry` split at its colons, not at the ones inside a `${...}` or `[...]` (si#1149)."""
+    return [part for part in re.split(r":(?![^{}]*\})(?![^\[\]]*\])", entry)]
+
+
+def stands_for(text: str) -> str:
+    """`text`, or for a variable alone the default written into the document, "" without one: what the document itself
+    says a value is."""
+    alone = _BRACED.match(text)
+    return text if alone is None else (alone[3] or "") + text[alone.end():] if alone[2] in (":-", "-") else ""
+
+
+def volume_place(volume: object) -> str:
+    """What a `volumes:` entry names as its source, a default included; "" for one that names none."""
+    if isinstance(volume, dict):
+        return stands_for(str(volume.get("source") or ""))
+    split = parts(str(volume))
+    return stands_for(split[0]) if len(split) > 1 else ""
+
+
+def sent_document(env: "Environment") -> str:
+    """The compose document `compose:` names, read below the product root to be sent as text (si#1149).
+
+    ONLY THE DOCUMENT IS SENT, so one that takes something from a file beside it is refused by name: Portainer would
+    look for it in a directory of its own and fail there, or start with an empty directory in its place."""
+    path = context.current().root / env.compose
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise PortainerError(f"environment '{env.name}': its `compose: {env.compose}` could not be read: "
+                             f"{error}") from error
+    try:
+        document = yaml.safe_load(text)
+    except yaml.YAMLError as error:
+        raise PortainerError(f"{env.compose} is no YAML: {error}") from error
+    services = document.get("services") if isinstance(document, dict) else None
+    if not isinstance(services, dict):
+        raise PortainerError(f"{env.compose} has no `services:`")
+    found = ["`include:`"] if document.get("include") else []
+    for name, spec in services.items():
+        spec = spec if isinstance(spec, dict) else {}
+        found += [f"`{key}:` of service {name}" for key in _BESIDE_SERVICE if spec.get(key)]
+        for volume in spec.get("volumes") or []:
+            if (source := volume_place(volume)).startswith((".", "~")):
+                found.append(f"the volume {source} of service {name}")
+    for key in _BESIDE_TOP:
+        entries = document.get(key)
+        found += [f"`{key}: {name}: file:`" for name, spec in (entries.items() if isinstance(entries, dict) else ())
+                  if isinstance(spec, dict) and spec.get("file")]
+    if found:
+        raise PortainerError(f"{env.compose} takes {', '.join(found)} from beside it, and only the document itself is "
+                             f"sent to Portainer. Name an image, write a config's text under "
+                             f"`content:`, and give a volume a name or an absolute path")
+    return text
+
+
+def check_registry_access(target: PortainerTarget, repository: "Repository | None",
+                          values: "Mapping[str, str]", document: "str | None" = None) -> None:
+    """Refuse a stack naming a private ghcr.io image Portainer holds no registry entry for (si#785). `document` is the
+    text the kernel sends (si#1149); without it the one in `repository` is read.
 
     WHY BEFORE AND NOT AFTER. Without the entry the stack is accepted, Portainer pulls, and the container
     fails at START with "unauthorized" - on the far side of the seam, after the stack exists. The facts
@@ -478,8 +567,9 @@ def check_registry_access(target: PortainerTarget, repository: "Repository",
     """
     from simplon.kernel import log
 
-    compose = _compose_text(repository)
+    compose = document if repository is None else _compose_text(repository)
     if compose is None:
+        assert repository is not None
         log.warn(f"registry check did not run: {repository.compose} is not in this checkout, so the "
                  f"images Portainer will pull from {_shown(repository.url)} could not be read here")
         return
@@ -502,6 +592,17 @@ def check_registry_access(target: PortainerTarget, repository: "Repository",
         _ensure_registry(target, private)
 
 
+def written(values: "Mapping[str, str]") -> dict[str, str]:
+    """Values as a stack that is sent as text needs them (si#1408). Compose reads `$` in one as the start of a variable, and it arrives
+    when it is doubled. A line break, a quote at the start or a `#` after a blank ends or changes the value, so that is refused (all
+    measured). `stack_env` is the way back."""
+    changed = [name for name, value in values.items() if re.search(r"""[\r\n]|(^|\s)#|^["']""", value)]
+    if changed:
+        raise PortainerError(f"the value of {', '.join(changed)} would not arrive as it is: it starts with a quote, or has a line break "
+                             f"or a ` #` in it. Nothing was changed")
+    return {name: value.replace("$", "$$") for name, value in values.items()}
+
+
 def deploy(target: PortainerTarget, compose_yaml: str, env_vars: dict[str, str], *, pull: bool = True) -> str:
     """Create or update the stack. Returns what happened.
 
@@ -513,7 +614,7 @@ def deploy(target: PortainerTarget, compose_yaml: str, env_vars: dict[str, str],
     that is there needs no registry. Pulled again, a registry that does not answer stops the deployment (measured, si#1393), and
     would stop the way back to a server's older version too.
     """
-    payload_env = [{"name": name, "value": value} for name, value in sorted(env_vars.items())]
+    payload_env = [{"name": name, "value": value} for name, value in sorted(written(env_vars).items())]
     existing = find_stack(target)
     if existing is None:
         _request(
@@ -721,6 +822,38 @@ def _described(target: PortainerTarget, stack: dict, repository: "Repository") -
             f"the stack (the command bound to `deploy:down`) and deploy it again")
 
 
+def _names_no_repository(target: PortainerTarget, stack: dict) -> None:
+    """A stack Portainer cloned before takes the text and drops its record of the repository (si#1149), measured on
+    2.27.0, 2.33.0 and 2.45.0. One that keeps the record would name a source it does not run, so that is red."""
+    held = stack.get("GitConfig")
+    if held:
+        raise PortainerError(
+            f"stack {target.stack_name} runs the compose file this run sent, and Portainer still names "
+            f"{_shown(str(held.get('URL') or 'a repository'))} for it. Take the stack down once and deploy it again: that "
+            f"removes the containers; named volumes and the directories on the host stay")
+
+
+def _say_what_ended(target: PortainerTarget, environment: str) -> None:
+    """Name the containers that ended with an error or start again and again (si#1149): Portainer calls a stack up once
+    they were started. A WARNING and not red: this is one look, right after the start."""
+    from simplon.kernel import log
+
+    filters = json.dumps({"label": [f"{_PROJECT_LABEL}={target.stack_name}"]})
+    try:
+        listed = _docker_json(target, "GET", "/containers/json?all=1&filters=" + urllib.parse.quote(filters))
+    except PortainerError as error:
+        log.warn(f"whether the containers of stack {target.stack_name} still run could not be read: {error}")
+        return
+    ended = [f"{str((one.get('Names') or ['?'])[0]).lstrip('/')} ({one.get('Status')})"
+             for one in (listed if isinstance(listed, list) else [])
+             if one.get("State") in ("restarting", "dead")
+             or one.get("State") == "exited" and not str(one.get("Status")).startswith("Exited (0)")]
+    if ended:
+        logs = environments.bound_command("monitor:collect-logs", environment)
+        log.warn(f"stack {target.stack_name} is deployed, and not everything in it runs: {', '.join(ended)}. "
+                 + (f"`{logs}` writes their logs" if logs else "Portainer shows their logs"))
+
+
 def _deployed(target: PortainerTarget, repository: "Repository", verb: str) -> str:
     """What Portainer reports it deployed, once the stack has settled; red where that is not the manifest's."""
     stack = _settled(target, find_stack(target), verb)
@@ -895,9 +1028,12 @@ def start(target: PortainerTarget) -> str:
 
 
 def stack_env(stack: dict) -> dict[str, str]:
-    """The values Portainer holds for the stack: what every deployment sent it."""
+    """The values of the stack, as every deployment was given them: one that was sent as text holds them as `written` made them."""
     pairs = stack.get("Env") or []
-    return {str(pair["name"]): str(pair.get("value") or "") for pair in pairs
+
+    def given(value: str) -> str:
+        return value if stack.get("GitConfig") else value.replace("$$", "$")
+    return {str(pair["name"]): given(str(pair.get("value") or "")) for pair in pairs
             if isinstance(pair, dict) and pair.get("name")} if isinstance(pairs, list) else {}
 
 
@@ -937,10 +1073,10 @@ def _docker_json(target: PortainerTarget, method: str, path: str, body: "dict | 
     try:
         with _docker(target, method, path, None if body is None else json.dumps(body).encode()) as answer:
             payload = answer.read()
-    except (urllib.error.HTTPError, OSError) as error:
+            return json.loads(payload) if payload else None
+    except (OSError, http.client.HTTPException, ValueError) as error:
         raise PortainerError(f"Docker on endpoint {target.endpoint_id} answered {method} {path.split('?')[0]}: "
                              f"{_said(error)}") from error
-    return json.loads(payload) if payload else None
 
 
 def running_services(target: PortainerTarget) -> set[str]:
@@ -1240,6 +1376,17 @@ def stack_instance(target: PortainerTarget, secret: "Iterable[str]" = ()) -> ins
                                 settled=settled)
 
 
+def held(target: PortainerTarget) -> "instancerecord.Held | None":
+    """Whose the stack `target` names is, None where there is none (si#1149). Its last deployment may have failed: the
+    variables say who tried."""
+    stack = find_stack(target)
+    if stack is None:
+        return None
+    variables = stack_env(stack)
+    return instancerecord.Held(f"stack {target.stack_name}", instancerecord.from_variables(variables),
+                               VERSION_VAR in variables)
+
+
 def _container_log(target: PortainerTarget, container: str, secret: "Iterable[str]" = ()) -> str:
     """A container's whole log through Portainer. Docker frames the stream only where there is no terminal.
 
@@ -1351,19 +1498,29 @@ class PortainerBackend:
         target, repository = _target_for(env)
         if version.builds:
             raise ValueError(
-                f"environment '{env.name}' is deployed by Portainer, which clones {_shown(repository.url)} "
-                f"itself - so there is nothing on this machine for it to deploy. Publish the version and "
+                f"environment '{env.name}' is deployed by Portainer, which "
+                + (f"clones {_shown(repository.url)} itself" if repository else "pulls its images itself")
+                + f" - so there is nothing on this machine for it to deploy. Publish the version and "
                 f"deploy that")
         values = {**stack_values(env), **instancerecord.current(env, version).variables()}
-        credential = _clone_credential(repository, env)
+        document = "" if repository else sent_document(env)
+        if not repository:
+            written(values)  # refused before a route is shut or a directory made
+        credential = _clone_credential(repository, env) if repository else None
 
         def directories() -> None:
             check_directories(target, env, create=not _built_by_kernel(env), values=values)
 
         def stack() -> None:
-            log.info(f"{env.stack} <- {_shown(repository.url)} ({repository.ref}), {repository.compose}")
-            message = deploy_from_repository(target, repository, credential, env_vars=values)
+            if repository:
+                log.info(f"{env.stack} <- {_shown(repository.url)} ({repository.ref}), {repository.compose}")
+                message = deploy_from_repository(target, repository, credential, env_vars=values)
+            else:
+                log.info(f"{env.stack} <- {env.compose}, sent as text")
+                message = deploy(target, document, values)
+                _names_no_repository(target, _settled(target, find_stack(target), "sent"))
             log.ok(f"{message}, {len(values)} value(s) incl. {VERSION_VAR}={version.tag}")
+            _say_what_ended(target, env.name)
             check_stack_access(target, env)
 
         from simplon.adapters import carrierproxy
@@ -1406,9 +1563,9 @@ class PortainerBackend:
         try:
             rc = run_phases("deploy:up", [
                 *before, *phases,
-                Phase("registry", lambda: check_registry_access(target, repository, values),
+                Phase("registry", lambda: check_registry_access(target, repository, values, document),
                       "Portainer may pull the stack's images"),
-                *tight, Phase("stack", stack, f"Portainer brings {env.stack} up from its repository"), *after])
+                *tight, Phase("stack", stack, f"Portainer brings {env.stack} up from {'its repository' if repository else env.compose}"), *after])
         finally:
             if rc != 0 and tightened:
                 assert proxy is not None and route is not None
@@ -1448,6 +1605,10 @@ class PortainerBackend:
         target, _ = _target_for(env)
         proxy, route = _proxy_for(env, target), carrierproxy.of(env)
         return describe(target) + (f"\n{carrierproxy.state(proxy, route)}" if proxy is not None and route is not None else "")
+
+    def held(self, env: "Environment") -> "instancerecord.Held | None":
+        """Whose the stack is that lies under this environment's name now (si#1149)."""
+        return held(_target_for(env)[0])
 
     def instance(self, env: "Environment") -> instancerecord.Found:
         """The stack's containers, and the record its variables hold (si#1015)."""
@@ -1548,7 +1709,7 @@ def stack_values(env: "Environment", environ: "Mapping[str, str] | None" = None)
 
     missing = [name for name in env.required if not value(name)]
     if missing:
-        raise ValueError(
+        raise context.TaskRefused(
             f"environment '{env.name}' requires {len(env.required)} value(s) and "
             f"{len(missing)} of them {'is' if len(missing) == 1 else 'are'} not set: "
             f"{', '.join(missing)}. They are exported where the deploy command runs; a value that is "
@@ -1565,6 +1726,13 @@ def variables_read(env: "Environment", carriers: "Mapping[str, Carrier]", *,
     They are `variable_roles`' names: a reader that gains a name says in the same edit whether it is secret
     (si#833)."""
     return tuple(variable_roles(env, carriers, deploying=deploying))
+
+
+def estate_roles(url_from: str) -> "dict[str, str]":
+    """The two further names a carrier with `from_estate:` is read from, both plain (si#1149)."""
+    from simplon.kernel import secrets
+
+    return {url_from + ENDPOINT_SUFFIX: secrets.PLAIN, url_from + INSECURE_SUFFIX: secrets.PLAIN}
 
 
 def target_roles(url_from: str) -> "dict[str, str]":
@@ -1598,6 +1766,8 @@ def variable_roles(env: "Environment", carriers: "Mapping[str, Carrier]", *,
     if carrier is not None and carrier.portainer is not None:
         url_from = carrier.portainer.url_from
         roles.update(target_roles(url_from))
+        if carrier.portainer.from_estate:
+            roles.update(estate_roles(url_from))
         if deploying:
             roles.update(credentials.variable_roles(registry_prefix(url_from)))
     if deploying:
@@ -1608,8 +1778,9 @@ def variable_roles(env: "Environment", carriers: "Mapping[str, Carrier]", *,
     return roles
 
 
-def _target_for(env: "Environment") -> "tuple[PortainerTarget, Repository]":
-    """The carrier and the repository this environment names, resolved against the manifest.
+def _target_for(env: "Environment") -> "tuple[PortainerTarget, Repository | None]":
+    """The carrier and the repository this environment names, resolved against the manifest; no repository for one that
+    names a `compose:` the kernel sends itself (si#1149).
 
     Each of the three refusals names the key that is missing, because an environment is half a chain until
     all three are there and "portainer backend failed" would send the reader through the whole file.
@@ -1625,10 +1796,11 @@ def _target_for(env: "Environment") -> "tuple[PortainerTarget, Repository]":
         raise ValueError(
             f"environment '{env.name}' names a carrier and no `stack:`, so nothing says what the "
             f"deployment is called on it")
-    if env.repository is None:
+    if env.repository is None and not env.compose:
         raise ValueError(
-            f"environment '{env.name}' names no `repository:`, and this backend deploys by handing "
-            f"Portainer one to clone. It takes a `url:`, and a `compose:` when the document is not at "
+            f"environment '{env.name}' names no `repository:` and no `compose:`, so nothing says what is deployed. "
+            f"`compose:` is the compose file below the product root, which the kernel sends to Portainer; "
+            f"`repository:` is one Portainer clones, with a `url:`, and a `compose:` when the document is not at "
             f"the repository root")
     from simplon.adapters import carrierproxy
 

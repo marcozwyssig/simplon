@@ -368,11 +368,15 @@ PLAIN: dict[str, str] = {
                            "drops an output that holds a secret",
     "PYTEST_ADDOPTS": "pytest's own options; the kernel only asks whether `--junit` is among them",
     "DELIVERY_HOST_ROOT": _PATH,
+    "DELIVERY_LIBRARY_ESTATES": _PATH,
+    "DELIVERY_LIBRARY_TOOLS": _PATH,
+    "DELIVERY_LIBRARY": "si#1149: the published library a run came from, its reference with version and digest",
     "DELIVERY_MANIFEST": _PATH,
     "DELIVERY_MOUNT_ROOT": _PATH,
     "DELIVERY_PRODUCT_ROOT": _PATH,
     "DELIVERY_RELEASE_COMMIT": "si#1286: the commit a release per platform builds, a SHA its derived release.yml sets",
     "DELIVERY_ROUTE": _SWITCH,
+    "DELIVERY_WORK_ROOT": _PATH,
     "DELIVERY_VERBOSE": _SWITCH,
     "BUILDX_CONFIG": "buildx's own client setting: the directory its builder instances live in (si#1235)",
     "DOCKER_CONFIG": _DOCKER,
@@ -417,6 +421,10 @@ PLAIN: dict[str, str] = {
 #: Reads whose name the walk cannot resolve, by (module, function), with what the name is and why its
 #: value cannot reach a sink unregistered.
 READS_DYNAMIC: dict[tuple[str, str], str] = {
+    ("simplon.adapters.library", "missing"):
+        "si#1149: whether a name the deployment needs is set; the value is not kept",
+    ("simplon.cli.library", "give_values"):
+        "si#1149: whether an optional value the estate left out is set; the value is not kept",
     ("simplon.tasks.image", "build_secrets"):
         "the GITHUB_TOKEN of an image's `secrets:`, only tested for being set; every value is registered, by "
         "`githubpackages.token` or `secrets.read` (si#1360)",
@@ -445,6 +453,8 @@ READS_DYNAMIC: dict[tuple[str, str], str] = {
     ("simplon.adapters.portainer", "from_carrier"):
         "copies `<prefix>_URL`/`_TOKEN` onto `PORTAINER_URL`/`_TOKEN` in a local copy; the token was read "
         "through `secrets.read` two lines above, so its value is registered",
+    ("simplon.adapters.portainer", "_said_by_the_estate"):
+        "`<prefix>_ENDPOINT` and `<prefix>_INSECURE`: a number and a switch the estate writes into its file (si#1149)",
     ("simplon.cli", "resolve_environment"):
         "`DELIVERY_ENVIRONMENT` and the product's `ENV_VAR`, each an environment's name (si#1037)",
     ("simplon.kernel.secrets", "read"): "the reader itself",
@@ -599,6 +609,16 @@ _PANE = ("the TUI's details pane, whose `_SelectableLog.write` redacts every lin
 #: carry a secret value - or where it is redacted instead.
 UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.uptodate", "remember"): "two digests: of the inputs with the line, and the image's id (si#672)",
+    ("simplon.cli.bootstrap", "_init_estate"): "si#1149: the launcher's template and the library named on the line",
+    ("simplon.cli.library", "log_in"):
+        "si#1149: the login itself, into the docker config `oras` and `docker` read it from, in a container that is "
+        "removed with the run",
+    ("simplon.tasks.library", "_starts"): "si#1149: the packed files, unpacked for one start and removed",
+    ("simplon.tasks.library", "_loads"): "si#1149: the packed manifest, read back once and removed",
+    ("simplon.cli.library", "product_context"):
+        "si#1149: the library's manifest with the names of the estates; no value of the environment or the estate",
+    ("simplon.tasks.library", "build"): "si#1149: the product, a simplon version, an image and the NAMES of secrets",
+    ("simplon.tasks.library", "publish"): "si#1149: the note `build` wrote, and the version it is published under",
     ("simplon.adapters.checksum", "_write"): _RECORD,
     ("simplon.adapters.clabrender", "render_to_file"): _GENERATED,
     ("simplon.tasks.denylist", "_answer"):

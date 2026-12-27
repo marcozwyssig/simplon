@@ -26,8 +26,8 @@ from pathlib import Path
 
 import yaml
 
-from simplon.adapters import nexusclient, pyvenv
-from simplon.kernel import log
+from simplon.adapters import nexusclient, oras, pyvenv
+from simplon.kernel import log, secrets
 from simplon.manifest import context, launcherenv, layout, yamlkeys
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model import layouttemplate
@@ -379,6 +379,21 @@ def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[st
                .replace("{{ python_root }}", python_root(templated))
                .replace("{{ orch_dir_win }}", orch_dir.replace("/", "\\"))
                .replace("{{ orch_dir }}", orch_dir))
+
+
+def render_estate(product: str) -> str:
+    """`<product>.sh` of an estate's repository (si#1149): it runs the published library `estate.yaml` names. The
+    pinned oras it downloads is `adapters.oras`'s, version and checksums, so the two cannot name two."""
+    hosts = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
+    rows = [f"            {system.capitalize()}-{machine}) host={system}_{arch}; sum={oras._SHA256[(system, arch)]} ;;"
+            for system in ("linux", "darwin") for machine, arch in hosts.items()]
+    plain = [name for name, role in launcherenv.FORWARDED_ROLES.items() if role == secrets.PLAIN]
+    raw = files("simplon").joinpath("templates", "estate.sh.j2").read_text(encoding="utf-8")
+    for key, value in {"product": validate_product_name(product), "oras_version": oras.ORAS_VERSION,
+                       "oras_releases": oras._RELEASES, "oras_hosts": "\n".join(rows),
+                       "forwarded": " ".join(plain)}.items():
+        raw = raw.replace("{{ " + key + " }}", value)
+    return raw
 
 
 def shim_relpath(name: str) -> str:

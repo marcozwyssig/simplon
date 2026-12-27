@@ -80,7 +80,7 @@ from simplon.tasks import gitops
 from simplon.tasks.launchers import (DEFAULT_ORCH_DIR, LF, TEMPLATE_ORCH_DIR, USERBASE_CHECK,  # noqa: F401
                                      VENV_CHECK,  # noqa: F401
                                      _render_launcher, entry_module, env_var_name, launcher_bytes, launcher_env_pass,
-                                     launcher_left_out, launcher_orch_dir, launcher_templated, newline_for,
+                                     render_estate, launcher_left_out, launcher_orch_dir, launcher_templated, newline_for,
                                      pkg_dir_for, python_root, shim_relpath, validate_orch_dir,
                                      validate_product_name, write_launchers)
 
@@ -789,6 +789,37 @@ def _manifest_migrate(args: list[str]) -> int:
     return migrate_mod.migrate(str(candidates[0]))
 
 
+_LIBRARY = re.compile(r"[a-z0-9][a-z0-9.-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)+")
+
+
+def _init_estate(product: str | None, target: Path, library: str) -> int:
+    """`simplon init <product> --estate <library>` (si#1149): the launcher and, once, the `estate.yaml` of an estate."""
+    path = target / "estate.yaml"
+    try:
+        launcher = render_estate(product or "")
+        if not path.exists() and not library:
+            raise ValueError(f"simplon init: {path} is not there. Name the product's library, "
+                             f"`--estate <registry>/<repository>`")
+        if library and path.exists():
+            raise ValueError(f"simplon init: {path} is there and names a library. Leave `{library}` out to write the "
+                             f"launcher only, or change the `library:` line")
+        if library and not _LIBRARY.fullmatch(library):
+            raise ValueError(f"simplon init: {library} is not `<registry>/<repository>`, in small letters and without a "
+                             f"version; `./{product}.sh use <version>` takes one")
+    except ValueError as refused:
+        print(str(refused), file=sys.stderr)
+        return 2
+    target.mkdir(parents=True, exist_ok=True)
+    shim = target / f"{product}.sh"
+    shim.write_text(launcher, encoding="utf-8", newline="\n")
+    shim.chmod(0o755)
+    print(f"simplon init: {shim} written")
+    if library:
+        path.write_text(f"library: {library}\n# Below this line, the `estates:` that `./{product}.sh estate example` prints.\n", encoding="utf-8", newline="\n")
+        print(f"simplon init: {path} written. Next: ./{product}.sh use <version>, then ./{product}.sh estate example")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """`simplon init [<product>] [--dir DIR] [--orch-dir DIR] [--force]`: scaffold a product skeleton and
     print the next steps. Returns 0 on success, 2 on a bad product name, a directory with no repository
@@ -865,7 +896,14 @@ def main(argv: list[str] | None = None) -> int:
                         help=("re-render ONLY <product>.sh and <product>.cmd, for a new kernel release, and "
                               "touch nothing else (si#407). Overwrites them without --force, so a hand edit "
                               "to a launcher is lost. The block dir is read from the existing <product>.sh"))
+    parser.add_argument("--estate", nargs="?", const="", default=None, metavar="LIBRARY",
+                        help=("write what an operator's repository holds instead of a product: <product>.sh, which "
+                              "runs the product's published library, and estate.yaml with LIBRARY "
+                              "(<registry>/<repository>) in it. An estate.yaml that is there stays as it is, and then "
+                              "LIBRARY is left out"))
     args = parser.parse_args(argv)
+    if args.estate is not None:
+        return _init_estate(args.product, Path(args.directory or "."), args.estate)
 
     # Both defaults are resolved before anything is written, and both can refuse: a directory that is not
     # a repository has no name to give, and a repository whose name is not a legal product name is a

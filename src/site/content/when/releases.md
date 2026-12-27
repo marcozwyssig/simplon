@@ -38,7 +38,7 @@ them where one of these covers it: a package index through `DELIVERY_NEXUS_URL`,
 command that is green while what it declares under `produces:` is not there is now red in every run, and not only in a job that can
 publish (si#672). A file of an earlier run counts as there. A product that commits the page of `docs:reference` runs that command again: `toolchain:run` has
 new parameters, and there is a new task. A product with a `proxmox:` carrier that installs something commits `deploy/carriers/<carrier>.known_hosts` after its next
-`deploy carrier` (si#1410). When that run says the key is unchecked, compare it once with the container's console.
+`deploy carrier` (si#1410). A product with `compose:` on an environment that doubled a `$` in a value writes it once now (si#1408). When that run says the key is unchecked, compare it once with the container's console.
 
 **What a product can use now:**
 
@@ -96,6 +96,49 @@ new parameters, and there is a new task. A product with a `proxmox:` carrier tha
 **Also in this release:** the kernel pins its own 0.94.0 image (TODO-PIN-PR: the number of the pin pull request that
 follows v0.94.0).
 
+## 0.94.0
+
+This is M3.5 (a product's commands as a published library).
+
+**What a product has to do:** nothing, except in two cases, in which `deploy up` and `down` now leave the stack alone:
+
+- An environment was renamed and kept its `stack:`. Give it the former name back, without a downtime, or remove the
+  stack once.
+- The stack was made by hand in Portainer. Remove it there once and deploy it; its named volumes stay.
+
+A product that wants to be deployed without its repository names the compose file under `compose:` in the
+environment instead of a `repository:`, places `build:library` and `release:library`, and describes each value
+([how](../../how/library/)). An existing stack that Portainer cloned takes the file with the next `deploy up`; its named
+volumes stay, and data in an anonymous volume is left behind, as with every deployment through Portainer
+([measured](../../how/library/#a-stack-portainer-cloned-until-now)).
+
+**What changed in every release:**
+
+- **A product's deployment can be published as a library** (si#1149): `build:library` packs the deploy and monitor
+  commands and the compose files, `release:library` publishes them ([how](../../how/library/)). An operator's repository
+  then holds two files, a launcher and `estate.yaml`, and the machine needs docker. No value of an estate comes out of
+  the library: a missing one ends the command before it starts and is named, and a secret in `estate.yaml` is refused.
+- **`simplon init <product> --estate <library>`** (si#1149) writes those two files.
+- **`compose:` on an environment** (si#1149): the kernel sends the compose file to Portainer itself, which then needs no
+  access to a repository ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)).
+- **`deploy up` names a missing value before it asks the registry for the version** (si#1149), and what Portainer does
+  not answer is a sentence and no traceback.
+- **A stack or container of another deployment is left alone** (si#1149): `deploy up`, `down`, `stop`, `start` and
+  `run` refuse when the record of what runs names another estate or environment, and a Portainer stack also when
+  simplon did not deploy it. One an older simplon deployed without a record, or another product did, is named and taken
+  over. On `backend: docker` a container without a record cannot be told from one simplon never started: `down` names it
+  and removes it, as before.
+- **`deploy up` through Portainer names a container that ended with an error** (si#1149). It looks once, right after the
+  start, and stays green.
+- **A generated workflow has no id that GitHub refuses** (si#1411): with `handoffs: cache` and long names of jobs and
+  artifacts a step id reached 100 characters, and the workflow never started. A long one is cut and carries a digest
+  now, and any id over 99 characters is refused when the file is written. Ids that fit are what they were. The way out
+  for a product that had this: bump, run `support github workflows`, commit.
+- **`context.work` is where a product's task writes** (si#1149), beside `context.root`, where it reads. In a checkout
+  both are the same directory.
+
+**Also in this release:** the kernel pins its own 0.93.0 image (TODO-PIN-PR).
+
 ## 0.93.0
 
 This is M4.2 (images for every platform).
@@ -134,8 +177,8 @@ they had. Three do something:
   `repository:` is built under that name alone; a `release:image` of such an entry is refused when the manifest is loaded. A product that has
   `local:` beside its registry keys gets one more tag in its daemon.
 
-**Also in this release:** the kernel pins its own 0.92.0 image (TODO-PIN-PR: the number of the pin pull request that
-follows v0.92.0). The product netctl is called suone in the kernel's list of its products.
+**Also in this release:** the kernel pins its own 0.92.0 image (#1406). The product netctl is called suone in the kernel's list of its products. The batch was
+built on the changes of 0.92.0 (si#1338, si#1387, si#1389).
 
 ## 0.92.0
 

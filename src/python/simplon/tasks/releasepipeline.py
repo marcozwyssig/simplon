@@ -1322,6 +1322,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     elsewhere = {line for host in hosts for line, _ in host.leaves}
     planned = tuple(pair for pair in workflowgen._leaves(manifest, workflowgen.Step(command=words), where)
                     if pair[0] not in elsewhere)
+    _refuse_a_library_before_its_image(planned, data, where)
     # si#1321: what the plan holds for a platform of `ci: native:` runs on that machine, before this job.
     placed = _on_machines([cipipeline.Leaf(*pair) for pair in planned], spec.ci.native, artifacts, where,
                           workflowgen.RELEASE_JOB, {name for _, leaf in _preparations(manifest, where)
@@ -2572,6 +2573,22 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
         for artifact in mine:
             made.setdefault(artifact, []).append(job)
     return tuple(jobs)
+
+
+def _refuse_a_library_before_its_image(leaves: Sequence[tuple[str, TaskCommand]], data: Mapping[str, object],
+                                       where: str) -> None:
+    """si#1149: a published library deploys the image of its own version, and `release:library` refuses to push one the
+    registry has no image for. In a release that pushes the image after it, that would be red on the real run alone, a
+    rehearsal pushes neither. A DIAGNOSIS: said when the workflow is derived."""
+    source = data.get("deploy")
+    named = source.get("source") if isinstance(source, Mapping) else None
+    deployed = named.get("artifacts") if isinstance(named, Mapping) else None
+    pushed = [line for line, leaf in leaves if leaf.task == "release:library"]
+    after = [line for line, leaf in leaves if leaf.task == "release:image" and deployed in leaf.consumes.get("image", ())]
+    order = [line for line, _ in leaves]
+    if pushed and after and order.index(pushed[0]) < order.index(after[0]):
+        raise ValueError(f"{where}: '{pushed[0]}' stands before '{after[0]}', and the library deploys the image that one "
+                         f"publishes - put '{after[0]}' first in `depends_on:`")
 
 
 def _refuse_unbound_input(leaf: cipipeline.Leaf, where: str) -> None:

@@ -179,16 +179,6 @@ def compose(certificates: "Certificates | None" = None) -> str:
             "routes", *(["certificates"] if certificates else []))}}, sort_keys=False)
 
 
-def _written(values: "Mapping[str, str]") -> dict[str, str]:
-    """Values as Portainer needs them. Compose reads `$` in one as the start of a variable, and it arrives when it is doubled. A
-    line break, a quote at the start or a `#` after a blank ends or changes the value, so that is refused (all measured)."""
-    changed = [name for name, value in values.items() if re.search(r"""[\r\n]|(^|\s)#|^["']""", value)]
-    if changed:
-        raise ProxyError(f"the value of {', '.join(changed)} would not reach the proxy as it is: it starts with a quote, or has a "
-                         f"line break or a ` #` in it. Nothing was changed")
-    return {name: value.replace("$", "$$") for name, value in values.items()}
-
-
 def _kept(certificates: Certificates) -> str:
     return f"{CERTIFICATES}/{'staging' if certificates.staging else 'public'}.json"
 
@@ -569,7 +559,7 @@ def install(proxy: portainer.PortainerTarget, certificates: "Certificates | None
 
     A port that is taken ends a new proxy: the stack is removed again, and the message names who holds the port."""
     new = portainer.find_stack(proxy) is None
-    values = _written(provider_values(certificates)) if certificates is not None else {}
+    values = provider_values(certificates) if certificates is not None else {}
     if certificates is not None and not new:
         _agreed(proxy, certificates)
     if certificates is None and not new:

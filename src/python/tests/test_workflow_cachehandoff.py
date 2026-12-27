@@ -4,6 +4,7 @@ workspace. AAA; the scripts are run for real, with a directory standing in for G
 import dataclasses
 import hashlib
 import io
+import json
 import os
 import re
 import shutil
@@ -16,7 +17,7 @@ import pytest
 import yaml
 
 from simplon.manifest import artifactsection, catalogue as catalogue_mod, load as manifest_mod
-from simplon.tasks import cachehandoff, workflowgen
+from simplon.tasks import cachehandoff, cipipeline, workflowgen
 
 from test_release_hosted import _ACROSS, _rendered as _files
 from test_release_nightly import _ONE, _PRODUCT
@@ -1046,6 +1047,75 @@ def test_a_file_github_would_not_start_is_refused_with_its_size(monkeypatch):
     # act / assert
     with pytest.raises(ValueError, match=rf"(?s)workflow 'ci' is {size:,} bytes.*no job.*{size - 1:,}.*cadence"):
         _text()
+
+
+LONG = "test-native-windows"
+PASSES = "simplon-advisory-test-native-windows-firn-windows-amd64-acceptance"
+
+
+def _ids(made):
+    return [step.body["id"] for step in made if "id" in step.body]
+
+
+@pytest.mark.parametrize("ahead", ["", "x" * 120])
+def test_no_step_id_is_longer_than_github_takes_and_each_reference_names_one(ahead):
+    # arrange: the names a product had when GitHub refused its file over an id of 100 characters (si#1411)
+    names = [f"{ahead}{PASSES}", f"{ahead}{PASSES}-two"]
+
+    # act
+    sides = [[*cachehandoff.send(name, "build/x", workflow="release"),
+              *cachehandoff.receive(name, "build/x", job=LONG, unpack=workflowgen.UNPACK_SCRIPT)] for name in names]
+
+    # assert
+    ids = [each for made in sides for each in _ids(made)]
+    assert len(set(ids)) == len(ids) and max(map(len, ids)) <= workflowgen.MAX_ID
+    for made in sides:
+        read = re.findall(r"steps\.([\w-]+)\.", json.dumps([step.body for step in made]))
+        assert read and set(read) <= set(_ids(made))
+    for name, made in zip(names, sides):
+        assert set(re.findall(r"steps\.([\w-]+)\.", json.dumps(cachehandoff.outputs(name)))) <= set(_ids(made))
+
+
+def test_an_id_that_fits_is_the_one_it_was():
+    # act
+    ids = _ids(cachehandoff.receive("app-linux", "build/x", job="build", unpack=workflowgen.UNPACK_SCRIPT))
+    # assert
+    assert "handoff-build-app-linux-asked" in ids
+
+
+def test_the_ids_of_long_command_lines_fit_and_stay_apart():
+    # arrange
+    lines = ["test " + "very-long-name " * 9 + end for end in ("one", "two")]
+    # act
+    ids = cipipeline._leaf_ids([*lines, "test unit"])
+    # assert
+    assert len(set(ids.values())) == 3 and max(map(len, ids.values())) <= workflowgen.MAX_ID
+    assert ids["test unit"] == "leaf_test_unit"
+
+
+@pytest.mark.parametrize("where", ["job", "step"])
+def test_an_id_github_would_not_take_is_refused_with_its_length(where):
+    # arrange
+    def document(length):
+        name = "j" * length
+        return {"jobs": {name if where == "job" else "build": {"steps": [{"id": name} if where == "step" else {}]}}}
+    workflowgen._ids_fit(document(99), "workflow 'ci'")
+
+    # act / assert
+    with pytest.raises(ValueError, match="workflow 'ci'.*j{100}.*100 characters.*no job.*99"):
+        workflowgen._ids_fit(document(100), "workflow 'ci'")
+
+
+def test_a_workflow_with_a_job_name_github_would_not_take_is_not_rendered():
+    # arrange
+    data = yaml.safe_load(SPLIT)
+    jobs = data["workflows"]["ci"]["jobs"]
+    last = list(jobs)[-1]
+    jobs["j" * 100] = jobs.pop(last)
+
+    # act / assert
+    with pytest.raises(ValueError, match="100 characters"):
+        _text(yaml.safe_dump(data, sort_keys=False))
 
 
 def test_the_cache_action_is_pinned_by_commit_with_its_version_beside_it():

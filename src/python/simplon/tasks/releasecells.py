@@ -53,7 +53,7 @@ _NAMES = f"needs.{PLAN_JOB}.outputs.{NAMES_OUTPUT}"
 #: write one release.
 _CONCURRENCY: Mapping[str, object] = {"group": "${{ github.workflow }}", "cancel-in-progress": False}
 #: The publishing tasks whose tag is their entry's alone. `release:image` has the derived VERSION behind it.
-_ENTRY_TAGGED = ("release:artifact", asset.COORDINATE)
+_ENTRY_TAGGED = ("release:artifact", "release:library", asset.COORDINATE)
 
 PLAN_NOTE = """si#1286: this release is per platform. The job decides which of its cells run - the ones the dispatch
 named, or `all` - and is red before anything is built when a name is no cell, when none is named, or when {ci} is
@@ -184,7 +184,7 @@ def _entry_of(leaf: TaskCommand, data: Mapping[str, object]) -> tuple[str, Mappi
     """Where a publishing leaf's entry stands, `<section>.<name>`, and the entry; None for a leaf that names none."""
     section, entries = ((asset.SECTION, data.get("assets")) if leaf.task == asset.COORDINATE else
                         (artifactsection.SECTION, data.get("artifacts")))
-    port = {"release:artifact": "directory", "release:image": "image"}.get(leaf.task, "")
+    port = {"release:artifact": "directory", "release:library": "directory", "release:image": "image"}.get(leaf.task, "")
     name = str(next(iter(leaf.consumes.get(port, ())), leaf.with_.get("name", "")))
     entry = entries.get(name) if isinstance(entries, Mapping) else None
     return (f"{section}.{name}", entry) if isinstance(entry, Mapping) else None

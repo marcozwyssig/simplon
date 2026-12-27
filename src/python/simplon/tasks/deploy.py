@@ -28,14 +28,15 @@ re-fetch, and `down` has something exact to remove instead of a directory it has
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
 import typer
 
-from simplon.adapters import backend, carriernexus, devcontainer, estates, githubpackages, instancerecord, portainer
+from simplon.adapters import backend, carriernexus, devcontainer, estates, githubpackages, instancerecord, library, portainer
 from simplon.manifest import artifactsection, context, deployment, environments, launcherenv, treeform, vsixregistry
 from simplon.manifest import load as manifest_load
 from simplon.kernel import log, secrets
@@ -161,6 +162,14 @@ def _serves(source: deployment.Source, tag: str) -> bool:
 def up(version: str = "") -> int:
     """Deploy `version` - `1.4.0`, `latest`, or `local` for the current code base."""
     source = deployment.declared()
+    version = library.version_to_deploy(version)
+    if source.application == deployment.SERVER:
+        # si#877: a missing `required:` value is refused here, by name, before ANY backend runs - a product's
+        # own included, which the kernel cannot otherwise make ask. `stack_values` is the one reading of the
+        # declared values; it lives beside Portainer because that was their first reader. Before the registry is
+        # asked (si#1149): a missing value is this machine's, and needs nobody else to answer.
+        env = _environment()
+        portainer.stack_values(env)
     resolved = deployment.resolve(version, source, newest=_newest, serves=_serves)
     if source.application == deployment.CLIENT:
         _refuse_a_local_client(resolved)
@@ -169,11 +178,6 @@ def up(version: str = "") -> int:
         githubpackages.fetch_directory(f"{source.reference}:{resolved.tag}", target)
         log.ok(f"{resolved.tag} is installed in {target}")
         return 0
-    env = _environment()
-    # si#877: a missing `required:` value is refused here, by name, before ANY backend runs - a product's
-    # own included, which the kernel cannot otherwise make ask. `stack_values` is the one reading of the
-    # declared values; it lives beside Portainer because that was their first reader.
-    portainer.stack_values(env)
     # si#883: on a manifest that declares `cd: estates:`, no deployment without a named one - refused here,
     # before any backend runs. The file is already exported for the backend (`estates.ESTATE_FILE_ENV`).
     estate = _estate()
@@ -181,7 +185,10 @@ def up(version: str = "") -> int:
     what = f"{resolved.selector} (the current build)" if resolved.builds else resolved.tag
     log.info(f"deploying {what} to {env.name} ({env.backend})"
              + (f", estate {estate[0]} ({estate[1]})" if estate is not None else ""))
-    return backend.resolve(env, drivable_backends()).deploy(env, resolved)
+    driver = backend.resolve(env, drivable_backends())
+    with _in_words("deploy:up"):
+        _refuse_anothers(env, _held(env, driver))
+        return driver.deploy(env, resolved)
 
 
 def down(version: str = "") -> int:
@@ -206,7 +213,57 @@ def down(version: str = "") -> int:
     driver = backend.resolve(env, drivable_backends())
     _take_the_running_estate(env, driver)
     log.info(f"destroying {env.name} ({env.backend})")
-    return driver.destroy(env)
+    with _in_words("deploy:down"):
+        _refuse_anothers(env, _held(env, driver))
+        return driver.destroy(env)
+
+
+@contextlib.contextmanager
+def _in_words(where: str) -> Iterator[None]:
+    """What Portainer or docker did not answer, as a sentence at the command (si#1149): a traceback through this
+    kernel's code tells whoever runs an estate nothing."""
+    try:
+        yield
+    except (portainer.PortainerError, instancerecord.Unreadable) as error:
+        raise context.TaskRefused(f"{where}: {error}") from error
+
+
+def _held(env: environments.Environment, driver: backend.Backend) -> "instancerecord.Held | None":
+    """What lies under this environment's name, asked of a backend that can answer, as the kernel's Portainer and
+    docker can; None where there is nothing or the backend cannot say."""
+    ask = getattr(driver, "held", None)
+    return ask(env) if callable(ask) else None
+
+
+def _refuse_anothers(env: environments.Environment, held: "instancerecord.Held | None") -> None:
+    """Refuse to touch what lies under this environment's name when its record says it is another deployment's, or
+    when simplon did not deploy it (si#1149).
+
+    NO RECORD, BUT SIMPLON'S: an older kernel deployed it, or the product had no estates then. That is named and taken
+    over, since nothing could tell it apart later either. ANOTHER PRODUCT'S NAME is no refusal but a warning: a product
+    that was renamed finds its own stack like that, and could not even take it down."""
+    if held is None:
+        return
+    product, estate = context.current().name, instancerecord.current_estate(env.name)
+    # an estate has a library and no manifest it could change
+    name = ("ask whoever publishes the library for an environment with another name"
+            if os.environ.get(instancerecord.LIBRARY_ENV) else "give this one another name in the manifest")
+    way_out = f"Two deployments do not share one name on one machine: {name}, or remove the other"
+    if not held.simplon:
+        raise context.TaskRefused(f"{held.what} is there and was not deployed by simplon, so it was left alone. {way_out}. If "
+                                  f"this one shall replace it, remove it where it was made; its named volumes stay")
+    record = held.record
+    for kind, theirs, ours in () if record is None else (
+            ("environment", record.environment, env.name), ("estate", record.estate, estate)):
+        if theirs and ours and theirs != ours:
+            raise context.TaskRefused(f"{held.what} is {kind} {theirs}'s and not {ours}'s, so it was left alone. {way_out}. If "
+                                      f"it is this one and the {kind} was renamed, take that name back, without a downtime, or "
+                                      f"remove it once; its named volumes stay")
+    if record is not None and record.product != product:
+        log.warn(f"{held.what} was deployed by the product {record.product}, and this run takes it for {product}")
+    if record is None or estate and not record.estate:
+        log.warn(f"{held.what} carries no record of {'the estate' if record else 'who deployed it'}; this run takes it for "
+                 f"{product}/{env.name}{f', estate {estate}' if estate else ''}")
 
 
 def _take_the_running_estate(env: environments.Environment, driver: backend.Backend) -> None:
@@ -254,26 +311,13 @@ def _portainer_target(where: str) -> "tuple[environments.Environment, portainer.
     return env, target
 
 
-def _bound_command(task: str, env: str) -> str:
-    """The command line that reaches `task` for `env` in this product, or "" when no command binds it."""
-    from simplon.model.command import TaskCommand
-
-    manifest = context.current().manifest()
-    for group, members in manifest.commands.items():
-        for name, spec in members.items():
-            if isinstance(spec, TaskCommand) and spec.task == task:
-                provider = environments.Provider(context.ENVIRONMENT_ENV, shim=context.current().name)
-                return provider.command_hint(env, f"{group.replace('.', ' ')} {name}")
-    return ""
-
-
 STOP_TASK, START_TASK = "deploy:stop", "deploy:start"
 
 
 def _stop_hint(env: environments.Environment) -> str:
     """How to stop this environment's stack and start it again - the product's own commands when it binds
     `deploy:stop`/`deploy:start`, else the coordinates and Portainer's own button."""
-    stop_line, start_line = _bound_command(STOP_TASK, env.name), _bound_command(START_TASK, env.name)
+    stop_line, start_line = (environments.bound_command(task, env.name) for task in (STOP_TASK, START_TASK))
     if stop_line:
         again = f", and `{start_line}` afterwards" if start_line else ""
         return f"Stop it first with `{stop_line}`{again}"
@@ -282,11 +326,10 @@ def _stop_hint(env: environments.Environment) -> str:
 
 
 def _operate(where: str, act: "Callable[[portainer.PortainerTarget], str]") -> int:
-    _, target = _portainer_target(where)
-    try:
+    env, target = _portainer_target(where)
+    with _in_words(where):
+        _refuse_anothers(env, portainer.held(target))
         log.ok(act(target))
-    except portainer.PortainerError as error:
-        raise context.TaskRefused(f"{where}: {error}") from error
     return 0
 
 
@@ -339,6 +382,8 @@ def run_once(ctx: typer.Context, service: str = "", argv: list[str] | None = Non
     if not all(isinstance(name, str) for name in must_stop):
         raise context.TaskRefused(f"{where}: `stopped:` must be a list of service names; got {stopped!r}")
     env, target = _portainer_target(where)
+    with _in_words(where):
+        _refuse_anothers(env, portainer.held(target))
     try:
         if must_stop:
             stack = portainer._existing(target)

@@ -1018,7 +1018,8 @@ def resolve_environment(argv: Sequence[str], environments: EnvironmentProvider,
 
 
 def main(*, app: typer.Typer, context: ProductContext,
-         environments: EnvironmentProvider, aliases: Mapping[str, str]) -> None:
+         environments: EnvironmentProvider, aliases: Mapping[str, str],
+         before: Callable[[str], None] | None = None) -> None:
     """Env-first dispatch for an assembled product app. Consumes a leading `dev|test|uat|prod` env token,
     applies the product's command aliases + the `help` -> `--help` shim, runs the env-gate off the manifest
     taxonomy, then hands control to Typer. Everything product-specific is injected: `app` is the assembled
@@ -1027,6 +1028,9 @@ def main(*, app: typer.Typer, context: ProductContext,
 
     The engine hardcodes no product name, no env list and no alias table; that is why a second product runs
     the same dispatcher unchanged.
+
+    `before` is called with the selected environment once the line is known to run a command, not to ask for help; a
+    `ValueError` out of it ends the run with its message (si#1149, `cli.library`).
     """
     # BEFORE the env token is popped, because `<product> --no-tui dev build` has to leave `dev` where the
     # selection below looks for it. Setting the VARIABLE rather than passing a flag down is what makes it
@@ -1114,6 +1118,11 @@ def main(*, app: typer.Typer, context: ProductContext,
     if verdict == "reject-env" and not asking_help:
         log.die(f"'{cmd}' is environment-agnostic and takes no env prefix; "
                 f"run '{launcher(context.name)} {cmd}'")
+    if before is not None and not asking_help:
+        try:
+            before(env)
+        except ValueError as refused:
+            log.die(str(refused))
     # NO BACKEND GATE HERE, and si#298 is the measurement that ended it. `gate-backend` fires for every
     # command in an env-first group, and for five of the eight products in this family those are their
     # OWN `up`, `down` and `install` - bodies the kernel does not dispatch and has no registry for.

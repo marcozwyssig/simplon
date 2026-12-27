@@ -345,10 +345,15 @@ class Made(NamedTuple):
     note: str = ""
 
 
+#: What fits between `handoff-` and `-asked` in a step id, which has at most `workflowgen.MAX_ID` characters (si#1411).
+_SLUG = 85
+
+
 def _slug(text: str) -> str:
     """`text` as GitHub takes it in a step id and an output's name; two texts never share one."""
     clean = re.sub(r"[^A-Za-z0-9_-]", "_", text)
-    return clean if clean == text else f"{clean}-{hashlib.sha256(text.encode()).hexdigest()[:8]}"
+    slug = clean if clean == text else f"{clean}-{hashlib.sha256(text.encode()).hexdigest()[:8]}"
+    return slug if len(slug) <= _SLUG else f"{clean[:_SLUG - 9]}-{hashlib.sha256(text.encode()).hexdigest()[:8]}"
 
 
 def _archive(artifact: str) -> str:
