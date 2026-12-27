@@ -47,7 +47,8 @@ volumes stay, and data in an anonymous volume is left behind, as with every depl
   the library: a missing one ends the command before it starts and is named, and a secret in `estate.yaml` is refused.
 - **`simplon init <product> --estate <library>`** (si#1149) writes those two files.
 - **`compose:` on an environment** (si#1149): the kernel sends the compose file to Portainer itself, which then needs no
-  access to a repository ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)).
+  access to a repository ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)). A value arrives as
+  given, a `$` in it included; one with a line break, a leading quote or ` #` is refused by name.
 - **`deploy up` names a missing value before it asks the registry for the version** (si#1149), and what Portainer does
   not answer is a sentence and no traceback.
 - **A stack or container of another deployment is left alone** (si#1149): `deploy up`, `down`, `stop`, `start` and

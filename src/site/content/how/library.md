@@ -174,7 +174,8 @@ export BOX_TOKEN=... SHOP_PASSWORD=...
 ./shop.sh prod monitor --estate home status
 ```
 
-A value is taken as it is written: `0755` stays `0755`, and `no` stays `no`.
+A value is taken as it is written: `0755` stays `0755`, `no` stays `no`, and `a$b` arrives as `a$b`. For an environment on Portainer, one that starts with a
+quote, or has a line break or a ` #` in it, would not arrive as it is, so `up` refuses it by name.
 
 | of Portainer, beside `BOX_URL` and `BOX_TOKEN` | |
 |---|---|

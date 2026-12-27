@@ -592,6 +592,17 @@ def check_registry_access(target: PortainerTarget, repository: "Repository | Non
         _ensure_registry(target, private)
 
 
+def written(values: "Mapping[str, str]") -> dict[str, str]:
+    """Values as a stack that is sent as text needs them (si#1408). Compose reads `$` in one as the start of a variable, and it arrives
+    when it is doubled. A line break, a quote at the start or a `#` after a blank ends or changes the value, so that is refused (all
+    measured). `stack_env` is the way back."""
+    changed = [name for name, value in values.items() if re.search(r"""[\r\n]|(^|\s)#|^["']""", value)]
+    if changed:
+        raise PortainerError(f"the value of {', '.join(changed)} would not arrive as it is: it starts with a quote, or has a line break "
+                             f"or a ` #` in it. Nothing was changed")
+    return {name: value.replace("$", "$$") for name, value in values.items()}
+
+
 def deploy(target: PortainerTarget, compose_yaml: str, env_vars: dict[str, str]) -> str:
     """Create or update the stack. Returns what happened.
 
@@ -599,7 +610,7 @@ def deploy(target: PortainerTarget, compose_yaml: str, env_vars: dict[str, str])
     Without it, it cheerfully keeps running the old one and the failure looks like "the deployment did
     nothing".
     """
-    payload_env = [{"name": name, "value": value} for name, value in sorted(env_vars.items())]
+    payload_env = [{"name": name, "value": value} for name, value in sorted(written(env_vars).items())]
     existing = find_stack(target)
     if existing is None:
         _request(
@@ -1013,9 +1024,12 @@ def start(target: PortainerTarget) -> str:
 
 
 def stack_env(stack: dict) -> dict[str, str]:
-    """The values Portainer holds for the stack: what every deployment sent it."""
+    """The values of the stack, as every deployment was given them: one that was sent as text holds them as `written` made them."""
     pairs = stack.get("Env") or []
-    return {str(pair["name"]): str(pair.get("value") or "") for pair in pairs
+
+    def given(value: str) -> str:
+        return value if stack.get("GitConfig") else value.replace("$$", "$")
+    return {str(pair["name"]): given(str(pair.get("value") or "")) for pair in pairs
             if isinstance(pair, dict) and pair.get("name")} if isinstance(pairs, list) else {}
 
 
@@ -1425,6 +1439,8 @@ class PortainerBackend:
                 f"deploy that")
         values = {**stack_values(env), **instancerecord.current(env, version).variables()}
         document = "" if repository else sent_document(env)
+        if not repository:
+            written(values)  # refused before a route is shut or a directory made
         credential = _clone_credential(repository, env) if repository else None
 
         def directories() -> None:

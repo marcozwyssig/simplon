@@ -66,6 +66,31 @@ def test_a_new_stack_is_created_from_the_text(product, calls):
     assert {"name": "SIMPLON_VERSION", "value": "v1.4.0"} in body["env"]
 
 
+@pytest.mark.parametrize("value", ["two\nlines", "a #b", "'quoted'"])
+def test_a_value_that_would_not_arrive_is_refused_before_anything_is_asked(product, calls, monkeypatch, value):
+    # arrange
+    env = product(_document(required=["SHOP_WORD"]))
+    monkeypatch.setenv("SHOP_WORD", value)
+    # act
+    with pytest.raises(portainer.PortainerError) as refused:
+        portainer.PortainerBackend().deploy(env, VERSION)
+    # assert
+    assert "SHOP_WORD" in str(refused.value) and value not in str(refused.value) and calls[1] == []
+
+
+def test_a_value_with_a_dollar_is_sent_doubled_and_read_back_as_it_was(product, calls, monkeypatch):
+    # arrange
+    env = product(_document(required=["SHOP_WORD"]))
+    monkeypatch.setenv("SHOP_WORD", "a$b$$c")
+    # act
+    portainer.PortainerBackend().deploy(env, VERSION)
+    # assert: a cloned stack was sent its values as they are
+    sent = next(body for method, _, body in calls[1] if method == "POST")["env"]
+    assert {"name": "SHOP_WORD", "value": "a$$b$$$$c"} in sent
+    assert portainer.stack_env({"Env": sent})["SHOP_WORD"] == "a$b$$c"
+    assert portainer.stack_env({"Env": sent, "GitConfig": {"URL": "x"}})["SHOP_WORD"] == "a$$b$$$$c"
+
+
 def test_a_stack_portainer_could_not_bring_up_is_red(product, calls):
     # arrange: Portainer answers 200 for accepting the stack, and fails afterwards
     env = product(_document())

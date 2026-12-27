@@ -16,6 +16,8 @@ from simplon.manifest import context, deployment, environments
 
 pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run Portainer on")
 
+#: Compose reads `$` in a value; what stands here has to arrive as it is, in the stack and in a command beside it.
+PLACE = "a$b$$c ${x} it's#1"
 COMPOSE = """services:
   app:
     image: alpine:3.20
@@ -48,12 +50,16 @@ def test_the_file_is_sent_updated_and_removed(tmp_path, monkeypatch):
     with running_portainer(f"{stack}-portainer", [stack]) as (url, token, _endpoint):
         monkeypatch.setenv("BOX_URL", url)
         monkeypatch.setenv("BOX_TOKEN", token)
-        monkeypatch.setenv("SHOP_PLACE", "here")
+        monkeypatch.setenv("SHOP_PLACE", PLACE)
         # act
         first, second = up("one", "v1"), up("two", "v2")
         status = backend.status(env)
+        once: list[str] = []
+        target, _ = portainer._target_for(env)
+        portainer.run_once(target, "app", ["printenv", "PLACE"], write=once.append)
         backend.destroy(env)
     # assert
-    assert sorted(first) == ["MARK=one", "PLACE=here", "VERSION=v1"]
-    assert sorted(second) == ["MARK=two", "PLACE=here", "VERSION=v2"]
+    assert sorted(first) == ["MARK=one", f"PLACE={PLACE}", "VERSION=v1"]
+    assert sorted(second) == ["MARK=two", f"PLACE={PLACE}", "VERSION=v2"]
+    assert "".join(once).strip() == PLACE
     assert stack in status and docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={stack}") == ""
