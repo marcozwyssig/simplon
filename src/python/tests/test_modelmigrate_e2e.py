@@ -24,6 +24,21 @@ from test_deliverymodel import SHAPES
 needs_docker = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run firn in")
 
 
+#: Two products that need one import less than their names say: `Site` stands in two of the packages and is written in
+#: full, and a product called `Product` hides the class of that name.
+_COMMAND = """ci:
+  build:
+    commands:
+      pack: { task: pack }
+tasks:
+  pack: { impl: "simplon.cli.placeholder:build", help: "Pack" }
+"""
+ONE_IMPORT_LESS = {
+    "web": f"product: web\nartifacts:\n  page: {{ kind: site, path: build/site }}\n{_COMMAND}",
+    "Product": "product: Product\n" + _COMMAND,
+}
+
+
 def _product(monkeypatch, root: Path, name: str, text: str) -> Path:
     monkeypatch.setattr(context, "_current", None)
     manifest = root / f"{name}.yaml"
@@ -51,10 +66,10 @@ def _generated(root: Path, model: str) -> str:
 
 
 @needs_docker
-@pytest.mark.parametrize("name", ["simplon", "shapes"])
+@pytest.mark.parametrize("name", ["simplon", "shapes", *ONE_IMPORT_LESS])
 def test_a_manifest_becomes_a_model_that_gives_it_back(tmp_path, monkeypatch, name):
     # arrange
-    text = SHAPES if name == "shapes" else ownmanifest.FROZEN.read_text(encoding="utf-8")
+    text = SHAPES if name == "shapes" else ONE_IMPORT_LESS.get(name) or ownmanifest.FROZEN.read_text(encoding="utf-8")
     source = _product(monkeypatch, tmp_path, name, text)
 
     # act
@@ -68,7 +83,11 @@ def test_a_manifest_becomes_a_model_that_gives_it_back(tmp_path, monkeypatch, na
     assert opened.rc == 0, said(opened)
     # short names (si#1363), and no import that firn warns about at every start
     written = model.read_text(encoding="utf-8")
-    assert f"{name} typeOf Product {{" in written and " typeOf simplon." not in written
+    if name in ONE_IMPORT_LESS:
+        assert re.findall(r" typeOf (simplon\.\S+)", written) == [
+            {"web": "simplon.vocabulary.Site", "Product": "simplon.manifest.Product"}[name]]
+    else:
+        assert f"{name} typeOf Product {{" in written and " typeOf simplon." not in written
     assert "warning" not in said(opened)
     assert model_comment_count(model) == len(deliverymodel.yaml_comments(text))
     again = _generated(tmp_path / "start", model.read_text(encoding="utf-8"))

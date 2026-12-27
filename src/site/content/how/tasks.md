@@ -182,6 +182,9 @@ ci:
 wording, and products place it by coordinate. The catalogue is a firn model,
 `src/firn/model/simplon/catalogue/tasks.firn`, and `./simplon.sh build model` writes `catalogue.yaml` from it.
 
+A new catalogue task is also a new name in every product's firn model, `docs:site` as `docs_site`. A product that has
+one like it keeps its own, and firn warns there (W012), so the release notes name every new task.
+
 Choosing that coordinate's **namespace** is a real decision and not a label: a namespace that is one of
 the platform's group names pins the task to that group in every product, and any other namespace leaves
 the placement to each product. Make it deliberately - see [placement or

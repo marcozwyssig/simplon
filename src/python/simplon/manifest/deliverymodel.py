@@ -719,8 +719,8 @@ def export(text: str, document: Mapping[str, object], catalogue: Catalogue) -> E
 
 def with_imports(model: str) -> str:
     """`model`, in full names, with an `import` for each of the kernel's packages it names. `firn fmt` then writes the
-    names short (firn v0.30.0 on; one before it takes the imports away again). An import nothing needs is a warning at
-    every start, so the text says which, and it is the text of a first `fmt`, which writes out every class."""
+    names short (firn v0.30.0 on; one before it takes the imports away again). `model` is the text of a first `fmt`,
+    which writes out every class; which of the imports nothing needs afterwards is firn's to say."""
     names = _NO_NAME.sub("", model)
     lines = [f"import simplon.{package}.*" for package in IMPORTABLE if f" simplon.{package}." in names]
     lines = [line for line in lines if line not in names]

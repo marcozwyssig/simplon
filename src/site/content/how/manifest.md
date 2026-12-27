@@ -4817,8 +4817,10 @@ TaskCommand {`. Three things to know:
 - firn warns about an import nothing needs (W011) and about a name something else in reach has too (W012); `firn fmt`
   settles the second.
 
-A model in full names works as before. To make one short, add the `import` lines and run `firn fmt`. A product whose
-`firn.pin` names a firn before v0.30.0 can have imports too, but its `firn fmt` takes them away and writes full names.
+A model in full names works as before. To make one short, add the `import` lines and run `firn fmt`. That takes firn
+v0.30.0 or later, in `firn.pin` where the product has one, and as the `image:` of its own commands that run `fmt`
+(`support:firn-fmt`, `test:model-format`). A firn before it reads a model with imports, but its `fmt` takes them away and
+writes full names, and so its check is red on a short model.
 
 | in the YAML | in the model |
 |---|---|
