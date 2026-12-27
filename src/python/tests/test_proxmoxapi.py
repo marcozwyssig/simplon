@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import http.server
 import socket
+import ssl
+import subprocess
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 
@@ -107,3 +110,78 @@ def test_a_good_answer_still_reads():
     with _serve(_answering(body)) as endpoint:
         assert proxmoxapi.storages(endpoint, "tok", "pve-2", insecure=False) == [
             proxmoxapi.Storage("local", ("rootdir", "images"), True, True)]
+
+
+# --- si#1410: the authority a manifest names, and the keys Proxmox made ----------------------------------
+
+@pytest.fixture(scope="module")
+def authority(tmp_path_factory) -> dict[str, Path]:
+    """Two authorities and a server certificate the first one signed. `ca` has no key usage, as the one Proxmox makes for
+    itself, and a strict check refuses that."""
+    where = tmp_path_factory.mktemp("authority")
+
+    def openssl(*args: str) -> None:
+        subprocess.run(["openssl", *args], cwd=where, check=True, capture_output=True, timeout=60)
+
+    for name in ("ca", "other"):
+        openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", f"{name}.key", "-out", f"{name}.pem",
+                "-days", "2", "-subj", f"/CN={name}")
+    openssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", "server.key", "-out", "server.csr", "-subj", "/CN=pve")
+    (where / "names").write_text("subjectAltName=IP:127.0.0.1\n", encoding="utf-8")
+    openssl("x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "2",
+            "-extfile", "names", "-out", "server.pem")
+    return {name: where / f"{name}.pem" for name in ("ca", "other", "server")} | {"key": where / "server.key"}
+
+
+@contextmanager
+def _over_tls(authority: dict[str, Path], body: bytes) -> Iterator[str]:
+    server = http.server.HTTPServer(("127.0.0.1", 0), _answering(body))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(authority["server"], authority["key"])
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    server.handle_error = lambda *_: None  # type: ignore[method-assign]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"https://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_server_the_named_authority_signed_is_accepted_and_another_one_is_refused(authority):
+    with _over_tls(authority, b'{"data": []}') as endpoint:
+        assert proxmoxapi.storages(endpoint, "tok", "pve-2", insecure=False, ca=str(authority["ca"])) == []
+
+        for ca in (str(authority["other"]), ""):
+            with pytest.raises(proxmoxapi.ProxmoxError, match="`ca_file:`"):
+                proxmoxapi.storages(endpoint, "tok", "pve-2", insecure=False, ca=ca)
+
+
+def test_a_file_that_holds_no_certificate_is_no_authority(tmp_path, authority):
+    (tmp_path / "text").write_text("nothing", encoding="utf-8")
+
+    assert proxmoxapi.no_authority(str(authority["ca"])) == ""
+    assert proxmoxapi.no_authority(str(tmp_path / "text"))
+    assert proxmoxapi.no_authority(str(tmp_path / "missing"))
+
+
+LOG = [{"n": 1, "t": "extracting archive"},
+       {"n": 2, "t": "Creating SSH host key 'ssh_host_ed25519_key' - this may take some time ..."},
+       {"n": 3, "t": "done: SHA256:" + "a" * 43 + " root@lab"}, {"n": 4, "t": "TASK OK"}]
+
+
+@pytest.mark.parametrize(("tasks", "expected"), [
+    ([{"upid": "UPID:old:", "starttime": 1}, {"upid": "UPID:new:", "starttime": 2}], {"SHA256:" + "a" * 43}),
+    ([], set()),
+])
+def test_the_keys_proxmox_made_are_read_from_the_log_of_the_last_creation(monkeypatch, tasks, expected):
+    asked: list[str] = []
+    monkeypatch.setattr(proxmoxapi, "_get", lambda endpoint, token, path, **kw: (
+        asked.append(path) or (LOG if "/log" in path else tasks)))
+
+    found = proxmoxapi.created_keys("https://pve.example.org:8006", "tok", "n", 100, insecure=False)
+
+    assert found == expected
+    assert "vmid=100" in asked[0] and "typefilter=vzcreate" in asked[0]
+    if tasks:
+        assert "UPID%3Anew%3A" in asked[1], "the older container of the same number is not this one"

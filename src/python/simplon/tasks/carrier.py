@@ -36,12 +36,15 @@ in clear text. `check_no_password` holds the condition the decision rests on.
 """
 from __future__ import annotations
 
+import base64
 import contextlib
+import hashlib
 import json
 import os
 import re
 import shutil
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Iterator, Mapping
@@ -94,6 +97,13 @@ RETIRED_SSH_KEY_ENV = "SIMPLON_CARRIER_SSH_KEY"
 
 #: Where the key is written INSIDE the Ansible container: a tmpfs, mode 0700, gone with the container.
 KEY_DIR = "/run/simplon"
+
+#: The container's SSH host key as the kernel knows it (si#1410): `<carrier>.known_hosts` beside the state, committed with it,
+#: and the copy the play reads. A public key, so nothing in it is a secret.
+KNOWN_HOSTS = "known_hosts"
+
+#: How long the container's SSH may take to show its key: a container made just now is still starting.
+SSH_START_S = 60.0
 
 #: Proxmox's own suffix. `token_from: PROXMOX` therefore means `PROXMOX_API_TOKEN`, which is
 #: `credentials.py`'s convention with the suffix the API's header name asks for.
@@ -1018,7 +1028,7 @@ def render(carrier: carrierspec.Carrier, root: Path) -> Path:
 
 
 def _pulumi(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token: str, program: Path,
-            state: Path, hostname: str) -> int:
+            state: Path, hostname: str, *, ca: str = "") -> int:
     """Run `pulumi up` in the pinned image, over the rendered program, against the committed state.
 
     `PULUMI_BACKEND_URL` RATHER THAN `pulumi login`, measured on 2026-09-14: `pulumi login file://...`
@@ -1057,6 +1067,13 @@ def _pulumi(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token: s
     # `ps` can read it for as long as the container runs.
     os.environ[CARRIER_TOKEN_ENV] = token
     os.environ[PULUMI_PASSPHRASE_ENV] = secrets.read(PASSPHRASE_ENV)
+    trusted: list[str] = []
+    if ca:
+        # A DIRECTORY and not SSL_CERT_FILE (si#1410), measured with this image: the provider takes an authority from
+        # either, and the file would replace the system's, which pulumi needs to load the provider itself.
+        (program / "authority").mkdir(exist_ok=True)
+        shutil.copyfile(ca, program / "authority" / "ca.pem")
+        trusted = ["-e", "SSL_CERT_DIR=/etc/ssl/certs:/work/authority"]
     argv = [
         "docker", "run", "--rm",
         # THROUGH `hostpath.translate`, and the guard that insisted is right: on si#201's container
@@ -1082,6 +1099,7 @@ def _pulumi(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token: s
         "-e", f"CARRIER_CORES={machine.cores}",
         "-e", f"CARRIER_HOSTNAME={hostname}",
         "-e", f"CARRIER_SSH_KEY={machine.ssh_key}",
+        *trusted,
         PULUMI_IMAGE,
         "bash", "-c",
         "pip install -q --root-user-action=ignore -r requirements.txt >/dev/null 2>&1 && "
@@ -1253,7 +1271,9 @@ def _ansible(carrier: carrierspec.Carrier, address: str, work: Path, port: int,
         *by_name,
         "-e", SSH_PRIVATE_KEY_ENV, "--tmpfs", f"{KEY_DIR}:mode=0700",
         "-v", f"{hostpath.translate(work)}:/work", "-w", "/work",
-        "-e", "ANSIBLE_HOST_KEY_CHECKING=False",
+        # Only the key `_recognise` left there (si#1410), under the carrier's name, because its address may change.
+        "-e", f"ANSIBLE_SSH_COMMON_ARGS=-o StrictHostKeyChecking=yes -o UserKnownHostsFile=/work/{KNOWN_HOSTS} "
+              f"-o GlobalKnownHostsFile=/dev/null -o HostKeyAlias={carrier.name}",
         ANSIBLE_IMAGE,
         # The script NAMES the variable and never carries its value. The newline is the one `"$(cat key)"`
         # strips and ssh refuses a key without ("error in libcrypto: unsupported", measured).
@@ -1265,6 +1285,86 @@ def _ansible(carrier: carrierspec.Carrier, address: str, work: Path, port: int,
     ]
     with docker.stopped_on_interrupt(container), _token_kept_back([] if shown is None else shown):
         return run.stream(argv)
+
+
+def fingerprint(key: str) -> str:
+    """A public key's fingerprint, as ssh and Proxmox write it."""
+    return "SHA256:" + base64.b64encode(hashlib.sha256(base64.b64decode(key)).digest()).decode().rstrip("=")
+
+
+def _keys_in(text: str) -> dict[str, str]:
+    """The keys of a known_hosts text, by their type."""
+    lines = [line.split() for line in text.splitlines() if not line.startswith("#")]
+    return {line[1]: line[2] for line in lines if len(line) >= 3}
+
+
+def _presented_keys(address: str) -> dict[str, str]:
+    """The host keys the container shows, by their type. Asked until it shows one, or `SSH_START_S` is over."""
+    deadline = time.monotonic() + SSH_START_S
+    while True:
+        container, lifecycle = docker.lifecycle()
+        with docker.stopped_on_interrupt(container):
+            answer = run.run(["docker", "run", "--rm", *lifecycle, ANSIBLE_IMAGE, "ssh-keyscan", "-T", "5", address])
+        keys = _keys_in(answer.out)
+        if keys or time.monotonic() > deadline:
+            return keys
+        if answer.rc >= 125:    # docker's own, so nobody asked the container
+            log.die(f"the container that asks for the key did not run: {answer.err.strip()}")
+        time.sleep(3)
+
+
+def _recognise(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token: str, ca: str, address: str,
+               work: Path, root: Path) -> int:
+    """Hold the container to its SSH host key (si#1410), and leave that key where the play reads it.
+
+    The first time the key is compared with the fingerprints Proxmox wrote into the log of the container's creation, and
+    kept beside the state. From then on it is compared with the kept one. A container whose log is gone is taken as it
+    is, once, and the run says that nobody checked it.
+    """
+    record = root / STATE_DIR / f"{carrier.name}.{KNOWN_HOSTS}"
+    shown = _presented_keys(address)
+    if not shown:
+        log.error(f"carrier '{carrier.name}' showed no SSH host key within {SSH_START_S:.0f}s at {address}. Is SSH running in "
+                  f"the container, and does its firewall let this machine in?")
+        return 1
+    said = ", ".join(f"{kind} {fingerprint(key)}" for kind, key in sorted(shown.items()))
+    if record.is_file():
+        if not _keys_in(record.read_text(encoding="utf-8")).items() & shown.items():
+            log.error(f"the machine at {address} is not the carrier '{carrier.name}' this product knows: it shows {said}, "
+                      f"and {record.relative_to(root)} holds another key. Nothing was sent to it. If the container was "
+                      f"rebuilt on purpose, delete that file and run this again")
+            return 1
+    else:
+        vmid = proxmoxapi.container_id(machine.endpoint, token, machine.node, carrier.name, insecure=machine.insecure, ca=ca)
+        made = proxmoxapi.created_keys(machine.endpoint, token, machine.node, vmid, insecure=machine.insecure, ca=ca)
+        checked = {kind: key for kind, key in shown.items() if fingerprint(key) in made}
+        if made and not checked:
+            log.error(f"the machine at {address} shows {said}, and Proxmox made other keys for carrier '{carrier.name}' "
+                      f"({', '.join(sorted(made))}). Nothing was sent to it. If the keys were changed on purpose, "
+                      f"write the new one into {record.relative_to(root)}, as `{carrier.name} <type> <key>`")
+            return 1
+        if not made:
+            log.warn(f"the key of carrier '{carrier.name}' is unchecked: Proxmox shows no log of its creation. It is {said}. "
+                     f"`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` in the container's console says whether that is right")
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text("# The SSH host key of this carrier, kept by `deploy carrier`. Commit it.\n"
+                          + "".join(f"{carrier.name} {kind} {key}\n" for kind, key in sorted((checked or shown).items())),
+                          encoding="utf-8")
+        log.ok(f"the key of carrier '{carrier.name}' is kept in {record.relative_to(root)}; commit it")
+    shutil.copyfile(record, work / KNOWN_HOSTS)
+    return 0
+
+
+def _authority(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, root: Path) -> str:
+    """The file of the authority that signed Proxmox's certificate, or nothing when the carrier names none (si#1410)."""
+    if not machine.ca_file:
+        return ""
+    ca = str(root / machine.ca_file)
+    problem = proxmoxapi.no_authority(ca)
+    if problem:
+        log.die(f"carrier '{carrier.name}': `ca_file: {machine.ca_file}` is no certificate authority ({problem}). It is a PEM "
+                f"file, named from the product's root; a kernel in a container sees nothing outside that")
+    return ca
 
 
 def up(environment: str = "") -> int:
@@ -1324,6 +1424,7 @@ def up(environment: str = "") -> int:
                 f"configuration and belongs in the manifest")
         return 1
 
+    ca = _authority(carrier, machine, root)
     # Asked HERE, where the terminal is: a phase's stdout is a log, and says no (si#1335).
     mint = interactive()
     shown: list[str] = []
@@ -1333,7 +1434,7 @@ def up(environment: str = "") -> int:
         # THE REFUSAL THAT USED TO ARRIVE THREE MINUTES LATE. Asked here, before a container starts.
         try:
             proxmoxapi.check_storage(machine.endpoint, token, machine.node,
-                                     machine.storage, insecure=machine.insecure)
+                                     machine.storage, insecure=machine.insecure, ca=ca)
         except proxmoxapi.ProxmoxError as error:
             log.die(f"carrier '{carrier.name}': {error}")
             return 1
@@ -1344,19 +1445,26 @@ def up(environment: str = "") -> int:
         log.info(f"carrier '{carrier.name}' for environment '{environment_.name}' on "
                  f"{machine.node} ({machine.kind})")
         program = render(carrier, root)
-        rc = _pulumi(carrier, machine, token, program, root / STATE_DIR, carrier.name)
+        rc = _pulumi(carrier, machine, token, program, root / STATE_DIR, carrier.name, ca=ca)
         if rc != 0:
             log.error(f"the carrier was not created (pulumi exited {rc}), so nothing was configured on it")
         return rc
 
     def reached() -> int:
         nonlocal address
-        address = _address(carrier, machine, token)
+        address = _address(carrier, machine, token, ca)
         if not address:
             log.error(f"carrier '{carrier.name}' has no address yet - it is created but its interface has "
                       f"not answered. Run this again in a moment; nothing was lost")
             return 1
         return 0
+
+    def recognised() -> int:
+        try:
+            return _recognise(carrier, machine, token, ca, address, program, root)
+        except proxmoxapi.ProxmoxError as error:
+            log.error(f"carrier '{carrier.name}': {error}")
+            return 1
 
     def installed() -> int:
         return _ansible(carrier, address, program, PORTAINER_PORT, directories_on(carrier.name), mint=mint,
@@ -1367,6 +1475,7 @@ def up(environment: str = "") -> int:
               steps.Phase("machine", created, f"Pulumi creates {carrier.name} on {machine.node}")]
     if halves:
         phases += [steps.Phase("address", reached, "The address Proxmox reports for it"),
+                   steps.Phase("host key", recognised, "The container is the one Proxmox made"),
                    steps.Phase("docker", installed, f"Ansible installs docker, {', '.join(halves)}")]
     phases += stacks
     try:
@@ -1476,7 +1585,7 @@ def _nexus_phases(carrier: carrierspec.Carrier, nexus: carrierspec.Nexus, secret
             steps.Phase("serving", lambda: within(serving), "Everybody can load one file of each repository")]
 
 
-def _address(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token: str) -> str:
+def _address(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token: str, ca: str = "") -> str:
     """The carrier's own IPv4, asked of Proxmox rather than guessed from a lease file.
 
     A container on DHCP has no address the manifest could carry, and the node knows it - which is the
@@ -1484,14 +1593,14 @@ def _address(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token: 
     """
     try:
         vmid = proxmoxapi.container_id(machine.endpoint, token, machine.node,
-                                       carrier.name, insecure=machine.insecure)
+                                       carrier.name, insecure=machine.insecure, ca=ca)
         if not vmid:
             log.error(f"no container named '{carrier.name}' on {machine.node}, though the "
                       f"carrier run reported success - which is a disagreement worth reading before "
                       f"running anything again")
             return ""
         return proxmoxapi.address(machine.endpoint, token, machine.node, vmid,
-                                  insecure=machine.insecure)
+                                  insecure=machine.insecure, ca=ca)
     except proxmoxapi.ProxmoxError as error:
         log.error(f"carrier '{carrier.name}': {error}")
         return ""

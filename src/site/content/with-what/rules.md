@@ -71,9 +71,11 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 716 | nothing - the declaration had no working meaning |
+| diagnosis | 717 | nothing - the declaration had no working meaning |
 | expression rule | 98 | something it could otherwise have said |
-| **all load-time refusals** | **814** | |
+| **all load-time refusals** | **815** | |
+
+si#1410 added one diagnosis: `insecure: true` beside a `ca_file:` on a carrier's `proxmox:`, where nobody would ever ask the authority.
 
 si#1408 added three diagnoses around the paths of a name: a path that is none, a mapping that is none, and paths or a login beside an `https_port:`, where the proxy
 sees no request. It added three diagnoses and one expression rule around `login:`: one without an address, a list that is none, a header that is none, and a

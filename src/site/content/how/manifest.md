@@ -4320,7 +4320,7 @@ carriers:
     proxmox:
       endpoint: https://10.0.0.6:8006/
       token_from: PROXMOX       # a PREFIX -> PROXMOX_API_TOKEN; never the token itself
-      insecure: true            # only for a self-signed certificate; the default verifies
+      ca_file: deploy/pve-root-ca.pem   # who signed Proxmox's certificate; see below
       node: pve1
       kind: lxc                 # or vm - the choice is per environment
       template: local:vztmpl/debian-13-standard_amd64.tar.zst
@@ -4418,6 +4418,25 @@ either: on Debian 13 with kernel 7.0, overlay2 and cgroup v2, `docker run hello-
 **`insecure:` must be `true` or `false`, never a string.** Every non-empty string is truthy, so
 `insecure: "no"` would mean the opposite of what it says. It is the one value here that is refused
 rather than read leniently.
+
+**`ca_file:` names the certificate authority that signed Proxmox's certificate** (si#1410), as a PEM file, by its path from
+the product's root. A certificate is public, so commit it. Proxmox makes an authority of its own at its installation, and that one
+is `/etc/pve/pve-root-ca.pem` on the node. The kernel and Pulumi trust it beside the authorities the system knows, and refuse a
+server signed by anybody else, before anything is made. The name in `endpoint:` has to be one the certificate is for. Without
+`ca_file:` and with a certificate no known authority signed, `insecure: true` goes on as before, and nobody checks whom the kernel
+talks to. The two together are refused. Measured with the pinned Pulumi image and its provider against a local TLS server.
+
+**The container is recognised by its SSH host key** (si#1410). Proxmox makes new keys in each container it creates and writes their
+fingerprints into the log of that task. The first `deploy carrier` compares the key the container shows with that log, and keeps
+it in `deploy/carriers/<carrier>.known_hosts`. **Commit that file** beside the state: from then on only this key is accepted. It is
+kept under the carrier's name, so a new address from DHCP changes nothing. When the keys differ, nothing is sent to the machine and
+the run is red. For a container that was rebuilt on purpose, delete the file and run again.
+
+- A carrier whose creation log is gone is taken as it is, once. The run says that its key is unchecked, and prints the command
+  that shows the right one in the container's console. Proxmox removes old logs, and a token without `Sys.Audit` on the node sees
+  only the tasks it started itself.
+- Measured with a real SSH server and the pinned Ansible image. The log was read off Proxmox's source, and its form is not measured
+  against a real Proxmox.
 
 **A lower-case prefix is accepted.** `token_from: proxmox` reading `proxmox_API_TOKEN` is legal on every
 platform the kernel runs on, and a rule against it was written and struck: it would have refused a

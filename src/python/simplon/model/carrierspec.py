@@ -70,7 +70,7 @@ KINDS = (LXC, VM)
 #: Docker daemon without both, and si#5 recorded the failure mode in one sentence: whoever sets them by
 #: hand once forgets them. They are therefore not a field a product may get wrong - they are what a
 #: carrier IS, set by the kernel on every container it creates.
-PROXMOX_KEYS = ("endpoint", "token_from", "insecure", "node", "kind",
+PROXMOX_KEYS = ("endpoint", "token_from", "insecure", "ca_file", "node", "kind",
                 "template", "storage", "cores", "memory", "disk", "ssh_key")
 PORTAINER_KEYS = ("url_from", "endpoint", "insecure")
 #: si#781. `token_from:` is a PREFIX like Proxmox's: `token_from: COCKPIT` reads `COCKPIT_RUNNER_TOKEN`.
@@ -147,6 +147,9 @@ class Proxmox(NamedTuple):
     self-signed certificate. It defaults to FALSE: a product that wants the weaker check has to say so
     in its own file, where a reviewer sees it, rather than inheriting it from a kernel that decided
     verification was inconvenient.
+
+    `ca_file` (si#1410) is the way without the weaker check: the certificate of the authority that signed Proxmox's, as a
+    path from the product's root. It is trusted beside the authorities the system knows.
     """
 
     node: str
@@ -160,6 +163,7 @@ class Proxmox(NamedTuple):
     memory: int = DEFAULT_MEMORY_MB
     disk: int = DEFAULT_DISK_GB
     ssh_key: str = ""
+    ca_file: str = ""
 
 
 class Portainer(NamedTuple):
@@ -640,6 +644,10 @@ def _proxmox(block: Mapping, node: str, kind: str, where: str) -> Proxmox:
     states what it wants differently and stays silent about the rest.
     """
     insecure = _insecure(block, "proxmox", where)
+    ca_file = str(block.get("ca_file") or "").strip()
+    if insecure and ca_file:
+        raise ValueError(f"{where}'s `proxmox:` declares `insecure: true` and a `ca_file:`. With the first nobody checks "
+                         f"Proxmox's certificate, so the second is never asked; strike `insecure:`")
     # NO RULE THAT THE PREFIX BE UPPER CASE, and it was written and then struck rather than never
     # considered. CLAUDE.md's first question is whether it forbids something a product might
     # legitimately want: a lower-case environment variable is perfectly legal on every platform this
@@ -660,6 +668,7 @@ def _proxmox(block: Mapping, node: str, kind: str, where: str) -> Proxmox:
         memory=_positive(block, "memory", DEFAULT_MEMORY_MB, where),
         disk=_positive(block, "disk", DEFAULT_DISK_GB, where),
         ssh_key=str(block.get("ssh_key", "")).strip(),
+        ca_file=ca_file,
     )
 
 

@@ -324,6 +324,7 @@ def _stub(monkeypatch, tmp_path, carrier_, seen: list) -> None:
     monkeypatch.setattr(carrier, "_token", lambda *a, **k: "tok")
     monkeypatch.setattr(carrier, "_pulumi", lambda *a, **k: 0)
     monkeypatch.setattr(carrier, "_address", lambda *a, **k: "10.0.0.9")
+    monkeypatch.setattr(carrier, "_recognise", lambda *a, **k: 0)  # si#1410, tested on its own
     monkeypatch.setattr(carrier, "_ansible", lambda *a, **k: seen.append("ansible") or 0)
     monkeypatch.setattr(carrier, "directories_on", lambda name: [])  # si#782, tested on its own
     monkeypatch.setattr(carrier.proxmoxapi, "check_storage", lambda *a, **k: None)
@@ -1073,3 +1074,108 @@ def test_the_key_crosses_by_name_into_a_tmpfs_and_reaches_no_file_and_no_command
     assert argv[argv.index("--tmpfs") + 1] == f"{carrier.KEY_DIR}:mode=0700"
     assert argv[argv.index("--private-key") + 1] == f"{carrier.KEY_DIR}/key"
     assert not any(arg.endswith(":/key:ro") for arg in argv), "no host file is mounted as the key any more"
+
+
+# --- si#1410: Proxmox's authority, and the container's own key ------------------------------------------------
+
+OURS, THEIRS = "ssh-ed25519 AAAAb3Vycw==", "ssh-ed25519 AAAAdGhlaXJz"
+
+
+def _of(key: str) -> tuple[str, str]:
+    kind, _, body = key.partition(" ")
+    return kind, body
+
+
+@pytest.fixture
+def _carrier_keys(monkeypatch, tmp_path):
+    """What the container answers with and what Proxmox' log says, settable; returns the recogniser and the record."""
+    state = {"presented": [OURS], "log": {carrier.fingerprint(_of(OURS)[1])}}
+    monkeypatch.setattr(carrier, "_presented_keys", lambda address: dict(_of(key) for key in state["presented"]))
+    monkeypatch.setattr(carrier.proxmoxapi, "container_id", lambda *a, **k: 100)
+    monkeypatch.setattr(carrier.proxmoxapi, "created_keys", lambda *a, **k: frozenset(state["log"]))
+    work = tmp_path / "work"
+    work.mkdir()
+    return state, lambda: carrier._recognise(MACHINE, MACHINE.proxmox, "tok", "", "192.0.2.50", work, tmp_path)
+
+
+def test_a_new_container_is_recognised_by_the_key_in_proxmox_log_and_remembered(_carrier_keys, tmp_path, capsys):
+    _state, recognise = _carrier_keys
+
+    assert recognise() == 0
+    record = tmp_path / carrier.STATE_DIR / "lab.known_hosts"
+    assert f"lab {OURS}" in record.read_text(encoding="utf-8")
+    assert (tmp_path / "work" / carrier.KNOWN_HOSTS).read_text(encoding="utf-8") == record.read_text(encoding="utf-8")
+    assert "unchecked" not in capsys.readouterr().out
+
+
+def test_a_container_that_shows_another_key_than_the_log_is_refused_and_not_remembered(_carrier_keys, tmp_path, capsys):
+    state, recognise = _carrier_keys
+    state["presented"] = [THEIRS]
+
+    assert recognise() == 1
+    assert not (tmp_path / carrier.STATE_DIR / "lab.known_hosts").exists()
+    said = capsys.readouterr()
+    assert carrier.fingerprint(_of(THEIRS)[1]) in said.out + said.err
+
+
+def test_a_second_run_asks_nothing_and_a_changed_key_is_refused_with_the_way_out(_carrier_keys, tmp_path, capsys):
+    state, recognise = _carrier_keys
+    assert recognise() == 0
+    state["log"] = set()    # Proxmox keeps its logs for a time only
+
+    assert recognise() == 0
+    state["presented"] = [THEIRS]
+    assert recognise() == 1
+
+    said = capsys.readouterr()
+    assert "deploy/carriers/lab.known_hosts" in said.out + said.err
+    assert OURS in (tmp_path / carrier.STATE_DIR / "lab.known_hosts").read_text(encoding="utf-8")
+
+
+def test_a_carrier_whose_log_is_gone_goes_on_and_the_run_says_the_key_is_unchecked(_carrier_keys, tmp_path, capsys):
+    state, recognise = _carrier_keys
+    state["log"] = set()
+
+    assert recognise() == 0
+    said = capsys.readouterr()
+    assert "unchecked" in said.out + said.err
+    assert (tmp_path / carrier.STATE_DIR / "lab.known_hosts").is_file()
+
+
+def test_a_container_that_shows_no_key_is_red(_carrier_keys):
+    state, recognise = _carrier_keys
+    state["presented"] = []
+
+    assert recognise() == 1
+
+
+def test_the_play_accepts_only_the_remembered_key(_lines, tmp_path):
+    carrier._ansible(CARRIER, "192.0.2.50", tmp_path, 9443)
+
+    line = " ".join(_lines[0])
+    assert "ANSIBLE_HOST_KEY_CHECKING=False" not in line
+    assert "StrictHostKeyChecking=yes" in line and "HostKeyAlias=hausportainer" in line
+
+
+def test_pulumi_trusts_the_named_authority_beside_the_systems_and_only_when_one_is_named(_lines, tmp_path):
+    (tmp_path / "ca.pem").write_text("the authority", encoding="utf-8")
+
+    carrier._pulumi(MACHINE, MACHINE.proxmox, "tok", tmp_path, tmp_path / "state", "h")
+    carrier._pulumi(MACHINE, MACHINE.proxmox, "tok", tmp_path, tmp_path / "state", "h", ca=str(tmp_path / "ca.pem"))
+
+    assert not [word for word in _lines[0] if "SSL_CERT" in word]
+    assert "SSL_CERT_DIR=/etc/ssl/certs:/work/authority" in _lines[1]
+    assert (tmp_path / "authority" / "ca.pem").read_text(encoding="utf-8") == "the authority"
+
+
+def test_an_authority_file_that_is_none_is_refused_before_anything_runs(monkeypatch, tmp_path, capsys):
+    seen: list = []
+    named = MACHINE._replace(proxmox=MACHINE.proxmox._replace(ca_file="pve.pem", insecure=False))
+    _stub(monkeypatch, tmp_path, named, seen)
+    monkeypatch.setattr(carrier, "_pulumi", lambda *a, **k: seen.append("pulumi") or 0)
+
+    with pytest.raises(SystemExit):
+        carrier.up("prod")
+
+    said = capsys.readouterr()
+    assert "ca_file" in said.out + said.err and seen == []

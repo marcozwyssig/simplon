@@ -33,7 +33,8 @@ ends with an odd message: the old `.cmd` file rewrites itself while it runs, the
 section of its own runs `nexus cleanup` once more (see below). A product that added lines of its own to its launcher can drop
 them where one of these covers it: a package index through `DELIVERY_NEXUS_URL`, and `layout: python_roots:`. A `toolchain:run`
 command that is green and has not written what it declares under `produces:` is now red in every run, and not only in a job that can
-publish (si#672).
+publish (si#672). A product with a `proxmox:` carrier that installs something commits `deploy/carriers/<carrier>.known_hosts` after its next
+`deploy carrier` (si#1410). When that run says the key is unchecked, compare it once with the container's console.
 
 **What a product can use now:**
 
@@ -51,6 +52,9 @@ publish (si#672).
   ([how](../../how/manifest/#nexus-on-a-carrier---the-networks-package-server)). A person accepts its licence in the browser;
   simplon never does. `support nexus status` shows how much of the edition's limits is used and when its certificate ends. Nothing but
   pip loads through it yet: the builds follow with si#1054.
+- **`deploy carrier` knows whom it talks to** (si#1410). `proxmox: ca_file:` names the authority that signed Proxmox's certificate, in
+  place of `insecure: true`. The container's SSH host key is compared with the log of its creation, kept, and
+  checked in every run ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)).
 - **pip loads through that server** (si#1053) on a machine whose `DELIVERY_NEXUS_URL` is an `https://` address, in the launcher on both routes and for the venvs of
   the test suites. The server has to give a file first; otherwise one line says why and pip loads from the internet. When pip then
   fails all the same, it runs once more without the server. **Nothing uses a server that only speaks HTTP for content that is not

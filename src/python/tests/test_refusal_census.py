@@ -460,6 +460,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("carrierspec", "_carrier", "so no host is named"): DIAGNOSIS,
     ("carrierspec", "_carrier", "is a container on the node, a"): DIAGNOSIS,
     ("carrierspec", "_carrier", "so nothing says where the URL and the token are read from"): DIAGNOSIS,
+    # si#1410: one of the two is never read, and which one the author meant decides whether anybody checks Proxmox.
+    ("carrierspec", "_proxmox", "`insecure: true` and a `ca_file:`"): DIAGNOSIS,
     ("carrierspec", "_carrier", "must be a number, got"): DIAGNOSIS,
     ("carrierspec", "_block", "so nothing says"): DIAGNOSIS,
     # si#1338: the proxy is a stack in the carrier's Portainer, so without one nothing could set it up.

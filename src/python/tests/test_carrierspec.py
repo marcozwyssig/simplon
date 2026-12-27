@@ -549,3 +549,18 @@ def test_a_prefix_without_whitespace_is_read(prefix):
 
     # assert
     assert (carrier.portainer.url_from, carrier.runner.token_from) == (prefix, prefix)
+
+
+# --- si#1410: Proxmox's own authority -----------------------------------------------------------------
+
+def test_a_carrier_names_the_file_of_proxmoxs_authority():
+    spec = {"proxmox": {"node": "pve", "kind": "lxc", "ca_file": "deploy/pve-root-ca.pem"}}
+
+    assert carrierspec.declared({"carriers": {"c": spec}})["c"].proxmox.ca_file == "deploy/pve-root-ca.pem"
+
+
+def test_an_authority_beside_insecure_is_refused_since_nobody_would_ask_it():
+    spec = {"proxmox": {"node": "pve", "kind": "lxc", "ca_file": "pve.pem", "insecure": True}}
+
+    with pytest.raises(ValueError, match="`insecure: true` and a `ca_file:`"):
+        carrierspec.declared({"carriers": {"c": spec}})
