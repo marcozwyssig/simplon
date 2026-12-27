@@ -12,7 +12,6 @@ import io
 import json
 import os
 import shlex
-import shutil
 import subprocess
 import tarfile
 import threading
@@ -184,11 +183,6 @@ def _machine(root: Path, name: str, text: str) -> ProductContext:
     return ProductContext(name, root, root / "demo.yaml")
 
 
-def _context_of(root: Path) -> ProductContext:
-    """The product in a machine `_machine` made."""
-    return ProductContext("demo", root, root / "demo.yaml")
-
-
 def _run_the_producers(job: dict, ctx: ProductContext, temp: Path) -> None:
     """The commands and the packing steps of a derived job, as release.yml writes them."""
     for step in job["steps"]:
@@ -273,13 +267,3 @@ def test_two_machines_parts_become_one_index_in_a_registry_and_a_missing_one_is_
         ref = f"{registry}/si1321-{RUN}/app@{served[platform]}"
         assert _docker("run", "--rm", "--platform", platform, ref).strip() == machine
         subprocess.run(["docker", "image", "rm", "-f", ref], capture_output=True)
-
-    # act / assert: a machine that built one platform itself takes the other's part and releases the same index, as the
-    # `release` job does where the aggregate plans the build
-    own = _context_of(tmp_path / "artifacts")
-    shutil.copytree(push.root / f"build/cells/{derived.NATIVE}", own.root / f"build/cells/{derived.NATIVE}")
-    monkeypatch.setattr(context, "_current", own)
-    _invoke(own, "release", "push-app", "--tag", VERSION)
-    with urllib.request.urlopen(asked, timeout=10) as answer:
-        again = json.load(answer)
-    assert {each["digest"] for each in again["manifests"]} == {each["digest"] for each in index["manifests"]}

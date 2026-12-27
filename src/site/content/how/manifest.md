@@ -1305,8 +1305,8 @@ provenance:
 Another commit is red, and both are named. An image without the label, a checkout with uncommitted or untracked files and
 a checkout with no commit are red as "cannot tell". `REVISION` is the commit whatever was changed on top of it, so
 `SOURCE_TREE` says how the tree was when the image was built: `clean`, or `dirty` with a changed or an untracked file
-(an ignored one does not count). `dirty` is red, and an image without that label is "cannot tell". The build hands it only to
-a Dockerfile that declares it. Without `tree:` the check still compares the commit, and says that it did not ask this. Use a label name of your own: the standard
+(an ignored one does not count). `dirty` is red, and an image without that label is "cannot tell", as is `unknown`, which
+the build hands over when git does not say. Each image gets it only when its own Dockerfile declares it, an image of `contexts:` too. Without `tree:` the check still compares the commit, and says that it did not ask this. Use a label name of your own: the standard
 `org.opencontainers.image.revision` is inherited from the base image and then names a commit of the base.
 With `platforms:` every platform is asked, or the one `platform:` names.
 
@@ -2540,19 +2540,25 @@ What the kernel writes:
   - **What moves:** `build:image`, `test:image` and `test:image-provenance` of every image that declares the platform, for
     that platform; `build:image-file` and `test:file` of a file entry whose `platform:` names it; and any other command that
     pins it in `with: { platform: }` and publishes nothing, a task of your own included. `platform: native` runs on every
-    machine. No other command of the release moves.
+    machine, unless the command makes a file: that runs once. No other command of the release moves.
   - **Every native job is prepared as the others are**: it runs each command of `ci: prepare:` first, on its own machine. A
     preparation that works on amd64 alone is red there.
   - **What a moved command reads** has to be there. What it `consumes:` is handed over from `artifacts`, and the job then starts
     after `artifacts`, not beside it. `release-linux-arm64` runs before `release`, so nothing `release` makes can reach
-    it. A command that makes such an input goes into `ci: prepare:`. A `mount:` of a path the aggregate makes, a
-    `release:image` in the aggregate without `archive:`, and a copy out of the image the aggregate has published are refused when the
-    workflows are generated, naming the command and what to change. An input that is declared nowhere is not seen, and the
-    command is red in the native job, before the tag.
+    it. A command that makes such an input goes into `ci: prepare:`. Refused when the workflows are generated, naming the
+    command and what to change: a `mount:` of a path the aggregate makes or of a directory above one, a `release:image` in
+    the aggregate without `archive:`, a copy out of the image the aggregate has published, and a pinned command listed after
+    the push, which would run before it. An input that is declared nowhere is not seen: a mount of the whole checkout, or a
+    file a command of yours opens by itself. Such a command is red in the native job when it needs the file, and says nothing
+    when it does not mind that the file is missing.
   - **One tag over all of them.** Each job hands on its archive and its test record. `release:image` checks each archive
     against its own record, puts them together into one index, holds every platform against its test, pushes, and reads
-    the index back, in the `release` job as in a promotion's. A platform that is missing, or that was built twice, is red before the push, in a dry run too. The image
-    has to cross as an archive: `archive:` on the build and on the push.
+    the index back, in the `release` job as in a promotion's. A platform that is missing, or that was built twice, is red
+    before the push, in a dry run too. Where the aggregate itself pushes, that is before the tag as well: `release` runs the push
+    with `--dry-run` first, in every release. Where a promotion job pushes, `artifacts` builds on the tag, so the tag is
+    already out. The image has to cross as an archive: `archive:` on the build and on the push.
+  - **A `test:report` in the aggregate** shows the test levels of its own job. A level command that moved to the native job
+    stands there as "not run", as one on another host does; its verdict is that job's.
   - **Machines and cost.** `linux/arm64` runs on `ubuntu-24.04-arm`, `linux/amd64` on `ubuntu-24.04`. They are free for a
     public repository; a private one pays for the minutes, which is why the kernel does not choose it for you. Name all
     but one platform of the image. A base image has to exist for the platform, as under emulation.

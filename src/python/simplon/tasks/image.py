@@ -156,6 +156,8 @@ REVISION_ARG = "REVISION"
 #: was changed on top of it. Handed only to a Dockerfile that asks for it (`_asks_for`), so no other build changes.
 TREE_ARG = "SOURCE_TREE"
 TREE_CLEAN, TREE_DIRTY = "clean", "dirty"
+#: What such a Dockerfile is handed when git did not say: its own default would speak for a tree nobody asked about.
+TREE_UNKNOWN = "unknown"
 
 
 @dataclass(frozen=True)
@@ -720,11 +722,16 @@ def derived_arguments(cfg: Image, root: Path, tag: str = "") -> dict[str, str]:
     found = provenance(root)
     if VERSION_ARG in found:
         found[VERSION_ARG] = stamped(tag, found[VERSION_ARG])
-    if found and _asks_for(cfg, root, TREE_ARG):
-        state = tree_state(root)
-        if state:
-            found[TREE_ARG] = state
     return {**found, **cfg.system_packages}
+
+
+def _tree_argument(cfg: Image, root: Path, derived: Mapping[str, str]) -> dict[str, str]:
+    """si#675: SOURCE_TREE for the one image `cfg`, or nothing where its own Dockerfile does not declare it. Apart from
+    `derived`, which one bake hands to every image it builds. Where git named no commit of this product (no REVISION in
+    `derived`), the tree has no answer either."""
+    if not _asks_for(cfg, root, TREE_ARG):
+        return {}
+    return {TREE_ARG: (tree_state(root) if REVISION_ARG in derived else "") or TREE_UNKNOWN}
 
 
 def build_arguments(cfg: Image, root: Path, tag: str = "") -> dict[str, str]:
@@ -736,7 +743,8 @@ def build_arguments(cfg: Image, root: Path, tag: str = "") -> dict[str, str]:
     default for the products that have not said. Silently winning over a manifest would make the manifest
     a suggestion.
     """
-    return {**derived_arguments(cfg, root, tag), **cfg.build_args}
+    derived = derived_arguments(cfg, root, tag)
+    return {**derived, **_tree_argument(cfg, root, derived), **cfg.build_args}
 
 
 def reference(cfg: Image, tag: str) -> str:
@@ -2027,11 +2035,12 @@ def bake_definition(cfg: Image, name: str, ref: str, derived: Mapping[str, str],
     from its copy, whose sibling `.dockerignore` keeps the declared outputs out of its context.
     """
     chosen = [platform] if platform else list(cfg.platforms)
+    trees = {name_: _tree_argument(image_, root, derived) for name_, image_ in ((name, cfg), *dependencies(cfg))}
 
     def target(name_: str, image_: Image) -> dict:
         body: dict = {"context": str(root / image_.context),
                       "dockerfile": str(staged_dockerfile(staging, name_, image_)),
-                      "platforms": list(chosen), "args": {**derived, **image_.build_args}}
+                      "platforms": list(chosen), "args": {**derived, **trees[name_], **image_.build_args}}
         if image_.contexts or image_.files or image_.directories:
             body["contexts"] = _target_contexts(image_, derived.get(VERSION_ARG, ""), root)
         if image_.secrets:

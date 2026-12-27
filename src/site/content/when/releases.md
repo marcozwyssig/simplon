@@ -34,7 +34,8 @@ workflows it had.
 
 - **A release builds each platform on a machine that is it** (si#1321): `ci: { native: [linux/arm64] }` on the release
   aggregate, in place of `emulates:` for that platform. The derived release.yml builds and tests it in jobs of their own on
-  GitHub's arm64 machine, what the release aggregate itself plans included, and publishes one tag over all platforms. An
+  GitHub's arm64 machine, what the release aggregate itself plans included, and publishes one tag over all platforms. A missing
+  platform is red before the tag where the aggregate itself pushes. An
   aggregate that pushes the image needs `archive:` on the build and on the push
   ([how](../../how/manifest/#workflows---the-ci-files-generated-from-this-same-manifest)). On a private repository those minutes are billed.
 - **An image's build can read a private registry** (si#1360): `secrets: [MAVEN_TOKEN]` on the image, and

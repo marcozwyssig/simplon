@@ -173,3 +173,31 @@ def test_a_dockerfile_that_does_not_ask_is_handed_nothing_new(tmp_path, monkeypa
     monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
     cfg, root = image._declared_for("lab", "build:image")
     assert set(image.build_arguments(cfg, root)) == {"VERSION", "REVISION"}
+
+
+def test_a_tree_git_says_nothing_about_is_unknown_and_not_the_dockerfiles_default(tmp_path, monkeypatch):
+    """Without the argument, `ARG SOURCE_TREE=clean` would speak for a tree nobody asked about."""
+    monkeypatch.undo()
+    monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
+    (tmp_path / "Dockerfile").write_text("FROM scratch\nARG SOURCE_TREE=clean\n", encoding="utf-8")
+    cfg, root = image._declared_for("lab", "build:image")
+    monkeypatch.setattr(image, "tree_state", lambda root: "")
+    assert image.build_arguments(cfg, root)["SOURCE_TREE"] == "unknown"
+    monkeypatch.undo()
+    (tmp_path / ".git").rename(tmp_path / "gone")
+    assert image.build_arguments(cfg, root)["SOURCE_TREE"] == "unknown"
+
+
+def test_each_image_of_a_bake_is_handed_the_state_its_own_dockerfile_asks_for(tmp_path, monkeypatch):
+    monkeypatch.undo()
+    monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
+    (tmp_path / "demo.yaml").write_text("""
+product: demo
+artifacts:
+  base: { kind: image, dockerfile: base.Dockerfile, context: ., local: "demo-base:local" }
+  app: { kind: image, registry: ghcr.io/owner, repository: demo, dockerfile: Dockerfile, context: ., tag: "1", platforms: [linux/amd64], contexts: [base] }
+""", encoding="utf-8")
+    (tmp_path / "base.Dockerfile").write_text("FROM scratch\nARG SOURCE_TREE\n", encoding="utf-8")
+    cfg, root = image._declared_for("app", "build:image")
+    targets = image.bake_definition(cfg, "app", "r:1", image.derived_arguments(cfg, root), root, staging=tmp_path)["target"]
+    assert targets["base"]["args"]["SOURCE_TREE"] == "dirty" and "SOURCE_TREE" not in targets["app"]["args"]

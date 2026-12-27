@@ -1942,6 +1942,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("releasepipeline", "_refuse_what_cannot_move", "would build every platform again on its own machine"): DIAGNOSIS,
     ("releasepipeline", "_refuse_what_cannot_move", "where nothing is mounted"): DIAGNOSIS,
     ("releasepipeline", "_refuse_what_cannot_move", "before anything is published"): DIAGNOSIS,
+    # A command pinned to the platform and listed after the push. As a check of what was published it would be green about
+    # nothing; one that needs only the build would have worked, which is what makes it an expression rule.
+    ("releasepipeline", "_refuse_what_cannot_move", "stays in that job after the push"): EXPRESSION,
     ("handoff", "visit", "something there consumes what a job after it makes"): DIAGNOSIS,
     ("releasepipeline", "_refuse_unbuilt_on_tag", "and no `registry:` holds"): DIAGNOSIS,
     # si#1098: a leaf on the tag alone (`ci: { skip: <reason>, cadence: tag }`) that nothing on the tag runs - the
@@ -2413,6 +2416,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
 
 #: For each EXPRESSION rule only, the third kind `CLAUDE.md` names: how far the rule reaches.
 REACH: dict[tuple[str, str, str], str] = {
+    # si#1321: MERGED - the release aggregate's plan is read off the merged tree, the catalogue's placements included.
+    ("releasepipeline", "_refuse_what_cannot_move", "stays in that job after the push"): REACH_MERGED,
     # si#1167: MERGED - `gates` walks every aggregate of the merged tree's `ci build` and `ci test` groups, the
     # catalogue's placements included.
     ("cipipeline", "_refuse_publishing_member", "only the release publishes"): REACH_MERGED,

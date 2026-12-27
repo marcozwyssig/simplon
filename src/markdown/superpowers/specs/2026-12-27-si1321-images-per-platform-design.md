@@ -75,10 +75,18 @@ commit ─┬─ release-linux-arm64   the plan's leaves for linux/arm64: build,
 - A leaf goes by its image's `platforms:`, by its file's `platform:`, or by `with: platform:`, whatever its task: a product's
   own test of the image is known by nothing else. A leaf that publishes never moves.
 - `release` builds a part itself, in the archive's own place, and joins it with the ones under `build/cells/`. A whole archive
-  left over there is a platform built twice, and red.
+  left over there is a platform built twice, and red. The other job's part has its own directory even when it is the only
+  one: `release` would write over it.
+- The parts are joined before the tag: `release` runs the push with `--dry-run` ahead of `release tag`, on a real run too.
+  `test_release_native_e2e.py` plays every rendered step of such a release, on both hand-off routes.
 - What cannot move is refused when the workflows are generated, by name and with the way out: a push without `archive:` (it
-  bakes again on its own machine), a mount of a path the plan makes elsewhere, a copy out of the published image, and an input
-  `release` makes (a loop of jobs). Not seen: an input no declaration names. The command is red there, before the tag.
+  bakes again on its own machine), a mount of a path the plan makes elsewhere or of a directory above one, a copy out of the published image, a
+  pinned command listed after the push, and an input `release` makes (a loop of jobs). Not seen: an input no declaration
+  names. The command is red there when it needs it, and nothing says so when it does not.
+- `with: { platform: native }` on a product's own test runs it on every machine; a command that makes a file runs once,
+  because only an archive and a test record can cross in parts.
+- Not built: handing the native job's test levels to a `test:report` in the aggregate, which calls them "not run". The host
+  jobs of si#686 have the same gap. Reopens when a product reports a level that moved.
 - Not built: running the maker of such an input a second time in the native job. `ci: prepare:` already says that, and the
   product decides it. Reopens when a preparation for it costs too much in every other job.
 
@@ -108,7 +116,7 @@ say, or a platform the image does not declare, is red. It is passed to docker as
 not describe it. The product's Dockerfile writes the label from the `REVISION` argument the kernel passes already.
 
 The commit says nothing of a tree that was dirty at the build and is clean now. So a Dockerfile that declares `ARG
-SOURCE_TREE` is handed `clean` or `dirty`, and `tree:` names the label that holds it. Only such a Dockerfile gets it: no other
+SOURCE_TREE` is handed `clean`, `dirty`, or `unknown` when git does not say (its own default must not answer), and `tree:` names the label that holds it. Only such a Dockerfile gets it: no other
 build's arguments change. `REVISION` stays the bare commit, because products compare it. Without `tree:` the output says what
 was not asked, so a product with a revision label alone keeps its check.
 

@@ -2519,6 +2519,10 @@ CELLS_TAKEN_NOTE = """si#1286: one artifact from several cells would land on one
 of their own: {directory}/<cell>/<the artifact's path>."""
 
 
+PARTS_TAKEN_NOTE = """si#1321: each other job's part goes into a directory of its own, {directory}/<job>/<the artifact's
+path>, because a part this job makes itself lies at the artifact's path."""
+
+
 def _of_cell(artifact: str, cell: str) -> str:
     """The name one cell's copy of `artifact` crosses under. `@` and not `-`, which an artifact's own name may end in."""
     return f"{artifact}@{cell}"
@@ -2549,16 +2553,19 @@ def _send(artifact: str, path: str, condition: str = "", cells: Sequence[str] = 
                                     "retention-days": retention(rehearsing), "overwrite": True}}))
 
 
-def _receive_cells(artifact: str, path: str, condition: str, cells: Sequence[str], *, first: bool) -> list[Step]:
+def _receive_cells(artifact: str, path: str, condition: str, cells: Sequence[str], *, first: bool,
+                   parts: bool = False) -> list[Step]:
     """si#1286: `_receive` once per cell in `cells`: into the checkout from one, each into a directory of its own below
-    `CELLS_DIRECTORY` from several, which the step before them makes."""
-    if len(cells) == 1:
+    `CELLS_DIRECTORY` from several, which the step before them makes. si#1321: of `parts` one has its own directory too,
+    because the receiving job may make a part itself, at the artifact's own path."""
+    if len(cells) == 1 and not parts:
         return list(_receive(artifact, path, condition, first, cell=cells[0]))
     into = {cell: f"{CELLS_DIRECTORY}/{cell}" for cell in cells}
     when = {"if": condition} if condition else {}
-    made = Step(verbatim={"name": f"Make a directory for each cell's {artifact}", **when, "shell": "bash",
+    each = "part of" if parts else "cell's"
+    made = Step(verbatim={"name": f"Make a directory for each {each} {artifact}", **when, "shell": "bash",
                           "run": f"mkdir -p {' '.join(into.values())}"},
-                note=CELLS_TAKEN_NOTE.format(directory=CELLS_DIRECTORY))
+                note=(PARTS_TAKEN_NOTE if parts else CELLS_TAKEN_NOTE).format(directory=CELLS_DIRECTORY))
     return [made, *(step for at, cell in enumerate(cells)
                     for step in _receive(artifact, path, condition, first and at == 0, cell=cell, into=into[cell]))]
 
@@ -2834,7 +2841,8 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
                 steps.extend(_receive_cached(artifact, lands, when, crossing.cells.get(artifact, ()),
                                              (makers or {})[artifact], first=first))
                 continue
-            steps.extend(_receive_cells(artifact, lands, when, split or crossing.cells[artifact], first=first)
+            steps.extend(_receive_cells(artifact, lands, when, split or crossing.cells[artifact], first=first,
+                                        parts=bool(split))
                          if split or artifact in crossing.cells else _receive(artifact, lands, when, first=first))
         minted = _app_token(step, _leaves(manifest, step, f"{where}, step {at + 1}"), at, f"{where}, step {at + 1}")
         steps.extend(minted or (step,))

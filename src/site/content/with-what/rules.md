@@ -72,14 +72,16 @@ an argument.
 | kind | today | what it costs a product |
 | --- | --- | --- |
 | diagnosis | 684 | nothing - the declaration had no working meaning |
-| expression rule | 93 | something it could otherwise have said |
-| **all load-time refusals** | **777** | |
+| expression rule | 94 | something it could otherwise have said |
+| **all load-time refusals** | **778** | |
 
 si#1321 added three diagnoses around a release aggregate's `ci: { native: }`: a platform GitHub hosts no Linux machine for,
 a platform nothing in the release is built for, and an image with more than one platform left for the `artifacts` job,
 whose archive and test record would then hold two builds under one name.
 Four more name what the release aggregate plans and that machine cannot do before `release`: a push without `archive:`, a mount
-of a path the plan makes elsewhere, a copy out of the published image, and an input `release` makes.
+of a path the plan makes elsewhere, a copy out of the published image, and an input `release` makes. **Expression rule:** a
+command pinned to the platform and listed after the push. It would run before the push, so as a check of what was published
+it would be green about nothing. One that needs only the build would have worked, and moves up in `depends_on:`.
 
 si#1056 added one diagnosis: a `release:image` of an image that has a `local:` name and no `registry:`.
 
@@ -725,7 +727,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 85 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 86 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

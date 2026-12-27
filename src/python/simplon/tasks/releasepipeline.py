@@ -818,8 +818,8 @@ private repository GitHub bills the minutes of this machine."""
 PLANNED_NATIVE_NOTE = """si#1321: the release aggregate's `ci: { native: }`. What `release` plans for this platform runs here
 instead, before it, on a GitHub-hosted machine that is this platform, so nothing is emulated. The commit is the `commit`
 job's, the tag is cut and the version stamped in this checkout as the release job does, and nothing here publishes. The
-`release` job needs this one, takes its files and its part of the image, and is red when a platform is missing. On a
-private repository GitHub bills the minutes of this machine."""
+`release` job needs this one, takes its files and its part of the image, and runs the push with `--dry-run` before it cuts
+the tag, which is red when a platform is missing. On a private repository GitHub bills the minutes of this machine."""
 
 PROMOTION_NOTE = """si#916: `{words}` promotes what this run built, in a job of its own: a publishing command of the
 release group that `{release}` does not plan. It waits for {waits}, so its checkout is one no build ran in, what
@@ -1348,6 +1348,8 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         if leaf.task == "release:notes" and not notes:
             produced = leaf.produces.get("release-notes", ())
             notes = artifacts[produced[0]].path if produced and produced[0] in artifacts else ""
+    if natives:
+        steps = _joined_before_the_tag(steps, natives, where)
     steps[lifted:lifted] = [workflowschema.Step(kernel_step=RELEASE_CUT), workflowschema.Step(kernel_step=RELEASE_STAMP)]
     # si#1170: the commit is fixed and checked out before the launcher is provisioned, so nothing in the job runs on
     # another commit than the release's.
@@ -1870,6 +1872,8 @@ def _manual_note(left: Sequence[cipipeline.Leaf]) -> str:
 
 #: The tasks an image with `platforms:` is built, tested and asked by, which take one of them in `platform`.
 _PER_PLATFORM = ("build:image", "test:image", "test:image-provenance")
+#: What copies a file out of an image and what runs it: the file's `platform:` names their machine.
+_ON_FILES = ("build:image-file", "test:file")
 
 
 def _on_machines(selected: Sequence[cipipeline.Leaf], native: Sequence[str],
@@ -1881,13 +1885,15 @@ def _on_machines(selected: Sequence[cipipeline.Leaf], native: Sequence[str],
     A task of `_PER_PLATFORM` about an image that declares the platform runs on both, each for its own; a leaf whose
     `with: platform:` names it, whatever its task (a product's own test of an image is known by nothing else), and what
     copies or runs a file of that platform, on the native machine alone. `platform: native` is no pin here: each machine
-    is one platform, and all of them have to be tested. What publishes stays, and all else does too; what a native job
+    is one platform, and all of them have to be tested, by a product's own command too (one that makes a file runs once, as
+    any toolchain does). What publishes stays, and all else does too; what a native job
     takes of it is handed over like any other artifact, so a toolchain needs no image for the other platform.
 
     The refusals are DIAGNOSES: a platform GitHub hosts no Linux machine for, and an image with more platforms left than
     the one a job builds."""
     placed: dict[str, list[tuple[cipipeline.Leaf, tuple[workflowschema.StepParam, ...]]]] = {
         "": [], **{platform: [] for platform in native}}
+    everywhere: list[str] = []
     for platform in native:
         if platform not in NATIVE_CELLS:
             raise ValueError(f"{where} declares `ci: native: [{platform}]`, and GitHub has no hosted Linux machine for "
@@ -1895,13 +1901,20 @@ def _on_machines(selected: Sequence[cipipeline.Leaf], native: Sequence[str],
     for leaf in selected:
         bound = [name for names in (*leaf.spec.produces.values(), *leaf.spec.consumes.values()) for name in names]
         pinned = str(leaf.spec.with_.get("platform") or "")
+        if pinned == image.NATIVE and leaf.spec.task not in (*_PER_PLATFORM, *_ON_FILES) and not leaf.spec.publishes and all(
+                name in artifacts and artifacts[name].kind == "test-result"
+                for names in leaf.spec.produces.values() for name in names):
+            for on in placed.values():
+                on.append((leaf, ()))
+            everywhere.append(leaf.words)
+            continue
         if pinned in native and not leaf.spec.publishes:
             placed[pinned].append((leaf, ()))
             continue
         if leaf.spec.task not in _PER_PLATFORM:
             files = {artifacts[name].platform for name in bound if name in artifacts and artifacts[name].platform}
             only = [platform for platform in native if files == {platform}] if leaf.spec.task in (
-                "build:image-file", "test:file") else []
+                _ON_FILES) else []
             placed[only[0] if only else ""].append((leaf, ()))
             continue
         # The image it is about is bound, or named in `with:`; the archive and the record beside it have no platforms.
@@ -1923,7 +1936,36 @@ def _on_machines(selected: Sequence[cipipeline.Leaf], native: Sequence[str],
             if leaf.spec.produces.get("archive"):
                 narrow.append(workflowschema.StepParam(param_name="part", param_value="true"))
             placed[platform if platform in mine else ""].append((leaf, tuple(narrow)))
-    return placed
+    # A machine is worth its job for what is about its platform, not for a command that runs on any.
+    return {platform: on if not platform or any(leaf.words not in everywhere for leaf, _ in on) else []
+            for platform, on in placed.items()}
+
+
+def _joined_before_the_tag(steps: Sequence[workflowschema.Step],
+                           natives: Mapping[str, Sequence[tuple[cipipeline.Leaf, tuple[workflowschema.StepParam, ...]]]],
+                           where: str) -> list[workflowschema.Step]:
+    """si#1321: `steps` with the `--dry-run` of each `release:image` whose image a job of `natives` builds a part of, on
+    a real run and on a rehearsal, before the tag is on origin. It joins the parts and holds them against their records,
+    and a missing one is red while nothing is out. No token: it asks no registry. It stands after what this job makes of
+    the push's inputs, and there is none where `with:` pins `dry_run`."""
+    parted = {name for on in natives.values() for leaf, _ in on if leaf.spec.task == "build:image"
+              for name in leaf.spec.produces.get("image", ())}
+    found = list(steps)
+    for push in steps:
+        leaf = push.command
+        if (not isinstance(leaf, TaskCommand) or leaf.task != PUBLISHER_AND_PORT[0] or DRY_RUN_PARAM in leaf.with_
+                or not parted & set(leaf.consumes.get("image", ()))):
+            continue
+        inputs = {name for names in leaf.consumes.values() for name in names}
+        made = [at + 1 for at, step in enumerate(found) if isinstance(step.command, TaskCommand)
+                and inputs & {name for names in step.command.produces.values() for name in names}]
+        first = next(at for at, step in enumerate(found) if step is push
+                     or (isinstance(step.command, TaskCommand) and step.command.task == TAG_TASK))
+        found.insert(max([first, *made]), replace(
+            push, condition="", env=tuple(each for each in push.env
+                                          if not _is_passed_secret(each) and each.env_name != _GITHUB_TOKEN),
+            params=(*push.params, workflowschema.StepParam(param_name=DRY_RUN_PARAM, param_value="true"))))
+    return found
 
 
 def _refuse_what_cannot_move(manifest: Manifest, data: Mapping[str, object], planned: Sequence[tuple[str, TaskCommand]],
@@ -1934,10 +1976,14 @@ def _refuse_what_cannot_move(manifest: Manifest, data: Mapping[str, object], pla
 
     - a `release:image` without `archive:` of an image built in parts: it bakes every platform again from its own
       machine's builder, which holds one of them;
-    - a moved leaf that mounts a path another leaf of the plan makes elsewhere: a mount is no declared input, so nothing
-      hands it over and docker makes an empty directory of it;
+    - a moved leaf that mounts a path another leaf of the plan makes elsewhere, or a directory above it: a mount is no declared
+      input, so nothing hands it over and docker makes an empty directory of it;
     - a moved copy out of the image that would read the published one (`REHEARSED_FROM_THE_BUILD`): nothing is published
-      when it runs."""
+      when it runs.
+
+    And one EXPRESSION rule: a moved leaf listed after a `release:image`, of a task whose body the kernel does not know
+    to read this machine's build alone (`_PER_PLATFORM`, `_ON_FILES`). It would run before the push it was put behind,
+    and be green about an image nobody published; one that asks nothing of the push would have worked."""
     if not natives:
         return
     artifacts = artifactsection.declared(data)
@@ -1961,13 +2007,22 @@ def _refuse_what_cannot_move(manifest: Manifest, data: Mapping[str, object], pla
             source = posixpath.normpath(str(leaf.spec.with_.get("mount") or "").partition(":")[0] or ".")
             for path, maker in makes if source != "." else ():
                 made = posixpath.normpath(path)
-                if source == made or source.startswith(made + "/"):
+                if source == made or source.startswith(made + "/") or made.startswith(source + "/"):
                     raise ValueError(
                         f"{where} declares `ci: native: [{', '.join(natives)}]`, and '{leaf.words}' mounts '{source}', which "
-                        f"'{maker}' makes in the `{workflowgen.RELEASE_JOB}` job. '{leaf.words}' runs before it, on the "
+                        f"{'holds what ' if made.startswith(source + '/') else ''}'{maker}' makes in the "
+                        f"`{workflowgen.RELEASE_JOB}` job. '{leaf.words}' runs before it, on the "
                         f"machine for {platform}, where nothing is mounted. Name '{maker}' in `ci: prepare:`, whose "
-                        f"commands run on every machine, or mount a path that is committed")
-            before = [spec for words, spec in planned[:[words for words, _ in planned].index(leaf.words)]]
+                        f"commands run on every machine, or mount only what is committed")
+            earlier = planned[:[words for words, _ in planned].index(leaf.words)]
+            pushed = next((words for words, spec in earlier if spec.task == PUBLISHER_AND_PORT[0]), "")
+            if pushed and leaf.spec.task not in (*_PER_PLATFORM, *_ON_FILES):
+                raise ValueError(
+                    f"{where} declares `ci: native: [{', '.join(natives)}]`, and '{leaf.words}' comes after '{pushed}', but "
+                    f"runs on the machine for {platform}, before the `{workflowgen.RELEASE_JOB}` job that pushes. List it before "
+                    f"'{pushed}' in `depends_on:` if it needs only the build, or take its `platform:` off, so it "
+                    f"stays in that job after the push")
+            before = [spec for _, spec in earlier]
             if len(_rehearsed_from_the_build(_leaf_step(leaf.spec, leaf.words, where), leaf.spec, before, where,
                                              leaf.words)) > 1:
                 raise ValueError(
@@ -1994,7 +2049,8 @@ def _native_planned_job(manifest: Manifest, spec: ReleaseCommand, commit: workfl
     return workflowschema.Job(
         key=key, runner=runner, step=tuple(steps), needs=(commit,), checkout_ref=HOST_COMMIT_REF, env=(_VERSION_ENV,),
         timeout_minutes=spec.ci.timeout_minutes or workflowgen.RELEASE_TIMEOUT_MINUTES,
-        permission=_permissions(_raised({"contents": "read"}, *(cipipeline.scopes_of(leaf.spec) for leaf, _ in on))))
+        permission=_permissions(_raised({"contents": "read"}, *(
+            {each.scope: each.access} for each in cipipeline.read_scopes(leaf.spec for leaf, _ in on)))))
 
 
 def _native_machine(platform: str) -> workflowschema.Runner:

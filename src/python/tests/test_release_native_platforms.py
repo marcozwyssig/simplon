@@ -196,7 +196,7 @@ artifacts:
   bin-arm64: { kind: file, path: build/bin/app-arm64, asset_name: app-arm64, platform: linux/arm64 }
   bin-amd64-check: { kind: test-result, path: build/test/bin-amd64.json }
   bin-arm64-check: { kind: test-result, path: build/test/bin-arm64.json }
-  assets: { kind: release-assets }
+  assets: { kind: release-assets, path: build/release/assets.json }
   notes: { kind: release-notes, path: build/release/notes.md }
   tag: { kind: tag }
   release: { kind: release }
@@ -331,3 +331,65 @@ def test_a_test_of_the_machines_own_platform_runs_on_each_machine():
     jobs = _jobs(DEMO.replace("produces: { test-result: app-check } }", "produces: { test-result: app-check }, with: { platform: native } }"))
     for job in ("artifacts", NATIVE):
         assert "test app --tag \"$RELEASE_VERSION\"" in _commands(jobs[job])
+
+
+def test_the_other_machines_part_lands_beside_the_release_jobs_own_and_not_on_it():
+    """`release` builds its part at the artifact's own path, after what it was handed is unpacked."""
+    text = PLANNED.replace("produces: { test-result: runs-arm64 }, with: { platform: linux/arm64 }", "produces: { test-result: runs-arm64 }")
+    steps = _jobs(text)["release"]["steps"]
+    where = {step["name"]: step.get("working-directory") for step in steps if str(step.get("name", "")).startswith("Take ")}
+    assert where[f"Take app-oci@{BEFORE} into build/cells/{BEFORE}"] == f"build/cells/{BEFORE}"
+    assert where[f"Take runs-arm64@{BEFORE} into build/cells/{BEFORE}"] == f"build/cells/{BEFORE}"
+    assert where["Take bin-arm64 into the checkout"] is None
+
+
+def test_the_parts_are_joined_before_the_tag_is_cut_on_a_real_run_and_on_a_dry_run():
+    steps = _jobs(PLANNED)["release"]["steps"]
+    lines = [str(step.get("run", "")) for step in steps]
+    joined = lines.index("exec ./demo.sh release push --tag \"$RELEASE_VERSION\" --dry-run")
+    assert "if" not in steps[joined] and "GITHUB_TOKEN" not in steps[joined].get("env", {})
+    assert joined < next(at for at, line in enumerate(lines) if "./demo.sh release tag" in line)
+    assert joined > next(at for at, line in enumerate(lines) if "test runs-amd64" in line)
+
+
+def test_a_release_with_no_part_from_elsewhere_rehearses_no_push():
+    text = PLANNED.replace("native: [linux/arm64]", "timeout_minutes: 90")
+    assert not any("--dry-run" in each for each in _commands(_jobs(text)["release"]))
+
+
+def test_a_check_planned_after_the_push_is_refused_and_both_are_named():
+    text = PLANNED.replace("test probe-arm64,", "", 1).replace("release push, publish]", "release push, test probe-arm64, publish]")
+    with pytest.raises(ValueError, match="'test probe-arm64' comes after 'release push'"):
+        _text(text)
+
+
+def test_a_command_that_makes_a_file_runs_once_though_its_platform_is_the_machines():
+    text = PLANNED.replace("with: { image: \"busybox:1\", argv: [make] }", "with: { image: \"busybox:1\", argv: [make], platform: native }")
+    jobs = _jobs(text)
+    assert "build fixture" in _short(jobs["release"]) and "build fixture" not in _short(jobs[BEFORE])
+
+
+def test_a_products_own_task_for_the_machines_own_platform_runs_on_every_machine():
+    text = PLANNED.replace("probe-arm64: { task: probe, with: { platform: linux/arm64 }", "probe-arm64: { task: probe, with: { platform: native }")
+    jobs = _jobs(text)
+    assert "test probe-arm64" in _commands(jobs[BEFORE]) and "test probe-arm64" in _commands(jobs["release"])
+
+
+def test_such_a_task_alone_makes_no_machine():
+    text = DEMO.replace("\nartifacts:\n", "\ntasks:\n  probe: { impl: \"test_release_native_platforms:probe\", help: \"Ask.\", unattended: true }\nartifacts:\n", 1)
+    text = text.replace("  test:\n    commands:\n", "  test:\n    commands:\n      probe: { task: probe, with: { platform: native } }\n", 1)
+    jobs = _jobs(text.replace("depends_on: [check, notes, tag]", "depends_on: [check, notes, test probe, tag]"))
+    assert BEFORE not in jobs and "test probe" in _commands(jobs["release"])
+
+
+def test_a_mount_of_the_directory_above_what_the_plan_makes_is_refused_too():
+    text = PLANNED.replace("with: { platform: linux/arm64 }, ci: { skip: \"the release\" } }\n      probe-amd64",
+                           "with: { platform: linux/arm64, mount: \"build:/work\" }, ci: { skip: \"the release\" } }\n      probe-amd64")
+    with pytest.raises(ValueError, match="'test runs-arm64' mounts 'build', which holds what 'release notes' makes"):
+        _text(text)
+
+
+def test_the_native_job_holds_no_write_scope_whatever_its_commands_ask_for(monkeypatch):
+    asked = cipipeline.scopes_of
+    monkeypatch.setattr(cipipeline, "scopes_of", lambda spec: {**asked(spec), "checks": "write"})
+    assert "write" not in _jobs(PLANNED)[BEFORE]["permissions"].values()
