@@ -64,7 +64,10 @@ def servers(tmp_path_factory):
                        check=True, capture_output=True)
         found = types.SimpleNamespace(here=here, https=f"https://{number}:8443")
         _docker("exec", "-d", name, "python", "/here/forward.py", "/here", found.https, json.dumps(nexusclient.PROBES))
-        time.sleep(2)
+        until = time.monotonic() + 120
+        while not (here / "ready").exists():
+            assert time.monotonic() < until, "the stand-in did not start"
+            time.sleep(0.5)
         yield found
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
@@ -449,25 +452,44 @@ def test_nuget_loads_through_the_server_and_the_products_file_stays(lab, config)
     assert not config or (lab.root / "nuget.config").read_text() == config
 
 
-def test_nuget_is_led_until_the_product_adds_a_source_of_its_own(lab):
-    # arrange
+def test_nuget_loads_the_packs_of_the_sdk_through_the_server_too(lab):
+    # arrange: a program for an older .NET than the SDK's, with its runtime in it
+    (lab.root / "demo.csproj").write_text(PROJECT.replace("net9.0", "net8.0").replace("</PropertyGroup>",
+                                          "<OutputType>Exe</OutputType><SelfContained>true</SelfContained></PropertyGroup>"))
+    (lab.root / ".gitignore").write_text("build/\nobj/\n")
+    (lab.root / "all.pem").write_text(_public_certificates() + (lab.root / "ca.pem").read_text())
+
+    # act
+    rc = _run(DOTNET, "dotnet", "restore", "-r", "linux-x64", SSL_CERT_FILE="/work/all.pem", NUGET_PACKAGES="/tmp/n")
+
+    # assert
+    asked = _asked(lab)
+    assert rc == 0
+    for pack in ("microsoft.netcore.app.ref", "microsoft.netcore.app.runtime.linux-x64"):
+        assert f"/repository/nuget/v3/content/0/{pack}/8.0." in asked
+
+
+def test_nuget_is_led_until_the_product_adds_a_source_of_its_own(lab, capfd):
+    # arrange: without NuGet's cache of downloads, which would hide who is asked
+    restore = ["dotnet", "restore", "--force", "--no-http-cache"]
     (lab.root / "demo.csproj").write_text(PROJECT)
     (lab.root / ".gitignore").write_text("build/\nobj/\n")
     (lab.root / "all.pem").write_text(_public_certificates() + (lab.root / "ca.pem").read_text())
     trust = {"SSL_CERT_FILE": "/work/all.pem"}
 
     # act: the first run writes NuGet's own file into the home
-    first = _run(DOTNET, "dotnet", "restore", NUGET_PACKAGES="/tmp/n", **trust)
+    first = _run(DOTNET, *restore, NUGET_PACKAGES="/tmp/n", **trust)
     (lab.server.here / "asked").unlink()
-    second = _run(DOTNET, "dotnet", "restore", "--force", NUGET_PACKAGES="/tmp/n", **trust)
+    second = _run(DOTNET, *restore, NUGET_PACKAGES="/tmp/n", **trust)
     led = _asked(lab)
     (lab.server.here / "asked").unlink()
     added = _run(DOTNET, "dotnet", "nuget", "add", "source", "/work/mine", "--name", "mine", **trust)
     (lab.root / "mine").mkdir()
-    third = _run(DOTNET, "dotnet", "restore", "--force", NUGET_PACKAGES="/tmp/n", **trust)
+    third = _run(DOTNET, *restore, NUGET_PACKAGES="/tmp/n", **trust)
 
     # assert
     assert [first, second, added, third] == [0] * 4 and "/repository/nuget/" in led and _asked(lab) == ""
+    assert "git ignores build/home/.nuget/NuGet/NuGet.Config" in capfd.readouterr().out
 
 
 # --- build:image ------------------------------------------------------------------------------------------------
@@ -513,6 +535,34 @@ def test_a_build_loads_through_the_server_and_the_image_does_not_know_it(lab, mo
     left = subprocess.run(["docker", "run", "--rm", lab.tag, "grep", "-rl", "--exclude-dir=proc", "--exclude-dir=sys", number, "/app",
                            "/usr/local/etc", "/root"], capture_output=True, text=True).stdout
     assert left == ""
+
+
+@pytest.mark.parametrize(("tool", "mount", "line", "loaded"), [
+    (MAVEN, "id=simplon-maven,target=/root/.m2/settings.xml", f"MAVEN_OPTS='{STORE}' mvn -B validate",
+     "/repository/maven-central/org/junit/junit-bom/5.11.4/junit-bom-5.11.4.pom"),
+    (GRADLE, "id=simplon-gradle,target=/root/.gradle/init.d/simplon.gradle",
+     f"GRADLE_USER_HOME=/root/.gradle GRADLE_OPTS='{STORE}' gradle -q --no-daemon load", "/repository/maven-central/org/hamcrest/hamcrest/2.2/"),
+    (DOTNET, "id=simplon-nuget,target=/root/.nuget/NuGet/NuGet.Config", "SSL_CERT_FILE=/work/all.pem dotnet restore",
+     "/repository/nuget/v3/content/0/newtonsoft.json/13.0.3/"),
+])
+def test_the_mounts_the_page_shows_lead_the_other_three_there(lab, tool, mount, line, loaded):
+    # arrange
+    if tool is DOTNET:
+        (lab.root / "demo.csproj").write_text(PROJECT)
+        (lab.root / "all.pem").write_text(_public_certificates() + (lab.root / "ca.pem").read_text())
+    else:
+        _java_trusts(lab, tool)
+        (lab.root / "pom.xml").write_text(POM) if tool is MAVEN else _gradle(lab)
+    page = (Path(__file__).parents[2] / "site" / "content" / "how" / "manifest.md").read_text(encoding="utf-8")
+    assert f"RUN --mount=type=secret,{mount} " in page
+    (lab.root / "Dockerfile").write_text(f"FROM {tool}\nUSER root\nWORKDIR /work\nCOPY . .\n"
+                                         f"RUN --mount=type=secret,{mount} {line} # {lab.tag}\n")
+
+    # act
+    rc = image.build(name="app")
+
+    # assert
+    assert rc == 0 and loaded in _asked(lab)
 
 
 def test_gradle_in_an_image_build_finds_offline_what_an_earlier_layer_loaded(lab, monkeypatch):
