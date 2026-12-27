@@ -92,7 +92,7 @@ vcs_submodules typeOf simplon.pipeline.CatalogueTask {
   key = "vcs:submodules"
   body = "simplon.tasks.vcs:submodules"
   help = "Initialise the repository's git submodules"
-  details = "Runs git submodule update --init for all of .gitmodules, which a fresh clone needs."
+  details = "Runs git submodule update --init for all of .gitmodules, which a fresh clone needs. A submodule that stands on a branch or another commit goes back to the commit the repository records. Submodules inside a submodule are not initialised."
   unattended = true
 }
 

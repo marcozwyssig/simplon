@@ -287,12 +287,21 @@ def commit(message: str) -> int:
 
 def init_submodules() -> int:
     """`git submodule update --init`: every submodule `.gitmodules` lists, which a fresh worktree or clone needs.
-    git does nothing on a checkout that has them, so this composes as a plain CLI command. No path is named (si#1387):
-    which submodules there are is the product's own, and `.gitmodules` says it. git answers 0 where that file is
-    missing, which would read as "initialised", so that case is red here."""
+    On a checkout that has them git puts each back on the commit the repository records, so one that stands on a branch
+    leaves it; a submodule's own submodules are not initialised. No path is named (si#1387): which submodules there are
+    is the product's own, and `.gitmodules` says it. git answers 0 where that file is missing or names none the
+    repository records, which would read as "initialised", so both are red here."""
     _require("git")
     if not (ROOT / ".gitmodules").is_file():
         log.error(f"{ROOT} has no .gitmodules, so there is no submodule to initialise; take the command out of the manifest")
+        return 1
+    listed = git(ROOT, "submodule", "status")
+    if not listed.ok:
+        log.error(f"git submodule status failed: {listed.err.strip()}")
+        return 1
+    if not listed.out.strip():
+        log.error(f"{ROOT} records no submodule, whatever its .gitmodules says, so there is none to initialise; add one "
+                  f"with `git submodule add`, or take the command out of the manifest")
         return 1
     done = git(ROOT, "submodule", "update", "--init")
     if not done.ok:
