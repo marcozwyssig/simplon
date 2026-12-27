@@ -52,6 +52,10 @@ publish (si#672). A product with a `proxmox:` carrier that installs something co
   ([how](../../how/manifest/#nexus-on-a-carrier---the-networks-package-server)). A person accepts its licence in the browser;
   simplon never does. `support nexus status` shows how much of the edition's limits is used and when its certificate ends. Nothing but
   pip loads through it yet: the builds follow with si#1054.
+- **The carrier's firewall stands in the manifest** (si#1409): `proxmox: firewall: [{ ports: [80, 443], from: 192.0.2.0/24 }]`. Nobody else gets
+  in. A product that made its rules by hand moves them there and removes them in Proxmox before the next `deploy carrier`, which restarts
+  the container once. Without `firewall:` nothing changes, and a switch set by hand now stays
+  ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)).
 - **`deploy carrier` knows whom it talks to** (si#1410). `proxmox: ca_file:` names the authority that signed Proxmox's certificate, in
   place of `insecure: true`. The container's SSH host key is compared with the log of its creation, kept, and
   checked in every run ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)).

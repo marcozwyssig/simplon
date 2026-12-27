@@ -1,4 +1,4 @@
-"""The one question the kernel asks Proxmox before a carrier is built (si#5).
+"""What the kernel reads from Proxmox around a carrier (si#5): it changes nothing there.
 
 WHY THIS MODULE IS SMALL ON PURPOSE. Making the carrier is Pulumi's job and configuring it is Ansible's;
 neither is reimplemented here. What is here is the check that turns a failure arriving three minutes
@@ -240,3 +240,35 @@ def created_keys(endpoint: str, token: str, node: str, vmid: int, *, insecure: b
                  insecure=insecure, ca=ca)
     texts = [str(line.get("t", "")) for line in lines if isinstance(line, dict)] if isinstance(lines, list) else []
     return frozenset(found.group(1) for found in map(_MADE_KEY.match, texts) if found)
+
+
+class Firewall(NamedTuple):
+    """The firewall of one container as Proxmox holds it (si#1409): its options, whether the interface asks for it, its rules."""
+
+    options: dict[str, str]
+    interface: bool
+    rules: tuple[dict, ...]
+
+    @property
+    def in_force(self) -> bool:
+        """Whether it filters, as far as the container decides that; the datacenter's switch comes on top."""
+        return self.interface and self.options.get("enable") == "1"
+
+
+def firewall(endpoint: str, token: str, node: str, vmid: int, *, insecure: bool, ca: str = "") -> Firewall:
+    """What stands in the firewall of this container. Reading it takes VM.Audit on it."""
+    at = f"/nodes/{node}/lxc/{vmid}"
+    options, rules, config = (_get(endpoint, token, f"{at}{path}", insecure=insecure, ca=ca)
+                              for path in ("/firewall/options", "/firewall/rules", "/config"))
+    if not isinstance(options, dict) or not isinstance(rules, list) or not isinstance(config, dict):
+        raise ProxmoxError(f"{endpoint} did not answer with the firewall of container {vmid} on node '{node}'")
+    return Firewall({str(key): str(value) for key, value in options.items() if key != "digest"},
+                    "firewall=1" in str(config.get("net0", "")).split(","), tuple(rules))
+
+
+def datacenter_firewall(endpoint: str, token: str, *, insecure: bool, ca: str = "") -> bool:
+    """Whether the firewall is on for the datacenter, without which no container's applies. Takes Sys.Audit on `/`."""
+    options = _get(endpoint, token, "/cluster/firewall/options", insecure=insecure, ca=ca)
+    if not isinstance(options, dict):
+        raise ProxmoxError(f"{endpoint} did not answer with the options of the datacenter's firewall")
+    return str(options.get("enable", 0)) == "1"

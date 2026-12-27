@@ -4329,6 +4329,9 @@ carriers:
       memory: 2048
       disk: 4
       ssh_key: "ssh-ed25519 AAAAC3Nz... you@host"
+      firewall:                 # who gets in; left out, the kernel leaves the firewall alone
+        - { ports: [80, 443], from: 192.0.2.0/24 }
+        - { ports: [22, 9443], from: [192.0.2.10, 192.0.2.11] }
     portainer:
       url_from: PORTAINER       # a PREFIX, never a value
       endpoint: 1               # Portainer's own id; 1 is what a single-host install has
@@ -4437,6 +4440,33 @@ the run is red. For a container that was rebuilt on purpose, delete the file and
   only the tasks it started itself.
 - Measured with a real SSH server and the pinned Ansible image. The log was read off Proxmox's source, and its form is not measured
   against a real Proxmox.
+
+**`firewall:` says who gets in, and nobody else does** (si#1409). Each rule lets the networks under `from:` in at the TCP ports under
+`ports:`. `from: 0.0.0.0/0` is everybody, for IPv4; `from: ::/0` for IPv6. `deploy carrier` writes the rules into the container's
+firewall in Proxmox, sets what comes in to DROP, and switches the firewall on for the container and its interface. What goes out stays
+free. A second run changes nothing, and one after somebody changed a declared rule in Proxmox puts it back. A switch
+turned off at the interface is named and not set again.
+
+- **Left out, the firewall is not touched**, also a switch set by hand. Until 0.95.0 the kernel could switch that off again: in the run
+  after one that had changed the container.
+- **The first run with `firewall:` restarts the container**, because its interface changes. Where the switch was set by hand it can restart
+  too: Pulumi compares with its own state, which may not know the switch.
+- **Rules made by hand are never replaced.** The run stops before it changes anything and names them, and options such as an outgoing
+  DROP too. Write what is to stay into `firewall:`, remove them in Proxmox, and run again.
+- **The machine that runs the command has to get in**, at 22 for SSH and at 9443 for Portainer. A `firewall:` that opens one of them to
+  nobody is refused at load. After the change the run connects to both. When it gets no answer, it switches a firewall that was off
+  before the run off again. One that was on stays on: correct the rule and run again, which goes through Proxmox and not through the
+  container.
+- **The switch for the datacenter is yours.** Without it Proxmox applies no rule at all, and with it the firewall of every guest that has
+  one. The kernel never sets it. When it is off, the run sets everything else up and is red at its end. When the token may not see it, the
+  run warns.
+- **Striking `firewall:` leaves it as it is in Proxmox**, rules and switch. To declare it again later, remove the rules there first.
+- The shared proxy answers at 80 and 443. When a carrier with `proxy:` opens one of them to nobody, the run warns. Nexus stands behind that
+  proxy and needs no port of its own.
+- **What the token needs:** `VM.Audit` and `VM.Config.Network` on the container, and `Sys.Audit` on `/` to see the datacenter's switch.
+
+Measured with the pinned Pulumi image against a stand-in for Proxmox's API that keeps what it is sent. The rights and the 10 seconds
+Proxmox takes to apply a change were read off its source. **Not measured:** a real Proxmox, and so whether a packet is dropped.
 
 **A lower-case prefix is accepted.** `token_from: proxmox` reading `proxmox_API_TOKEN` is legal on every
 platform the kernel runs on, and a rule against it was written and struck: it would have refused a

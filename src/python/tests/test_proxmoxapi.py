@@ -185,3 +185,30 @@ def test_the_keys_proxmox_made_are_read_from_the_log_of_the_last_creation(monkey
     assert "vmid=100" in asked[0] and "typefilter=vzcreate" in asked[0]
     if tasks:
         assert "UPID%3Anew%3A" in asked[1], "the older container of the same number is not this one"
+
+
+# --- si#1409: the firewall ------------------------------------------------------------------------------
+
+def test_the_firewall_of_a_container_is_read_with_its_interfaces_switch(monkeypatch):
+    answers = {"/nodes/n/lxc/100/firewall/options": {"enable": 1, "policy_in": "DROP"},
+               "/nodes/n/lxc/100/firewall/rules": [{"pos": 0, "dport": "22"}],
+               "/nodes/n/lxc/100/config": {"net0": "name=eth0,bridge=vmbr0,firewall=1,type=veth"},
+               "/cluster/firewall/options": {}}
+    monkeypatch.setattr(proxmoxapi, "_get", lambda endpoint, token, path, **kw: answers[path])
+
+    found = proxmoxapi.firewall("https://pve.example.org", "tok", "n", 100, insecure=False)
+    answers["/nodes/n/lxc/100/config"] = {"net0": "name=eth0,bridge=vmbr0,type=veth"}
+    without = proxmoxapi.firewall("https://pve.example.org", "tok", "n", 100, insecure=False)
+
+    assert found.in_force and found.options["policy_in"] == "DROP" and found.rules[0]["dport"] == "22"
+    assert not without.interface and not without.in_force
+    assert proxmoxapi.datacenter_firewall("https://pve.example.org", "tok", insecure=False) is False
+
+
+def test_an_answer_that_is_no_firewall_is_not_read_as_one_without_rules(monkeypatch):
+    monkeypatch.setattr(proxmoxapi, "_get", lambda *a, **k: None)
+
+    with pytest.raises(proxmoxapi.ProxmoxError):
+        proxmoxapi.firewall("https://pve.example.org", "tok", "n", 100, insecure=False)
+    with pytest.raises(proxmoxapi.ProxmoxError):
+        proxmoxapi.datacenter_firewall("https://pve.example.org", "tok", insecure=False)

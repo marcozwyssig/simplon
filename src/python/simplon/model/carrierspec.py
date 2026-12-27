@@ -45,6 +45,7 @@ general list stays the way out if a third arrives that it cannot carry.
 """
 from __future__ import annotations
 
+import ipaddress
 import re
 import urllib.parse
 from typing import Mapping, NamedTuple
@@ -71,7 +72,8 @@ KINDS = (LXC, VM)
 #: hand once forgets them. They are therefore not a field a product may get wrong - they are what a
 #: carrier IS, set by the kernel on every container it creates.
 PROXMOX_KEYS = ("endpoint", "token_from", "insecure", "ca_file", "node", "kind",
-                "template", "storage", "cores", "memory", "disk", "ssh_key")
+                "template", "storage", "cores", "memory", "disk", "ssh_key", "firewall")
+FIREWALL_KEYS = ("ports", "from")
 PORTAINER_KEYS = ("url_from", "endpoint", "insecure")
 #: si#781. `token_from:` is a PREFIX like Proxmox's: `token_from: COCKPIT` reads `COCKPIT_RUNNER_TOKEN`.
 RUNNER_KEYS = ("repository", "labels", "token_from")
@@ -118,6 +120,10 @@ DEFAULT_DISK_GB = 4
 DEFAULT_ENDPOINT = 1
 
 
+#: Where the kernel itself reaches a carrier it installs something on: over SSH, and on the port Portainer's image listens on.
+SSH_PORT = 22
+PORTAINER_PORT = 9443
+
 #: How long the proxy waits between writing an entry into the zone and asking for the certificate, and the most it may.
 DEFAULT_WAIT_S = 60
 
@@ -150,6 +156,9 @@ class Proxmox(NamedTuple):
 
     `ca_file` (si#1410) is the way without the weaker check: the certificate of the authority that signed Proxmox's, as a
     path from the product's root. It is trusted beside the authorities the system knows.
+
+    `firewall` (si#1409) is who gets in: a TCP port and one network each, and nobody else. None is a carrier that says
+    nothing about its firewall, which the kernel then leaves alone; an empty one lets nobody in.
     """
 
     node: str
@@ -164,6 +173,7 @@ class Proxmox(NamedTuple):
     disk: int = DEFAULT_DISK_GB
     ssh_key: str = ""
     ca_file: str = ""
+    firewall: "tuple[tuple[int, str], ...] | None" = None
 
 
 class Portainer(NamedTuple):
@@ -345,6 +355,14 @@ def _carrier(name: str, spec: object, where: str) -> Carrier:
                 f"the kernel makes, by `deploy carrier`; add the `proxmox:` half, or register the runner "
                 f"on a machine you built yourself by hand")
         runner = _runner(_block(spec, "runner", RUNNER_KEYS, where), name, where)
+
+    if machine is not None and machine.firewall is not None:
+        needed = [SSH_PORT] * ("portainer" in spec or runner is not None) + [PORTAINER_PORT] * ("portainer" in spec)
+        shut = [port for port in needed if port not in {port for port, _ in machine.firewall}]
+        if shut:
+            raise ValueError(f"{where}'s `proxmox: firewall:` lets nobody in at port {', '.join(map(str, shut))}, where "
+                             f"`deploy carrier` reaches the carrier ({SSH_PORT} is SSH, {PORTAINER_PORT} Portainer). Add it, "
+                             f"`from:` the machine that runs the command")
 
     certificates = None
     if "proxy" in spec:
@@ -669,7 +687,42 @@ def _proxmox(block: Mapping, node: str, kind: str, where: str) -> Proxmox:
         disk=_positive(block, "disk", DEFAULT_DISK_GB, where),
         ssh_key=str(block.get("ssh_key", "")).strip(),
         ca_file=ca_file,
+        firewall=_firewall(block["firewall"], f"{where}'s `proxmox: firewall:`") if "firewall" in block else None,
     )
+
+
+def _firewall(raw: object, at: str) -> tuple[tuple[int, str], ...]:
+    """Who gets in, as one port and one network each (si#1409): Proxmox takes no IPv4 beside IPv6 in one rule, and no more
+    than 15 ports."""
+    if not isinstance(raw, (list, tuple)) or not all(isinstance(rule, Mapping) for rule in raw):
+        raise ValueError(f"{at} must be a list of rules such as `{{ ports: [80, 443], from: 192.0.2.0/24 }}`, got {raw!r}. "
+                         f"Leave it out and the kernel leaves the firewall alone")
+    opened: dict[tuple[int, str], None] = {}
+    for rule in raw:
+        unknown = sorted(str(key) for key in rule if key not in FIREWALL_KEYS)
+        if unknown:
+            raise ValueError(f"{at}: a rule does not take {', '.join(unknown)}, it takes {', '.join(FIREWALL_KEYS)}. Every "
+                             f"rule is for TCP and lets in; everything else stays out")
+        ports, sources = rule.get("ports"), rule.get("from")
+        # "80" is what firn writes for `ports = 80, 443` in a model
+        if not isinstance(ports, (list, tuple)) or not ports or not all(
+                str(port).isdecimal() and 1 <= int(str(port)) <= 65535 for port in ports):
+            raise ValueError(f"{at}: `ports:` must be a list of numbers from 1 to 65535, got {ports!r}")
+        if not sources:
+            raise ValueError(f"{at}: the rule for {', '.join(map(str, ports))} names no `from:`, so nothing says who may "
+                             f"in. `from: 0.0.0.0/0` is everybody")
+        for source in sources if isinstance(sources, (list, tuple)) else [sources]:
+            try:
+                network = ipaddress.ip_network(str(source))
+            except ValueError as error:
+                raise ValueError(f"{at}: {source!r} is no network ({error}); write it as `192.0.2.0/24`, or `192.0.2.7` "
+                                 f"for one machine") from None
+            if "%" in str(source):
+                raise ValueError(f"{at}: {source!r} is no network Proxmox knows: what follows the `%` is an interface of one "
+                                 f"machine")
+            one = network.num_addresses == 1
+            opened.update({(int(str(port)), str(network.network_address if one else network)): None for port in ports})
+    return tuple(opened)
 
 
 def declared(data: Mapping[str, object], source: str = "manifest") -> dict[str, Carrier]:

@@ -71,9 +71,15 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 717 | nothing - the declaration had no working meaning |
-| expression rule | 98 | something it could otherwise have said |
-| **all load-time refusals** | **815** | |
+| diagnosis | 722 | nothing - the declaration had no working meaning |
+| expression rule | 100 | something it could otherwise have said |
+| **all load-time refusals** | **822** | |
+
+si#1409 added five diagnoses and two expression rules around a carrier's `proxmox: firewall:`. The diagnoses: a rule without ports or without a network
+Proxmox takes. The expression rules: a key a rule does not take, and a firewall that lets nobody in at port 22 or 9443 of a carrier the
+kernel installs something on. At 22 it could install nothing; one shut at 9443 would work where Portainer is reached some
+other way, and opens that port for one machine. **Rejected:** working out this machine's own address and refusing rules without it. A
+router on the way changes the address, so it would refuse firewalls that work; the run asks the container instead.
 
 si#1410 added one diagnosis: `insecure: true` beside a `ca_file:` on a carrier's `proxmox:`, where nobody would ever ask the authority.
 
@@ -743,7 +749,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 90 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 92 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 8 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

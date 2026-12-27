@@ -162,9 +162,9 @@ root has reason to. A module in there that **no** coordinate names is innards (`
 `homebrewclosure` measures a wheel's install closure in the pinned brew image; only `build:homebrew-formula`'s
 body calls it.
 `proxmoxapi` arrived as a demotion rather than as a new module: it was written beside `cli.py`, where
-a library lives, and this rule moved it. It asks Proxmox one question — can this node really put a
-container on this storage — so that a carrier's mistake is a refusal naming a line instead of an HTTP
-500 three minutes into a provider run. Only `deploy:carrier`'s body calls it. `profiles` is the clearest
+a library lives, and this rule moved it. It only reads: whether this node can put a container on this storage,
+so that a carrier's mistake is a refusal naming a line instead of an HTTP 500 three minutes into a provider
+run, and the container's address, host keys (si#1410) and firewall (si#1409). Only `deploy:carrier`'s body calls it. `profiles` is the clearest
 case of the rule: it is the language table `support:toolchain` reads while
 writing a ready-made configuration into a product's manifest, so it is reached through that coordinate
 and never named by one of its own. That split is derived from `catalogue.yaml`, not declared, so it
