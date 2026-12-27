@@ -754,6 +754,8 @@ terminal and on the workflow run's page:
 `[the product root]`. A test that only one module has keeps its name, and so does everything in a product with one module.
 Two result files with one test from any other place are numbered, `[2]`. Raw Allure results are the exception where the
 level is green: two of one history id are then one test run again, and allure shows the first as its retry.
+On a red level a test that was retried therefore shows as two, and the number follows the names of the files, not the
+order in which they ran.
 
 **Only this run's results are in it.** A run is one start of the launcher with every step of its plan. `test report`
 typed on its own has no run behind it: it takes what each level left last and gives the time of each. A command
