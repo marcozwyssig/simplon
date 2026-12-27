@@ -23,7 +23,7 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
-## 0.93.0
+## 0.92.0
 
 This is M4.1 (the gaps the products work around).
 
@@ -67,8 +67,8 @@ commits the result.
   elsewhere inside `src/adoc`. It refuses nothing, and a tree without `src/adoc` sees no change
   ([the parts, what docToolchain needs, and how to move](../../how/manifest/#an-asciidoc-document)).
 
-**Also in this release:** the kernel pins its own 0.92.0 image (TODO-PIN-PR: the number of the pin pull request that
-follows v0.92.0).
+**Also in this release:** the kernel pins its own 0.91.0 image (TODO-PIN-PR: the number of the pin pull request that
+follows v0.91.0).
 
 ## 0.91.0
 
