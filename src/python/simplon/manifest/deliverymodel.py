@@ -44,6 +44,11 @@ Path = tuple[str | int, ...]
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(-[A-Za-z0-9_]+)*")
 _VALUE = "simplon.pipeline.Value"
 _AREAS = ("ci", "cd", "support")
+#: The kernel's packages a product's model imports (si#1363). A name that stands in two of them stays written in full,
+#: and no further one may join (`test_no_further_name_stands_in_two_packages_a_model_imports`).
+IMPORTABLE = ("catalogue", "manifest", "pipeline", "vocabulary")
+#: What is no name in a model's text: strings and comments.
+_NO_NAME = re.compile(r'"""(?s:.*?)"""|"(?:[^"\\\n]|\\.)*"|//[^\n]*')
 
 
 class Exported(NamedTuple):
@@ -711,6 +716,17 @@ def export(text: str, document: Mapping[str, object], catalogue: Catalogue) -> E
 
 
 # --- the comparison ------------------------------------------------------------------------------------------------
+
+def with_imports(model: str) -> str:
+    """`model`, in full names, with an `import` for each of the kernel's packages it names. `firn fmt` then writes the
+    names short (firn v0.30.0 on; one before it takes the imports away again). An import nothing needs is a warning at
+    every start, so the text says which, and it is the text of a first `fmt`, which writes out every class."""
+    names = _NO_NAME.sub("", model)
+    lines = [f"import simplon.{package}.*" for package in IMPORTABLE if f" simplon.{package}." in names]
+    lines = [line for line in lines if line not in names]
+    return re.sub(r"^package .*$", lambda found: "\n".join([found.group(), *lines]), model, count=1,
+                  flags=re.MULTILINE)
+
 
 def difference(old: object, new: object, ordered: Mapping[Path, tuple[str, ...]], path: Path = ()) -> str:
     """The first path at which two documents differ, with what differs; "" when they are the same. Types count (`1` is

@@ -286,7 +286,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.27.1
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
         run: |
           set -euo pipefail
           if [ -z "${IMAGES//[[:space:]]/}" ]; then
@@ -905,7 +905,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.27.1
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
         run: |
           set -euo pipefail
           if [ -z "${IMAGES//[[:space:]]/}" ]; then
@@ -1321,7 +1321,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.27.1
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
         run: |
           set -euo pipefail
           if [ -z "${IMAGES//[[:space:]]/}" ]; then
@@ -1818,7 +1818,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.27.1
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
         run: |
           set -euo pipefail
           if [ -z "${IMAGES//[[:space:]]/}" ]; then
@@ -2372,7 +2372,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.27.1
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
         run: |
           set -euo pipefail
           if [ -z "${IMAGES//[[:space:]]/}" ]; then
@@ -2823,7 +2823,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.27.1
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
         run: |
           set -euo pipefail
           if [ -z "${IMAGES//[[:space:]]/}" ]; then
@@ -3357,7 +3357,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.27.1
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
         run: |
           set -euo pipefail
           if [ -z "${IMAGES//[[:space:]]/}" ]; then

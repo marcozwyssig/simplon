@@ -3,6 +3,7 @@
 Without firn: these hold the exporter, the comparison and the files a start hands to firn. That firn makes the same
 manifest of the model is `test_modelmigrate_e2e.py`. AAA throughout.
 """
+import re
 from pathlib import Path
 
 import pytest
@@ -339,3 +340,33 @@ def test_the_editors_project_points_at_what_a_start_stages():
 def test_simplons_own_model_has_the_editors_project_a_migration_writes():
     root = Path(__file__).resolve().parents[3]
     assert (root / modelfiles.PROJECT_DIR / "firn.toml").read_text(encoding="utf-8") == modelfiles.EDITOR_PROJECT
+
+
+# --- short names (si#1363) -----------------------------------------------------------------------------------------
+
+def test_a_model_imports_the_kernels_packages_it_names_and_no_other():
+    # arrange: one package is named only in a comment and one only in a text
+    model = ('// what simplon.layout.blueprint is for\npackage product.demo\n\ndemo typeOf simplon.manifest.Product {\n'
+             '  ci build typeOf simplon.pipeline.Group {\n    help = "see simplon.catalogue.build_image"\n  }\n}\n')
+
+    # act
+    out = deliverymodel.with_imports(model)
+
+    # assert: nothing else changes, and a second call finds nothing to add
+    added = "\nimport simplon.manifest.*\nimport simplon.pipeline.*"
+    assert out == model.replace("package product.demo", f"package product.demo{added}")
+    assert deliverymodel.with_imports(out) == out
+
+
+def test_no_further_name_stands_in_two_packages_a_model_imports():
+    """A short name two imported packages hold is an error in firn. `fmt` writes the two below in full, so no model has
+    them short; one more would turn a product red with a kernel bump that has written it short until then."""
+    declared: dict[str, set[str]] = {}
+    for path, content in modelfiles.kernel_files().files.items():
+        package = Path(path).parent.name
+        if path.endswith(".firn") and package in deliverymodel.IMPORTABLE:
+            for name in re.findall(r"^(?:enum )?([A-Za-z_][\w-]*)[^\n=]*\{", content.decode(), re.MULTILINE):
+                declared.setdefault(name, set()).add(package)
+
+    assert len(declared) > 100 and {"Product", "TaskCommand", "Image", "build_image"} <= set(declared)
+    assert {name for name, packages in declared.items() if len(packages) > 1} == {"Deploy", "Site"}

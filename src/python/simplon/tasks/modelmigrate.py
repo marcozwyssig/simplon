@@ -1,7 +1,8 @@
 """`support model migrate` (si#1219): this product's YAML manifest, turned into its delivery model.
 
 COMPARED BEFORE ANYTHING IS WRITTEN. The model goes into a throwaway firn project below the output root, `firn fmt`
-puts it into firn's canonical form, and `firn gen` writes the manifest from it with the template the kernel ships.
+puts it into firn's canonical form, twice: the first writes out every name, which says what to import, the second writes
+the names short (si#1363). Then `firn gen` writes the manifest from it with the template the kernel ships.
 That manifest has to be the YAML again: the same document, the same order wherever a name or a list is the author's,
 the same loaded manifest, and as many comments as before. Only then does the product get
 `src/firn/delivery/<product>.firn` and lose the YAML. On any difference nothing is written and the first differing path
@@ -98,8 +99,11 @@ def _checked(where: str, image: str, product: context.ProductContext, text: str)
         (project / path).parent.mkdir(parents=True, exist_ok=True)
         (project / path).write_bytes(content)
     _firn(where, image, project, ["fmt"])
+    written = project / modelfiles.PROJECT_DIR / f"{product.name}.firn"
+    written.write_text(deliverymodel.with_imports(written.read_text(encoding="utf-8")), encoding="utf-8")
+    _firn(where, image, project, ["fmt"])
     _firn(where, image, project, ["gen"])
-    model = (project / modelfiles.PROJECT_DIR / f"{product.name}.firn").read_text(encoding="utf-8")
+    model = written.read_text(encoding="utf-8")
     generated = project / kernel.output
     if not generated.is_file():
         raise _Stopped("firn ended with rc 0 and wrote no manifest")
