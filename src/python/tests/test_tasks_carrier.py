@@ -1094,7 +1094,7 @@ def _carrier_keys(monkeypatch, tmp_path):
     """What the container answers with and what Proxmox' log says, settable; returns the recogniser and the record."""
     state = {"presented": [OURS], "log": {carrier.fingerprint(_of(OURS)[1])}}
     monkeypatch.setattr(carrier, "_presented_keys", lambda address: {_of(key) for key in state["presented"]})
-    monkeypatch.setattr(carrier.proxmoxapi, "container_id", lambda *a, **k: 100)
+    monkeypatch.setattr(carrier, "_vmid", lambda *a, **k: 100)
     monkeypatch.setattr(carrier.proxmoxapi, "created_keys", lambda *a, **k: frozenset(state["log"]))
     work = tmp_path / "work"
     work.mkdir()
@@ -1291,7 +1291,7 @@ def _walled(monkeypatch, tmp_path):
     monkeypatch.setattr(carrier, "_managed", lambda *a: state["before"] is not NONE)
     monkeypatch.setattr(carrier, "_blocked", lambda address, ports: state["blocked"])
     monkeypatch.setattr(carrier.time, "sleep", lambda s: seen.append("waited"))
-    monkeypatch.setattr(carrier.proxmoxapi, "container_id", lambda *a, **k: 100)
+    monkeypatch.setattr(carrier, "_vmid", lambda *a, **k: 100)
     monkeypatch.setattr(carrier.proxmoxapi, "firewall",
                         lambda *a, **k: state["after"] if "on" in seen else state["before"])
     monkeypatch.setattr(carrier.proxmoxapi, "datacenter_firewall", datacenter)
@@ -1425,7 +1425,7 @@ def test_a_container_deleted_by_hand_is_named_with_the_way_out(_walled, monkeypa
     _others, seen = _walled
     _stub(monkeypatch, tmp_path, declared, seen)
     monkeypatch.setattr(carrier, "_pulumi", lambda *a, **k: pulumi)
-    monkeypatch.setattr(carrier.proxmoxapi, "container_id", lambda *a, **k: 0)
+    monkeypatch.setattr(carrier.proxmoxapi, "container_ids", lambda *a, **k: [])
     _state(tmp_path / carrier.STATE_DIR, declared.name, _container("2026-01-01T00:00:00Z"))
 
     assert carrier.up("prod") == 1
@@ -1446,10 +1446,12 @@ def test_a_container_of_this_name_the_state_does_not_know_stops_the_run_before_p
     assert carrier.up("prod") == 1
 
     said = capsys.readouterr()
+    assert "cut off while it made it" in said.out + said.err
     assert "107 on pve-3" in said.out + said.err and "hausportainer.json" in said.out + said.err
     assert "pulumi" not in seen
 
     _state(tmp_path / carrier.STATE_DIR, "hausportainer", _container("2026-01-01T00:00:00Z"))
+    monkeypatch.setattr(carrier.proxmoxapi, "container_ids", lambda *a, **k: [100])
     carrier.up("prod")
     assert "pulumi" in seen, "a container the state knows is this product's own"
 
@@ -1511,3 +1513,71 @@ def test_a_kept_key_without_the_time_of_its_container_may_be_of_one_this_command
 
     said = capsys.readouterr()
     assert "by this command or by somebody else" in said.out + said.err
+
+
+def test_a_run_that_was_cut_off_left_a_container_and_the_one_in_the_state_is_used(monkeypatch, tmp_path, capsys):
+    # arrange: Proxmox lists the left one first
+    asked: list = []
+    real = carrier._address
+    _stub(monkeypatch, tmp_path, CARRIER, [])
+    monkeypatch.setenv("PORTAINER_PASSWORD", "a-long-enough-password")
+    monkeypatch.setenv(carrier.SSH_PRIVATE_KEY_ENV, KEY)
+    monkeypatch.setattr(carrier, "_address", real)
+    monkeypatch.setattr(carrier.proxmoxapi, "container_ids", lambda *a, **k: [101, 102])
+    monkeypatch.setattr(carrier.proxmoxapi, "address", lambda e, t, n, vmid, **k: asked.append(vmid) or "192.0.2.50")
+    _state(tmp_path / carrier.STATE_DIR, "hausportainer", _container("2026-01-01T00:00:00Z", id="102"))
+
+    # act
+    rc = carrier.up("prod")
+
+    # assert
+    assert rc == 0 and asked == [102]
+    said = capsys.readouterr()
+    assert "101 on pve-2" in said.out + said.err and "left over" in said.out + said.err
+
+
+def test_the_number_of_a_carrier_is_the_one_in_the_state_and_only_while_proxmox_lists_it(monkeypatch, tmp_path):
+    there = [101, 102]
+    monkeypatch.setattr(carrier.proxmoxapi, "container_ids", lambda *a, **k: there)
+
+    def number():
+        return carrier._vmid(MACHINE, MACHINE.proxmox, "tok", "", tmp_path)
+
+    assert number() == 0
+    _state(tmp_path, "lab", _container("2026-01-01T00:00:00Z", id="102"))
+    assert number() == 102
+    there.remove(102)
+    assert number() == 0
+
+
+@pytest.mark.parametrize("pulumi", [0, 7])
+def test_a_container_nobody_confirmed_is_not_reported_as_there(monkeypatch, tmp_path, capsys, pulumi):
+    _stub(monkeypatch, tmp_path, MACHINE, [])
+    monkeypatch.setattr(carrier, "_pulumi", lambda *a, **k: pulumi)
+    _state(tmp_path / carrier.STATE_DIR, "lab", _container("2026-01-01T00:00:00Z"))
+
+    def silent(*a, **k):
+        raise carrier.proxmoxapi.ProxmoxError("no answer")
+    monkeypatch.setattr(carrier.proxmoxapi, "container_ids", silent)
+
+    assert carrier.up("prod") == (pulumi or 1)
+    said = capsys.readouterr()
+    assert "no answer" in said.out + said.err and "exists on" not in said.out + said.err
+
+
+def test_a_run_that_stops_before_its_end_has_said_what_the_firewall_lacks(_walled, monkeypatch, capsys):
+    # arrange
+    state, seen = _walled
+    behind = WALLED._replace(proxy=True)
+    monkeypatch.setattr(carrier, "_carrier_of",
+                        lambda document, env: (environments.Environment("prod", "portainer", ""), behind, behind.proxmox))
+    monkeypatch.setattr(carrier, "_ansible", lambda *a, **k: 3)
+    state["datacenter"] = False
+
+    # act
+    rc = carrier.up("prod")
+
+    # assert
+    assert rc == 3
+    said = capsys.readouterr()
+    assert "off for the datacenter" in said.out + said.err and "port 80 and 443" in said.out + said.err

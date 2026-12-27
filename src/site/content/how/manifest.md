@@ -4435,7 +4435,8 @@ before you delete the file.
 
 **A container that has the carrier's name and is not in Pulumi's state** stops the run before anything is made, with its number and node,
 because Proxmox would take a second one of the same name. If it is this carrier, bring the state file back. Otherwise rename or remove
-the container. The run finds it on every node, as far as the token sees it.
+the container. A run that was cut off while Proxmox made the container leaves one too: remove it. The run finds it on every node, as far as
+the token sees it. Once the state holds the carrier, the run uses that one by its number, and warns about another one of the same name on the node.
 
 **The container is recognised by its SSH host key** (si#1410). Proxmox makes new keys in each container it creates and writes their
 fingerprints into the log of that task. The first `deploy carrier` compares the key the container shows with that log, and keeps
@@ -4474,12 +4475,14 @@ interface, and you switch it on in Proxmox.
   before the run off again. One that was on stays on: correct the rule and run again, which goes through Proxmox and not through the
   container. A run that is stopped while it connects leaves the new firewall on, and the next one takes it for one that was on before.
 - **The switch for the datacenter is yours.** Without it Proxmox applies no rule at all, and with it the firewall of every guest that has
-  one. The kernel never sets it. When it is off, the run sets everything else up and is red at its end. When the token may not see it, the
-  run warns. Nothing is filtered while it is off, so such a run has not shown that this machine gets in. **Run the command again right
+  one. The kernel never sets it. When it is off, the run warns as soon as the container has its address, goes on, and is red at its end.
+  A run that stops before that, at the proxy or the package server for example, has only the warning. When the token may not see the switch,
+  the run warns. Nothing is filtered while it is off, so such a run has not shown that this machine gets in. **Run the command again right
   after the switch is on.**
 - **Striking `firewall:` leaves it as it is in Proxmox**, rules and switch. To declare it again later, switch the container's firewall off
   there first, then remove the rules, then run.
-- The shared proxy answers at 80 and 443. When a carrier with `proxy:` opens one of them to nobody, the run warns. Nexus stands behind that
+- The shared proxy answers at 80 and 443. When a carrier with `proxy:` opens one of them to nobody, the run warns as soon as the container
+  has its address. Nexus stands behind that
   proxy and needs no port of its own.
 - **What the token needs:** `VM.Audit` and `VM.Config.Network` on the container, and `Sys.Audit` on `/` to see the datacenter's switch.
 

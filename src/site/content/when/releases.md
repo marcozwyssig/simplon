@@ -63,7 +63,8 @@ new parameters, and there is a new task. A product with a `proxmox:` carrier tha
   ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)).
 - **`deploy carrier` knows whom it talks to** (si#1410). `proxmox: ca_file:` names the authority that signed Proxmox's certificate, in
   place of `insecure: true`. The container's SSH host key is compared with the log of its creation, kept, and
-  checked in every run ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)).
+  checked in every run. A checkout without Pulumi's state file now stops when the container is there, instead of making a second one
+  ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)).
 - **pip loads through that server** (si#1053) on a machine whose `DELIVERY_NEXUS_URL` is an `https://` address, in the launcher on both routes and for the venvs of
   the test suites. The server has to give a file first; otherwise one line says why and pip loads from the internet. When pip then
   fails all the same, it runs once more without the server. **Nothing uses a server that only speaks HTTP for content that is not

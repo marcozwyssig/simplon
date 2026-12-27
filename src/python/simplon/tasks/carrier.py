@@ -1388,7 +1388,7 @@ def _recognise(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token
                       f"rebuilt on purpose, by this command or by somebody else, delete that file and run this again")
             return 1
     else:
-        vmid = proxmoxapi.container_id(machine.endpoint, token, machine.node, carrier.name, insecure=machine.insecure, ca=ca)
+        vmid = _vmid(carrier, machine, token, ca, root / STATE_DIR)
         made = proxmoxapi.created_keys(machine.endpoint, token, machine.node, vmid, insecure=machine.insecure, ca=ca)
         checked = {(kind, key) for kind, key in shown if fingerprint(key) in made}
         if made and not checked:
@@ -1445,6 +1445,14 @@ def _managed(state: Path, name: str) -> bool:
 def _built(state: Path, name: str) -> str:
     """When Pulumi made the container, or nothing when it made none. Its number is no mark: Proxmox gives it out again."""
     return str(_resource(state, name, CONTAINER).get("created") or "")
+
+
+def _vmid(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token: str, ca: str, state: Path) -> int:
+    """The number of the container Pulumi made, or 0 when it made none or Proxmox lists none of that number and name.
+    By the number, because a run that was cut off may have left another container of the same name."""
+    made = int(str(_resource(state, carrier.name, CONTAINER).get("id") or 0))
+    listed = proxmoxapi.container_ids(machine.endpoint, token, machine.node, carrier.name, insecure=machine.insecure, ca=ca)
+    return made if made in listed else 0
 
 
 def _said(rule: "Mapping[str, object]") -> str:
@@ -1599,14 +1607,15 @@ def up(environment: str = "") -> int:
             log.error(f"Proxmox already has a container named '{carrier.name}' ({', '.join(f'{vmid} on {node}' for vmid, node in there)}), "
                       f"and Pulumi's state here does not hold it, so this run would make a second one. Nothing was changed. If "
                       f"it is this carrier, bring back {STATE_DIR}/{_stack(Path(), carrier.name)} as it was after the last run. "
-                      f"If it is not, or nobody needs it, rename or remove it in Proxmox. Then run this again")
+                      f"Or an earlier run was cut off while it made it; then remove it in Proxmox. If it is something else, "
+                      f"rename or remove it there. Then run this again")
             return 1
         return 0
 
     before: proxmoxapi.Firewall | None = None
 
     def firewall_now() -> "proxmoxapi.Firewall | None":
-        vmid = proxmoxapi.container_id(machine.endpoint, token, machine.node, carrier.name, insecure=machine.insecure, ca=ca)
+        vmid = _vmid(carrier, machine, token, ca, root / STATE_DIR)
         if not vmid:
             return None
         return proxmoxapi.firewall(machine.endpoint, token, machine.node, vmid, insecure=machine.insecure, ca=ca)
@@ -1652,6 +1661,26 @@ def up(environment: str = "") -> int:
             log.error(f"{said} Switching the firewall off again failed too, so it is still on")
         return 1
 
+    def datacenter() -> "bool | None":
+        """Whether the datacenter's switch is on, or None after saying that it is not known."""
+        try:
+            return proxmoxapi.datacenter_firewall(machine.endpoint, token, insecure=machine.insecure, ca=ca)
+        except proxmoxapi.ProxmoxError as error:
+            log.warn(f"whether the firewall is on at all is not known: {error}. Without the switch of the datacenter no rule "
+                     f"applies, and then this run has not shown that the firewall lets this machine in. The token needs "
+                     f"Sys.Audit on `/` to see it")
+            return None
+
+    def foretell() -> None:
+        """What the firewall lacks, said early: a run that stops at the proxy or the package server never reaches the end."""
+        closed = [port for port in (carrierproxy.HTTP_PORT, carrierproxy.HTTPS_PORT)
+                  if carrier.proxy and port not in {port for port, _ in machine.firewall or ()}]
+        if closed:
+            log.warn(f"`firewall:` lets nobody in at port {' and '.join(map(str, closed))}, where the shared proxy answers")
+        if datacenter() is False:
+            log.warn("the firewall does NOT apply: it is off for the datacenter. Nothing is filtered until somebody switches it "
+                     "on in Proxmox under Datacenter, Firewall, Options. This run goes on and is red at its end")
+
     def as_declared() -> int:
         try:
             now = firewall_now()
@@ -1664,16 +1693,8 @@ def up(environment: str = "") -> int:
             log.error(f"the firewall of carrier '{carrier.name}' is not as declared: {'; '.join(wrong)}. Run this again. An "
                       f"interface is switched on in Proxmox (Network, the interface, Firewall)")
             return 1
-        closed = [port for port in (carrierproxy.HTTP_PORT, carrierproxy.HTTPS_PORT)
-                  if carrier.proxy and port not in {port for port, _ in declared}]
-        if closed:
-            log.warn(f"`firewall:` lets nobody in at port {' and '.join(map(str, closed))}, where the shared proxy answers")
-        try:
-            on = proxmoxapi.datacenter_firewall(machine.endpoint, token, insecure=machine.insecure, ca=ca)
-        except proxmoxapi.ProxmoxError as error:
-            log.warn(f"whether the firewall is on at all is not known: {error}. Without the switch of the datacenter no rule "
-                     f"applies, and then this run has not shown that the firewall lets this machine in. The token needs "
-                     f"Sys.Audit on `/` to see it")
+        on = datacenter()
+        if on is None:
             return 0
         if not on:
             log.error("the firewall is as declared and does NOT apply: it is off for the datacenter. That switch is for every "
@@ -1690,20 +1711,22 @@ def up(environment: str = "") -> int:
                  f"{machine.node} ({machine.kind})")
         program = render(carrier, root)
         rc = _pulumi(carrier, machine, token, program, root / STATE_DIR, carrier.name, ca=ca)
-        if _gone(carrier, machine, token, ca, root / STATE_DIR):
-            return rc or 1
         if rc != 0:
             log.error(f"the carrier was not created (pulumi exited {rc}), so nothing was configured on it")
-        return rc
+        there = _there(carrier, machine, token, ca, root / STATE_DIR)
+        return rc or int(not there)
 
     def reached() -> int:
         nonlocal address
-        address = _address(carrier, machine, token, ca)
+        address = _address(carrier, machine, token, ca, root / STATE_DIR)
         if not address:
             log.error(f"carrier '{carrier.name}' has no address yet - it is created but its interface has "
                       f"not answered. Run this again in a moment; nothing was lost")
             return 1
-        return let_in() if machine.firewall is not None else 0
+        if machine.firewall is None:
+            return 0
+        foretell()
+        return let_in()
 
     def recognised() -> int:
         try:
@@ -1719,7 +1742,7 @@ def up(environment: str = "") -> int:
     halves = [name for name, half in (("portainer", carrier.portainer), ("runner", carrier.runner)) if half is not None]
     walled = machine.firewall is not None
     phases = [steps.Phase("storage", storage, f"The storage {machine.storage} takes a container"),
-              steps.Phase("name", known, f"No other container is named {carrier.name}")]
+              steps.Phase("container name", known, f"No other container is named {carrier.name}")]
     if walled:
         phases.append(steps.Phase("rules", replaceable, "No firewall rule made by hand would be replaced"))
     phases += [steps.Phase("machine", created, f"Pulumi creates {carrier.name} on {machine.node}")]
@@ -1837,33 +1860,38 @@ def _nexus_phases(carrier: carrierspec.Carrier, nexus: carrierspec.Nexus, secret
             steps.Phase("serving", lambda: within(serving), "Everybody can load one file of each repository")]
 
 
-def _gone(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token: str, ca: str, state: Path) -> bool:
-    """Whether Pulumi knows a container that Proxmox no longer has, said with the way out. The kernel makes no new one by
-    itself: a container on another node, or one the token may not see, gets the same answer."""
-    if not _resource(state, carrier.name, CONTAINER):
-        return False
+def _there(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token: str, ca: str, state: Path) -> bool:
+    """Whether Proxmox still has the container Pulumi knows, and when it has not, the way out. The kernel makes no new one
+    by itself: a container on another node, or one the token may not see, gets the same answer. Where Pulumi knows none,
+    what it said about this run stands."""
+    made = _resource(state, carrier.name, CONTAINER).get("id")
+    if not made:
+        return True
     try:
-        if proxmoxapi.container_id(machine.endpoint, token, machine.node, carrier.name, insecure=machine.insecure, ca=ca):
-            return False
+        listed = proxmoxapi.container_ids(machine.endpoint, token, machine.node, carrier.name, insecure=machine.insecure, ca=ca)
     except proxmoxapi.ProxmoxError as error:
-        log.warn(f"whether the container of carrier '{carrier.name}' is still there is not known: {error}")
-        return False    # what Pulumi said stands
-    stack = f"{STATE_DIR}/{_stack(Path(), carrier.name)}"
-    log.error(f"carrier '{carrier.name}' is gone from {machine.node}, or it was moved to another node, or this token may not see "
-              f"it, and Pulumi's state still holds it. Look in Proxmox first which of these it is. Only if the container was "
-              f"deleted, delete {stack} and run this again: that makes a new one")
+        log.error(f"whether the container of carrier '{carrier.name}' is there is not known: {error}. Run this again")
+        return False
+    left = [f"{vmid} on {machine.node}" for vmid in listed if str(vmid) != str(made)]
+    if len(left) == len(listed):
+        log.error(f"carrier '{carrier.name}' is gone from {machine.node}, or it was moved to another node, or this token may not "
+                  f"see it, and Pulumi's state still holds it. Look in Proxmox first which of these it is. Only if the container "
+                  f"was deleted, delete {STATE_DIR}/{_stack(Path(), carrier.name)} and run this again: that makes a new one")
+        return False
+    if left:
+        log.warn(f"Proxmox has more than one container named '{carrier.name}'. This command uses {made}, the one in Pulumi's "
+                 f"state. Probably left over from a run that was cut off: {', '.join(left)}. Look at it, and remove it in Proxmox")
     return True
 
 
-def _address(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token: str, ca: str = "") -> str:
+def _address(carrier: carrierspec.Carrier, machine: carrierspec.Proxmox, token: str, ca: str, state: Path) -> str:
     """The carrier's own IPv4, asked of Proxmox rather than guessed from a lease file.
 
     A container on DHCP has no address the manifest could carry, and the node knows it - which is the
     one piece of runtime truth this command needs and the only reason it asks twice.
     """
     try:
-        vmid = proxmoxapi.container_id(machine.endpoint, token, machine.node,
-                                       carrier.name, insecure=machine.insecure, ca=ca)
+        vmid = _vmid(carrier, machine, token, ca, state)
         if not vmid:
             log.error(f"no container named '{carrier.name}' on {machine.node}, though the "
                       f"carrier run reported success - which is a disagreement worth reading before "
