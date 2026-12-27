@@ -12,7 +12,9 @@ import pytest
 import yaml
 
 from simplon.adapters import githubpackages, instancerecord, library
-from simplon.manifest import context, environments
+from simplon.manifest import artifactsection, catalogue, context, environments
+from simplon.manifest import load as manifest_load
+from simplon.tasks import cipipeline, workflowgen
 from simplon.tasks import library as task
 
 COMPOSE = """services:
@@ -31,14 +33,14 @@ def document(**environment) -> dict:
         "deploy": {"kind": "server", "source": {"artifacts": "app"}},
         "artifacts": {"app": {"kind": "image", "registry": "registry.example.org", "repository": "shop",
                               "dockerfile": "Dockerfile"},
-                      "commands": {"kind": "directory", "registry": "localhost:5000", "repository": "shop-commands",
+                      "shop-library": {"kind": "directory", "registry": "localhost:5000", "repository": "shop-commands",
                                    "path": "build/library"}},
         "carriers": {"box": {"portainer": {"url_from": "BOX"}, "proxy": {}}},
         "tasks": {"greet": {"impl": "shopcommands.greet:run", "help": "Say hello"},
                   "lint": {"impl": "shopcommands.lint:run", "help": "Lint"}},
         "ci": {"test": {"commands": {"lint": {"task": "lint"}}}},
         "cd": {"default": "prod", "estates": {"paths": {"lab": "estates/lab.yaml"}},
-               "deploy": {"help": "Bring it up.", "commands": {
+               "deploy": {"commands": {
                    "up": {"task": "deploy:up"}, "down": {"task": "deploy:down"}, "greet": {"task": "greet"}}},
                "monitor": {"commands": {"status": {"task": "monitor:status"}}},
                "environments": {
@@ -46,6 +48,13 @@ def document(**environment) -> dict:
                    "prod": {"backend": "portainer", "carrier": "box", "stack": "shop", "compose": "deploy/compose.yml",
                             "estate": "lab", "required": ["SHOP_NAME", "SHOP_PASSWORD"], "optional": ["SHOP_PLACE"],
                             "secret": ["SHOP_PASSWORD"], **environment}}}}
+
+
+def dependent() -> dict:
+    """A product whose `up` runs a command first that stays in the checkout."""
+    data = document()
+    data["cd"]["deploy"]["commands"]["up"]["depends_on"] = ["lint"]
+    return data
 
 
 @pytest.fixture
@@ -70,7 +79,7 @@ def product(tmp_path, monkeypatch):
 
 
 def build(**changes) -> int:
-    return task.build(**{"library": "commands", "environments": ["prod"], "describe": DESCRIBE, **changes})
+    return task.build(**{"library": "shop-library", "environments": ["prod"], "describe": DESCRIBE, **changes})
 
 
 def packed(folder: Path) -> dict[str, bytes]:
@@ -148,6 +157,7 @@ def test_pip_installs_the_wheel_with_a_product_command_and_its_files(product, tm
     ({}, {"describe": [*DESCRIBE, "SHOP_COLOUR the colour"]}, "SHOP_COLOUR"),
     ({"requirements": "simplon==0.93.0\n"}, {"commands": ["deploy wave"]}, "deploy wave"),
     ({}, {"files": ["nothing"]}, "nothing"),
+    ({"data": dependent()}, {}, "lint"),
     ({}, {"library": "wheel"}, "wheel")])
 def test_what_an_estate_could_not_run_is_refused_when_it_is_built(product, make, call, said):
     # arrange
@@ -167,7 +177,7 @@ def test_publish_pushes_the_wheel_and_the_note_with_the_version(product, monkeyp
     monkeypatch.setattr(githubpackages, "push_files", lambda reference, folder, kind: pushed.update(
         {"reference": reference, **{path.name: path.read_text(errors="replace") for path in folder.iterdir()}}))
     # act
-    rc = task.publish("commands", "v1.4.0")
+    rc = task.publish("shop-library", "v1.4.0")
     # assert
     assert rc == 0 and pushed["reference"] == "localhost:5000/shop-commands:v1.4.0"
     assert "version=v1.4.0\n" in pushed["library.txt"] and any(name.endswith(".whl") for name in pushed)
@@ -178,7 +188,7 @@ def test_publish_without_a_library_is_red(product):
     product()
     # act
     with pytest.raises(context.TaskRefused) as refused:
-        task.publish("commands", "v1.4.0")
+        task.publish("shop-library", "v1.4.0")
     # assert
     assert "build:library" in str(refused.value)
 
@@ -275,3 +285,54 @@ def test_a_library_refuses_another_version_and_names_the_way(product, monkeypatc
         library.version_to_deploy("v1.5.0")
     # assert
     assert "use v1.5.0" in str(refused.value)
+
+
+# --- in a derived release -------------------------------------------------------------------------------------
+
+RELEASE = """
+product: shop
+deploy: { kind: server, source: { artifacts: app } }
+artifacts:
+  app: { kind: image, registry: ghcr.io/example, repository: shop, dockerfile: Dockerfile }
+  shop-library: { kind: directory, registry: ghcr.io/example, repository: shop-commands, path: build/library }
+  library-check: { kind: test-result, path: build/test/library.json }
+  notes: { kind: release-notes, path: build/notes.md }
+  tag: { kind: tag }
+  gh: { kind: github-release }
+  all: { kind: release }
+ci:
+  build:
+    commands:
+      library: { task: "build:library", produces: { library: shop-library },
+                 with: { environments: [prod], describe: ["SHOP_NAME the name customers type"] } }
+  test:
+    commands:
+      library: { task: "test:directory", consumes: { directory: shop-library }, produces: { test-result: library-check } }
+  release:
+    commands:
+      check: { task: "release:check" }
+      notes: { task: "release:notes", produces: { release-notes: notes } }
+      library-push: { task: "release:library", consumes: { directory: shop-library, evidence: [library-check] } }
+      tag: { task: "release:tag", consumes: { release-notes: notes }, produces: { tag: tag } }
+      gh-publish: { task: "release:github-publish", produces: { github-release: gh } }
+      all: { depends_on: [check, notes, build library, test library, library-push, tag, gh-publish], passes: [tag],
+             stop_on_failure: true, produces: { release: all }, help: "The release." }
+cd:
+  default: prod
+  environments:
+    prod: { backend: docker, container: { name: shop }, required: [SHOP_NAME] }
+  deploy: { commands: { up: { task: "deploy:up" } } }
+"""
+
+
+def test_a_derived_release_publishes_the_library_under_its_version():
+    # arrange
+    data = yaml.safe_load(RELEASE)
+    loaded = manifest_load.load(RELEASE, catalogue=catalogue.load(), manifest_path="shop.yaml")
+    entry = {one.key: one for one in cipipeline.workflows(loaded, data, product="shop")}["release"]
+    # act
+    jobs = yaml.safe_load(workflowgen.render(entry, manifest=loaded, product="shop", source="shop.yaml",
+                                             artifacts=artifactsection.declared(data)))["jobs"]
+    # assert: the version is handed to it, and a rehearsal does not publish
+    (job, step), = [(job, step) for job in jobs.values() for step in job["steps"] if "library-push" in str(step.get("run"))]
+    assert "--tag" in step["run"] and "dry_run" in str(step.get("if")) and job["permissions"]["packages"] == "write"

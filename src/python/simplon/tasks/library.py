@@ -65,9 +65,11 @@ def build(library: str = "", environments: list[str] | None = None, describe: li
     packed, own = _cut(data, list(environments or ()), list(commands or ()))
     composes = _composes(ctx.root, packed)
     described = _described(packed, describe or [])
+    _loads(ctx.name, packed)
     image = _image(simplon)
     roles = lib.roles(packed)
-    note = {"product": ctx.name, "kernel": simplon, "image": image,
+    note = {"product": ctx.name, "kernel": simplon, "image": image, "launcher": lib.LAUNCHER,
+            "registry": githubpackages.registry_host(deployment.source_of(packed, ctx.manifest_path.name).registry),
             "secrets": " ".join(sorted({*_passed(packed), *roles}
                                        - {name for name, role in roles.items() if role != secrets.SECRET}))}
     content: dict[str, bytes] = {
@@ -88,6 +90,14 @@ def build(library: str = "", environments: list[str] | None = None, describe: li
     (folder / lib.NOTE).write_text("".join(f"{key}={value}\n" for key, value in note.items()), encoding="utf-8")
     log.ok(f"packed {wheel.name} for {', '.join(packed['cd']['environments'])}, run by simplon {simplon}")
     return 0
+
+
+def _loads(name: str, packed: Mapping[str, Any]) -> None:
+    """Read the packed manifest as a run will, so that what no run could load is refused here."""
+    with tempfile.TemporaryDirectory(prefix="simplon-library-") as work:
+        path = Path(work) / f"{name}.yaml"
+        path.write_bytes(_yaml(packed))
+        context.ProductContext(name, Path(work), path).manifest()
 
 
 def _folder(data: Mapping[str, Any], name: str) -> str:

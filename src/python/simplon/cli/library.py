@@ -9,6 +9,7 @@ that is missing in one message (`give_values`).
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import sys
@@ -19,15 +20,19 @@ import typer
 import yaml
 
 from simplon import cli
-from simplon.adapters import estates, library
+from simplon.adapters import estates, githubpackages, library
 from simplon.kernel import log, secrets
 from simplon.kernel.product import StepFactoryContext
-from simplon.manifest import context, environments, launcherenv
+from simplon.manifest import context, deployment, environments, launcherenv
 from simplon.manifest.load import Manifest, TaskCommand
 from simplon.tasks import deploy, launchers
 
 #: Names the directory the launcher mounts the estate's repository at; `cd: estates: env_var:` of the run.
 ESTATES_ENV = "DELIVERY_LIBRARY_ESTATES"
+
+#: The login for the registry the deployment's versions are in, as the launcher read it from the user's docker login:
+#: the base64 of `user:password`, or what a credential helper answers.
+LOGIN_ENV = "DELIVERY_LIBRARY_LOGIN"
 
 
 def root() -> Path:
@@ -37,6 +42,21 @@ def root() -> Path:
             return Path(entry) / library.PACKAGE
     log.die(f"simplon.cli.library runs a library from the launcher in an estate's repository, and no {library.PACKAGE} "
             f"is installed here")
+
+
+def log_in(registry: str, home: Path) -> None:
+    """Leave the one login handed in where `oras` and `docker` look for it, and take it off the environment."""
+    said = secrets.read(LOGIN_ENV)
+    os.environ.pop(LOGIN_ENV, None)
+    if not said:
+        return
+    if said.startswith("{"):
+        held = json.loads(said)
+        secrets.register(LOGIN_ENV, str(held.get("Secret") or ""))
+        said = base64.b64encode(f"{held.get('Username')}:{held.get('Secret')}".encode()).decode()
+        secrets.register(LOGIN_ENV, said)
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (home / "config.json").write_text(json.dumps({"auths": {registry: {"auth": said}}}), encoding="utf-8")
 
 
 def product_context(data: dict, held: Mapping[str, library.Estate], work: Path) -> context.ProductContext:
@@ -99,8 +119,6 @@ def give_values(ctx: context.ProductContext, held: Mapping[str, library.Estate],
     if spec is None:
         return      # nothing to run: Typer answers with the help or its own error
     shim = context.launcher(ctx.name)
-    if not held:
-        raise context.TaskRefused(f"{library.ESTATE_FILE} names no estate; `{shim} estate example` prints one")
     name = os.environ.get(estates.ESTATE_ENV, "").strip()
     if name not in held:
         raise context.TaskRefused(
@@ -151,6 +169,7 @@ def main() -> None:
         held = library.read(at / library.ESTATE_FILE)
     except context.TaskRefused as refused:
         log.die(str(refused))
+    log_in(githubpackages.registry_host(deployment.source_of(data, "the library").registry), Path.home() / ".docker")
     ctx = product_context(data, held, Path(os.environ.get(context.WORK_ENV, "").strip() or "."))
     manifest, document = ctx.manifest(), ctx.manifest_data()
     offered = [group for group in manifest.groups if group.partition(".")[0] in ("deploy", "monitor")]
@@ -160,6 +179,8 @@ def main() -> None:
             f"`{shim} estate example` is what there is" if words[0] == "estate" else
             f"this is {ctx.name}'s published library, which holds {' and '.join(offered)}. The rest needs the source, "
             f"in {ctx.name}'s own repository"))
+    if not held and words and not {"help", "--help", "-h"} & set(words):
+        log.die(f"{library.ESTATE_FILE} names no estate; `{shim} estate example` prints one to fill in")
     app = typer.Typer(add_completion=False, no_args_is_help=True, help=f"Deploy and monitor {ctx.name}.",
                       epilog=f"{shim} estate example · {shim} use <version>")
     cli.assemble(app, manifest, product=ctx.name,

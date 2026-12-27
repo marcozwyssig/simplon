@@ -35,6 +35,9 @@ DESCRIPTION = "library.yaml"
 
 #: The file beside the wheel that a shell can read: one `key=value` a line.
 NOTE = "library.txt"
+#: What the launcher in an estate and `simplon.cli.library` agree on: the mounts, the variables, the note. A change one
+#: of the two would misread gets the next number, and `estate.sh.j2` refuses a library that names another than its own.
+LAUNCHER = "1"
 MEDIA_TYPE = "application/vnd.simplon.library.v1"
 
 _TOP = ("library", "estates")
@@ -162,7 +165,7 @@ def version_to_deploy(asked: str) -> str:
         return asked
     if asked and asked != held:
         raise context.TaskRefused(
-            f"this library is version {held} and deploys {held}, not {asked}: the two can differ in what the deployment is "
-            f"made of. Run `{context.launcher(context.current().name)} use {asked}` first, which changes the "
+            f"this library deploys its own version {held}, not {asked}: the deployment itself can differ between the "
+            f"two. Run `{context.launcher(context.current().name)} use {asked}` first, which changes the "
             f"version in {ESTATE_FILE}")
     return held
