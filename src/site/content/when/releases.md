@@ -23,7 +23,7 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
-## 0.94.0
+## 0.93.0
 
 This is M4.2 (images for every platform).
 
@@ -58,11 +58,11 @@ they had. Three do something:
   image was built from when it is another one. With `tree:` and `ARG SOURCE_TREE` in the Dockerfile it also finds an image
   built from changed or untracked files.
 - **`build:image` also sets the image's `local:` name** (si#1056), and an entry with `local:` and no `registry:` and
-  `repository:` is built under that name alone; a `release:image` of such an entry is refused when the manifest is loaded. A product that has `local:` beside its registry keys gets one more tag in its
-  daemon.
+  `repository:` is built under that name alone; a `release:image` of such an entry is refused when the manifest is loaded. A product that has
+  `local:` beside its registry keys gets one more tag in its daemon.
 
-**Also in this release:** the kernel pins its own 0.93.0 image (TODO-PIN-PR: the number of the pin pull request that
-follows v0.93.0).
+**Also in this release:** the kernel pins its own 0.92.0 image (TODO-PIN-PR: the number of the pin pull request that
+follows v0.92.0). The product netctl is called suone in the kernel's list of its products.
 
 ## 0.92.0
 
