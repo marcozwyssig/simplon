@@ -264,7 +264,7 @@ def bring_up(target: portainer.PortainerTarget, nexus: Nexus) -> str:
         if server is not None and server[2] != IMAGE:
             another = _before_another_version(target, server[0], server[2])
         try:
-            message = portainer.deploy(target, document, handed)
+            message = portainer.deploy(target, document, handed, pull=False)
             portainer._settled(target, portainer.find_stack(target), "brought up", timeout=portainer.SETTLE_TIMEOUT_S)
         except portainer.PortainerError as error:
             if not another:
@@ -303,7 +303,7 @@ def _back(target: portainer.PortainerTarget, former: str, held: "Mapping[str, st
             return f"Portainer is still working on it, so nothing was put back. {_DUMPED}"
         if now is not None and now[2] == IMAGE and now[1] != "created":
             return f"The new version has started, so the one before was not put back. {_DUMPED}"
-        portainer.deploy(target, former, dict(held))
+        portainer.deploy(target, former, dict(held), pull=False)
         portainer._settled(target, portainer.find_stack(target), "put back", timeout=portainer.SETTLE_TIMEOUT_S)
     except portainer.PortainerError as error:
         return f"The version before could not be put back: {error}. {_DUMPED}"

@@ -133,8 +133,8 @@ def test_the_first_run_sets_everything_up_and_ends_waiting_for_a_person(lab, cap
     # act
     rc = carrier.up("network")
 
-    # assert
-    said = "".join(capfd.readouterr())
+    # assert: in a CI job the kernel hands each secret to GitHub in a line of its own, so that GitHub hides it
+    said = "\n".join(line for line in "".join(capfd.readouterr()).splitlines() if not line.startswith("::add-mask::"))
     assert rc == 1
     assert "it waits for a person, and simplon does not agree in anybody's name" in said, said
     assert "the licence of Nexus" in said and "usage data" in said

@@ -502,12 +502,16 @@ def check_registry_access(target: PortainerTarget, repository: "Repository",
         _ensure_registry(target, private)
 
 
-def deploy(target: PortainerTarget, compose_yaml: str, env_vars: dict[str, str]) -> str:
+def deploy(target: PortainerTarget, compose_yaml: str, env_vars: dict[str, str], *, pull: bool = True) -> str:
     """Create or update the stack. Returns what happened.
 
     On update `pullImage` is set: the whole point of this path is that Portainer fetches the NEW image.
     Without it, it cheerfully keeps running the old one and the failure looks like "the deployment did
     nothing".
+
+    `pull=False` is for a document whose images are all named by their digest. What is missing is loaded all the same, and an image
+    that is there needs no registry. Pulled again, a registry that does not answer stops the deployment (measured, si#1393), and
+    would stop the way back to a server's older version too.
     """
     payload_env = [{"name": name, "value": value} for name, value in sorted(env_vars.items())]
     existing = find_stack(target)
@@ -532,10 +536,10 @@ def deploy(target: PortainerTarget, compose_yaml: str, env_vars: dict[str, str])
             "stackFileContent": compose_yaml,
             "env": payload_env,
             "prune": True,
-            "pullImage": True,
+            "pullImage": pull,
         },
     )
-    return f"stack {target.stack_name} updated (images pulled again)"
+    return f"stack {target.stack_name} updated" + (" (images pulled again)" if pull else "")
 
 
 # --- the git route: Portainer holds the repository and re-clones it (si#5) ---------------------------
@@ -1377,6 +1381,8 @@ class PortainerBackend:
                 return
             carrierproxy.closed(target, route)
             carrierproxy.register(proxy, route)
+            if not route.networks:
+                log.warn(f"{route.host} names no `networks:`, so every client that reaches the carrier reaches it")
             log.ok(route.said())
 
         before = [Phase("name", lambda: carrierproxy.check(proxy, route), f"The name {route.host} is free on the carrier")

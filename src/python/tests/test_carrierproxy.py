@@ -409,7 +409,8 @@ def held(monkeypatch):
     """The proxy's stack in Portainer: its document and its values."""
     it: dict = {"text": None, "values": {}}
 
-    def deploy(target, text, values):
+    def deploy(target, text, values, *, pull):
+        assert not pull, "a proxy that is there would need the registry"
         it.update(text=text, values=values)
         return "stack updated"
 

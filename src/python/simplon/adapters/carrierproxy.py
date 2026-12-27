@@ -479,7 +479,7 @@ def install(proxy: portainer.PortainerTarget, certificates: "Certificates | None
             values = {name: held.get(name, "") for name in certificates.dns_variables}
             log.info(f"the proxy on this carrier gets certificates through {certificates.dns_provider}, which this manifest does "
                      f"not declare; that stays as it is")
-    message = portainer.deploy(proxy, compose(certificates), values)
+    message = portainer.deploy(proxy, compose(certificates), values, pull=False)
     portainer._settled(proxy, portainer.find_stack(proxy), "brought up", timeout=portainer.SETTLE_TIMEOUT_S)
     container = ""
 
@@ -596,8 +596,6 @@ def register(proxy: portainer.PortainerTarget, route: Route) -> None:
         raise ProxyError(f"the proxy did not take {route.host} over within {LOAD_S:.0f}s; {_complaint(proxy, container)}")
     if route.certified:
         _secured(proxy, container, route, before)
-    if not route.networks:
-        log.warn(f"{route.host} names no `networks:`, so every client that reaches the carrier reaches it")
 
 
 class Certificate(NamedTuple):

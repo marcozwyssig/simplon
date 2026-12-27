@@ -152,7 +152,8 @@ def portal(monkeypatch):
     """What Portainer and Docker hold: the stack, its values, the volumes; and what was deployed."""
     held: dict = {"stack": None, "volumes": [], "deployed": []}
 
-    def deploy_(target, document, values):
+    def deploy_(target, document, values, *, pull):
+        assert not pull, "the way back would need the registry"
         held["deployed"].append((document, values))
         held["stack"] = {"Id": 1, "Env": [{"name": name, "value": value} for name, value in values.items()]}
         held["volumes"] = [f"{carriernexus.STACK}-database"]
@@ -474,7 +475,8 @@ def _failing_deploy(monkeypatch, docker: _Docker, then=lambda: None) -> "list[st
     """As measured on Portainer 2.45.0: it keeps the document before, and the next deployment removes every container first."""
     deployed: list[str] = []
 
-    def deploy_(target, document, values):
+    def deploy_(target, document, values, *, pull):
+        assert not pull, "the way back would need the registry"
         deployed.append(document)
         if document != docker.text:
             then()
