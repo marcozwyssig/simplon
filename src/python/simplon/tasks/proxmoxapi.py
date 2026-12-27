@@ -194,39 +194,31 @@ def check_storage(endpoint: str, token: str, node: str, storage: str, *, insecur
         f"{', '.join(usable) or 'none'} for containers")
 
 
-def container_id(endpoint: str, token: str, node: str, name: str, *, insecure: bool, ca: str = "") -> int:
-    """The vmid of the container with this hostname on this node, or 0.
+def container_ids(endpoint: str, token: str, node: str, name: str, *, insecure: bool, ca: str = "") -> list[int]:
+    """The numbers of the containers with this hostname on this node, as far as the token sees them.
 
-    BY NAME AND NOT BY ID, because an id is not something a manifest can carry: Proxmox allocates it.
-    The carrier's name is what a person typed, so it is what this looks for. PROXMOX DOES NOT KEEP A NAME UNIQUE: of two
-    with the same one this is the first in its list, and `named` is what keeps the kernel from making a second.
+    PROXMOX DOES NOT KEEP A NAME UNIQUE, so a name alone says nothing about which of them is the carrier: Pulumi's state does.
     """
     raw = _get(endpoint, token, f"/nodes/{node}/lxc", insecure=insecure, ca=ca)
     if not isinstance(raw, list):
-        return 0
-    for entry in raw:
-        if isinstance(entry, dict) and str(entry.get("name", "")) == name:
-            return int(entry.get("vmid", 0))
-    return 0
+        raise ProxmoxError(f"{endpoint} did not answer with the containers of node '{node}'")
+    return sorted(int(entry.get("vmid", 0)) for entry in raw if isinstance(entry, dict) and entry.get("name") == name)
 
 
 def named(endpoint: str, token: str, node: str, name: str, *, insecure: bool, ca: str = "") -> list[tuple[int, str]]:
     """Every container with this name that the token sees, as its number and its node.
 
-    The node's own list is always asked. The cluster's comes on top when Proxmox gives it: it names the other nodes, and
-    lags some seconds behind.
+    The node's own list decides about that node. The cluster's names the other ones when Proxmox gives it, and lags some
+    seconds behind, so it may still name a container of this node that was just deleted.
     """
-    own = _get(endpoint, token, f"/nodes/{node}/lxc", insecure=insecure, ca=ca)
-    if not isinstance(own, list):
-        raise ProxmoxError(f"{endpoint} did not answer with the containers of node '{node}'")
+    own = [(vmid, node) for vmid in container_ids(endpoint, token, node, name, insecure=insecure, ca=ca)]
     try:
         everywhere = _get(endpoint, token, "/cluster/resources?type=vm", insecure=insecure, ca=ca)
     except ProxmoxError:
         everywhere = None
-    found = [{**entry, "node": node} for entry in own if isinstance(entry, dict)]
-    if isinstance(everywhere, list):
-        found += [entry for entry in everywhere if isinstance(entry, dict) and entry.get("type") == "lxc"]
-    return sorted({(int(entry.get("vmid", 0)), str(entry.get("node", ""))) for entry in found if entry.get("name") == name})
+    others = [entry for entry in everywhere if isinstance(entry, dict)] if isinstance(everywhere, list) else []
+    return sorted(own + [(int(entry.get("vmid", 0)), str(entry.get("node", ""))) for entry in others
+                         if (entry.get("type"), entry.get("name")) == ("lxc", name) and entry.get("node") != node])
 
 
 def address(endpoint: str, token: str, node: str, vmid: int, *, insecure: bool, ca: str = "") -> str:

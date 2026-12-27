@@ -219,6 +219,7 @@ def test_a_log_the_token_may_not_see_is_no_log_and_a_server_that_fails_is_an_err
 def test_containers_of_a_name_are_found_on_every_node_the_token_sees(monkeypatch):
     answers: dict = {"/cluster/resources?type=vm": [
         {"type": "lxc", "vmid": 107, "node": "other", "name": "lab"},
+        {"type": "lxc", "vmid": 99, "node": "n", "name": "lab"},
         {"type": "qemu", "vmid": 108, "node": "n", "name": "lab"},
         {"type": "lxc", "vmid": 109, "node": "n", "name": "another"}],
         "/nodes/n/lxc": [{"vmid": "100", "name": "lab"}]}
@@ -232,7 +233,7 @@ def test_containers_of_a_name_are_found_on_every_node_the_token_sees(monkeypatch
     def named():
         return proxmoxapi.named("https://pve.example.org", "tok", "n", "lab", insecure=False)
 
-    assert named() == [(100, "n"), (107, "other")]
+    assert named() == [(100, "n"), (107, "other")], "99 was deleted: the node's own list no longer names it"
     answers["/cluster/resources?type=vm"] = proxmoxapi.ProxmoxError("403")
     assert named() == [(100, "n")]
     answers["/nodes/n/lxc"] = None

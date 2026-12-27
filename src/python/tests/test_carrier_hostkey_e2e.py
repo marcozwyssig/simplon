@@ -35,7 +35,7 @@ def server(monkeypatch, tmp_path):
     monkeypatch.setenv("PORTAINER_PASSWORD", "a-long-enough-password")
     monkeypatch.setattr(context, "_current", context.ProductContext("p", tmp_path, tmp_path / "p.yaml"))
     monkeypatch.setattr(carrier, "playbook", lambda *_: PLAY)
-    monkeypatch.setattr(carrier.proxmoxapi, "container_id", lambda *a, **k: 100)
+    monkeypatch.setattr(carrier, "_vmid", lambda *a, **k: 100)
 
     def start() -> tuple[str, str]:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=60)

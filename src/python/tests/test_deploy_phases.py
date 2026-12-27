@@ -98,7 +98,7 @@ def _logs(product) -> str:  # noqa: F811
 
 def test_the_carrier_shows_its_phases(lab, terminal, product):  # noqa: F811
     assert carrier.up() == 0
-    assert _states(terminal[0]) == [("storage", "ok"), ("name", "ok"), ("machine", "ok"), ("address", "ok"),
+    assert _states(terminal[0]) == [("storage", "ok"), ("container name", "ok"), ("machine", "ok"), ("address", "ok"),
                                     ("host key", "ok"), ("docker", "ok")]
     machine = _log(product, "deploy-carrier-machine.log")
     assert "pulumi speaking" in machine and "pulumi on stderr" in machine
@@ -142,7 +142,7 @@ def test_a_red_pulumi_names_the_machine_and_installs_nothing(capsys, lab, termin
     lab["says"]["pulumi_rc"] = 5
     lab["write"]()
     assert carrier.up() == 5
-    assert _states(terminal[0]) == [("storage", "ok"), ("name", "ok"), ("machine", "failed"), ("address", "skipped"),
+    assert _states(terminal[0]) == [("storage", "ok"), ("container name", "ok"), ("machine", "failed"), ("address", "skipped"),
                                     ("host key", "skipped"), ("docker", "skipped")]
     said = capsys.readouterr().out
     assert "why deploy:carrier machine failed (rc 5):" in said and "deploy-carrier-machine.log" in said, said
@@ -153,7 +153,7 @@ def test_a_red_pulumi_names_the_machine_and_installs_nothing(capsys, lab, termin
 def test_a_carrier_that_is_a_machine_shows_two_phases_and_says_so_after(capsys, lab, terminal):  # noqa: F811
     lab["declared"]["carrier"] = MACHINE
     assert carrier.up() == 0
-    assert _states(terminal[0]) == [("storage", "ok"), ("name", "ok"), ("machine", "ok")]
+    assert _states(terminal[0]) == [("storage", "ok"), ("container name", "ok"), ("machine", "ok")]
     assert "nothing was installed on it" in capsys.readouterr().out
 
 
