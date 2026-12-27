@@ -83,6 +83,7 @@ import subprocess, sys
 from pathlib import Path
 from simplon.tasks import image
 image.BUILDER, image.BUILDER_LOCK = sys.argv[1], Path(sys.argv[2])
+image.outputs.for_kind = lambda kind: Path(sys.argv[3]) / "out"  # a product's own; asked for behind a loopback resolver
 with image.builder_held():
     ready = image.ensure_builder()
     built = ready and subprocess.run(["docker", "buildx", "build", "--builder", sys.argv[1], sys.argv[3]]).returncode == 0
