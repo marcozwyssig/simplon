@@ -6,8 +6,9 @@ says. It holds copies of public packages and nothing of ours, so nothing in it i
 A PERSON AGREES, never simplon. Everything but serving a file works before the licence is accepted (measured 2026-12-27 on
 3.99.2), so the set-up is finished first and the run then ends red with what the person has to do.
 
-THE ADMINISTRATOR'S PASSWORD NEVER CROSSES THE NETWORK OPENLY: every request is made by curl inside the server's own
-container, and reaches it through Portainer's API. The person signs in through ssh for the same reason.
+HTTPS OR NOTHING. The server listens on the carrier's 127.0.0.1, and the carrier's shared proxy leads its name there, over HTTPS
+and with a certificate it gets itself (`carrierproxy`, si#1408), the administrator's page included. The kernel's own requests are
+made by curl inside the server's container, and reach it through Portainer's API.
 
 POSTGRESQL AND NOT THE BUILT-IN DATABASE, which Sonatype does not support in a container. Nexus opens up to 100 connections
 and PostgreSQL's own limit is 100, so without a higher one nobody else gets in (measured: `too many clients already`), the
@@ -27,7 +28,7 @@ from typing import Callable, Mapping, NamedTuple
 
 import yaml
 
-from simplon.adapters import credentials, nexusapi, nexusclient, pins, portainer
+from simplon.adapters import carrierproxy, credentials, nexusapi, nexusclient, pins, portainer
 from simplon.kernel import log, secrets
 from simplon.manifest import context
 from simplon.model import carrierspec
@@ -68,6 +69,8 @@ _UID = 200
 #: How long the server may take until it takes writes. 30 s measured; a slow disk and a changed version take longer.
 START_S = 600.0
 STOP_S = 120
+#: How long the dump before an upgrade may take. It is ended inside the container then, so nothing goes on without us.
+DUMP_S = 3600
 _POLL_S = 3.0
 
 
@@ -110,14 +113,30 @@ def compose(nexus: Nexus) -> str:
             SERVER: {
                 "image": IMAGE, "restart": "unless-stopped", "mem_limit": SERVER_MEMORY,
                 "stop_grace_period": f"{STOP_S}s", "depends_on": {DATABASE: {"condition": "service_healthy"}},
-                "ports": [f"{nexus.port}:8081"], "volumes": ["data:/nexus-data"],
+                "ports": [f"127.0.0.1:{nexus.port}:8081"], "volumes": ["data:/nexus-data"],
                 "environment": {"NEXUS_DATASTORE_NEXUS_JDBCURL": f"jdbc:postgresql://{DATABASE}:5432/nexus",
                                 "NEXUS_DATASTORE_NEXUS_USERNAME": "nexus", "NEXUS_DATASTORE_NEXUS_PASSWORD": handed,
                                 "INSTALL4J_ADD_VM_PARAMS": java},
                 "healthcheck": {"test": ["CMD", "curl", "-sf", "-m", "5", "-o", "/dev/null",
                                          f"{_INSIDE}{nexusapi.V1}/status/writable"], "interval": "30s", "timeout": "10s",
                                 "retries": 3, "start_period": "300s"}}},
-        "volumes": {name: {"name": f"{STACK}-{name}"} for name in ("data", "database", "dumps")}}, sort_keys=False)
+        "volumes": {name: {"name": f"{STACK}-{name}"} for name in ("data", "database", "dumps")}},
+        sort_keys=False)
+
+
+def route(nexus: Nexus) -> carrierproxy.Route:
+    """The server's name on the carrier's proxy."""
+    return carrierproxy.Route(nexus.host, context.current().name, "package server", STACK, nexus.port, certified=True)
+
+
+def beside(target: portainer.PortainerTarget) -> portainer.PortainerTarget:
+    """The proxy on the same carrier."""
+    return replace(target, stack_name=carrierproxy.STACK)
+
+
+def url(nexus: Nexus) -> str:
+    """The address everybody uses."""
+    return f"https://{nexus.host}"
 
 
 def variable_roles(nexus: Nexus) -> dict[str, str]:
@@ -230,21 +249,27 @@ def version(image: str) -> "tuple[int, ...] | None":
 
 
 def bring_up(target: portainer.PortainerTarget, nexus: Nexus) -> str:
-    """The stack as the model says it, and the server taking writes.
+    """The stack as the model says it, and the server taking writes: what happened.
 
     Before another version starts, the server is stopped and its database dumped, because there is no way back but the
     dump. An older version than the one that runs is refused."""
     handed = {DATABASE_PASSWORD: _database_password(target)}
-    document, running = compose(nexus), _container(target, SERVER)
-    beside = _container(target, DATABASE)
-    if running is not None and beside is not None and running[1] == beside[1] == "running" \
-            and portainer.stack_text(target) == document:
+    document, server, database = compose(nexus), _container(target, SERVER), _container(target, DATABASE)
+    another, former = False, portainer.stack_text(target)
+    held = portainer.stack_env(portainer.find_stack(target) or {})
+    if [one and one[1:] for one in (server, database)] == [
+            ("running", IMAGE), ("running", DATABASE_IMAGE)] and former == document and held == handed:
         message = f"stack {target.stack_name}: as declared"
     else:
-        if running is not None and running[2] != IMAGE:
-            _before_another_version(target, running[0], running[2])
-        message = portainer.deploy(target, document, handed)
-        portainer._settled(target, portainer.find_stack(target), "brought up", timeout=portainer.SETTLE_TIMEOUT_S)
+        if server is not None and server[2] != IMAGE:
+            another = _before_another_version(target, server[0], server[2])
+        try:
+            message = portainer.deploy(target, document, handed)
+            portainer._settled(target, portainer.find_stack(target), "brought up", timeout=portainer.SETTLE_TIMEOUT_S)
+        except portainer.PortainerError as error:
+            if not another:
+                raise
+            raise NexusError(f"{error}. {_back(target, former or '', held)}") from error
 
     def writable() -> bool:
         found = _container(target, SERVER)
@@ -258,11 +283,35 @@ def bring_up(target: portainer.PortainerTarget, nexus: Nexus) -> str:
 
     if not _until(writable, START_S):
         raise NexusError(f"Nexus takes no writes after {START_S:.0f} s. Its log is in Portainer, container {SERVER} of stack "
-                         f"{target.stack_name}; a full disk is one reason, too little memory another")
+                         f"{target.stack_name}; a full disk is one reason, too little memory another"
+                         + (f". {_DUMPED}" if another else ""))
     return message
 
 
-def _before_another_version(target: portainer.PortainerTarget, server: str, image: str) -> None:
+_DUMPED = f"The database of the version before is in the volume {STACK}-dumps ({DUMP})"
+
+
+def _back(target: portainer.PortainerTarget, former: str, held: "Mapping[str, str]") -> str:
+    """After a deployment of another version that failed: the stack as it was, unless the new version has started and may have
+    changed the database. What became of it, in a sentence.
+
+    THE WHOLE STACK AND NOT THE CONTAINER: Portainer removes every container of a stack whose last deployment failed as soon
+    as it is deployed again (measured on 2.45.0), so a container started by hand would be gone with the next run."""
+    try:
+        stack, now = portainer.find_stack(target), _container(target, SERVER)
+        if stack is not None and stack.get("Status") == portainer.STATUS_DEPLOYING:
+            return f"Portainer is still working on it, so nothing was put back. {_DUMPED}"
+        if now is not None and now[2] == IMAGE and now[1] != "created":
+            return f"The new version has started, so the one before was not put back. {_DUMPED}"
+        portainer.deploy(target, former, dict(held))
+        portainer._settled(target, portainer.find_stack(target), "put back", timeout=portainer.SETTLE_TIMEOUT_S)
+    except portainer.PortainerError as error:
+        return f"The version before could not be put back: {error}. {_DUMPED}"
+    return "The version before runs again"
+
+
+def _before_another_version(target: portainer.PortainerTarget, server: str, image: str) -> bool:
+    """Whether the server was stopped and dumped for the version that follows; refuses one it cannot follow."""
     there, ours = version(image), version(IMAGE)
     if there is None or ours is None:
         raise NexusError(f"the version of the running Nexus cannot be read from its image {image!r}, so nothing was changed")
@@ -270,31 +319,77 @@ def _before_another_version(target: portainer.PortainerTarget, server: str, imag
         raise NexusError(f"Nexus {'.'.join(map(str, there))} runs here and this simplon brings {'.'.join(map(str, ours))}. "
                          f"Nexus cannot go back; use a simplon that is at least as new. Nothing was changed")
     if there < ours:
+        _load(target, IMAGE)  # while the server still runs: an image that does not come is the likeliest failure
         dump(target, server)
+    return there < ours
+
+
+def _load(target: portainer.PortainerTarget, image: str) -> None:
+    """Have the image on the carrier. Docker answers 200 before it loads, and a failure is a line of that answer."""
+    try:
+        with portainer._docker(target, "POST", "/images/create?fromImage=" + urllib.parse.quote(image, safe=""), b"") as answer:
+            said = [json.loads(line) for line in answer if line.strip()]
+        failed = [str(one["error"]) for one in said if isinstance(one, dict) and one.get("error")]
+        why = failed[0] if failed else ""
+    except (urllib.error.HTTPError, OSError, ValueError) as error:
+        why = portainer._said(error)
+    if why:
+        raise NexusError(f"{image} could not be loaded, so nothing was changed and the server runs on: {why}")
 
 
 def dump(target: portainer.PortainerTarget, server: str) -> None:
     """Stop the server and dump its database beside it, over the last dump. The server is started again when that fails."""
-    database = _running(target, DATABASE)
+    database = _ready_database(target)
     log.info("another version of Nexus follows, so it is stopped and its database dumped first")
     _stop(target, server)
     try:
-        code, said = portainer.run_inside(target, database, [
-            "sh", "-c", f"gosu postgres pg_dump -Fc nexus > {DUMP}.new && mv {DUMP}.new {DUMP}"])
+        code = portainer.run_detached(target, database, ["sh", "-c", (
+            f"new={DUMP}.$$; if timeout {DUMP_S} gosu postgres pg_dump -Fc nexus > $new 2> {DUMP}.said; then "
+            f"mv $new {DUMP}; else rc=$?; rm -f $new; exit $rc; fi")], DUMP_S + 60)
         if code != 0:
-            raise NexusError(f"the database could not be dumped, so the version was not changed: {said.strip()[:300]}")
+            _, said = portainer.run_inside(target, database, ["cat", f"{DUMP}.said"])
+            why = f"it did not end within {DUMP_S} s" if code == 124 else said.strip()[:300] or f"pg_dump exited {code}"
+            raise NexusError(f"the database could not be dumped, so the version was not changed: {why}")
     except portainer.PortainerError:
-        portainer._docker(target, "POST", f"/containers/{server}/start", b"").close()
+        _start(target, server)
         raise
+
+
+def _ready_database(target: portainer.PortainerTarget) -> str:
+    """The database's container, started when it is stopped: an earlier run may have ended in between."""
+    found = _container(target, DATABASE)
+    if found is None:
+        raise NexusError(f"stack {target.stack_name} has a Nexus and no database beside it, so nothing was changed")
+    if found[1] != "running":
+        _start(target, found[0])
+    if not _until(lambda: portainer.run_inside(target, found[0], ["pg_isready", "-h", "127.0.0.1"])[0] == 0, 120):
+        raise NexusError("Nexus' database does not answer, so it was not dumped and nothing was changed. Its log is in "
+                         f"Portainer, container {DATABASE} of stack {target.stack_name}")
+    return found[0]
+
+
+def _order(target: portainer.PortainerTarget, container: str, what: str) -> None:
+    """`start` or `stop` one container. 304 IS NO FAILURE: Docker's word for one that is so already, and urllib's error."""
+    try:
+        portainer._docker(target, "POST", f"/containers/{container}/{what}", b"").close()
+    except urllib.error.HTTPError as error:
+        if error.code != 304:
+            raise NexusError(f"Docker did not {what.partition('?')[0]} container {container[:12]}: "
+                             f"{portainer._said(error)}") from error
+
+
+def _start(target: portainer.PortainerTarget, container: str) -> None:
+    try:
+        _order(target, container, "start")
+    except OSError as error:
+        raise NexusError(f"container {container[:12]} could not be started: {portainer._said(error)}") from error
 
 
 def _stop(target: portainer.PortainerTarget, server: str) -> None:
     """Stop it and wait. The call answers when the server has stopped, which may outlast the time one request gets; Docker
     goes on without the caller, so what counts is the state."""
     try:
-        portainer._docker(target, "POST", f"/containers/{server}/stop?t={STOP_S}", b"").close()
-    except urllib.error.HTTPError as error:
-        raise NexusError(f"Nexus could not be stopped, so nothing was changed: {portainer._said(error)}") from error
+        _order(target, server, f"stop?t={STOP_S}")
     except OSError:
         pass
     if not _until(lambda: (_container(target, SERVER) or ("", "", ""))[1] != "running", STOP_S + 30):
@@ -362,17 +457,14 @@ def set_up(target: portainer.PortainerTarget, nexus: Nexus, secret: str) -> Outc
     return done._replace(items=[signed, *done.items])
 
 
-def please_agree(target: portainer.PortainerTarget, nexus: Nexus, waiting: "list[str]") -> str:
+def please_agree(nexus: Nexus, waiting: "list[str]") -> str:
     """What the person has to do now."""
-    host = urllib.parse.urlsplit(target.url).hostname or "the carrier"
     what = {"licence": "the licence of Nexus Repository Community Edition "
                        "(https://links.sonatype.com/products/nxrm/ce-eula)",
             "telemetry": "the notice that it sends usage data to Sonatype"}
     return (f"Nexus is set up and serves no file yet: it waits for a person, and simplon does not agree in anybody's name. "
-            f"Still open: {' and '.join(what[one] for one in waiting)}. "
-            f"1. `ssh -L 18081:127.0.0.1:{nexus.port} root@{host}`, so that the password does not cross the network openly. "
-            f"2. Open http://127.0.0.1:18081, sign in as `admin` with the value of {password_variable(nexus)}, read and "
-            f"decide. 3. Run this command again")
+            f"Still open: {' and '.join(what[one] for one in waiting)}. Open {url(nexus)}, sign in as `admin` with the value "
+            f"of {password_variable(nexus)}, read and decide, and run this command again")
 
 
 def proven(target: portainer.PortainerTarget, repositories: "tuple[NexusRepository, ...]" = NEXUS_REPOSITORIES,
@@ -394,7 +486,8 @@ def _disk(target: portainer.PortainerTarget, container: str) -> "int | None":
 
 
 def status(target: portainer.PortainerTarget, nexus: Nexus, secret: str) -> "tuple[list[str], bool]":
-    """How the server is doing, and whether that is well: it serves, below its limits, on a disk with room."""
+    """How the server is doing, and whether that is well: it serves, below its limits, on a disk with room. What could not be
+    read is not well."""
     container = _running(target)
     ask = administrator(target, container, secret)
     try:
@@ -406,6 +499,8 @@ def status(target: portainer.PortainerTarget, nexus: Nexus, secret: str) -> "tup
              f"telemetry notice: {'NOT acknowledged' if 'telemetry' in waiting else 'acknowledged'}"]
     if "telemetry" not in waiting:
         lines.append(f"telemetry: {'gets out' if healthy else f'{said}; after 30 days without, nothing new is stored'}")
+    named, reached = carrierproxy.standing(beside(target), route(nexus))
+    lines.append(f"name: {named}")
     lines += usage.lines()
     full = _disk(target, container)
     lines.append("disk: not known, `df` did not say" if full is None else
@@ -415,8 +510,8 @@ def status(target: portainer.PortainerTarget, nexus: Nexus, secret: str) -> "tup
     unproven = [one.name for one in nexus.repositories if one.name not in nexusclient.PROBES]
     if unproven:
         lines.append(f"not checked, because no file of them is known: {', '.join(unproven)}")
-    well = (not waiting and healthy is not False and not usage.over and (full or 0) < FULL_PERCENT
-            and all(verdict.serves is nexusclient.Serves.YES for _, verdict in served))
+    well = (reached and not waiting and healthy is True and usage.read and not usage.over
+            and full is not None and full < FULL_PERCENT and all(verdict.serves is nexusclient.Serves.YES for _, verdict in served))
     return lines, well
 
 

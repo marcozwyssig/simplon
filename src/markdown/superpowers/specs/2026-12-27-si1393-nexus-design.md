@@ -31,7 +31,7 @@ means measured on that day with the real image, before its licence was accepted.
 | 3 | Cleanup through the public task API | a version whose task list no longer has "delete unused components" |
 | 4 | A machine of its own | none seen; a stack beside others works and warns |
 | 5 | The estate repository declares it | a second network, which gets a server and a repository of its own |
-| 6 | Changed the same day: over plain HTTP only what the checkout verifies itself. Everything else over HTTPS, or from the internet. See "What may come over HTTP" | the way to HTTPS is still to be chosen, see "HTTPS from the start" |
+| 6 | Changed the same day: over plain HTTP only what the checkout verifies itself. Everything else over HTTPS, or from the internet. See "What may come over HTTP" | a client that cannot do HTTPS |
 | 7 | Products declare nothing | a product that must not load through the server although its machine does |
 | 8 | PostgreSQL | Sonatype supports another database in a container |
 
@@ -57,33 +57,37 @@ it. No client is ever told to trust a host or to skip a certificate.
 pip is built this way. The others come with si#1054 and need this check in front of them. npm, Gradle and NuGet are written here from what
 their files hold; that each one stops on a wrong file from the server has to be seen red first.
 
-### HTTPS from the start: for the maintainer to decide
+### HTTPS from the start: decided on 2026-12-27
 
-Nexus itself stays on HTTP inside its stack, and a proxy in front of it holds the certificate. The kernel has Traefik already (`CarrierProxy`), but
-that one passes HTTPS through and holds no certificate, on purpose (si#1338). So each way needs a second small Traefik in the Nexus stack.
+Way (a): a public name with a certificate from Let's Encrypt, proven by an entry in the name's DNS zone. The other two were an own
+authority (its certificate would have to be on every machine, in every container and in the stores of Java and Node) and a certificate
+made elsewhere (a person has to think of it, or it runs out). What reopens the choice: no domain, or a provider Traefik does not know.
 
-| Way | Takes | Against |
-|---|---|---|
-| (a) a public name, certificate from a public authority through a DNS entry | a domain whose DNS provider has an interface, one token for that zone, the server reaching the internet. Renewal runs by itself | the name stands in the public certificate logs; the token has to be kept on the server |
-| (b) an own authority | a key somebody keeps, and its certificate on every machine, in every container and in the stores of Java and Node | each new tool and image is a new place to forget; without it the client goes to the internet |
-| (c) a certificate made elsewhere and put on the proxy | the file and its key at each renewal | a person has to think of it, or it runs out |
+Built first as a second Traefik in the Nexus stack, and changed the same day: one proxy per carrier does HTTPS for everything on it (si#1408), so the
+server is one more name behind `CarrierProxy` and publishes its port on the carrier's 127.0.0.1 only.
 
-**Recommended: (a).** Every client trusts it as it is, in containers too, and nobody has to renew anything. The server needs no port
-open to the internet: the proof is a DNS entry. What it costs is a domain and a token limited to one zone. A name that says nothing keeps the public
-log harmless. Take (b) when no domain is there.
+- `host` is required and the carrier must say `proxy: certificates:`, so there is no way to set up a server that speaks HTTP. `dns_provider` and
+  `dns_variables` are Traefik's own words; the kernel has no list.
+- The token is a value of the proxy's stack in Portainer and stands in no document. The certificates are on a volume of their own.
+- `sniStrict`: without its certificate a name refuses the connection. In the moment between its start and its reading of that setting Traefik shows
+  a certificate of its own making (measured on 3.8.3); the kernel reads the stored one and not the shown one.
+- Traefik tries again only when it starts or when a route is new (measured), so a route without its certificate is struck and the next run
+  writes it again.
+- `staging: true` asks Let's Encrypt's staging side and keeps those certificates in a file of their own.
+- The proxy waits (`wait:`, 60 s) and does not look for the entry itself: a network's DNS server that remembers "does not exist" would make a look
+  that comes too early fail for as long as it remembers. Let's Encrypt decides.
+- The redirect is Traefik's `redirectScheme`, not permanent: 302 for GET and HEAD, 307 for the rest (measured). There is no setting for 307 on GET; no
+  browser remembers either.
 
-What works today, whichever way is chosen: `DELIVERY_NEXUS_URL=https://<name>`. With an own authority also `SSL_CERT_FILE`, which pip gets as
-`PIP_CERT`; the launcher's container route does not hand that file in yet, so there pip loads from the internet and says so. The address has
-to be a name: pip 25 stops at HTTPS on a number (measured).
+With an own authority a client gets `SSL_CERT_FILE`, which pip gets as `PIP_CERT`; the launcher's container route does not hand that file in, so there
+pip loads from the internet and says so. The address has to be a name: pip 25 stops at HTTPS on a number (measured).
 
-Not built: the proxy and its certificate. Until then the server speaks HTTP, and pip does not use it.
+Measured with Pebble, Let's Encrypt's test server. Cloudflare was asked with a token that is not valid, so its answers are known and a written entry is not. Not measured: Let's Encrypt itself, a real token, and a renewal.
 
 ## Changed while building
 
 - **An address with a login in it is refused**, and so is one that is none. The message names the variable and never shows the value. Every other
   address is built again from scheme, host, port and path before it is used or shown.
-- **The person signs in through ssh.** Signing in at the web page is a login over HTTP, so the message gives an
-  `ssh -L` line. Otherwise the licence itself would have broken decision 6.
 - `password_from` is a key of the block: nothing in the first draft said where the password is read.
 - **No upstream gets a login**, Docker Hub included. Everybody in the network reads what the server copies. Nexus has two ways to
   limit that, content selectors and routing rules, and both know a path and a format only: a selector on anything else is refused with
@@ -263,8 +267,12 @@ carriers s_carriers typeOf Carriers {
     proxmox ... { }                  // as today: node, template, storage, cores, memory, disk
     portainer ... { url_from = "PACKAGES_PORTAINER" }
     nexus server typeOf CarrierNexus {
+      host = "packages.example.org"  // required: the public name
+      port = 443                     // required
       keep_days = 30                 // required: how long an unused package stays
-      port = 8081                    // required
+      password_from = "PACKAGES_NEXUS"
+      dns_provider = "cloudflare"
+      dns_variables = "CF_DNS_API_TOKEN"
     }
   }
 }
@@ -280,7 +288,7 @@ Then:
 2. The person opens the web page, signs in and accepts, or does not.
 3. The same command again: opens anonymous reading, downloads one small file per format and is green. A third run changes
    nothing and says so.
-4. On each machine that shall use it: `DELIVERY_NEXUS_URL=https://<name>`, or `http://<name>:8081` while there is no certificate.
+4. On each machine that shall use it: `DELIVERY_NEXUS_URL=https://<name>`.
 5. `./<product>.sh build all` on such a machine loads through Nexus what decision 6 allows.
 
 In step 1 the machine exists although the run is red. The message has to say which phases are done.
@@ -382,7 +390,9 @@ a check of the list, or "any answer counts", would send pip into a red run.
 Recommended: (a). The warning says which of three cases it is: no answer, licence not accepted, or file not served. The
 end of the run repeats it. (c) is reopened when a fresh machine is found loading from the internet unnoticed.
 
-Not covered: a server that dies in the middle of a run. pip is then red after up to 98 s, and the next run falls back.
+**One file does not prove the rest.** A server above its limits, without telemetry for 30 days or with a full disk still gives the file it
+has. So when pip fails with the server's address, the server is named and pip runs once more without it. Each client of si#1054 needs an answer to the
+same question, and a second run is only right for a line that installs: a red test run would simply run twice.
 
 ## Growth and cleanup (decision 3)
 
@@ -464,26 +474,24 @@ routes. Outdated in the text: the index "from the `nexus:` section", and netctl'
 check would choose a server without a licence, and pip would be red. The check runs with the `python3` this route has
 anyway, so it needs no curl.
 
-**si#1054, tools through Nexus. Fourth, needs step 5 to build and step 6 to finish.** Each tool first gets the check of "What
-may come over HTTP". `toolchain:run` hands over the
-settings of the table above; `build:image` gets the builder's mirrors and the secret mount. With `network: none` nothing is
-handed over. Outdated: the `nexus:` section as the source. Its open contradiction with si#673 is decision 2. The
-builder is compared by its name servers only today, so a changed mirror would not be noticed; the comparison has to cover
-the whole file. Its remark on file ownership still holds, and `caches: { dir: }` (si#865) is the answer to it.
+**si#1054, tools through Nexus. Not built: it is large, and most of it cannot be measured before the licence is accepted.** Outdated in the text: the
+`nexus:` section as the source, and its contradiction with si#673, which is decision 2. The parts, each a commit of its own:
 
-**si#672, parameters of `toolchain:run`. Last, needs nothing from Nexus;** with si#1054 its `npm ci` loads from there. Much
-of the text is outdated:
+1. `toolchain:run` hands over the address: npm (one variable), Maven (a settings file), Gradle (an init script, for the plugins too) and NuGet (a config file),
+   mounted read-only. With `network: none` nothing. The question is asked from a container, not from the kernel.
+2. Behind each the check of "What may come over HTTP", so a reader for `package-lock.json`, `verification-metadata.xml` and `packages.lock.json`.
+3. What happens when the server gives its one file and then not the rest. **To decide:** a second run without the server is right for `npm ci` and wrong for a line that
+   also runs tests. Proposal: only the `prepare:` line of si#672 runs again, and every other line is red and names the server.
+4. Red when the server's address is in a tracked file afterwards (a lock file).
+5. `build:image`: `mirrors` in the builder's `buildkitd.toml` and in the comparison that decides whether the builder is made again, and the address as a secret mount.
+6. The end of the run repeats what was loaded around the server.
 
-- si#448, named as a condition, is closed.
-- `produces:` exists: a declared output that is not written is red, but only in jobs that can publish. What remains is
-  the same everywhere.
-- "Local image": `local:` (si#1056, M4.2) gives an image a name on this machine only. What remains is the refusal
-  that names the build command.
-- "Image and network once per toolchain" is si#345 (M5.2). It should be struck here.
-- `requires` already has a meaning in `claude:`; the parameter needs its own name or the same meaning.
-- The `prepare:` comment of 2026-12-27 is about derived jobs and not about `toolchain:run`. It should be a ticket of its own.
+Parts 1 to 4 are about 900 lines with their tests, 5 and 6 about 400. Parts 1, 3 and 5 are done only when a real download went through, which needs the licence.
 
-Left: `inputs:`, prepare when stale, a tool that must be in the image.
+**si#672, parameters of `toolchain:run`. Built** (`tasks/uptodate.py`): `inputs:`, `prepare:`, `tools:`, a declared output that is not there is red in every run,
+and an image with only a `local:` name that is not built is refused with the command that builds it. By content and not by date as the ticket says: a
+fresh checkout has new dates everywhere, and a date does not show a deleted input. Struck: "image and network once per toolchain", which is si#345 (M5.2), and the
+`prepare:` of derived jobs from the comment of 2026-12-27, which is about `ci:` and should be a ticket of its own.
 
 **si#1392 (M4.4)** gets from here: the variable and the docker settings for a fresh machine, and the numbers of `status`.
 Nexus does not bring back built image layers; that needs a registry cache for buildx, which would be the first

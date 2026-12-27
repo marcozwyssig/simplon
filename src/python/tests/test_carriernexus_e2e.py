@@ -3,7 +3,10 @@
 NOBODY AGREES TO ANYTHING HERE, so no test loads a file through the server: Nexus refuses every file until a person has
 accepted its licence. What is checked is everything before that, and that the kernel says so instead of "reachable".
 
-LIMITS, recorded where the next reader finds them: loading each format, a second load with the internet cut off, the
+ITS NAME stands on the carrier's shared proxy with a certificate from Pebble (`acmelab`); what that proxy does is measured in
+`test_carrierproxy_https_e2e`.
+
+LIMITS, recorded where the next reader finds them: Loading each format, a second load with the internet cut off, the
 clean-up of real packages, the limits of the edition and a server in an unprivileged LXC are not measured here. They are the
 list a person goes through on the real server.
 
@@ -18,19 +21,24 @@ import json
 import re
 import socket
 import subprocess
+import time
+import urllib.request
 import uuid
 from contextlib import closing
 
 import pytest
+import yaml
 
+from acmelab import PEBBLE, TEST_DNS, authority, free, with_the_test_authority
 from conftest import docker_is_usable
 from portainerlab import docker as _docker
 from portainerlab import running_portainer
-from simplon.adapters import carriernexus, nexusapi, nexusclient, portainer
+from simplon.adapters import carriernexus, carrierproxy, nexusapi, nexusclient, portainer
 from simplon.manifest import context
 from simplon.model import carrierspec
 from simplon.tasks import carrier
 
+HOST = "packages.example.org"
 PASSWORD = "simplon-e2e-nexus-password"
 
 
@@ -47,27 +55,38 @@ pytestmark = [pytest.mark.skipif(not docker_is_usable(), reason="no docker daemo
 @pytest.fixture(scope="module")
 def lab(tmp_path_factory):
     mark = uuid.uuid4().hex[:6]
-    stack, root = f"si1393nexus{mark}", tmp_path_factory.mktemp("estate")
-    with closing(socket.socket()) as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = int(probe.getsockname()[1])
-    for image in (carriernexus.IMAGE, carriernexus.DATABASE_IMAGE):
+    stack, shared, root = f"si1393nexus{mark}", f"si1393proxy{mark}", tmp_path_factory.mktemp("estate")
+    resolved = socket.getaddrinfo
+    for image in (carriernexus.IMAGE, carriernexus.DATABASE_IMAGE, carrierproxy.IMAGE, PEBBLE, TEST_DNS):
         _docker("pull", "-q", image, timeout=900)
-    with pytest.MonkeyPatch.context() as patched, running_portainer(f"si1393-e2e-{mark}", [stack]) as (
-            url, token, endpoint):
+    with pytest.MonkeyPatch.context() as patched, authority(mark, root) as (acme, provider, _), \
+            running_portainer(f"si1393-e2e-{mark}", [stack, shared]) as (url, token, endpoint):
         document = {"carriers": {"packages": {
             "portainer": {"url_from": "PACKAGES", "endpoint": endpoint},
-            "nexus": {"port": port, "keep_days": 30, "password_from": "PACKAGES", "repositories": [
+            "proxy": {"certificates": {"dns_provider": "httpreq", "dns_variables": ["HTTPREQ_ENDPOINT"], "wait": 0}},
+            "nexus": {"host": HOST, "port": free(), "keep_days": 30, "password_from": "PACKAGES", "repositories": [
                 {"name": "files-example", "format": "raw", "upstream": "https://example.org/"}]}}},
             "cd": {"default": "network", "environments": {"network": {"backend": "local", "carrier": "packages"}}}}
         (root / "estate.yaml").write_text(json.dumps(document), encoding="utf-8")
         patched.setattr(context, "_current", context.ProductContext("estate", root, root / "estate.yaml"))
         patched.setattr(carriernexus, "STACK", stack)
         patched.setattr(carriernexus, "SERVER_MEMORY", "3400m")
-        for name, value in (("PACKAGES_URL", url), ("PACKAGES_TOKEN", token), ("PACKAGES_PASSWORD", PASSWORD)):
+        patched.setattr(carrierproxy, "STACK", shared)
+        for constant in ("HTTP_PORT", "HTTPS_PORT", "API_PORT"):
+            patched.setattr(carrierproxy, constant, free())
+        patched.setattr(carrierproxy, "AUTHORITY", f"https://pebble:{acme}/dir")
+        patched.setattr(carrierproxy, "compose", with_the_test_authority(carrierproxy.compose, root))
+        https = carrierproxy.HTTPS_PORT
+        patched.setattr(carriernexus, "url", lambda nexus: f"https://{HOST}:{https}")
+        for name, value in (("PACKAGES_URL", url), ("PACKAGES_TOKEN", token), ("PACKAGES_PASSWORD", PASSWORD),
+                            ("HTTPREQ_ENDPOINT", provider), ("SSL_CERT_FILE", str(root / "root.pem"))):
             patched.setenv(name, value)
+        # the name's entry in this network's DNS, and the certificates of a machine that trusts Pebble
+        patched.setattr(socket, "getaddrinfo", lambda host, *more, **named: resolved(
+            "127.0.0.1" if host == HOST else host, *more, **named))
+        patched.setattr(urllib.request, "_opener", None)
         yield (portainer.PortainerTarget(url=url, token=token, endpoint_id=endpoint, stack_name=stack),
-               carrierspec.declared(document)["packages"].nexus, f"http://127.0.0.1:{port}")
+               carrierspec.declared(document)["packages"].nexus, f"https://{HOST}:{https}")
 
 
 def _ask(lab) -> nexusapi.Ask:
@@ -97,7 +116,7 @@ def test_a_first_run_that_fails_can_be_repeated(lab) -> None:
     # arrange: somebody else holds the port, which Docker says after the database was made
     target, nexus, _ = lab
     with closing(socket.socket()) as holder:
-        holder.bind(("0.0.0.0", nexus.port))
+        holder.bind(("127.0.0.1", nexus.port))
         holder.listen()
 
         # act
@@ -243,6 +262,9 @@ def test_everybody_reads_a_declared_repository_and_no_other(lab) -> None:
 
     # assert
     assert (declared, undeclared) == (200, 401)
+    with urllib.request.urlopen(f"{url}/repository/npm/is-number", timeout=60) as answer:
+        tarball = json.load(answer)["versions"]["7.0.0"]["dist"]["tarball"]
+    assert tarball.startswith(f"{url}/repository/npm/"), "npm would leave the server or load over plain HTTP"
     assert again.notes == ["not declared and left alone: by-hand"]
 
 
@@ -271,9 +293,10 @@ def test_the_status_says_what_is_missing_and_how_full_it_is(lab) -> None:
     said = "\n".join(lines)
     assert not well
     assert "licence: NOT accepted" in said and "telemetry notice: NOT acknowledged" in said
-    assert re.search(r"^components: (not known|\d+ of 40000)", said, re.M), said
+    assert re.search(r"^components: (not counted yet|\d+ of 40000)", said, re.M), said
     assert re.search(r"^requests on \d{4}-\d\d-\d\d: \d+ of 100000", said, re.M), said
     assert re.search(r"^disk: \d+ % used", said, re.M), said
+    assert re.search(rf"https://{re.escape(HOST)} -> .*certificate until \d{{4}}-\d\d-\d\d", said, re.M), said
     assert "not checked, because no file of them is known: files-example" in said
 
 
@@ -294,21 +317,76 @@ def test_the_task_that_frees_the_disk_runs(lab) -> None:
     assert carriernexus._until(ended, 60)
 
 
-def test_the_database_is_dumped_with_the_server_stopped_and_everything_is_there_afterwards(lab, monkeypatch) -> None:
+def _another(monkeypatch, digest: str) -> None:
+    """The kernel's next version, as far as its name goes: Docker loads by the digest and does not look at the tag."""
+    monkeypatch.setattr(carriernexus, "IMAGE", f"sonatype/nexus3:3.999.0@sha256:{digest}")
+
+
+def _dumped_tables(lab) -> int:
+    target, _, _ = lab
+    code, said = portainer.run_inside(target, carriernexus._running(target, carriernexus.DATABASE), [
+        "sh", "-c", f"pg_restore -l {carriernexus.DUMP} | grep -c 'TABLE DATA'"])
+    assert code == 0, said
+    return int(said)
+
+
+def test_an_image_nobody_has_changes_nothing(lab, monkeypatch) -> None:
     # arrange
     target, nexus, _ = lab
+    before = _containers(lab)
+    _another(monkeypatch, "0" * 64)
+
+    # act / assert
+    with pytest.raises(carriernexus.NexusError, match="could not be loaded, so nothing was changed"):
+        carriernexus.bring_up(target, nexus)
+    assert _containers(lab) == before
+
+
+def test_a_deploy_of_another_version_that_fails_leaves_the_version_before_running(lab, monkeypatch) -> None:
+    # arrange: the image is there, and the new server cannot start, because somebody else holds a port it wants
+    target, nexus, _ = lab
+    former, real = portainer.stack_text(target), carriernexus.compose
+    _another(monkeypatch, carriernexus.IMAGE.rpartition(":")[2])
+
+    def wants_a_port(asked: carrierspec.Nexus) -> str:
+        document = yaml.safe_load(real(asked))
+        document["services"]["server"]["ports"] = [f"{holder.getsockname()[1]}:8081"]
+        return yaml.safe_dump(document, sort_keys=False)
+
+    monkeypatch.setattr(carriernexus, "compose", wants_a_port)
+    with closing(socket.socket()) as holder:
+        holder.bind(("0.0.0.0", 0))
+        holder.listen()
+
+        # act: twice, because a run that finds a failed one once refused for ever
+        said = []
+        for _ in range(2):
+            with pytest.raises(carriernexus.NexusError) as failed:
+                carriernexus.bring_up(target, nexus)
+            said.append(str(failed.value))
+    monkeypatch.undo()
+
+    # assert
+    assert all("address already in use" in one and "The version before runs again" in one for one in said), said
+    assert _dumped_tables(lab) > 50 and portainer.stack_text(target) == former
+    before = _containers(lab)
+    carriernexus.bring_up(target, nexus)
+    assert _containers(lab) == before
+
+
+def test_a_server_that_a_run_left_stopped_is_brought_to_another_version(lab, monkeypatch) -> None:
+    # arrange: a run that was ended after the dump
+    target, nexus, _ = lab
+    before = carriernexus._running(target)
+    _docker("stop", before)
+    _another(monkeypatch, carriernexus.IMAGE.rpartition(":")[2])
 
     # act
-    carriernexus.dump(target, carriernexus._running(target))
-    stopped = carriernexus._container(target, carriernexus.SERVER)
-    size = portainer.run_inside(target, carriernexus._running(target, carriernexus.DATABASE),
-                                ["sh", "-c", f"pg_restore -l {carriernexus.DUMP} | grep -c 'TABLE DATA'"])
     carriernexus.bring_up(target, nexus)
     done = carriernexus.set_up(target, nexus, PASSWORD)
 
-    # assert
-    assert stopped is not None and stopped[1] == "exited"
-    assert size[0] == 0 and int(size[1]) > 50
+    # assert: another container, and everything is there
+    assert carriernexus._running(target) != before
     assert not [item.line() for item in done.items if item.wrote or item.failed]
 
 

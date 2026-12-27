@@ -215,6 +215,8 @@ def variable_roles(document: dict) -> dict[str, str]:
         carrier = declared.get(environment.carrier) if environment.carrier else None
         if carrier is not None and carrier.portainer is not None and (carrier.proxy or carrier.nexus is not None):
             roles.update(portainer.target_roles(carrier.portainer.url_from))
+        if carrier is not None and carrier.certificates is not None:
+            roles.update({name: secrets.SECRET for name in carrier.certificates.dns_variables})
         if carrier is not None and carrier.nexus is not None:
             roles.update(carriernexus.variable_roles(carrier.nexus))
         if carrier is None or carrier.proxmox is None:
@@ -1284,10 +1286,13 @@ def up(environment: str = "") -> int:
     """
     environment_, carrier, machine = _carrier_of(context.current().manifest_data(), environment)
     stacks = [_proxy_phase(carrier)] if carrier.proxy else []
-    if carrier.nexus is not None:
-        try:
-            stacks += _nexus_phases(carrier, carrier.nexus, carriernexus.password(carrier.nexus))
-        except portainer.PortainerError as error:  # asked before anything is made
+    if carrier.certificates is not None or carrier.nexus is not None:
+        try:  # asked before anything is made
+            if carrier.certificates is not None:
+                carrierproxy.provider_values(carrier.certificates)
+            if carrier.nexus is not None:
+                stacks += _nexus_phases(carrier, carrier.nexus, carriernexus.password(carrier.nexus))
+        except portainer.PortainerError as error:
             log.die(f"carrier '{carrier.name}': {error}")
             return 1
     if machine is None:
@@ -1400,7 +1405,7 @@ def _proxy_phase(carrier: carrierspec.Carrier) -> steps.Phase:
         if target is None:
             return 1
         try:
-            log.ok(carrierproxy.install(target))
+            log.ok(carrierproxy.install(target, carrier.certificates))
         except portainer.PortainerError as error:
             log.error(f"carrier '{carrier.name}': {error}")
             return 1
@@ -1413,6 +1418,7 @@ def _nexus_phases(carrier: carrierspec.Carrier, nexus: carrierspec.Nexus, secret
     """The network's package server as a stack in the carrier's Portainer (si#1393): up, as declared, and serving. The last
     one is red until a person has agreed to what only a person may agree to."""
     waiting: list[str] = []
+    name = carriernexus.route(nexus)
 
     def within(work: "Callable[[portainer.PortainerTarget], int]") -> int:
         target = _stack_target(carrier, carriernexus.STACK, "the package server")
@@ -1428,7 +1434,14 @@ def _nexus_phases(carrier: carrierspec.Carrier, nexus: carrierspec.Nexus, secret
         if carrier.proxmox is None:
             log.warn("the package server shares this machine's disk with everything else on it. Nexus only warns when it "
                      "is full, so a machine of its own is the safer place")
+        carrierproxy.check(carriernexus.beside(target), name)
         log.ok(carriernexus.bring_up(target, nexus))
+        return 0
+
+    def secured(target: portainer.PortainerTarget) -> int:
+        carrierproxy.closed(target, name)
+        carrierproxy.register(carriernexus.beside(target), name)
+        log.ok(name.said())
         return 0
 
     def declared(target: portainer.PortainerTarget) -> int:
@@ -1447,14 +1460,18 @@ def _nexus_phases(carrier: carrierspec.Carrier, nexus: carrierspec.Nexus, secret
 
     def serving(target: portainer.PortainerTarget) -> int:
         if waiting:
-            log.error(carriernexus.please_agree(target, nexus, waiting))
+            log.error(carriernexus.please_agree(nexus, waiting))
             return 1
         served = carriernexus.proven(target)
         for name, verdict in served:
             (log.ok if verdict.serves is nexusclient.Serves.YES else log.error)(f"repository {name}: {verdict.said}")
-        return 0 if all(verdict.serves is nexusclient.Serves.YES for _, verdict in served) else 1
+        if not all(verdict.serves is nexusclient.Serves.YES for _, verdict in served):
+            return 1
+        log.ok(f"a machine uses it with {nexusclient.VARIABLE}={carriernexus.url(nexus)}")
+        return 0
 
     return [steps.Phase("nexus", lambda: within(started), "Nexus and its database run and take writes"),
+            steps.Phase("name", lambda: within(secured), "The carrier's proxy leads the server's name to it, with a certificate"),
             steps.Phase("repositories", lambda: within(declared), "What the model declares is on the server"),
             steps.Phase("serving", lambda: within(serving), "Everybody can load one file of each repository")]
 

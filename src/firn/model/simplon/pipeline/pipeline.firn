@@ -949,6 +949,11 @@ EnvironmentProxy typeOf firn.core.Class extends simplon.pipeline.Keyed {
     range = firn.core.IntegerLiteral
     subjectCardinality = 0..1
   }
+  // si#1408: the proxy speaks HTTPS with a certificate it gets itself, and the stack plain HTTP on `port`.
+  property https typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
   property https_port typeOf firn.core.Attribute {
     range = firn.core.IntegerLiteral
     subjectCardinality = 0..1

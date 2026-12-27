@@ -83,7 +83,7 @@ class Directory(NamedTuple):
 
 
 #: What an environment's `proxy:` accepts (si#1338).
-PROXY_KEYS = ("host", "port", "https_port", "networks")
+PROXY_KEYS = ("host", "port", "https", "https_port", "networks")
 
 _HOST_LABEL = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
 _HOST = re.compile(rf"{_HOST_LABEL}(\.{_HOST_LABEL})*")
@@ -93,13 +93,14 @@ class Proxy(NamedTuple):
     """The name an environment is reached under on its carrier (si#1338), instead of a port of its own.
 
     `port` is where the stack listens on the carrier's 127.0.0.1. `https` says that the product speaks HTTPS there with a
-    certificate of its own: the proxy passes it through by the name and does not open it. `networks` empty means every
-    client."""
+    certificate of its own: the proxy passes it through by the name and does not open it. `certified` (si#1408) says that the
+    proxy speaks HTTPS with a certificate it gets itself, and the product plain HTTP. `networks` empty means every client."""
 
     host: str
     port: int
     https: bool = False
     networks: tuple[str, ...] = ()
+    certified: bool = False
 
 
 class Environment(NamedTuple):
@@ -347,8 +348,17 @@ def _proxy(spec: Mapping, where: str) -> "Proxy | None":
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         raise ValueError(f"{where}: `proxy: {key}:` is {port!r}; it is the port the stack publishes on the carrier's "
                          f"127.0.0.1, a number from 1 to 65535")
+    certified = raw.get("https", False)
+    if not isinstance(certified, bool):
+        raise ValueError(f"{where}: `proxy: https:` is {certified!r}; it is `true` when the proxy is to speak HTTPS with a "
+                         f"certificate it gets itself, and left out otherwise")
+    if certified and key == "https_port":
+        raise ValueError(f"{where}: `proxy:` names `https: true` and `https_port:`. The first has the proxy hold the "
+                         f"certificate, the second the product; write `port:` for the first, or strike `https:`")
+    if certified and "." not in host:
+        raise ValueError(f"{where}: `proxy: https: true` needs a public name, and nobody makes a certificate for {host!r}")
     return Proxy(host=host, port=port, https=key == "https_port",
-                 networks=_networks(raw["networks"], where) if "networks" in raw else ())
+                 networks=_networks(raw["networks"], where) if "networks" in raw else (), certified=certified)
 
 
 def _networks(raw: object, where: str) -> tuple[str, ...]:

@@ -11,25 +11,35 @@ ONE FILE PER ENVIRONMENT in the proxy's volume. Its first line says who claims w
 configuration, written as JSON, which is YAML too, so no manifest value is spliced into text. ONE BROKEN FILE STOPS EVERY
 LATER CHANGE OF EVERY PRODUCT (measured), so the proxy is asked whether it took a change over.
 
+CERTIFICATES (si#1408) come from Let's Encrypt for the names that ask for one, where the carrier's `proxy: certificates:` says who
+serves their zone. A name without its certificate answers nobody over HTTPS and only the way to HTTPS over HTTP; `deploy:up` is red then
+and says which step failed. How they are got stands in the first line of the stack's document, so that a product whose manifest
+says only `proxy: {}` leaves it as it is, and one that wants a certificate is told when nobody set that up.
+
 THE ROUTER'S NAME CARRIES A DIGEST OF ITS CONTENT: a router of that name is loaded only when this very content is.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
 import re
+import socket
+import ssl
 import tarfile
 import time
 import urllib.error
 import urllib.parse
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Callable, Mapping, NamedTuple
 
 import yaml
 
 from simplon.adapters import pins, portainer
-from simplon.kernel import log
+from simplon.kernel import log, secrets
 from simplon.manifest import context
+from simplon.model.carrierspec import Certificates
 
 if TYPE_CHECKING:
     from simplon.manifest.environments import Environment
@@ -50,6 +60,16 @@ START_S = 60.0
 LOAD_S = 20.0
 _POLL_S = 1.0
 
+#: Who makes the certificates, and its side for a trial, which has far higher limits and which no machine trusts. Each has a
+#: file of its own, so that a trial's certificate is never taken for a real one.
+AUTHORITY = "https://acme-v02.api.letsencrypt.org/directory"
+STAGING_AUTHORITY = "https://acme-staging-v02.api.letsencrypt.org/directory"
+CERTIFICATES = "/certificates"
+#: How long a certificate may take, besides the wait the carrier declares.
+CERTIFICATE_S = 600.0
+#: Traefik gets a new one 30 days before the end, so with fewer than this left that has failed for a while.
+RENEWED_DAYS = 14
+
 
 class ProxyError(portainer.PortainerError):
     """What the proxy of a carrier could not do, in a sentence."""
@@ -69,6 +89,7 @@ class Route(NamedTuple):
     port: int
     https: bool = False
     networks: tuple[str, ...] = ()
+    certified: bool = False
 
     @property
     def owner(self) -> str:
@@ -87,7 +108,7 @@ class Route(NamedTuple):
 
     @property
     def url(self) -> str:
-        return f"{'https' if self.https else 'http'}://{self.host}"
+        return f"{'https' if self.https or self.certified else 'http'}://{self.host}"
 
     def said(self) -> str:
         allowed = ", ".join(self.networks) if self.networks else "every network"
@@ -104,36 +125,80 @@ def of(env: "Environment") -> "Route | None":
     if env.proxy is None:
         return None
     return Route(env.proxy.host, context.current().name, env.name, env.stack, env.proxy.port, env.proxy.https,
-                 env.proxy.networks)
+                 env.proxy.networks, env.proxy.certified)
 
 
 # --- what is written ----------------------------------------------------------------------------------
 
 
-def compose() -> str:
-    """The compose document of the proxy's stack."""
-    return yaml.safe_dump({
+def compose(certificates: "Certificates | None" = None) -> str:
+    """The compose document of the proxy's stack. Its first line keeps how certificates are got; the token is a value of the
+    stack, and stands here as a name."""
+    more: list[str] = []
+    if certificates is not None:
+        acme = "--certificatesresolvers.public.acme"
+        more = [f"{acme}.dnschallenge.provider={certificates.dns_provider}",
+                f"{acme}.dnschallenge.propagation.delaybeforechecks={certificates.wait}",
+                f"{acme}.dnschallenge.propagation.disablechecks=true",
+                f"{acme}.caserver={STAGING_AUTHORITY if certificates.staging else AUTHORITY}",
+                f"{acme}.storage={_kept(certificates)}"]
+    said = f"{_CLAIM}{json.dumps(certificates._asdict())}\n" if certificates is not None else ""
+    # Traefik ends a request that is not read after 60 s, so a big upload over a slow line would never arrive (measured)
+    more += [f"--entrypoints.{one}.transport.respondingtimeouts.readtimeout=0" for one in ("web", "websecure")]
+    return said + yaml.safe_dump({
         "services": {"proxy": {
             "image": IMAGE, "network_mode": "host", "restart": "unless-stopped",
             "command": [f"--entrypoints.web.address=:{HTTP_PORT}", f"--entrypoints.websecure.address=:{HTTPS_PORT}",
                         f"--entrypoints.traefik.address={_LOOPBACK}:{API_PORT}", "--api.insecure=true",
                         "--api.dashboard=false", f"--providers.file.directory={ROUTES}", "--providers.file.watch=true",
-                        "--global.checknewversion=false", "--global.sendanonymoususage=false", "--log.nocolor=true"],
-            "volumes": [f"routes:{ROUTES}"]}},
-        "volumes": {"routes": {"name": f"{STACK}-routes"}}}, sort_keys=False)
+                        "--global.checknewversion=false", "--global.sendanonymoususage=false", "--log.nocolor=true",
+                        *more],
+            **({"environment": {name: f"${{{name}:?}}" for name in certificates.dns_variables}} if certificates else {}),
+            "volumes": [f"routes:{ROUTES}", *([f"certificates:{CERTIFICATES}"] if certificates else [])]}},
+        "volumes": {name: {"name": f"{STACK}-{name}"} for name in (
+            "routes", *(["certificates"] if certificates else []))}}, sort_keys=False)
+
+
+def _kept(certificates: Certificates) -> str:
+    return f"{CERTIFICATES}/{'staging' if certificates.staging else 'public'}.json"
+
+
+def arranged(proxy: portainer.PortainerTarget) -> "Certificates | None":
+    """How the proxy on the carrier gets certificates, or None when it gets none."""
+    first = (portainer.stack_text(proxy) or "").partition("\n")[0]
+    if not first.startswith(_CLAIM):
+        return None
+    try:
+        read = json.loads(first.removeprefix(_CLAIM))
+        return Certificates(str(read["dns_provider"]), tuple(str(name) for name in read["dns_variables"]),
+                            bool(read["staging"]), int(read["wait"]))
+    except (ValueError, KeyError, TypeError) as error:
+        raise ProxyError(f"the first line of stack {proxy.stack_name} does not say how its certificates are got ({error}); "
+                         f"run `deploy:carrier` from the manifest that declares them") from error
+
+
+def provider_values(certificates: Certificates) -> dict[str, str]:
+    """What the DNS provider is told; asked before anything is made. They go to the carrier as values of the stack only."""
+    values = {name: secrets.read(name).strip() for name in certificates.dns_variables}
+    missing = [name for name, value in values.items() if not value]
+    if missing:
+        raise ProxyError(f"{', '.join(missing)} {'is' if len(missing) == 1 else 'are'} not set. The carrier's `proxy: "
+                         f"certificates:` names what Traefik needs to write into the zone at {certificates.dns_provider}")
+    return values
 
 
 def rendered(route: Route) -> str:
     """The route's file: the claim, then Traefik's configuration.
 
-    HTTPS IS PASSED THROUGH BY ITS NAME (SNI) and never opened here: the certificate and the login stay the product's.
-    Plain HTTP on such a name is sent on to HTTPS."""
+    `https`: PASSED THROUGH BY ITS NAME (SNI) and never opened here: the certificate and the login stay the product's.
+    `certified`: opened here, with a certificate the proxy got. `sniStrict` refuses the connection while there is none, where
+    Traefik would show one of its own making. Plain HTTP on both is sent on to HTTPS."""
     name, limited = route.router, [f"{route.router}-networks"] if route.networks else []
     allow = {f"{name}-networks": {"ipAllowList": {"sourceRange": list(route.networks)}}} if route.networks else {}
     web: dict[str, object] = {"rule": f"Host(`{route.host}`)", "entryPoints": ["web"], "service": name}
     config: dict[str, object]
+    away = {f"{name}-https": {"redirectScheme": {"scheme": "https", "port": str(HTTPS_PORT)}}}
     if route.https:
-        away = {f"{name}-https": {"redirectScheme": {"scheme": "https", "port": str(HTTPS_PORT)}}}
         secure: dict[str, object] = {"rule": f"HostSNI(`{route.host}`)", "entryPoints": ["websecure"], "service": name,
                                      "tls": {"passthrough": True}}
         config = {"tcp": {"routers": {name: {**secure, **_middlewares(limited)}}, **_declared(allow),
@@ -142,6 +207,14 @@ def rendered(route: Route) -> str:
                   "http": {"routers": {name: {**web, "service": "noop@internal",
                                               **_middlewares([*limited, f"{name}-https"])}},
                            **_declared({**allow, **away})}}
+    elif route.certified:
+        config = {"http": {"routers": {
+            name: {**web, "entryPoints": ["websecure"], "tls": {"certResolver": "public", "options": name},
+                   **_middlewares(limited)},
+            f"{name}-web": {**web, "service": "noop@internal", **_middlewares([*limited, f"{name}-https"])}},
+            **_declared({**allow, **away}),
+            "services": {name: {"loadBalancer": {"servers": [{"url": f"http://{_LOOPBACK}:{route.port}"}]}}}},
+                  "tls": {"options": {name: {"sniStrict": True, "minVersion": "VersionTLS12"}}}}
     else:
         config = {"http": {"routers": {name: {**web, **_middlewares(limited)}}, **_declared(allow),
                            "services": {name: {"loadBalancer": {"servers": [
@@ -165,7 +238,8 @@ def claimed(text: str) -> "Route | None":
     try:
         read = json.loads(first.removeprefix(_CLAIM))
         return Route(str(read["host"]), str(read["product"]), str(read["environment"]), str(read["stack"]),
-                     int(read["port"]), bool(read["https"]), tuple(str(n) for n in read["networks"]))
+                     int(read["port"]), bool(read["https"]), tuple(str(n) for n in read["networks"]),
+                     bool(read.get("certified", False)))  # a kernel before 0.95.0 wrote none
     except (ValueError, KeyError, TypeError):
         return None
 
@@ -260,7 +334,7 @@ def _loaded(proxy: portainer.PortainerTarget, container: str, router: str, kind:
 
 def _serves(proxy: portainer.PortainerTarget, container: str, text: str) -> bool:
     """Whether the proxy has loaded every router of this route file."""
-    named = [(name, kind) for kind, part in yaml.safe_load(text).items() for name in part["routers"]]
+    named = [(name, kind) for kind, part in yaml.safe_load(text).items() for name in part.get("routers", {})]
     return bool(named) and all(_loaded(proxy, container, name, kind) for name, kind in named)
 
 
@@ -289,10 +363,17 @@ def _until(done: "Callable[[], bool]", seconds: float) -> bool:
     return True
 
 
+def _errors(proxy: portainer.PortainerTarget, container: str) -> "list[str]":
+    """What the proxy logged as an error, without the values its DNS provider is told."""
+    there = arranged(proxy)
+    said = portainer._container_log(proxy, container, there.dns_variables if there is not None else ())
+    return [line for line in said.splitlines() if " ERR " in line]
+
+
 def _complaint(proxy: portainer.PortainerTarget, container: str) -> str:
     """The last error the proxy logged, or that it logged none."""
     try:
-        lines = [line for line in portainer._container_log(proxy, container).splitlines() if " ERR " in line]
+        lines = _errors(proxy, container)
     except portainer.PortainerError as error:
         return f"its log could not be read ({error})"
     return f"it says: {lines[-1].split(' ERR ', 1)[1].strip()[:400]}" if lines else "it logged no error"
@@ -301,12 +382,22 @@ def _complaint(proxy: portainer.PortainerTarget, container: str) -> str:
 # --- what the commands do -----------------------------------------------------------------------------
 
 
-def install(proxy: portainer.PortainerTarget) -> str:
+def install(proxy: portainer.PortainerTarget, certificates: "Certificates | None" = None) -> str:
     """Put the proxy on the carrier, or bring it to this kernel's version. It is there when it ANSWERS.
+
+    Without `certificates` a proxy that gets some goes on doing so: the names of other products rest on it.
 
     A port that is taken ends a new proxy: the stack is removed again, and the message names who holds the port."""
     new = portainer.find_stack(proxy) is None
-    message = portainer.deploy(proxy, compose(), {})
+    values = provider_values(certificates) if certificates is not None else {}
+    if certificates is None and not new:
+        certificates = arranged(proxy)
+        if certificates is not None:
+            held = portainer.stack_env(portainer.find_stack(proxy) or {})
+            values = {name: held.get(name, "") for name in certificates.dns_variables}
+            log.info(f"the proxy on this carrier gets certificates through {certificates.dns_provider}, which this manifest does "
+                     f"not declare; that stays as it is")
+    message = portainer.deploy(proxy, compose(certificates), values)
     portainer._settled(proxy, portainer.find_stack(proxy), "brought up", timeout=portainer.SETTLE_TIMEOUT_S)
     container = ""
 
@@ -346,6 +437,9 @@ def check(proxy: portainer.PortainerTarget, route: Route) -> None:
     held = conflict(files(proxy, _running(proxy)), route)
     if held:
         raise ProxyError(f"nothing was deployed: {held}")
+    if route.certified and arranged(proxy) is None:
+        raise ProxyError(f"nothing was deployed: {route.host} is to have a certificate from the proxy, and the proxy on this "
+                         f"carrier gets none. Give the carrier `proxy: certificates:` and run `deploy:carrier`")
 
 
 def closed(stack: portainer.PortainerTarget, route: Route) -> None:
@@ -399,6 +493,11 @@ def register(proxy: portainer.PortainerTarget, route: Route) -> None:
     """Write the route and wait until the proxy has taken it over."""
     container = _running(proxy)
     text = rendered(route)
+    if route.certified and certificate(proxy, container, route.host).days < 0 and route.file in files(proxy, container):
+        # Traefik asks for a certificate when a route is new, and this very one may stand there without any
+        _strike(proxy, container, route.file)
+        _until(lambda: not _still(proxy, container, _of_owner(route.product, route.environment)), LOAD_S)
+    before = set(_errors(proxy, container)) if route.certified else set()
     _write(proxy, container, route.file, text)
     # two runs can both have found the name and the port free, so what stands there now decides
     held = conflict(files(proxy, container), route)
@@ -407,8 +506,112 @@ def register(proxy: portainer.PortainerTarget, route: Route) -> None:
         raise ProxyError(f"{route.host} was not registered, because this changed while the deployment ran: {held}")
     if not _until(lambda: _serves(proxy, container, text), LOAD_S):
         raise ProxyError(f"the proxy did not take {route.host} over within {LOAD_S:.0f}s; {_complaint(proxy, container)}")
+    if route.certified:
+        _secured(proxy, container, route, before)
     if not route.networks:
         log.warn(f"{route.host} names no `networks:`, so every client that reaches the carrier reaches it")
+
+
+class Certificate(NamedTuple):
+    """The certificate the proxy holds for a name: when it ends, or None, and whether it is a trial's, which no machine trusts."""
+
+    ends: "datetime | None"
+    trial: bool = False
+
+    @property
+    def days(self) -> int:
+        return (self.ends - datetime.now(timezone.utc)).days if self.ends is not None else -1
+
+    @property
+    def well(self) -> bool:
+        return not self.trial and self.days >= RENEWED_DAYS
+
+    def said(self) -> str:
+        if self.ends is None:
+            return "NO CERTIFICATE, so nobody is answered"
+        return (f"certificate until {self.ends:%Y-%m-%d}"
+                + ("" if self.days >= RENEWED_DAYS else f", only {max(self.days, 0)} days, so its renewal fails")
+                + (", for a trial, no machine trusts it (`staging: true`)" if self.trial else ""))
+
+
+def certificate(proxy: portainer.PortainerTarget, container: str, host: str) -> Certificate:
+    """What the proxy keeps for `host`. ONLY THE CERTIFICATES LEAVE THE CONTAINER: the keys stand beside them in the same file, and
+    `grep` leaves those lines where they are."""
+    there = arranged(proxy)
+    if there is None:
+        return Certificate(None)
+    code, said = _inside(proxy, container, ["grep", "-o", '"certificate": *"[^"]*"', _kept(there)])
+    if code > 1 and "No such file" not in said:
+        raise ProxyError(f"the certificates of the proxy could not be read: {said.strip()[:200] or f'grep exited {code}'}")
+    ends = [end for kept in re.findall(r'"certificate": *"([^"]+)"', said) if (end := _ends(kept, host)) is not None]
+    return Certificate(max(ends, default=None), there.staging)
+
+
+def _ends(kept: str, host: str) -> "datetime | None":
+    """When a kept certificate ends, if it is for `host`. The first one of the chain is the name's own; its names and its two
+    dates are read where the format has them, because Python's own library reads none that a machine does not trust."""
+    chain = base64.b64decode(kept).decode("ascii")
+    der = ssl.PEM_cert_to_DER_cert(chain[:chain.index(_PEM_END) + len(_PEM_END)])
+    dates = re.search(rb"\x30\x1e\x17\x0d\d{12}Z\x17\x0d(\d{12})Z", der)
+    if dates is None or b"\x82" + bytes([len(host)]) + host.encode() not in der:
+        return None
+    return datetime.strptime(dates.group(1).decode(), "%y%m%d%H%M%S").replace(tzinfo=timezone.utc)
+
+
+_PEM_END = "-----END CERTIFICATE-----"
+
+#: What Traefik's error says and the step it means, the first that fits. The error itself is always shown beside it.
+_STEPS = (
+    ("unrecognized DNS provider", "Traefik knows no provider of that name (`dns_provider:`)"),
+    ("credentials information are missing", "the provider needs other variables (`dns_variables:`)"),
+    ("get directory at", "the certificate authority could not be reached"),
+    ("failed to find zone", "the zone could not be read: the token, its right to read that zone, or the name"),
+    ("presenting token", "the entry could not be written into the DNS zone: the token, its rights on that zone, or the zone"),
+    ("cannot get ACME client", "the account with the certificate authority or the DNS provider could not be set up"),
+    ("", "the certificate authority gave none; when it did not see the entry, a longer `wait:` helps"),
+)
+
+
+def _secured(proxy: portainer.PortainerTarget, container: str, route: Route, before: "set[str]") -> None:
+    """Wait for the certificate of a route just written. Without one the route is struck again: nothing falls back to HTTP, and
+    Traefik asks again only when a route is new."""
+    there, why = arranged(proxy), ""
+
+    def ended() -> bool:
+        nonlocal why
+        if certificate(proxy, container, route.host).days >= 0:
+            return True
+        failed = [line for line in _errors(proxy, container)
+                  if line not in before and "acme" in line.lower() and f'"{route.host}"' in line]
+        if failed:
+            error = failed[-1].split(" ERR ", 1)[1].strip()
+            why = f"{next(step for word, step in _STEPS if word in error)}. Traefik says: {error[:700]}"
+        return bool(failed)
+
+    if not ended():
+        log.info(f"waiting for the certificate of {route.host}; this can take some minutes")
+        if not _until(ended, CERTIFICATE_S + (there.wait if there is not None else 0)):
+            why = f"nothing came within {CERTIFICATE_S:.0f} s; {_complaint(proxy, container)}"
+    if why:
+        _strike(proxy, container, route.file)
+        owner = _of_owner(route.product, route.environment)
+        if not _until(lambda: not _still(proxy, container, owner), LOAD_S):
+            why += f". Its route is removed and the proxy has not let it go within {LOAD_S:.0f}s"
+        raise ProxyError(f"there is no certificate for {route.host}, so the name leads nowhere: {why}")
+    log.ok(f"{route.host}: {certificate(proxy, container, route.host).said()}")
+    unknown = unknown_here(route.host)
+    if unknown:
+        log.warn(unknown)
+
+
+def unknown_here(host: str) -> str:
+    """What is wrong with a public name as this machine sees it, or ""."""
+    try:
+        socket.getaddrinfo(host, HTTPS_PORT)
+    except OSError as error:
+        return (f"this machine does not know the name {host} ({error}). It needs a DNS entry that leads to the carrier's address "
+                f"in the network; some routers hide such an entry until the name is allowed there")
+    return ""
 
 
 def withdraw(proxy: portainer.PortainerTarget, product: str, environment: str) -> str:
@@ -436,16 +639,24 @@ def withdraw(proxy: portainer.PortainerTarget, product: str, environment: str) -
 
 def state(proxy: portainer.PortainerTarget, route: Route) -> str:
     """Whether the environment's name leads to it now, in a line."""
+    return standing(proxy, route)[0]
+
+
+def standing(proxy: portainer.PortainerTarget, route: Route) -> "tuple[str, bool]":
+    """`state`, and whether that is well: the declared route is loaded, and a certificate it needs is there and good for a while."""
     try:
         container = _running(proxy)
         text = files(proxy, container).get(route.file)
         there = claimed(text or "")
-        if text is not None and there is not None and not _serves(proxy, container, text):
-            return f"{there.url}: registered and not loaded by the proxy; {_complaint(proxy, container)}"
+        if text is None:
+            return f"{route.url}: declared and not registered; `deploy:up` does that", False
+        if there is not None and not _serves(proxy, container, text):
+            return f"{there.url}: registered and not loaded by the proxy; {_complaint(proxy, container)}", False
+        if there != route:
+            return f"{there.said() if there else route.url} (the manifest says {route.said()}; `deploy:up` changes it)", False
+        if not route.certified:
+            return route.said(), True
+        shown = certificate(proxy, container, route.host)
+        return f"{route.said()}, {shown.said()}", shown.well
     except ProxyError as error:
-        return f"{route.url}: not reachable, {error}"
-    if text is None:
-        return f"{route.url}: declared and not registered; `deploy:up` does that"
-    if there != route:
-        return f"{there.said() if there else route.url} (the manifest says {route.said()}; `deploy:up` changes it)"
-    return route.said()
+        return f"{route.url}: not reachable, {error}", False

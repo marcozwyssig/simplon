@@ -468,6 +468,16 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # rules: a misspelt key would leave a wrong word unread, and an upstream with a login would work, and show everybody
     # in the network what that login may see.
     ("carrierspec", "_carrier", "declares a `nexus:` and no `portainer:`"): DIAGNOSIS,
+    ("carrierspec", "_nexus", "declares no `host:`"): DIAGNOSIS,
+    ("carrierspec", "_nexus", "nobody makes a certificate for that"): DIAGNOSIS,
+    # si#1408: reached over HTTPS alone, so without a proxy that gets certificates nobody would reach it.
+    ("carrierspec", "_carrier", "declares a `nexus:` and no `proxy: certificates:`"): DIAGNOSIS,
+    ("carrierspec", "_certificates", "does not take"): EXPRESSION,
+    ("carrierspec", "_certificates", "must be a mapping with a `dns_provider:`"): DIAGNOSIS,
+    ("carrierspec", "_certificates", "`dns_provider:` must be the name"): DIAGNOSIS,
+    ("carrierspec", "_certificates", "`dns_variables:` must be a list"): DIAGNOSIS,
+    ("carrierspec", "_certificates", "`staging:` must be true or false"): DIAGNOSIS,
+    ("carrierspec", "_certificates", "`wait:` must be a whole number of seconds"): DIAGNOSIS,
     ("carrierspec", "_nexus", "declares no `port:`"): DIAGNOSIS,
     ("carrierspec", "_nexus", "a number from 1 to 65535"): DIAGNOSIS,
     ("carrierspec", "_nexus", "declares no `keep_days:`"): DIAGNOSIS,
@@ -764,6 +774,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("environments", "_proxy", "it is the name the environment is reached under"): DIAGNOSIS,
     ("environments", "_proxy", "takes exactly one of"): DIAGNOSIS,
     ("environments", "_proxy", "a number from 1 to 65535"): DIAGNOSIS,
+    # si#1408: `https:` beside `port:`, with a certificate the proxy gets.
+    ("environments", "_proxy", "it is `true` when the proxy is to speak HTTPS"): DIAGNOSIS,
+    ("environments", "_proxy", "names `https: true` and `https_port:`"): DIAGNOSIS,
+    ("environments", "_proxy", "needs a public name"): DIAGNOSIS,
     ("environments", "_networks", "must be a list of networks"): DIAGNOSIS,
     ("environments", "_networks", "is no network"): DIAGNOSIS,
     ("environments", "_networks", "names an interface of one machine"): DIAGNOSIS,
@@ -2526,6 +2540,7 @@ REACH: dict[tuple[str, str, str], str] = {
     ("environments", "_container", "`container:` does not take"): REACH_MERGED,
     ("environments", "_proxy", "`proxy:` does not take"): REACH_MERGED,
     # si#1393: every carrier of a document, simplon's own if it declared one.
+    ("carrierspec", "_certificates", "does not take"): REACH_MERGED,
     ("carrierspec", "_nexus_repository", "does not take"): REACH_MERGED,
     ("carrierspec", "_nexus_repository", "carries a login"): REACH_MERGED,
     # si#1313: the servers of any environment, simplon's own `cd:` too if it declared some.

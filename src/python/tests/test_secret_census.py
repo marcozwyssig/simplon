@@ -133,7 +133,8 @@ carriers:
   packages:
     kind: ubuntu
     portainer: { url_from: PACKAGES, endpoint: 3 }
-    nexus: { port: 8081, keep_days: 30, password_from: PACKAGES }
+    proxy: { certificates: { dns_provider: cloudflare, dns_variables: [CF_DNS_API_TOKEN] } }
+    nexus: { host: packages.example.org, port: 8081, keep_days: 30, password_from: PACKAGES }
 """)
 
 

@@ -1161,6 +1161,25 @@ def run_inside(target: PortainerTarget, container: str, argv: "list[str]") -> "t
     return code, said
 
 
+def run_detached(target: PortainerTarget, container: str, argv: "list[str]", seconds: float) -> int:
+    """Run one command inside a running container that may be silent for longer than one request lasts: its exit code. What
+    it says is lost. A question that gets no answer is asked again, since the command goes on without it."""
+    made = _docker_json(target, "POST", f"/containers/{container}/exec", {"Cmd": argv})
+    ident = str(made["Id"]) if isinstance(made, dict) else ""
+    _docker_json(target, "POST", f"/exec/{ident}/start", {"Detach": True, "Tty": False})
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            now = _docker_json(target, "GET", f"/exec/{ident}/json")
+        except PortainerError:
+            now = None
+        if isinstance(now, dict) and now.get("Running") is False and isinstance(now.get("ExitCode"), int):
+            return int(now["ExitCode"])
+        if time.monotonic() >= deadline:
+            raise PortainerError(f"{argv[0]} in container {container[:12]} did not end within {seconds:.0f} s")
+        time.sleep(_POLL_S)
+
+
 def write_inside(target: PortainerTarget, container: str, directory: str, name: str, text: str, *, mode: int = 0o644,
                  owner: int = 0) -> None:
     """Put one file into a directory of a container."""

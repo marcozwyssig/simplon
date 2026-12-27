@@ -284,6 +284,8 @@ class Usage(NamedTuple):
     components: "int | None"
     requests: "int | None"
     day: str = ""
+    #: Whether the server answered. A new one answers and has counted nothing yet.
+    read: bool = True
 
     @property
     def over(self) -> bool:
@@ -292,35 +294,36 @@ class Usage(NamedTuple):
     def lines(self) -> list[str]:
         def one(what: str, number: "int | None", limit: int) -> str:
             if number is None:
-                return f"{what}: not known, the server has not counted yet or does not say"
+                return f"{what}: {'not counted yet' if self.read else 'not known, the server does not say'}"
             full = "; ABOVE THE LIMIT, so nothing new is stored" if number >= limit else ""
             return f"{what}: {number} of {limit} ({number * 100 // limit} %){full}"
         return [one("components", self.components, MAX_COMPONENTS),
                 one(f"requests on {self.day}" if self.day else "requests a day", self.requests, MAX_REQUESTS_A_DAY)]
 
 
-def _latest(ask: Ask, metric: str) -> "tuple[int | None, str]":
-    """The newest day's number. Nexus lists a day more than once, so the largest of that day counts."""
+def _latest(ask: Ask, metric: str) -> "tuple[int | None, str, bool]":
+    """The newest day's number, that day, and whether the server answered. Nexus lists a day more than once, so the largest
+    of that day counts."""
     answer = asked(ask, "GET", f"{V1}/usage-history?metric={metric}&period=daily")
-    if answer.code != 200:
-        return None, ""
     try:
-        said = answer.json()
+        said = answer.json() if answer.code == 200 else None
     except NexusError:
-        return None, ""
+        said = None
     points = said.get("data") if isinstance(said, dict) else None
-    days = [(str(point["date"]), point["value"]) for point in points or []
+    if not isinstance(points, list):
+        return None, "", False
+    days = [(str(point["date"]), point["value"]) for point in points
             if isinstance(point, dict) and isinstance(point.get("value"), int) and "date" in point]
     if not days:
-        return None, ""
+        return None, "", not points
     day = max(days)[0]
-    return max(value for date, value in days if date == day), day
+    return max(value for date, value in days if date == day), day, True
 
 
 def usage(ask: Ask) -> Usage:
-    components, _ = _latest(ask, "components")
-    requests, day = _latest(ask, "requests")
-    return Usage(components, requests, day)
+    components, _, counted = _latest(ask, "components")
+    requests, day, asked_for = _latest(ask, "requests")
+    return Usage(components, requests, day, counted and asked_for)
 
 
 def reports(ask: Ask) -> "tuple[bool | None, str]":
@@ -332,7 +335,7 @@ def reports(ask: Ask) -> "tuple[bool | None, str]":
         said = None
     check = said.get("Baseline Telemetry") if isinstance(said, dict) else None
     if not isinstance(check, dict) or not isinstance(check.get("healthy"), bool):
-        return None, "the server does not say whether its telemetry gets out"
+        return None, "not known, the server does not say whether it gets out"
     return check["healthy"], str(check.get("message") or "")
 
 

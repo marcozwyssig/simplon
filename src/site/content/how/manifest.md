@@ -4774,7 +4774,7 @@ environment that wants one names itself:
 carriers:
   hausportainer:
     portainer: { url_from: PORTAINER }
-    proxy: {}                      # the block is the switch and takes no key
+    proxy: {}                      # the block is the switch; `certificates:` below is its one key
 
 cd:
   environments:
@@ -4786,6 +4786,7 @@ cd:
       proxy:
         host: myctl.lan
         port: 8081                 # the stack speaks HTTP on the carrier's 127.0.0.1:8081
+        # https: true              # and the proxy HTTPS, with a certificate it gets itself
         # https_port: 8443         # instead: it speaks HTTPS there, with its own certificate
         networks: [10.0.0.0/24]    # who may reach the name
 ```
@@ -4795,7 +4796,8 @@ cd:
 | key | meaning |
 | --- | --- |
 | `host:` | the name, as DNS knows it. The DNS entry that leads to the carrier is made by hand |
-| `port:` | exactly one of the two: the stack speaks HTTP there |
+| `port:` | exactly one of the two ports: the stack speaks HTTP there |
+| `https:` | `true` beside `port:`: the name answers over HTTPS, with a certificate the proxy gets and renews (see below). Left out, it answers over HTTP |
 | `https_port:` | the stack speaks HTTPS there. The proxy passes the connection through by its name and never opens it, so the certificate stays the product's; `http://` on that name is sent on to `https://` |
 | `networks:` | the networks a client may come from; every other one is turned away. Left out, every client gets in, and `deploy up` says so |
 
@@ -4831,7 +4833,65 @@ What to know before using it:
 - The product sees the proxy as its client and not the caller's address. Over HTTP the caller stands in
   `X-Forwarded-For`; over `https_port:` it does not reach the product.
 - `networks:` judges the address that reaches the carrier. Behind another proxy or NAT that is the other machine's.
+- Host, `Origin` and the cookies pass unchanged. What a caller says about itself in `X-Forwarded-*` is replaced by what the proxy saw.
+- The proxy speaks HTTP/1.1, and HTTP/2 over HTTPS, both on TCP. It limits neither the size of an upload nor how long a request takes to arrive;
+  Traefik itself would end one after 60 seconds.
 - Not measured: a proxy inside an unprivileged LXC, and a client on another machine.
+
+#### Certificates
+
+The proxy gets a certificate for every name that asks for one (si#1408). The product then needs no proxy of its own for HTTPS. **Two things turn
+it on, and nothing changes without both:** the carrier says how certificates are got, and the environment says `https: true`.
+
+```yaml
+carriers:
+  hausportainer:
+    portainer: { url_from: PORTAINER }
+    proxy:
+      certificates:
+        dns_provider: cloudflare            # Traefik's own name for whoever serves the zone
+        dns_variables: [CF_DNS_API_TOKEN]   # and the variables Traefik documents for it
+
+cd:
+  environments:
+    prod:
+      proxy: { host: myctl.example.org, port: 8081, https: true, networks: [10.0.0.0/24] }
+```
+
+| key of `certificates:` | meaning |
+| --- | --- |
+| `dns_provider` | who serves the zone, as [Traefik calls it](https://doc.traefik.io/traefik/https/acme/#providers). Required |
+| `dns_variables` | the names of the variables Traefik reads for that provider; the values stay in your environment |
+| `wait` | how many seconds lie between the entry in the zone and the check, 60 when left out |
+| `staging` | `true` for a trial: certificates no machine trusts, from an authority with much higher limits |
+
+**What to prepare**, once:
+
+1. A domain whose DNS provider is on Traefik's list.
+2. A token for that one zone and no other. At Cloudflare it needs two permissions, *Zone / Zone / Read* and *Zone / DNS / Edit*.
+3. For each name a DNS entry that leads to the carrier's address in the network. That may be a private one; at Cloudflare the entry is then
+   "DNS only". Some routers hide a private address in such an answer until the name is allowed there.
+
+The token is set where `deploy carrier` runs. It is kept as a value of the proxy's stack in Portainer, and stands in no file, route or log.
+
+The certificates come from Let's Encrypt, which checks an entry that the proxy writes into the zone, so nothing has to be reachable from the internet.
+A name appears in public lists of certificates; choose one that says nothing.
+
+**The proxy waits and does not look itself.** Traefik would ask for the entry until it sees it. In a network whose DNS server answers every query from
+its own memory, a look that comes too early makes that server remember "does not exist", for half an hour in one case, and the certificate never
+comes. So the proxy waits for `wait:` and lets Let's Encrypt decide. Raise it when the authority did not see the entry.
+
+- **Without a certificate the name leads nowhere.** `deploy up` is red and names the step that failed: the provider, its variables,
+  the zone, the entry, or the authority. The name's route is taken out again. Nothing falls back to HTTP.
+- **`http://` on the name is sent on to `https://`** with an answer no browser remembers (302, and 307 for anything but GET and HEAD), and the
+  proxy sets no HSTS: a remembered one would lock people out when a version without HTTPS is back.
+- **Traefik renews a certificate by itself**, 30 days before it ends. They are on a volume of their own and survive a new version of the proxy.
+  `monitor status` shows the day each one ends, and says so when fewer than 14 days are left.
+- **Who runs `deploy carrier` without `certificates:` leaves them as they are.** Several manifests can name one carrier, and one of them
+  has to say it. simplon before 0.95.0 does not know this: do not run its `deploy carrier` on such a carrier.
+- **A container on the carrier reaches a name as everybody does**, over its public name on port 443, when its DNS knows the name.
+- Not measured: Let's Encrypt itself, an entry written with a real token, and a renewal. The tests use Pebble, Let's Encrypt's own test
+  server, and ask Cloudflare with a token that is not valid.
 
 ### `nexus:` on a carrier - the network's package server
 
@@ -4839,55 +4899,77 @@ One server in the network keeps a copy of every public package and image the bui
 Community Edition, with a PostgreSQL beside it. **One repository declares it**, the one that describes the network; a
 product declares nothing.
 
-```firn
-carriers machines typeOf Carriers {
-  key = "carriers"
-  entry packages typeOf Carrier {
-    key = "packages"
-    portainer portainer typeOf CarrierPortainer { url_from = "PACKAGES" }
-    nexus server typeOf CarrierNexus {
-      port = 8081
-      keep_days = 30
-      password_from = "PACKAGES_NEXUS"
-    }
-  }
-}
+```yaml
+carriers:
+  packages:
+    portainer: { url_from: PACKAGES }
+    proxy:                                  # its HTTPS: see "Certificates" above
+      certificates: { dns_provider: cloudflare, dns_variables: [CF_DNS_API_TOKEN] }
+    nexus:
+      host: packages.example.org
+      port: 8081
+      keep_days: 30
+      password_from: PACKAGES_NEXUS
+
+cd:
+  default: network
+  environments:
+    network: { backend: portainer, carrier: packages, stack: packages }   # `deploy carrier` finds the carrier through it
 ```
 
-A `proxmox` block beside them makes the machine too. **Give it a machine of its own:** Nexus only warns when it is full, so
+A `proxmox:` block beside them makes the machine too. **Give it a machine of its own:** Nexus only warns when it is full, so
 the disk is the one limit that holds. 4 CPUs, 6 GB of memory and 200 GB of disk are a reasonable start.
 
 | key | meaning |
 | --- | --- |
-| `port` | where the server answers, over HTTP. Required |
+| `host` | the public name the server answers under, over HTTPS through the carrier's proxy. Required |
+| `port` | where the proxy finds it on the carrier's `127.0.0.1`. Any free one. Required |
 | `keep_days` | after how many days without a request a package is removed. Required |
 | `password_from` | a PREFIX: `PACKAGES_NEXUS` reads the administrator's password from `PACKAGES_NEXUS_PASSWORD`. Required |
 | `repositories` | further ones, each with `name`, `format` (docker, maven, npm, nuget, pypi, raw) and `upstream` |
 
+**What to prepare** is the list under [Certificates](#certificates): a domain, a token for its zone, and the DNS entry for `host`. The
+server's port is open on the carrier's `127.0.0.1` only, so its administrator's page is not reachable over plain HTTP either.
+
+**What has to be set** where `deploy carrier` runs, for the example above:
+
+| variable | what it is |
+| --- | --- |
+| `PACKAGES_URL`, `PACKAGES_TOKEN` | the carrier's Portainer |
+| `PACKAGES_NEXUS_PASSWORD` | the administrator's password, which the first run sets |
+| `CF_DNS_API_TOKEN` | the token for the zone. It is kept as a value of the proxy's stack in Portainer |
+
+With a `proxmox:` block come `PACKAGES_PASSWORD` and what that block asks for.
+
 Every server has `docker-hub`, `ghcr`, `npm`, `pypi`, `maven-central`, `gradle-plugins`, `nuget`, `files-github` and
 `files-nodejs`. The names are fixed, because everybody who loads through the server derives an address from them.
 
-**`deploy carrier` does all of it, except agreeing.** The first run brings the server up, sets the password, creates the
-repositories, lets everybody read them and sets up the nightly cleanup. It then ends red with *"it waits for a person"*:
-Nexus gives out no file before somebody has accepted its licence and the notice that it sends usage data to Sonatype.
-simplon does neither. Sign in as the message says, decide, and run the command again. It is green when every repository
-of the kernel has given a file. A run after that writes only what differs from the model, and says so when nothing does. What
-somebody added by hand is named and stays.
+**`deploy carrier` does all of it, except agreeing**, in two runs:
+
+1. The first sets the proxy and the server up, waits for the certificate, sets the password, creates the repositories, lets everybody read
+   them and sets up the nightly cleanup. It ends red with *"it waits for a person"*: Nexus gives out no file before somebody has accepted
+   its licence and the notice that it sends usage data to Sonatype. simplon does neither. Open the address, sign in as `admin` and decide.
+2. The second is green when every repository of the kernel has given a file.
+
+With `proxmox:` there is one more before them. It makes the machine and its Portainer, and `PACKAGES_URL` and `PACKAGES_TOKEN` come from
+there. A run after that writes only what differs from the model, and says so when nothing does. What somebody added by hand is
+named and stays.
+
+**Without a certificate the server answers nobody**, and `deploy carrier` is red with the step that failed.
 
 **On each machine that should use it**, set `DELIVERY_NEXUS_URL` to its address, `https://<name>`. Without it a machine loads from the
 internet, as before. The first thing that uses it is pip (si#1053): the launcher on both routes, and the venvs of the test
-suites. Each asks for one file first. When the server gives none, one line says why, and pip loads from the internet. A
-`PIP_INDEX_URL` of your own wins.
+suites. Each asks for one file first. When the server gives none, one line says why, and pip loads from the internet. When pip
+fails although that file came, a line names the server and pip runs once more without it. A `PIP_INDEX_URL` of your own wins.
 
-**Over plain `http://` only what a checkout verifies itself may come from the server**: a file with its sha256 in the manifest, an image by
-digest, packages with their hashes in a lock file. pip installs without hashes, so with an `http://` address it loads from the internet and
-says "needs HTTPS or hashes". The kernel sets up no certificate: `deploy carrier` gives a server that speaks HTTP, and HTTPS needs a proxy with
-a certificate in front of it. With an authority of your own, `SSL_CERT_FILE` names its certificate. Use a name in the address, not a
-number: pip cannot do HTTPS on a number. An address with a login in it is refused and not shown.
+**Over plain `http://` nothing that is not checked is loaded from a server.** That is for a server simplon did not set up. pip installs
+without hashes, so with such an address it loads from the internet and says "needs HTTPS or hashes". With an authority of your own,
+`SSL_CERT_FILE` names its certificate. Use a name in the address, not a number: pip cannot do HTTPS on a number. An address with a
+login in it is refused and not shown.
 
 **`support nexus status`** (the task `support:nexus`) says how the server is doing: licence, components and requests
 against the limits of the edition (40,000 and 100,000 a day; above either it stores nothing new), the disk, and a file of each
-repository. It is red when one of them is not well. In a product it says what this machine gets from the address it was given.
+repository, and the day the certificate ends. It is red when one of them is not well, and also when one could not be read. In a product it says what this machine gets from the address it was given.
 
 What to know before using it:
 
@@ -4897,8 +4979,10 @@ What to know before using it:
 - **Docker Hub counts the whole network as one address**, 100 pulls in 6 hours without a login. A copy the server has does not count.
 - **The database has a password of its own**, made at the first run and kept as a value of the stack in Portainer. A run that finds the
   database and no password says so and changes nothing.
-- **No backup is needed.** After a loss run `deploy carrier` again and accept the licence again. Before a newer Nexus starts,
-  its database is dumped into the volume `simplon-nexus-dumps`; Nexus has no way back but that dump.
+- **No backup is needed.** After a loss run `deploy carrier` again and accept the licence again.
+- **A newer Nexus** comes with a newer kernel. `deploy carrier` loads its image first, then stops the server and dumps the database into the
+  volume `simplon-nexus-dumps`. When the new one cannot be started, the version before runs again. Once the new one has started, Nexus
+  has no way back but that dump.
 - **It needs the internet, also for itself.** After 30 days in which it could not report its usage it stores nothing new.
 - A repository added with `repositories` is not checked with a file, because the kernel knows none.
 - Not measured: everything behind the licence, and a server inside an unprivileged LXC.

@@ -7,6 +7,7 @@ AAA throughout.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import yaml
@@ -15,6 +16,7 @@ from simplon.adapters import carrierproxy, portainer
 from simplon.adapters.carrierproxy import Route
 from simplon.manifest import context, deployment, environments
 from simplon.model import carrierspec
+from simplon.model.carrierspec import Certificates
 from simplon.tasks import carrier
 
 ROUTE = Route("app.lan", "p", "prod", "app-prod", 8081, networks=("10.0.0.0/24",))
@@ -62,6 +64,8 @@ def test_an_environment_and_a_carrier_without_the_block_have_no_proxy() -> None:
     ({**NAMED, "networks": "10.0.0.0/24"}, "must be a list"), ({**NAMED, "networks": []}, "must be a list"),
     ({**NAMED, "networks": None}, "must be a list"), ({**NAMED, "networks": ["10.0.0.1/24"]}, "is no network"),
     ({**NAMED, "networks": ["fe80::1%eth0"]}, "interface"),
+    ({**NAMED, "https": "yes"}, "proxy: https:"), ({"host": "app.lan", "https_port": 1, "https": True}, "`https_port:`"),
+    ({"host": "app", "port": 1, "https": True}, "needs a public name"),
 ])
 def test_a_name_that_could_not_be_served_is_refused_at_load(proxy, said) -> None:
     # act / assert
@@ -106,23 +110,63 @@ def test_one_name_for_two_environments_is_refused_on_one_carrier_and_not_across_
     assert len(environments.parse_data(elsewhere).environments) == 2
 
 
-def test_a_carriers_proxy_needs_its_portainer_and_takes_no_key() -> None:
+def test_a_carriers_proxy_needs_its_portainer_and_takes_no_unknown_key() -> None:
     # arrange
     alone = {"proxmox": {"node": "n", "kind": "lxc"}, "proxy": {}}
 
     # act / assert
     with pytest.raises(ValueError, match="no `portainer:`"):
         carrierspec.declared({"carriers": {"haus": alone}})
-    with pytest.raises(ValueError, match="does not take port - it takes no key"):
+    with pytest.raises(ValueError, match="does not take port"):
         carrierspec.declared({"carriers": {"haus": {"portainer": {"url_from": "H"}, "proxy": {"port": 81}}}})
     with pytest.raises(ValueError, match="proxy: {}"):
         carrierspec.declared({"carriers": {"haus": {"portainer": {"url_from": "H"}, "proxy": None}}})
 
 
+CERTIFICATES = Certificates("cloudflare", ("CF_DNS_API_TOKEN",))
+
+
+def _certified(block: object) -> "Certificates | None":
+    spec = {"portainer": {"url_from": "H"}, "proxy": {"certificates": block}}
+    return carrierspec.declared({"carriers": {"haus": spec}})["haus"].certificates
+
+
+def test_a_carrier_says_how_its_proxy_gets_certificates_and_says_nothing_by_default() -> None:
+    # act / assert
+    assert _certified({"dns_provider": "cloudflare", "dns_variables": ["CF_DNS_API_TOKEN"]}) == CERTIFICATES
+    assert carrierspec.declared(_document())["haus"].certificates is None
+
+
+@pytest.mark.parametrize(("block", "said"), [
+    (None, "must be a mapping"), ({}, "`dns_provider:` must be the name"), ({"dns_provider": "a b"}, "`dns_provider:` must"),
+    ({"dns_provider": "x", "token": "hunter2"}, "does not take token"),
+    ({"dns_provider": "x", "dns_variables": "A"}, "must be a list with the names"),
+    ({"dns_provider": "x", "dns_variables": ["hunter2-"]}, "never the token itself"),
+    ({"dns_provider": "x", "staging": "yes"}, "must be true or false"),
+    ({"dns_provider": "x", "wait": "60"}, "number of seconds"), ({"dns_provider": "x", "wait": -1}, "number of seconds"),
+])
+def test_certificates_nobody_could_get_are_refused_without_repeating_a_token(block, said) -> None:
+    # act
+    with pytest.raises(ValueError, match=said) as refused:
+        _certified(block)
+
+    # assert
+    assert "hunter2" not in str(refused.value)
+
+
+def test_deploy_carrier_reads_what_the_provider_is_told() -> None:
+    # arrange
+    document = _document()
+    document["carriers"]["haus"]["proxy"] = {"certificates": {"dns_provider": "cloudflare", "dns_variables": ["CF_DNS_API_TOKEN"]}}
+
+    # act / assert
+    assert carrier.variable_roles(document) == {"HAUS_URL": "plain", "HAUS_TOKEN": "secret", "CF_DNS_API_TOKEN": "secret"}
+
+
 # --- what is rendered ---------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("route", [ROUTE, ROUTE._replace(https=True), ROUTE._replace(networks=())])
+@pytest.mark.parametrize("route", [ROUTE, ROUTE._replace(https=True), ROUTE._replace(networks=()), ROUTE._replace(certified=True)])
 def test_a_route_file_is_valid_and_says_who_claims_the_name(route) -> None:
     # act
     text = carrierproxy.rendered(route)
@@ -130,12 +174,23 @@ def test_a_route_file_is_valid_and_says_who_claims_the_name(route) -> None:
 
     # assert
     assert carrierproxy.claimed(text) == route
-    assert set(config) == ({"tcp", "http"} if route.https else {"http"})
+    options = config.pop("tls", None)
+    assert (options is not None) is route.certified and set(config) == ({"tcp", "http"} if route.https else {"http"})
     limited = [name for kind in config.values() for name in kind.get("middlewares", {}) if name.endswith("-networks")]
     assert len(limited) == (len(config) if route.networks else 0)
     for kind in config.values():
-        (router,) = kind["routers"].values()
-        assert [m for m in router.get("middlewares", []) if m.endswith("-networks")] == limited[:1]
+        for router in kind["routers"].values():
+            assert [m for m in router.get("middlewares", []) if m.endswith("-networks")] == limited[:1]
+
+
+def test_a_claim_of_an_earlier_kernel_is_read_and_is_the_same_route() -> None:
+    # arrange: what 0.89.0 to 0.94.0 wrote
+    first, _, rest = carrierproxy.rendered(ROUTE).partition("\n")
+    old = json.loads(first.removeprefix("# simplon: "))
+    del old["certified"]
+
+    # act / assert
+    assert carrierproxy.claimed(f"# simplon: {json.dumps(old)}\n{rest}") == ROUTE
 
 
 def test_a_changed_route_has_another_router_and_the_same_file() -> None:
@@ -160,6 +215,7 @@ class Proxy:
         monkeypatch.setattr(carrierproxy, "_write", self._write)
         monkeypatch.setattr(carrierproxy, "_inside", self._inside)
         monkeypatch.setattr(carrierproxy, "LOAD_S", 0.0)
+        monkeypatch.setattr(portainer, "stack_text", lambda target: carrierproxy.compose())
         monkeypatch.setattr(portainer, "_container_log", lambda *a: "2026 ERR broken.yml: yaml: line 1")
 
     def _write(self, target, container, file, text) -> None:
@@ -255,6 +311,95 @@ def test_the_proxys_stack_is_on_the_hosts_network_and_its_api_on_loopback() -> N
     # assert
     assert proxy["network_mode"] == "host" and proxy["image"] == carrierproxy.IMAGE
     assert f"--entrypoints.traefik.address=127.0.0.1:{carrierproxy.API_PORT}" in proxy["command"]
+
+
+def test_a_proxy_nobody_asked_for_certificates_has_no_word_of_them() -> None:
+    # act
+    text = carrierproxy.compose()
+
+    # assert: `proxy: {}` stays what it was
+    assert "acme" not in text and "certificates" not in text and "environment" not in text
+
+
+def test_each_side_keeps_its_certificates_apart_and_the_token_is_a_name() -> None:
+    # act
+    texts = [carrierproxy.compose(CERTIFICATES._replace(staging=staging)) for staging in (False, True)]
+
+    # assert
+    for text, side, kept in zip(texts, (carrierproxy.AUTHORITY, carrierproxy.STAGING_AUTHORITY), ("public", "staging")):
+        proxy = yaml.safe_load(text)["services"]["proxy"]
+        said = {part.removeprefix("--certificatesresolvers.public.acme.") for part in proxy["command"] if "acme" in part}
+        assert said == {"dnschallenge.provider=cloudflare", "dnschallenge.propagation.delaybeforechecks=60",
+                        "dnschallenge.propagation.disablechecks=true", f"caserver={side}", f"storage=/certificates/{kept}.json"}
+        assert proxy["environment"] == {"CF_DNS_API_TOKEN": "${CF_DNS_API_TOKEN:?}"}
+
+
+@pytest.fixture
+def held(monkeypatch):
+    """The proxy's stack in Portainer: its document and its values."""
+    it: dict = {"text": None, "values": {}}
+
+    def deploy(target, text, values):
+        it.update(text=text, values=values)
+        return "stack updated"
+
+    monkeypatch.setattr(portainer, "find_stack", lambda target: None if it["text"] is None else {
+        "Id": 1, "Env": [{"name": name, "value": value} for name, value in it["values"].items()]})
+    monkeypatch.setattr(portainer, "stack_text", lambda target: it["text"])
+    monkeypatch.setattr(portainer, "deploy", deploy)
+    monkeypatch.setattr(portainer, "_settled", lambda *_, **__: None)
+    monkeypatch.setattr(carrierproxy, "_container", lambda target: ("c", "running"))
+    monkeypatch.setattr(carrierproxy, "_inside", lambda *_: (0, ""))
+    return it
+
+
+def test_a_product_that_declares_no_certificates_leaves_those_of_the_carrier(held, monkeypatch) -> None:
+    # arrange
+    monkeypatch.setenv("CF_DNS_API_TOKEN", "the-token")
+    carrierproxy.install(TARGET, CERTIFICATES)
+    monkeypatch.delenv("CF_DNS_API_TOKEN")
+    before = dict(held)
+
+    # act
+    carrierproxy.install(TARGET)
+
+    # assert
+    assert held == before and held["values"] == {"CF_DNS_API_TOKEN": "the-token"} and "the-token" not in held["text"]
+
+
+def test_a_token_that_is_not_set_is_named_before_anything_is_made(held, monkeypatch) -> None:
+    # arrange
+    monkeypatch.delenv("CF_DNS_API_TOKEN", raising=False)
+
+    # act / assert
+    with pytest.raises(carrierproxy.ProxyError, match="CF_DNS_API_TOKEN is not set"):
+        carrierproxy.install(TARGET, CERTIFICATES)
+    assert held["text"] is None
+
+
+def test_a_certificate_asked_of_a_proxy_that_gets_none_is_refused_before_the_deployment(monkeypatch) -> None:
+    # arrange
+    Proxy(monkeypatch)
+    monkeypatch.setattr(portainer, "stack_text", lambda target: carrierproxy.compose())
+
+    # act / assert
+    with pytest.raises(carrierproxy.ProxyError, match="nothing was deployed: app.lan is to have a certificate.*`proxy: cert"):
+        carrierproxy.check(TARGET, ROUTE._replace(certified=True))
+    carrierproxy.check(TARGET, ROUTE)
+
+
+@pytest.mark.parametrize(("days", "trial", "said", "well"), [
+    (60, False, "certificate until 20", True), (9, False, "days, so its renewal fails", False),
+    (60, True, "no machine trusts it", False), (None, False, "NO CERTIFICATE, so nobody is answered", False)])
+def test_what_is_said_of_a_certificate(days, trial, said, well) -> None:
+    # arrange
+    ends = None if days is None else datetime.now(timezone.utc) + timedelta(days=days, hours=1)
+
+    # act
+    shown = carrierproxy.Certificate(ends, trial)
+
+    # assert
+    assert said in shown.said() and shown.well is well
 
 
 # --- the port behind the name -------------------------------------------------------------------------
@@ -477,7 +622,7 @@ def test_deploy_carrier_sets_the_proxy_up_in_a_portainer_somebody_else_built(cal
     # arrange
     write, seen = calls
     write(NAMED)
-    monkeypatch.setattr(carrierproxy, "install", lambda target: seen.append(f"install {target.stack_name}") or "created")
+    monkeypatch.setattr(carrierproxy, "install", lambda target, certificates: seen.append(f"install {target.stack_name}") or "created")
 
     # act / assert
     assert carrier.up("prod") == 0 and seen == [f"install {carrierproxy.STACK}"]
@@ -488,7 +633,7 @@ def test_an_exported_stack_name_never_becomes_the_proxys(calls, monkeypatch) -> 
     write, seen = calls
     write(NAMED)
     monkeypatch.setenv("PORTAINER_STACK", "app-prod")
-    monkeypatch.setattr(carrierproxy, "install", lambda target: seen.append(f"install {target.stack_name}") or "created")
+    monkeypatch.setattr(carrierproxy, "install", lambda target, certificates: seen.append(f"install {target.stack_name}") or "created")
 
     # act / assert
     assert carrier.up("prod") == 0 and seen == [f"install {carrierproxy.STACK}"]
@@ -499,7 +644,7 @@ def test_without_a_token_yet_the_phase_is_red_and_asks_for_a_second_run(calls, m
     write, seen = calls
     write(NAMED)
     monkeypatch.delenv("HAUS_TOKEN")
-    monkeypatch.setattr(carrierproxy, "install", lambda target: seen.append("install"))
+    monkeypatch.setattr(carrierproxy, "install", lambda *_: seen.append("install"))
 
     # act
     rc = carrier.up("prod")

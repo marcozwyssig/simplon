@@ -1,0 +1,293 @@
+"""The shared proxy's own HTTPS against a REAL Portainer, a real Traefik and Pebble (si#1408).
+
+What stands behind the names are small servers of this process on 127.0.0.1, where a stack publishes its ports, so a test sees
+exactly what the proxy hands on.
+
+LIMITS: Let's Encrypt itself, a real DNS provider with a real token, and a renewal are not measured. Cloudflare is asked with a token
+of nobody's, so its answer is measured and a written entry is not. The ports are high free ones and never 80 and 443.
+
+AAA throughout. The steps share one proxy and run in file order.
+"""
+from __future__ import annotations
+
+import http.client
+import http.server
+import json
+import socket
+import ssl
+import subprocess
+import threading
+import time
+import uuid
+from contextlib import closing
+
+import pytest
+
+from acmelab import PEBBLE, TEST_DNS, Zone, authority, free, machine, with_the_test_authority
+from conftest import docker_is_usable
+from portainerlab import docker, running_portainer
+from simplon.adapters import carrierproxy, portainer
+from simplon.adapters.carrierproxy import Route
+from simplon.model.carrierspec import Certificates
+
+pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run Portainer on")
+
+HOST = "app.example.org"
+CURL = "curlimages/curl:8.17.0"
+
+
+class Backend(http.server.BaseHTTPRequestHandler):
+    """Says who it is and what reached it. `/slow` answers late, and a body is read to its end."""
+
+    protocol_version = "HTTP/1.1"
+
+    def _answer(self) -> None:
+        size = 0
+        if self.headers.get("Transfer-Encoding") == "chunked":
+            while length := int(self.rfile.readline(), 16):
+                size += len(self.rfile.read(length))
+                self.rfile.readline()
+            self.rfile.readline()
+        else:
+            size = len(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+        if self.path.startswith("/slow"):
+            time.sleep(35)
+        said = json.dumps({"name": self.server.name, "path": self.path, "size": size,  # type: ignore[attr-defined]
+                           "headers": [[key.lower(), value] for key, value in self.headers.items()]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(said)))
+        self.send_header("Set-Cookie", "__Host-session=a; Path=/; Secure; HttpOnly; SameSite=Lax")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(said)
+
+    do_GET = do_POST = do_HEAD = do_OPTIONS = _answer  # noqa: N815
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+
+def serving(name: str, handler: type = Backend) -> "http.server.ThreadingHTTPServer":
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.name = name  # type: ignore[attr-defined]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+@pytest.fixture(scope="module")
+def lab(tmp_path_factory):
+    mark = uuid.uuid4().hex[:6]
+    stack, root = f"si1408proxy{mark}", tmp_path_factory.mktemp("proxy")
+    for image in (carrierproxy.IMAGE, PEBBLE, TEST_DNS, CURL):
+        docker("pull", "-q", image, timeout=900)
+    app = serving("app")
+    with pytest.MonkeyPatch.context() as patched, authority(mark, root) as (acme, provider, _), \
+            running_portainer(f"si1408-e2e-{mark}", [stack]) as (url, token, endpoint):
+        patched.setattr(carrierproxy, "STACK", stack)
+        for constant in ("HTTP_PORT", "HTTPS_PORT", "API_PORT"):
+            patched.setattr(carrierproxy, constant, free())
+        for side in ("AUTHORITY", "STAGING_AUTHORITY"):
+            patched.setattr(carrierproxy, side, f"https://pebble:{acme}/dir")
+        patched.setattr(carrierproxy, "compose", with_the_test_authority(carrierproxy.compose, root))
+        patched.setenv("HTTPREQ_ENDPOINT", provider)
+        patched.setenv("CF_DNS_API_TOKEN", "a-token-of-nobody")
+        yield (portainer.PortainerTarget(url=url, token=token, endpoint_id=endpoint, stack_name=stack),
+               Route(HOST, "p", "prod", "app-prod", app.server_port, certified=True), root / "root.pem")
+    app.shutdown()
+
+
+#: The provider of the tests. It waits a few seconds, so that the wait can be seen.
+OURS = Certificates("httpreq", ("HTTPREQ_ENDPOINT",), wait=4)
+
+
+def ask(lab, method: str = "GET", path: str = "/", headers: "dict[str, str] | None" = None, body=None, *,
+        host: str = HOST, plain: bool = False, seconds: float = 60) -> "tuple[int, dict[str, str], str]":
+    """One request over the wire: the status, the answer's headers and its body. HTTPS is checked against Pebble's root."""
+    port = carrierproxy.HTTP_PORT if plain else carrierproxy.HTTPS_PORT
+    line = http.client.HTTPConnection("127.0.0.1", port, timeout=seconds)
+    if not plain:
+        known = ssl.create_default_context(cafile=str(lab[2]))
+        line.sock = known.wrap_socket(socket.create_connection(("127.0.0.1", port), timeout=seconds), server_hostname=host)
+    with closing(line):
+        line.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+        for key, value in {"Host": host, **(headers or {})}.items():
+            line.putheader(key, value)
+        line.endheaders()
+        for piece in body or ():
+            line.send(piece)
+        answer = line.getresponse()
+        return answer.status, {key.lower(): value for key, value in answer.getheaders()}, answer.read().decode()
+
+
+def reached(said: str) -> "dict[str, list[str]]":
+    """The headers that reached the product."""
+    found: dict[str, list[str]] = {}
+    for key, value in json.loads(said)["headers"]:
+        found.setdefault(key, []).append(value)
+    return found
+
+
+@pytest.mark.parametrize(("asked", "answer", "step"), [
+    (Certificates("nobody", wait=0), 200, "Traefik knows no provider of that name"),
+    (Certificates("cloudflare", wait=0), 200, "the provider needs other variables"),
+    (Certificates("cloudflare", ("CF_DNS_API_TOKEN",), wait=0), 200, "the zone could not be read"),
+    (OURS._replace(wait=0), 403, "the entry could not be written into the DNS zone"),
+])
+def test_without_a_certificate_the_step_is_named_and_the_name_leads_nowhere(lab, monkeypatch, asked, answer, step) -> None:
+    # arrange
+    proxy, route, _ = lab
+    monkeypatch.setattr(Zone, "answer", answer)
+    carrierproxy.install(proxy, asked)
+
+    # act
+    with pytest.raises(carrierproxy.ProxyError) as failed:
+        carrierproxy.register(proxy, route)
+
+    # assert: no page, neither over HTTPS nor, as a way out, over HTTP
+    assert step in str(failed.value) and HOST in str(failed.value) and "a-token-of-nobody" not in str(failed.value)
+    assert carrierproxy.files(proxy, carrierproxy._running(proxy)) == {}
+    assert ask(lab, plain=True)[0] == 404
+    with pytest.raises(ssl.SSLError):
+        ask(lab)
+
+
+def test_a_name_gets_its_certificate_after_the_declared_wait(lab) -> None:
+    # arrange
+    proxy, route, _ = lab
+    carrierproxy.install(proxy, OURS)
+
+    # act
+    started = time.monotonic()
+    carrierproxy.check(proxy, route)
+    carrierproxy.register(proxy, route)
+    took = time.monotonic() - started
+
+    # assert: `ask` checks the certificate and the name against the authority
+    status, _, said = ask(lab)
+    assert status == 200 and json.loads(said)["name"] == "app" and took >= OURS.wait
+    line, well = carrierproxy.standing(proxy, route)
+    assert well and "certificate until 20" in line and line.startswith(f"https://{HOST} -> ")
+
+
+def test_the_certificate_that_is_shown_is_the_one_that_is_told(lab) -> None:
+    # arrange
+    proxy, _, root = lab
+    known = ssl.create_default_context(cafile=str(root))
+
+    # act
+    with known.wrap_socket(socket.create_connection(("127.0.0.1", carrierproxy.HTTPS_PORT)), server_hostname=HOST) as line:
+        ends = ssl.cert_time_to_seconds(line.getpeercert()["notAfter"])
+    kept = carrierproxy.certificate(proxy, carrierproxy._running(proxy), HOST)
+
+    # assert
+    assert kept.ends is not None and kept.ends.timestamp() == ends
+
+
+def test_a_new_proxy_and_one_of_a_product_that_declares_nothing_keep_it(lab) -> None:
+    # arrange
+    proxy, route, _ = lab
+    before = carrierproxy.certificate(proxy, carrierproxy._running(proxy), HOST)
+    first = carrierproxy._running(proxy)
+
+    # act: the second is what a product with `proxy: {}` runs
+    carrierproxy.install(proxy, OURS)
+    carrierproxy.install(proxy)
+
+    # assert
+    assert carrierproxy._running(proxy) != first and carrierproxy.arranged(proxy) == OURS
+    assert carrierproxy.certificate(proxy, carrierproxy._running(proxy), HOST) == before
+    assert carrierproxy._until(lambda: carrierproxy.standing(proxy, route)[1], 30) and ask(lab)[0] == 200
+
+
+def test_http_is_sent_on_and_nothing_a_browser_would_remember(lab) -> None:
+    # act
+    got = {method: ask(lab, method, "/a?b=1", plain=True) for method in ("GET", "POST")}
+
+    # assert: a permanent one, or HSTS, would outlive a version without HTTPS
+    assert {method: status for method, (status, _, _) in got.items()} == {"GET": 302, "POST": 307}
+    assert {headers["location"] for _, headers, _ in got.values()} == {f"https://{HOST}:{carrierproxy.HTTPS_PORT}/a?b=1"}
+    assert "strict-transport-security" not in ask(lab)[1]
+
+
+def test_another_name_gets_no_page_and_no_certificate_of_this_one(lab) -> None:
+    # act / assert
+    with pytest.raises(ssl.SSLError):
+        ask(lab, host="other.example.org")
+    assert ask(lab, host="other.example.org", plain=True)[0] == 404
+
+
+def test_host_origin_and_cookies_pass_unchanged(lab) -> None:
+    # act
+    _, headers, said = ask(lab, headers={"Origin": "https://elsewhere.example", "Cookie": "__Host-session=a",
+                                         "X-Forwarded-For": "10.9.9.9", "X-Forwarded-Proto": "http"})
+    came = reached(said)
+
+    # assert: and what the caller says about itself is replaced by what the proxy saw
+    assert came["host"] == [HOST] and came["origin"] == ["https://elsewhere.example"] and came["cookie"] == ["__Host-session=a"]
+    assert headers["set-cookie"] == "__Host-session=a; Path=/; Secure; HttpOnly; SameSite=Lax"
+    assert came["x-forwarded-for"] == ["127.0.0.1"] and came["x-forwarded-proto"] == ["https"]
+
+
+def test_http_2_is_spoken_and_http_3_is_not_offered(lab) -> None:
+    # arrange
+    known = ssl.create_default_context(cafile=str(lab[2]))
+    known.set_alpn_protocols(["h2", "http/1.1"])
+
+    # act
+    with known.wrap_socket(socket.create_connection(("127.0.0.1", carrierproxy.HTTPS_PORT)), server_hostname=HOST) as line:
+        spoken = line.selected_alpn_protocol()
+    with closing(socket.socket(socket.AF_INET, socket.SOCK_DGRAM)) as probe:
+        probe.bind(("0.0.0.0", carrierproxy.HTTPS_PORT))  # taken, if the proxy listened there
+
+    # assert
+    assert spoken == "h2" and "alt-svc" not in ask(lab)[1]
+
+
+def test_a_request_that_takes_longer_than_a_minute_and_a_late_answer_arrive(lab) -> None:
+    # arrange: Traefik's own limit for reading a request is 60 s
+    def dripping():
+        for _ in range(14):
+            yield b"5\r\nhello\r\n"
+            time.sleep(5)
+        yield b"0\r\n\r\n"
+
+    # act
+    status, _, said = ask(lab, "POST", "/slow", {"Transfer-Encoding": "chunked"}, dripping(), seconds=120)
+
+    # assert
+    assert status == 200 and json.loads(said)["size"] == 70
+
+
+def test_a_big_upload_arrives(lab) -> None:
+    # act
+    piece = b"x" * (1 << 20)
+    status, _, said = ask(lab, "POST", "/", {"Content-Length": str(300 << 20)}, (piece for _ in range(300)), seconds=120)
+
+    # assert
+    assert status == 200 and json.loads(said)["size"] == 300 << 20
+
+
+def test_a_container_reaches_the_public_name_of_its_own_carrier(lab) -> None:
+    # arrange: the name leads to the machine's address in the network, as its DNS entry does
+    url = f"https://{HOST}:{carrierproxy.HTTPS_PORT}/"
+
+    # act
+    asked = subprocess.run(["docker", "run", "--rm", "--add-host", f"{HOST}:{machine()}", "-v", f"{lab[2]}:/root.pem:ro", CURL,
+                            "-sS", "-m", "20", "--cacert", "/root.pem", "-w", "%{http_code}", "-o", "/dev/null", url],
+                           capture_output=True, text=True, timeout=90)
+
+    # assert
+    assert asked.stdout == "200", asked.stderr
+
+
+def test_what_the_provider_is_told_is_in_no_document_route_or_log(lab) -> None:
+    # arrange
+    proxy, _, _ = lab
+    container = carrierproxy._running(proxy)
+    told = portainer.stack_env(portainer.find_stack(proxy))["HTTPREQ_ENDPOINT"]
+
+    # act
+    seen = [portainer.stack_text(proxy) or "", docker("logs", container), *carrierproxy.files(proxy, container).values()]
+
+    # assert
+    assert told.startswith("http://") and not [text for text in seen if told in text]

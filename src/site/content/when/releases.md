@@ -31,18 +31,25 @@ This is M4.3 (one package server for the network).
 the commit and the version of each action, and the step after the upload of a report. On Windows, run it once more if the first run
 ends with an odd message: the old `.cmd` file rewrites itself while it runs, the new one no longer minds. A product with a `nexus:`
 section of its own runs `nexus cleanup` once more (see below). A product that added lines of its own to its launcher can drop
-them where one of these covers it: a package index through `DELIVERY_NEXUS_URL`, and `layout: python_roots:`.
+them where one of these covers it: a package index through `DELIVERY_NEXUS_URL`, and `layout: python_roots:`. A `toolchain:run`
+command that is green and has not written what it declares under `produces:` is now red in every run, and not only in a job that can
+publish (si#672).
 
 **What a product can use now:**
 
+- **The shared proxy speaks HTTPS** (si#1408), with certificates from Let's Encrypt that it gets and renews itself. The carrier's
+  `proxy: certificates:` names who serves the DNS zone, and `https: true` beside an environment's `port:` turns it on for that name
+  ([how](../../how/manifest/#certificates)). `proxy: {}`, `port:` and `https_port:` go on as they were. The next `deploy carrier` changes one
+  thing for all of them: the proxy no longer ends a request that takes longer than 60 seconds to arrive.
 - **One Nexus for the network** (si#1393): the repository that describes the network writes `nexus` at a carrier, and
-  `deploy carrier` sets the server up: its database, the repositories, who may read, and the nightly cleanup
+  `deploy carrier` sets the server up behind that proxy: its database, the repositories, who may read, and the nightly cleanup
   ([how](../../how/manifest/#nexus-on-a-carrier---the-networks-package-server)). A person accepts its licence in the browser;
-  simplon never does. `support nexus status` shows how much of the edition's limits is used. Nothing but
+  simplon never does. `support nexus status` shows how much of the edition's limits is used and when its certificate ends. Nothing but
   pip loads through it yet: the builds follow with si#1054.
 - **pip loads through that server** (si#1053) on a machine whose `DELIVERY_NEXUS_URL` is an `https://` address, in the launcher on both routes and for the venvs of
-  the test suites. The server has to give a file first; otherwise one line says why and pip loads from the internet. Over plain `http://` only what
-  a checkout verifies itself may come from the server, and pip installs without hashes, so there it loads from the internet.
+  the test suites. The server has to give a file first; otherwise one line says why and pip loads from the internet. When pip then
+  fails all the same, it runs once more without the server. **Nothing uses a server that only speaks HTTP for content that is not
+  checked**: pip installs without hashes, so with an `http://` address it loads from the internet.
 - **`layout: python_roots: [<directory>]`** (si#1053) puts further directories on the import path in both launchers.
 - **The launcher loads one fixed `get-pip.py`** (si#1399), checked by its sha256, on a host whose Python has no pip. It no longer
   needs curl for it.
@@ -50,9 +57,18 @@ them where one of these covers it: a package index through `DELIVERY_NEXUS_URL`,
   by their digest. Two are named by their tag, with the reason in the kernel. The versions are the ones the tags
   named so far. The new task `support:pins` says which have a newer version and changes nothing.
 - **The builder for images runs one fixed BuildKit** (si#1399). It used to be a tag that moves. A builder on the machine with another image is made
-  again at the next build with several platforms, and its cache stays. While a build runs on it, it is named and left as it is.
+  again at the next build with several platforms, and its cache stays. While a build runs on it, it is named and left as it is. Two builds
+  that start at once on one host wait for each other here.
 - **A report that cannot be uploaded no longer turns a run red** (si#1402). The run warns, and its summary names what is missing. It stays red when
   a later job needs the file, when a test is red, and when no report was written at all.
+- **`toolchain:run` runs only what has to run** (si#672): `inputs:` skips a command whose inputs, image and line are as at the last
+  green run, `prepare:` makes first what it needs, such as `node_modules`, when that is out of date, and `tools:` refuses an image
+  that lacks a program ([how](../../with-what/phases/#toolchain)). In a job that can publish nothing is skipped. An image with only
+  a `local:` name that is not built yet is refused with the command that builds it.
+- **A hand-off that is gone names the way out** (si#1404): before a publication run the job that made it again, afterwards run nothing
+  again that would build other bytes. `support github workflows` changes that text in a workflow with `handoffs: cache`.
+- **The public table of workflows** (si#1405) gives the reason of an exception for a public repository only. Of a private one it
+  says that there is a reason, and a repository that holds an estate is counted and not named.
 - **The `.cmd` launcher can rewrite itself** (si#974): it reads nothing after the command has returned. Not measured on a real
   Windows yet.
 - **`nexus cleanup` now frees the disk** (si#1393). It used to attach cleanup policies, and these only mark. It now creates two kinds of nightly
