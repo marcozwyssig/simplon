@@ -1,9 +1,10 @@
 """`support model migrate` (si#1219): this product's YAML manifest, turned into its delivery model.
 
-COMPARED BEFORE ANYTHING IS WRITTEN. The model goes into a throwaway firn project below the output root, `firn fmt`
-puts it into firn's canonical form, and `firn gen` writes the manifest from it with the template the kernel ships.
-That manifest has to be the YAML again: the same document, the same order wherever a name or a list is the author's,
-the same loaded manifest, and as many comments as before. Only then does the product get
+COMPARED BEFORE ANYTHING IS WRITTEN. The model goes into a throwaway firn project below the output root, `firn fmt` puts
+it into firn's canonical form, twice: the first writes out every name, which says what to import, the second writes the
+names short (si#1363), and an import firn then calls unneeded goes. Then `firn gen` writes the manifest from it with the
+template the kernel ships. That manifest has to be the YAML again: the same document, the same order wherever a name or
+a list is the author's, the same loaded manifest, and as many comments as before. Only then does the product get
 `src/firn/delivery/<product>.firn` and lose the YAML. On any difference nothing is written and the first differing path
 is named.
 
@@ -15,6 +16,7 @@ keys and a person will want to delete them; it does not delete them itself.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import tempfile
@@ -67,8 +69,8 @@ def scaffold_paragraphs(model: str, product: str) -> list[Leftover]:
     return [p for p in _paragraphs(model.splitlines(), "//") if p.text in written]
 
 
-def _firn(where: str, image: str, directory: Path, argv: list[str]) -> None:
-    """One firn run in `directory`; `_Stopped` with firn's own words unless it is rc 0."""
+def _firn(where: str, image: str, directory: Path, argv: list[str]) -> str:
+    """What one firn run in `directory` prints; `_Stopped` with firn's own words unless it is rc 0."""
     root = context.current().root
     start = root / layout.declared(context.current().manifest_data()).build_root
     if not directory.is_relative_to(start):
@@ -83,6 +85,25 @@ def _firn(where: str, image: str, directory: Path, argv: list[str]) -> None:
         raise _Stopped("firn gave no answer")
     if result.rc != 0:
         raise _Stopped(f"`firn {argv[0]}` ended with rc {result.rc}:\n{result.out}{result.err}".rstrip())
+    return result.out
+
+
+def _shortened(where: str, image: str, project: Path, written: Path) -> None:
+    """Import what the model at `written` names and have firn write the names short.
+
+    An import can still be one firn warns about at every start (W011): each name it was for stands in a second package,
+    or the product has one like it, and stays in full. Only firn knows, so it is asked."""
+    written.write_text(deliverymodel.with_imports(written.read_text(encoding="utf-8")), encoding="utf-8")
+    _firn(where, image, project, ["fmt"])
+    model = written.read_text(encoding="utf-8")
+    if "\nimport " not in model:
+        return                            # a firn before v0.30.0 took them away
+    report = json.loads(_firn(where, image, project, ["validate", "--format=json"]))
+    unneeded = {found["primary"]["line"] for found in report if found["code"] == "W011"}
+    if unneeded:
+        kept = [line for number, line in enumerate(model.splitlines(keepends=True), start=1) if number not in unneeded]
+        written.write_text("".join(kept), encoding="utf-8")
+        _firn(where, image, project, ["fmt"])
 
 
 def _checked(where: str, image: str, product: context.ProductContext, text: str) -> tuple[str, int]:
@@ -98,8 +119,10 @@ def _checked(where: str, image: str, product: context.ProductContext, text: str)
         (project / path).parent.mkdir(parents=True, exist_ok=True)
         (project / path).write_bytes(content)
     _firn(where, image, project, ["fmt"])
+    written = project / modelfiles.PROJECT_DIR / f"{product.name}.firn"
+    _shortened(where, image, project, written)
     _firn(where, image, project, ["gen"])
-    model = (project / modelfiles.PROJECT_DIR / f"{product.name}.firn").read_text(encoding="utf-8")
+    model = written.read_text(encoding="utf-8")
     generated = project / kernel.output
     if not generated.is_file():
         raise _Stopped("firn ended with rc 0 and wrote no manifest")

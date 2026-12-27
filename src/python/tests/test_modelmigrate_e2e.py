@@ -24,6 +24,21 @@ from test_deliverymodel import SHAPES
 needs_docker = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run firn in")
 
 
+#: Two products that need one import less than their names say: `Site` stands in two of the packages and is written in
+#: full, and a product called `Product` hides the class of that name.
+_COMMAND = """ci:
+  build:
+    commands:
+      pack: { task: pack }
+tasks:
+  pack: { impl: "simplon.cli.placeholder:build", help: "Pack" }
+"""
+ONE_IMPORT_LESS = {
+    "web": f"product: web\nartifacts:\n  page: {{ kind: site, path: build/site }}\n{_COMMAND}",
+    "Product": "product: Product\n" + _COMMAND,
+}
+
+
 def _product(monkeypatch, root: Path, name: str, text: str) -> Path:
     monkeypatch.setattr(context, "_current", None)
     manifest = root / f"{name}.yaml"
@@ -51,10 +66,10 @@ def _generated(root: Path, model: str) -> str:
 
 
 @needs_docker
-@pytest.mark.parametrize("name", ["simplon", "shapes"])
+@pytest.mark.parametrize("name", ["simplon", "shapes", *ONE_IMPORT_LESS])
 def test_a_manifest_becomes_a_model_that_gives_it_back(tmp_path, monkeypatch, name):
     # arrange
-    text = SHAPES if name == "shapes" else ownmanifest.FROZEN.read_text(encoding="utf-8")
+    text = {"shapes": SHAPES, **ONE_IMPORT_LESS}.get(name) or ownmanifest.FROZEN.read_text(encoding="utf-8")
     source = _product(monkeypatch, tmp_path, name, text)
 
     # act
@@ -66,16 +81,42 @@ def test_a_manifest_becomes_a_model_that_gives_it_back(tmp_path, monkeypatch, na
     assert model.with_name("firn.toml").read_text(encoding="utf-8") == modelfiles.EDITOR_PROJECT
     opened = firn_result(tmp_path, "validate", cwd=modelfiles.PROJECT_DIR)       # as the editor opens it, at once
     assert opened.rc == 0, said(opened)
+    # short names (si#1363), and no import that firn warns about at every start
+    written = model.read_text(encoding="utf-8")
+    if name in ONE_IMPORT_LESS:
+        assert re.findall(r" typeOf (simplon\.\S+)", written) == [
+            {"web": "simplon.vocabulary.Site", "Product": "simplon.manifest.Product"}[name]]
+    else:
+        assert f"{name} typeOf Product {{" in written and " typeOf simplon." not in written
+    assert "warning" not in said(opened)
     assert model_comment_count(model) == len(deliverymodel.yaml_comments(text))
     again = _generated(tmp_path / "start", model.read_text(encoding="utf-8"))
     old, new = (deliverymodel.written_out(yaml.load(t, Loader=yamlkeys.UniqueKeyLoader)) for t in (text, again))
     assert deliverymodel.difference(old, new, deliverymodel.export(text, old, catalogue.load()).ordered) == ""
     assert load.load(again, catalogue=catalogue.load()) == load.load(text, catalogue=catalogue.load())
+    # a model in full names, as every kernel before wrote it, gives the same bytes
+    full = deliverymodel.export(text, old, catalogue.load()).text
+    assert "import " not in full.split("{")[0] and _generated(tmp_path / "full", full) == again
     # the same model gives the same bytes, in a project built anew
     assert _generated(tmp_path / "second", model.read_text(encoding="utf-8")) == again
     # and it is in firn's canonical form
     checked = firn_result(tmp_path / "second", "fmt", "--check")
     assert checked.rc == 0, said(checked)
+
+
+@needs_docker
+def test_a_firn_without_short_names_still_migrates(tmp_path, monkeypatch):
+    """`fmt` before firn v0.30.0 takes every import away and writes the names in full; the model is as good."""
+    # arrange
+    _product(monkeypatch, tmp_path, "shapes", SHAPES)
+
+    # act
+    rc = modelmigrate.migrate(SimpleNamespace(command_path="support model migrate"),
+                              image="ghcr.io/marcozwyssig/firn:v0.29.0")
+
+    # assert
+    written = (tmp_path / modelfiles.PROJECT_DIR / "shapes.firn").read_text(encoding="utf-8")
+    assert rc == 0 and "shapes typeOf simplon.manifest.Product {" in written and "\nimport " not in written
 
 
 def model_comment_count(model: Path) -> int:

@@ -4768,41 +4768,68 @@ the first difference and writes nothing. Commit the model, the `firn.toml` besid
 
 ```firn
 package product.myctl
+import simplon.manifest.*
+import simplon.pipeline.*
+import simplon.vocabulary.*
 
-myctl typeOf simplon.manifest.Product {
-  ci build {
-    run wheel {
-      task = product.myctl.myctl.pack
-      output directory { artifact = product.myctl.myctl.dist }
+myctl typeOf Product {
+  ci build typeOf Group {
+    run wheel typeOf TaskCommand {
+      task = pack
+      output directory typeOf Binding {
+        artifact = dist
+      }
     }
-    plan all {
+    plan all typeOf AggregateCommand {
       help = "Build everything"
-      depends_on = product.myctl.myctl.build.wheel
+      depends_on = wheel
     }
   }
-  tasks pack {
+  tasks pack typeOf ProductTask {
     body = "myctl.build:pack"
     help = "Pack the files"
-    output directory { accepts = simplon.vocabulary.Directory }
+    output directory typeOf Port {
+      accepts = Directory
+    }
   }
-  artifacts dist typeOf simplon.vocabulary.Directory {
+  artifacts dist typeOf Directory {
     path = "build/dist"
   }
-  data theme {
-    entry colour { text = "blue" }
-    entry sizes { texts = "s", "m" }
+  data theme typeOf ProductData {
+    entry colour typeOf Value {
+      text = "blue"
+    }
+    entry sizes typeOf Value {
+      texts = "s", "m"
+    }
   }
 }
 ```
+
+**Short names** (si#1363). An `import` takes over what one of the kernel's packages holds: `manifest`, `pipeline`,
+`vocabulary` and `catalogue`, whose names are the catalogue's tasks (`docs:site` is `docs_site`). What the product
+declares itself needs no import. The migration writes the imports the model needs and every name as short as it can be.
+`firn fmt` keeps it so. It also writes the class where it may be left out: `run wheel {` becomes `run wheel typeOf
+TaskCommand {`. Three things to know:
+
+- The nearest thing of a name wins. Inside a command `wheel` the task `wheel` is `myctl.wheel`.
+- `Deploy` and `Site` stand in two of the packages and are written in full, `simplon.manifest.Deploy`.
+- firn warns about an import nothing needs (W011) and about a name something else in reach has too (W012); `firn fmt`
+  settles the second.
+
+A model in full names works as before. To make one short, add the `import` lines and run `firn fmt`. That takes firn
+v0.30.0 or later, in `firn.pin` where the product has one, and as the `image:` of its own commands that run `fmt`
+(`support:firn-fmt`, `test:model-format`). A firn before it reads a model with imports, but its `fmt` takes them away and
+writes full names, and so its check is red on a short model.
 
 | in the YAML | in the model |
 |---|---|
 | a group under `ci:` or `cd:`, and `support:` | `ci build { ... }`, `cd deploy { ... }`, `support support { ... }`; a group below it is a `group` |
 | a command with a `task:` | `run`; one that only plans others is a `plan`, and one that also `produces:` is a `bundle` |
 | `produces:` and `consumes:` | `output` and `input`, named after the port |
-| an artifact's `kind:` | its class: `kind: test-result` is `artifacts checked typeOf simplon.vocabulary.TestResult { ... }` |
+| an artifact's `kind:` | its class: `kind: test-result` is `artifacts checked typeOf TestResult { ... }` |
 | an artifact's other keys | `path = "build/dist"`; a list is `platforms = "linux/amd64", "linux/arm64"`, and a mapping one block per key, `build_args VERSION { text = "3" }` |
-| `accepts:` on a task's port | the kind's class, `accepts = simplon.vocabulary.Directory` |
+| `accepts:` on a task's port | the kind's class, `accepts = Directory` |
 | `depends_on:` | references to the commands; the bare word is written while it names one command, else the path |
 | a section the kernel reads | the section's own name, `suites { ... }` |
 | a section only the product reads | `data <name> { ... }` |

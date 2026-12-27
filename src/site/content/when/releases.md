@@ -23,6 +23,25 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.91.0
+
+This is M2.4 (every product on its model), the part before the products move.
+
+**What a product has to do:** a product on YAML does nothing. A product on a firn model runs
+`./<product>.sh support github workflows` and commits the result: the generated jobs name the firn image they pull. One
+whose `firn.pin` names a version keeps that version.
+
+**What changed in every release:**
+
+- **A delivery model is written with imports and short names** (si#1363): `task = pack` where it was
+  `task = product.myctl.myctl.pack`. `support model migrate` writes it that way, and `firn fmt` keeps it so. A model in full
+  names works as before; one with short names needs v0.30.0 in the product's own `fmt` commands too
+  ([short names](../../how/manifest/#from-yaml-to-a-firn-model)).
+- **The kernel starts firn v0.30.0** (si#1363) where a product names no version of its own; it was v0.27.1. The machine
+  pulls the new image once.
+
+**Also in this release:** the kernel pins its own 0.90.0 image (#1397).
+
 ## 0.90.0
 
 This is M3.4 (hand-offs without GitHub's artifact storage), the fourth part of M3.

@@ -1,8 +1,7 @@
 """si#1351: `support:firn-regions-move` against the real firn: what it moves, what it refuses, and that a refusal
 writes nothing.
 
-THE IMAGE IS NAMED HERE, not simplon's pin: `firn regions move` is firn v0.29.0's, and simplon's gates run an older one,
-which is what the too-old case runs.
+`firn regions move` is firn v0.29.0's; simplon's own pin has it since v0.30.0, and the too-old case names its image here.
 """
 from pathlib import Path
 
@@ -17,7 +16,7 @@ from simplon.tasks import firngen, m2library
 
 pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run firn in")
 
-IMAGE = "ghcr.io/marcozwyssig/firn:v0.29.0"
+IMAGE = FIRN_IMAGE
 #: The newest firn without the command.
 BEFORE = "ghcr.io/marcozwyssig/firn:v0.28.1"
 MODEL = """package app
@@ -304,12 +303,11 @@ def test_a_broken_model_is_firns_model_error_and_never_nothing_to_move(project, 
     assert "E124: model/app.firn:" in got.err and "MODEL_ERROR" in got.err and "nothing to move" not in got.out
 
 
-@pytest.mark.parametrize("image", [BEFORE, FIRN_IMAGE])
-def test_a_firn_without_the_command_is_told_which_version_has_it(project, capsys, image):
+def test_a_firn_without_the_command_is_told_which_version_has_it(project, capsys):
     _rename(project)
     before = _tree(project)
 
-    assert firngen.regions_move(_Move(), **{**PINS, "image": image}, pairs=ONE) == 2
+    assert firngen.regions_move(_Move(), **{**PINS, "image": BEFORE}, pairs=ONE) == 2
 
     err = capsys.readouterr().err
     assert f"has no `regions move`; it is in firn {firngen.REGIONS_SINCE}" in err

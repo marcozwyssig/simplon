@@ -50,7 +50,7 @@ from simplon.manifest import context, modelfiles, outputs
 #: The firn every product starts with: the version this kernel's own model is built and checked with
 #: (`src/firn/delivery/simplon.firn`; `test_modelstart` holds the two together). A product names another in
 #: `context.IMAGE_PIN`.
-FIRN_IMAGE = docker.pinned_image(f"{FIRN_IMAGE_REPOSITORY}:v0.27.1", "simplon.adapters.modelstart")
+FIRN_IMAGE = docker.pinned_image(f"{FIRN_IMAGE_REPOSITORY}:v0.30.0", "simplon.adapters.modelstart")
 
 #: What a parent hands its children: JSON with `product`, `root` (the host's side), `path` below it, `sha256`.
 RESULT_ENV = "DELIVERY_MODEL_RESULT"
@@ -72,7 +72,7 @@ _SCRIPT = (f'mkdir /tmp/w && cd /tmp/w && base64 -d | tar x || exit {_NOT_UNPACK
 _OFFLINE = re.compile(r"no such host|connection refused|network is unreachable|no route to host|i/o timeout|"
                       r"TLS handshake timeout|context deadline exceeded|Client\.Timeout|"
                       r"[Tt]emporary failure in name resolution|server misbehaving")
-#: What `firn gen` says when nothing is wrong, measured with v0.27.1: its count of the files it wrote.
+#: What `firn gen` says when nothing is wrong, measured with v0.27.1 and v0.30.0: its count of the files it wrote.
 _TALLY = re.compile(r"^\d+ output files?: .*$", re.MULTILINE)
 _NO_SUCH_TAG = re.compile(r": not found\s*$|manifest unknown", re.MULTILINE)
 
