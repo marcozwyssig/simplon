@@ -12,6 +12,7 @@ only `src` and the tests directory are walked, and the last line says so.
 
 EVERY FILE IS ACCOUNTED FOR ONCE, in this order: declared in `layout:` or by the launcher (the orchestrator block), in
 the tests directory, in `src/`, on the root list (`simplon.layout`, the firn package), and otherwise outside.
+Inside `src/adoc` a file that stands where no part of a document does is undeclared, with the place it belongs to (si#1396).
 A path another section names, `website: source:` say, is not declared by that: the counter would reach zero while
 nothing has moved.
 """
@@ -91,7 +92,11 @@ def _on_root_list(path: str, product: str, build_root: str) -> bool:
     """Whether a tool looks for `path` where it stands (the root list of `simplon.layout`)."""
     prefix = build_root + "/" if build_root else ""
     entries = [entry.replace("{product}", product) for entry, _ in layouttemplate.ROOT_ENTRIES]
-    entries += [prefix + entry for entry, _ in layouttemplate.BUILD_ROOT_ENTRIES]
+    return _stands_at(path, entries + [prefix + entry for entry, _ in layouttemplate.BUILD_ROOT_ENTRIES])
+
+
+def _stands_at(path: str, entries: Iterable[str]) -> bool:
+    """Whether the file `path` is one of `entries`, or below one that ends in `/`."""
     parts = path.split("/")
     for entry in entries:
         wanted = entry.rstrip("/").split("/")
@@ -116,6 +121,82 @@ def _components(base: str, files: Collection[str], build_files: Collection[str],
     first = {posixpath.join(base, f[len(base) + 1:].split("/")[0]) for f in files if "/" in f[len(base) + 1:]}
     found += [folder for folder in sorted(first) if not any(_within(top, folder) for top in found)]
     return found or [base]
+
+
+_ADOC = "src/adoc"
+_PICTURES = (".png", ".svg", ".jpg", ".jpeg", ".gif", ".webp")
+_PLANTUML = (".puml", ".plantuml", ".iuml", ".pu")
+
+
+def _part(key: str, document: str, language: str) -> str:
+    """Where the part `key` of `document` stands. `language` is "" where there is one language."""
+    return layouttemplate.DOCUMENT_PARTS[key].replace("{language}/", language and language + "/").replace(
+        "{document}", document)
+
+
+def _belongs(name: str, held: Collection[str], document: str, language: str) -> str:
+    """Where `name`, a file or a folder of `document` that stands nowhere the template says, belongs by the files it
+    holds."""
+    if any(f.endswith(".adoc") for f in held):
+        entry = _part("entry", document, language)
+        if name == posixpath.basename(entry):
+            return f"expected at {entry}"
+        chapter = name.removesuffix(".adoc")
+        numbered = fnmatch.fnmatchcase(name, "[0-9]*_*")
+        return f"expected in {posixpath.dirname(entry)}/{chapter if numbered else '<nn>_' + chapter}/"
+    if all(f.endswith(_PLANTUML) for f in held):
+        return f"expected in {_part('diagrams', document, language)}"
+    if name == "images" or all(f.lower().endswith(_PICTURES) for f in held):
+        return f"expected in {_part('images', document, language)}"
+    return f"expected in a chapter, {_part('images', document, language)} or {_part('diagrams', document, language)}"
+
+
+def _documents(files: Collection[str], judged: Collection[str]) -> list[Finding]:
+    """What of `judged`, the undeclared files below `src/adoc`, stands where no part of an AsciiDoc document does
+    (si#1396), one line per file or folder, and each entry that is not there. `files` is the whole tree: a declared
+    language is one all the same, and so is a declared entry."""
+    found: list[Finding] = []
+    decisions = layouttemplate.DOCUMENT_PARTS["decisions"]
+    for document in sorted({f.split("/")[2] for f in judged}):
+        base = f"{_ADOC}/{document}"
+        own = [f for f in judged if _within(f, base)]
+        if base in own:
+            stem = document.removesuffix(".adoc")
+            found.append(Finding(base, "undeclared", f"expected at {_part('entry', stem, '')}" if stem != document
+                                 else f"no document; one stands in {_ADOC}/<document>/", 1))
+            continue
+        if _within(decisions, base):
+            found += [Finding(f, "undeclared", f"expected at {decisions}, one decision per file", 1)
+                      for f in own if not _stands_at(f, [decisions])]
+            continue
+        texts = [f for f in files if _within(f, base) and f.endswith(".adoc")]
+        if not texts:
+            found.append(Finding(base, "undeclared", f"no AsciiDoc document: it holds no {document}.adoc", len(own)))
+            continue
+        languages = sorted({f.split("/")[3] for f in texts if _stands_at(f, [_part("language", document, "")])})
+        if len(languages) == 1:
+            single = [f for f in own if _within(f, f"{base}/{languages[0]}")]
+            if single:
+                found.append(Finding(f"{base}/{languages[0]}", "undeclared",
+                                     f"one language has no folder of its own, expected in {base}/", len(single)))
+            own = [f for f in own if f not in single]
+        several = languages if len(languages) > 1 else [""]
+        parts = [_part("diagrams", document, "")] + [_part(key, document, language) for language in several
+                                                     for key in ("entry", "chapter", "images")]
+        stray: dict[tuple[str, str], list[str]] = {}
+        for f in own:
+            if not _stands_at(f, parts):
+                names = f.split("/")[3:]
+                language = names.pop(0) if several[0] and names[0] in several else ""
+                stray.setdefault((posixpath.join(base, language, names[0]), language), []).append(f)
+        for (path, language), held in stray.items():
+            found.append(Finding(path, "undeclared", _belongs(posixpath.basename(path), held, document,
+                                                              language or (several[0] and "<language>")), len(held)))
+        for language in several if len(languages) != 1 else []:
+            entry = _part("entry", document, language)
+            if not any(posixpath.dirname(f) == posixpath.dirname(entry) for f in texts):
+                found.append(Finding(entry, "undeclared", "the document's entry is not there"))
+    return found
 
 
 def _outside(path: str) -> str:
@@ -178,7 +259,10 @@ def survey(root: Path, files: Collection[str], lay: layout.Layout, output: str, 
         own = [f for f in rest if f.startswith(base + "/")]
         if own:
             whole = technology == "firn" and "firn.toml" in files
-            found += [Finding(path, "conformant", TEMPLATE) for path in _components(base, own, build_files, whole)]
+            deviating = _documents(files, own) if base == _ADOC else []
+            found += [Finding(path, "conformant", TEMPLATE) for path in _components(base, own, build_files, whole)
+                      if not any(_within(f.path, path) for f in deviating)]
+            found += deviating
     for f in (f for f in rest if f.startswith("src/") and f != "src/README.md"):
         top = f.split("/")[1]
         if top not in layout.TECHNOLOGIES or f == f"src/{top}":

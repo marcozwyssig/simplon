@@ -961,7 +961,7 @@ support_layout typeOf simplon.pipeline.CatalogueTask {
   key = "support:layout"
   body = "simplon.tasks.layoutreport:report"
   help = "Show where the tree differs from the directory template"
-  details = "Names the components that follow it, what the manifest declares elsewhere, and each folder outside it with its number of files. The last line is the number of files left; it is a report, so it exits 0."
+  details = "Names the components that follow it, what the manifest declares elsewhere, and each folder outside it with its number of files. Inside src/adoc it names the place each part of a document belongs to. The last line is the number of files left; it is a report, so it exits 0."
   unattended = true
 }
 

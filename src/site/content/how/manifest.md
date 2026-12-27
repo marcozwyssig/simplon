@@ -3916,6 +3916,58 @@ A component is found by its build file, at any depth. The orchestrator block nee
 launcher names it. The command exits 0 on every tree it could read; where git does not answer it is red, and in a tree
 without a checkout the last line says that only `src` and the tests directory were read.
 
+#### An AsciiDoc document
+
+`support layout` also looks inside `src/adoc` (si#1396), and names the place a file or folder belongs to. The parts are
+[a table on the template's page](../../with-what/layout/#inside-an-asciidoc-document):
+
+```text
+src/adoc/guide/                    two languages       src/adoc/arc42/                    one language
+    de/guide.adoc                  the entry               arc42.adoc
+    de/01_introduction/...         a chapter               01_introduction/...
+    de/images/                     its pictures            images/
+    en/...                         the same again
+    diagrams/context.puml          for both languages      diagrams/context.puml
+src/adoc/adr/0001-one-decision.adoc
+```
+
+`docs:render` needs this in `docToolchainConfig.groovy`:
+
+```groovy
+inputPath = 'src/adoc'
+inputFiles = [
+  [file: 'arc42/arc42.adoc',    formats: ['html','pdf']],
+  [file: 'guide/de/guide.adoc', formats: ['html','pdf']],
+  [file: 'guide/en/guide.adoc', formats: ['html','pdf']],
+]
+imageDirs = []
+failOnMissingImages = true
+```
+
+`failOnMissingImages` puts every picture into the HTML file itself, and a picture that is not there makes the render red.
+`imageDirs` cannot do it: docToolchain copies all of those folders into one `images/` at the top, so the render stops when
+two languages have a picture of the same name, and an entry in a folder of its own does not find its pictures there.
+
+A picture is `image::context.png[]`, and a shared diagram `plantuml::../diagrams/context.puml[format=svg]`, without the
+`../` where there is one language. Both paths start at the entry, also inside a chapter. `test:plantuml` checks the
+`.puml` files. A `[plantuml]` block that includes one through `{docdir}` renders too, but `test:plantuml` cannot follow it
+and is red.
+
+**Give diagrams of different documents different file names.** docToolchain keeps the diagrams of all PDFs in one folder. On
+a second render without a clean `build/`, a PDF showed the other document's diagram of the same name.
+
+This was measured with docToolchain v3.5.0, HTML and PDF, one language and two.
+
+**To move an existing document**, one commit per step:
+
+1. Move the folder to `src/adoc/<document>/` and name the entry `<document>.adoc`. Set `inputPath` and `inputFiles`.
+2. With several languages, move each into `<language>/`, with its own entry and `images/`.
+3. Number the chapter folders, `01_introduction/`, and correct the `include::` lines.
+4. Move the `.puml` files to `diagrams/` and correct the lines that name them.
+5. Set `imageDirs` and `failOnMissingImages` as above, render, and compare the pages. Then run `support layout`.
+
+What stays elsewhere is declared like everything else, `projects: { adoc/arc42/glossary: src/adoc/arc42/glossary }`.
+
 #### Moving an existing product to the template
 
 Nothing forces a move: declared is a final state too. Each step below is one commit, green on its own, and lowers the
@@ -3924,7 +3976,8 @@ last number of `support layout`.
 1. **Declare everything that deviates**, in `projects`, `project_tests` and `tests`, until the report says
    `0 undeclared`. From here each step moves one folder and removes its line.
 2. **Documents:** `docs/adr` and the like to `src/markdown/` or `src/adoc/`, plans and specs of the agent skills to
-   `src/markdown/superpowers/`. Check the links between pages and to code.
+   `src/markdown/superpowers/`. Check the links between pages and to code. An AsciiDoc document has
+   [steps of its own](#an-asciidoc-document).
 3. **The website** to `src/site`, and `website: source:` with it. Check that the site builds with the same pages.
 4. **Dockerfiles** to `src/docker/<image>/` and **compose files** to `src/compose/<stack>/`, with `dockerfile:` and
    `compose:` in the manifest. The build context stays the root, so `COPY` lines stay; check the relative paths inside a

@@ -28,9 +28,9 @@ it is the one section held only to existing.
 This is M4.1 (the gaps the products work around).
 
 **What a product has to do:** a product whose manifest has a `submodules:` entry without `task:` under `support git` deletes
-that entry, or the load refuses it by name: `{}`, and also one that only wrote `hidden: true`, `help:` or `ci:`. A product that uses `support git submodules` places it: `support: groups: git: commands:
-submodules: { task: "vcs:submodules" }`. An entry that names the task and
-`hidden: true` loads as before, and can go.
+that entry, or the load refuses it by name: `{}`, and also one that only wrote `hidden: true`, `help:` or `ci:`. A product
+that uses `support git submodules` places it: `support: groups: git: commands: submodules: { task: "vcs:submodules" }`. An
+entry that names the task and `hidden: true` loads as before, and can go.
 
 **What changed in every release:**
 
@@ -49,6 +49,9 @@ submodules: { task: "vcs:submodules" }`. An entry that names the task and
   `firn-workspace.toml` lists, with one verdict per project
   ([with what](../../with-what/phases/#test)). A derived CI can call them at the root, where the tasks for one project
   are red for want of a `firn.toml`.
+- **The directory template says how an AsciiDoc document is laid out** (si#1396), and `support layout` names what stands
+  elsewhere inside `src/adoc`. It refuses nothing, and a tree without `src/adoc` sees no change
+  ([the parts, what docToolchain needs, and how to move](../../how/manifest/#an-asciidoc-document)).
 
 **Also in this release:** the kernel pins its own 0.92.0 image (TODO-PIN-PR: the number of the pin pull request that
 follows v0.92.0).
