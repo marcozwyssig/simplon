@@ -58,8 +58,7 @@ its own then needs zstd, or on Linux docker, on its PATH.
   (si#1384) on a self-hosted machine, as the publishing job does. They fetch the repository anew each time
   ([which jobs](../../how/manifest/#a-job-that-can-publish)).
 
-**Also in this release:** the kernel pins its own 0.89.0 image (TODO-PIN-PR: the number of the pin pull request that
-follows v0.89.0).
+**Also in this release:** the kernel pins its own 0.89.0 image (#1394).
 
 ## 0.89.0
 
