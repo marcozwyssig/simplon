@@ -19,7 +19,6 @@ import urllib.request
 from typing import Iterable, Mapping, NamedTuple
 
 from simplon.adapters import docker
-from simplon.kernel.run import run
 
 
 class Action(NamedTuple):
@@ -107,15 +106,10 @@ def newer(tag: str, tags: Iterable[str]) -> "str | None":
     return found[top] if top > tuple(map(int, re.findall(r"\d+", tag))) else None
 
 
-def action_tags(name: str) -> "dict[str, str]":
-    """Every tag of an action's repository with the commit behind it. Through git, which needs no login and counts against
-    no limit of the API."""
-    listed = run(["git", "ls-remote", "--tags", f"https://github.com/{name}"], timeout=_TIMEOUT_S,
-                 env={"GIT_TERMINAL_PROMPT": "0"})
-    if not listed.ok:
-        raise NotAsked((listed.err.strip().splitlines() or ["git ls-remote said nothing"])[-1])
+def commits(listed: str) -> "dict[str, str]":
+    """Every tag of a `git ls-remote --tags` with the commit behind it."""
     found: "dict[str, str]" = {}
-    for line in listed.out.splitlines():
+    for line in listed.splitlines():
         commit, _, ref = line.partition("\t")
         found[ref.removeprefix("refs/tags/").removesuffix("^{}")] = commit  # the `^{}` line follows its tag
     return found

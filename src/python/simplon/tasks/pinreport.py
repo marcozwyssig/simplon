@@ -10,6 +10,7 @@ from typing import Callable, Iterable
 
 from simplon.adapters import pins
 from simplon.kernel import log
+from simplon.tasks import gitops
 
 
 def _said(tag: str, tags: Iterable[str]) -> "str | None":
@@ -20,8 +21,16 @@ def _said(tag: str, tags: Iterable[str]) -> "str | None":
     return pins.newer(tag, listed)
 
 
+def _action_tags(name: str) -> "dict[str, str]":
+    """The tags of an action's repository. Through git, which needs no login and counts against no limit of the API."""
+    listed = gitops.git(gitops.ROOT, "ls-remote", "--tags", f"https://github.com/{name}")
+    if not listed.ok:
+        raise pins.NotAsked((listed.err.strip().splitlines() or ["git ls-remote said nothing"])[-1])
+    return pins.commits(listed.out)
+
+
 def _action_lines(name: str, pin: pins.Action) -> "list[str]":
-    tags = pins.action_tags(name)
+    tags = _action_tags(name)
     found = _said(pin.version, tags)
     moved = [] if tags[pin.version] == pin.commit else [f"the tag now names {tags[pin.version]}"]
     return [*moved, f"{found} exists, {tags[found]}" if found else "no newer version"]
@@ -29,7 +38,7 @@ def _action_lines(name: str, pin: pins.Action) -> "list[str]":
 
 def _image_lines(image: str) -> "list[str]":
     named = image.partition("@")[2]
-    tags = pins.action_tags(pins.RELEASED_BY[image]) if image in pins.RELEASED_BY else pins.image_tags(image)
+    tags = _action_tags(pins.RELEASED_BY[image]) if image in pins.RELEASED_BY else pins.image_tags(image)
     found = _said(pins.parts(image)[2], tags)
     now = pins.image_digest(image) if named else ""
     moved = [] if now == named else [f"the tag now names {now}, so it was built again"]

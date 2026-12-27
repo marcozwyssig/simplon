@@ -108,7 +108,7 @@ def two(monkeypatch):
     monkeypatch.setattr(pins, "ACTIONS", {"some/action": pins.Action(COMMIT, "v1.0.0")})
     monkeypatch.setattr(pins, "IMAGES", {"tool": f"some/tool:1.0@{DIGEST}"})
     answers = {"refs": {"v1.0.0": COMMIT}, "tags": ["1.0"], "digest": DIGEST}
-    monkeypatch.setattr(pins, "action_tags", lambda name: answers["refs"])
+    monkeypatch.setattr(pinreport, "_action_tags", lambda name: answers["refs"])
     monkeypatch.setattr(pins, "image_tags", lambda image: answers["tags"])
     monkeypatch.setattr(pins, "image_digest", lambda image: answers["digest"])
     return answers
@@ -185,19 +185,19 @@ def test_a_list_without_the_pinned_version_is_not_an_answer(two, listing, capsys
 def test_the_tags_of_an_action_are_the_commits_behind_them(monkeypatch):
     # arrange: an annotated tag names a tag object first and its commit on the `^{}` line
     said = f"{'c' * 40}\trefs/tags/v1.0.0\n{COMMIT}\trefs/tags/v1.0.0^{{}}\n{OTHER}\trefs/tags/v2.0.0\n"
-    monkeypatch.setattr(pins, "run", lambda argv, **_: run.Result(0, said, ""))
+    monkeypatch.setattr(pinreport.gitops, "run", lambda argv, **_: run.Result(0, said, ""))
 
     # act / assert
-    assert pins.action_tags("some/action") == {"v1.0.0": COMMIT, "v2.0.0": OTHER}
+    assert pinreport._action_tags("some/action") == {"v1.0.0": COMMIT, "v2.0.0": OTHER}
 
 
 def test_a_git_that_fails_was_not_asked(monkeypatch):
     # arrange
-    monkeypatch.setattr(pins, "run", lambda argv, **_: run.Result(128, "", "fatal: could not resolve host\n"))
+    monkeypatch.setattr(pinreport.gitops, "run", lambda argv, **_: run.Result(128, "", "fatal: could not resolve host\n"))
 
     # act / assert
     with pytest.raises(pins.NotAsked, match="could not resolve host"):
-        pins.action_tags("some/action")
+        pinreport._action_tags("some/action")
 
 
 class _Answer(io.BytesIO):
