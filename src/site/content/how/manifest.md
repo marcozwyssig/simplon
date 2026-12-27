@@ -749,6 +749,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `env_var:` | `support:environments` | the variable a product's env-first CLI publishes the active environment into |
 | `generated:` | `test:generated` | one entry per committed generated file: its `path:` and the `by:` command that produces it |
 | `gh:` | `support:install` | optional, and only with `gh` in `toolchains:` (si#630): `extensions:`, the gh extensions this product's workflow needs, each `owner/repo` or `owner/repo@<version>`. `support install` installs each after gh itself, `--pin`ned when a version is given, the latest release once when none is; a second run installs nothing. One listed at another version than its pin is removed and installed at the pin, because `gh extension install --pin` over an install changes nothing and exits 0. A script extension's list entry shows a commit prefix, so a tag pin never matches and the extension re-installs on every run; pin the full commit sha to avoid that (binary extensions such as gh-stack are unaffected). Each says present, installed, re-pinned or failed, every one is attempted, and a failed one fails the command. When the gh gate left no gh that runs (skipped, failed), or gh is not logged in (`gh auth login` is the way out), the run says the extensions were skipped and that alone does not fail the command. An absent section installs none and says nothing |
+| `handoffs:` | the generated workflows (si#1389) | `cache`, the only value: files cross between the jobs of a run through the Actions cache instead of GitHub's artifact storage ([below](#handoffs---files-between-jobs-through-the-actions-cache)) |
 | `instance:` | the multi-tenant lab | the env var naming the lab instance, and the product's id-length budget |
 | `lab_egress:` | the lab egress helper | the host interface a lab reaches the outside through |
 | `layout:` | `build:toolchain`, `test:*`, `docs:acceptance` | where inside your tree a containerised command runs, and which directory holds the tests above the acceptance line, and (si#936) the `src/<technology>/<project>` template and its project maps |
@@ -793,6 +794,9 @@ refuses the same way, naming the key it looked for. The ones that say nothing sa
   self-hosted kind with no label, are refused inside a correctly spelled section, and so are a `python:`
   that is no quoted version and a `python:` on a kind `actions/setup-python` cannot serve (si#997). A
   matrix cell keeps its own `ci: python:`; a release on its own `ci: { runner: }` takes no pin from here.
+
+- **`handoffs:`** - an absent key is the normal case (si#1389): files cross between jobs through GitHub's artifact
+  storage. The cost, stated: `handofs:` is silent too, and the upload steps in the generated workflow are the only sign.
 
 Each is driven in the test module above, so the silence is measured rather than assumed.
 
@@ -3220,7 +3224,8 @@ any of them.
 
 - **It starts from an empty workspace.** On a runner of your own the workspace outlives the job, and
   `actions/checkout` keeps its `.git`. A step before the checkout empties it, so the checkout fetches everything again
-  (`sources:` too). A GitHub-hosted machine starts empty and skips the step. **A self-hosted Windows machine skips it
+  (`sources:` too). **So does a job whose files or commit a publishing job takes**, also through a job in between, and the job that
+  uploads the Pages site (si#1384): what it builds is what goes out. A GitHub-hosted machine starts empty and skips the step. **A self-hosted Windows machine skips it
   too**, because bash is not a given there, and starts from what the last job left. A file system mounted inside the
   workspace is left alone and makes the step red. What a job leaves outside the workspace (images, cache volumes, the
   runner's home) stays.
@@ -3654,6 +3659,34 @@ Other sections work the same way: `suites:` is the test-level taxonomy a product
 defines, `cd: environments:` the deployment matrix, `nexus:` and `claude:` the data their respective tasks
 read. A task that needs a section it does not find fails on its first line, which is why such tasks stay
 *tasks* in the catalogue rather than being placed as commands for everybody.
+
+### `handoffs:` - files between jobs through the Actions cache
+
+```yaml
+handoffs: cache
+```
+
+By default a file one job builds and another takes crosses through GitHub's artifact storage. That storage is limited per
+month, and once it is used up every upload is refused, so a release stops. With `handoffs: cache` these files cross
+through the Actions cache, which has an allowance of its own (10 GB per repository) and refuses nothing: when it is full,
+GitHub removes the entries read longest ago. Any other value is refused at load. Run `support github workflows` and commit the
+result.
+
+- **What moves:** declared artifacts, the test results for the one report, and the records of advisory tests. **What
+  stays in the artifact storage:** what a person downloads (the test report, results and logs) and the website for GitHub
+  Pages. So a full storage can still turn the report's upload red.
+- **Each file is checked.** The producing job hands on the key and the sha256 as a job output, and the consuming job is red
+  when the file is missing or is not that file. The run's summary names each file with its size, sha256 and job.
+- **Re-running only the failed jobs works** as long as GitHub holds the files. It removes what nobody read for 7 days. The
+  red job then says so, and the way out is to re-run all jobs.
+- **When no job failed or was cancelled**, the last job, `handoff-cleanup`, removes the run's files. Otherwise they stay, so
+  that the failed jobs can be run again. Its own red never turns the run red.
+- **It needs zstd**, because an entry is found again only with the same compression. GitHub's machines have it. On a
+  Linux machine of your own without it the job runs it through docker, from a pinned image. **That docker has to be on the
+  runner's own PATH**: a client that `DELIVERY_DOCKER_BOOTSTRAP` fetches comes too late. On a Windows machine of your own,
+  install zstd. Without either, the job is red and says so. If a job of yours also uses `actions/cache` itself, install zstd on that runner, or that step may stop finding its
+  own entries.
+- **Pushing 1.3 GB takes minutes.** firn measured 9 minutes to save such a file and 3 to restore it.
 
 ### `merge:` - the workflow that merges a green pull request
 

@@ -1619,6 +1619,12 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # A diagnosis: the section has one value, and the message names it. Nothing was said that could have worked.
     ("merge", "declared", "`merge:` must be"): DIAGNOSIS,
 
+    # --- manifest/handoffs.py: `handoffs: cache`, files between the jobs of a run (si#1389) --------------------
+    # Diagnoses: the section has one value, and the message names it; and a job of the name the kernel's own last job
+    # has would be written twice under one key, where YAML keeps the later one and the product's never runs.
+    ("handoffs", "declared", "`handoffs:` must be"): DIAGNOSIS,
+    ("workflowgen", "_cleanup_job", "the name of the job"): DIAGNOSIS,
+
     # --- tasks/site.py: the `site:` section (three products declare one) ------------------------------
     ("site", "declared", "section is missing or is not a mapping - declare the pinned hugo image"):
         DIAGNOSIS,

@@ -178,6 +178,11 @@ Product typeOf firn.core.Class extends simplon.pipeline.Keyed {
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
+  property handoffs typeOf firn.core.Composition {
+    range = simplon.manifest.Handoffs
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
   property merge typeOf firn.core.Composition {
     range = simplon.manifest.Merge
     subjectCardinality = 0..1
@@ -515,6 +520,9 @@ Layout typeOf firn.core.Class extends simplon.manifest.KernelSection {
     subjectCardinality = 0..1
   }
 }
+
+// `handoffs:`, a scalar (si#1389): `cache` hands files between the jobs of a run through the Actions cache.
+Handoffs typeOf firn.core.Class extends simplon.manifest.KernelSection {}
 
 // `merge:`, a scalar (si#874): `auto` switches the merge policy on.
 Merge typeOf firn.core.Class extends simplon.manifest.KernelSection {}

@@ -76,7 +76,7 @@ from simplon.model import task, workflowschema
 from simplon.adapters import disk, docker, estates
 from simplon.model.command import EnvValue, TaskCommand, param_value
 from simplon.manifest.load import Manifest
-from simplon.tasks import buildcopy, handoff
+from simplon.tasks import buildcopy, cachehandoff, handoff
 
 #: The manifest section this module owns. A product that declares no section declares no workflows, and
 #: is told so rather than handed an empty report - "nothing declared" and "nothing wrong" are different
@@ -238,6 +238,8 @@ def archive_name(artifact: str) -> str:
 HANDOFF_RETENTION_DAYS = 7
 #: A rehearsal publishes nothing, so nobody finishes one days later.
 REHEARSAL_RETENTION_DAYS = 1
+#: si#1389: the time limit of the job that removes a run's hand-offs from the Actions cache, a few API calls.
+CLEANUP_TIMEOUT_MINUTES = 10
 
 HANDOFF_NOTE = """si#344 C.4: '{artifact}' is produced in one job of this workflow and consumed in another, and every
 job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
@@ -460,6 +462,14 @@ too, where bash is not a given: there this job starts from what the last one lef
 Like the two steps above it runs no program from the workspace. What the last job left outside the workspace
 (images, caches, the runner's home) is not looked at."""
 
+#: si#1384: the note's first words in a job that publishes nothing itself and hands files to one that does.
+EMPTY_FEEDS = """si#1384: a job that can publish takes files or its commit from this one, and on a machine that outlives
+the job the workspace still holds what"""
+
+#: si#1384: above the reclaim of a job that starts no container, which has it only to be emptied.
+RECLAIM_ALONE_NOTE = """si#991: files another user left in the workspace are given back to the runner's user first, or the
+step after this one could not remove them."""
+
 EMPTY_SCRIPT = """@TRUSTED_PATH@
 if [ ! -e "$ws" ]; then
   echo "nothing to empty: $ws does not exist yet"
@@ -541,11 +551,17 @@ def _reclaim_step() -> Step:
                 note=RECLAIM_NOTE)
 
 
-def _empty_step() -> Step:
-    """The step after the reclaim in a job that can publish (si#1311): empties the workspace, `.git` included."""
+def _empty_step(feeds: bool = False, reaped: bool = True) -> Step:
+    """The step after the reclaim in a job that can publish (si#1311), or that `feeds` one (si#1384): empties the
+    workspace, `.git` included. `reaped`: the reap step stands above the reclaim."""
+    note = EMPTY_NOTE
+    if feeds:
+        note = EMPTY_FEEDS + note[note.index("\nthe last job left"):]
+    if not reaped:
+        note = note.replace("Like the two steps above it", "Like the step above it")
     return Step(verbatim={"name": EMPTY_NAME, "if": REAP_CONDITION, "timeout-minutes": RECLAIM_TIMEOUT_MINUTES,
                           "shell": "bash", "run": EMPTY_SCRIPT.replace("@TRUSTED_PATH@", TRUSTED_PATH) + "\n"},
-                note=EMPTY_NOTE)
+                note=note)
 
 
 def _reap_step(product: str) -> Step:
@@ -713,6 +729,8 @@ class Workflow:
     #: si#1334: the image every launcher start of the product runs, "" for a product on YAML. `cipipeline.workflows`
     #: sets it; `_render_job` puts the pull before the first start of a job that has none yet.
     start_image: str = ""
+    #: si#1389: `handoffs: cache`; files cross between the jobs through the Actions cache. `cipipeline.workflows` sets it.
+    cached: bool = False
 
     @property
     def generated(self) -> bool:
@@ -2252,6 +2270,9 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
         artifacts = artifactsection.declared(context.current().manifest_data())
     handoffs = handoff.plan(workflow.key, runs, artifacts or {})
     conditions = _crossing_conditions(runs, expanded)
+    feeding = _feeding(jobs, expanded, handoffs, manifest, workflow)
+    makers = _makers(handoffs)
+    cleanup = cachehandoff.cleanup_step(workflow.key)
     estate = _CiEstate(environments)
     for job in jobs:
         lines += _render_job(job, expanded=expanded[job.name], crossing=handoffs[job.name],
@@ -2260,7 +2281,12 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
                              declared_sources=workflow.sources, estate=estate,
                              pull_request=pull_request_starts(workflow.on), toolchains=toolchained[job.name],
                              conditions=conditions, start_image=workflow.start_image,
-                             rehearsing=rehearses(workflow.on))
+                             rehearsing=rehearses(workflow.on), feeds=job.name in feeding, cached=workflow.cached,
+                             makers=makers)
+    if workflow.cached and _saves(jobs, handoffs):
+        lines += _render_job(_cleanup_job(jobs, workflow.key), expanded=(Step(verbatim=cleanup.body),),
+                             crossing=handoff.Handoff((), {}, {}, {}), artifacts={}, manifest=manifest,
+                             product=product, workflow=workflow.key, workflow_extras=workflow.extras, conditions={})
     text = "\n".join(lines).rstrip("\n") + "\n"
 
     validate(text, where=f"workflow '{workflow.key}'")
@@ -2491,12 +2517,16 @@ def _of_cell(artifact: str, cell: str) -> str:
     return f"{artifact}@{cell}"
 
 
+def _bare(condition: str) -> str:
+    return condition.removeprefix("${{").removesuffix("}}").strip()
+
+
 def _send(artifact: str, path: str, condition: str = "", cells: Sequence[str] = (), *,
           rehearsing: bool = False) -> tuple[Step, Step]:
     if cells:
         # si#1286: every cell runs these steps, and only the cells some job takes the file from upload it.
         chosen = f"contains(fromJSON('{json.dumps(list(cells))}'), matrix.cell)"
-        inner = condition.removeprefix("${{").removesuffix("}}").strip()
+        inner = _bare(condition)
         pack, upload = _send(artifact, path, f"${{{{ {chosen}{f' && {inner}' if inner else ''} }}}}",
                              rehearsing=rehearsing)
         body = dict(upload.verbatim or {})
@@ -2542,6 +2572,101 @@ def _receive(artifact: str, path: str, condition: str = "", first: bool = True, 
                                    UNPACK_ARCHIVE: PurePosixPath(archive_name(artifact)).name,
                                    UNPACK_PATH: PurePosixPath(path).as_posix()},
                            "run": UNPACK_SCRIPT + "\n"}, note=UNPACK_NOTE if first else ""))
+
+
+def _steps_of(made: "Sequence[cachehandoff.Made]") -> list[Step]:
+    return [Step(verbatim=each.body, note=each.note) for each in made]
+
+
+def _send_cached(artifact: str, path: str, condition: str, cells: Sequence[str], workflow: str) -> list[Step]:
+    """si#1389: `_send` through the Actions cache."""
+    note = cachehandoff.SEND_NOTE.format(artifact=artifact)
+    if condition:
+        note += HANDOFF_CONDITION_NOTE.format(condition=condition)
+    if cells:
+        chosen, inner = f"contains(fromJSON('{json.dumps(list(cells))}'), matrix.cell)", _bare(condition)
+        condition = f"${{{{ {chosen}{f' && {inner}' if inner else ''} }}}}"
+        note += CELLS_SENT_NOTE.format(cells=", ".join(cells), s="s" if len(cells) == 1 else "")
+    return _steps_of(cachehandoff.send(artifact, path, workflow=workflow, condition=condition,
+                                       cell="${{ matrix.cell }}" if cells else "", note=note))
+
+
+def _receive_cached(artifact: str, path: str, condition: str, cells: Sequence[str], job: str, *,
+                    first: bool) -> list[Step]:
+    """si#1389: `_receive` and `_receive_cells` through the Actions cache, from `job`."""
+    steps: list[Step] = []
+    for cell in cells or ("",):
+        note = cachehandoff.RECEIVE_NOTE.format(artifact=artifact, job=job)
+        if condition:
+            note += HANDOFF_CONDITION_NOTE.format(condition=condition)
+        if len(cells) > 1 and not steps:
+            note += "\n\n" + CELLS_TAKEN_NOTE.format(directory=CELLS_DIRECTORY)
+        made = _steps_of(cachehandoff.receive(
+            artifact, path, job=job, unpack=UNPACK_SCRIPT, condition=condition, cell=cell,
+            into=f"{CELLS_DIRECTORY}/{cell}" if len(cells) > 1 else "", note=note))
+        if first and not steps:
+            made[-1] = made[-1]._replace(note=UNPACK_NOTE)
+        steps += made
+    return steps
+
+
+def _makers(handoffs: "Mapping[str, handoff.Handoff]") -> dict[str, str]:
+    """Artifact -> the one job that hands it on (`handoff.plan` guarantees one)."""
+    return {artifact: job for job, crossing in handoffs.items()
+            for names in crossing.uploads.values() for artifact in names}
+
+
+def _saves(jobs: Sequence[Job], handoffs: "Mapping[str, handoff.Handoff]") -> bool:
+    """Whether a job puts a hand-off into the Actions cache: one `handoff.plan` found, or a step written as one."""
+    return any(crossing.uploads for crossing in handoffs.values()) or any(
+        (step.verbatim or {}).get("uses") == cachehandoff.SAVE_ACTION
+        and str(cast("Mapping[str, object]", (step.verbatim or {}).get("with") or {}).get("key", "")).startswith(
+            cachehandoff.KEY_PREFIX) for job in jobs for step in job.steps)
+
+
+def _cleanup_job(jobs: Sequence[Job], workflow: str) -> Job:
+    """si#1389: the last job of a workflow whose hand-offs cross through the cache. On a GitHub-hosted Linux machine where
+    a job of this workflow runs on one, so that the product's own is not kept for it; else where its first job runs."""
+    if cachehandoff.CLEANUP_JOB in {job.name for job in jobs}:
+        raise ValueError(f"workflow '{workflow}' has a job '{cachehandoff.CLEANUP_JOB}', the name of the job "
+                         f"`handoffs: cache` adds to remove the run's hand-offs from the Actions cache - rename yours")
+    plain = [job for job in jobs if not job.calls and "strategy" not in job.extras and host_cell(job.runner) is None
+             and not str(job.runs_on).startswith(("macos-", "windows-"))]
+    hosted = [job for job in plain if str(job.runs_on).startswith("ubuntu-")]
+    machine = (hosted or plain or [Job(name="", runs_on="ubuntu-latest", steps=())])[0].runs_on
+    return Job(name=cachehandoff.CLEANUP_JOB, runs_on=machine, steps=(), checkout=False, reap=False, prepared=True,
+               note=cachehandoff.CLEANUP_NOTE,
+               extras={"needs": [job.name for job in jobs], "if": cachehandoff.CLEANUP_IF, "continue-on-error": True,
+                       "permissions": {"actions": "write"}, "timeout-minutes": CLEANUP_TIMEOUT_MINUTES})
+
+
+#: An expression that reads the commit another job fixed (`releasepipeline.COMMIT_OUTPUT`).
+_COMMIT_OF = re.compile(r"\bneeds\.([\w-]+)\.outputs\.commit\b")
+
+
+def _feeding(jobs: Sequence[Job], expanded: Mapping[str, Sequence[Step]], handoffs: "Mapping[str, handoff.Handoff]",
+             manifest: Manifest, workflow: Workflow) -> set[str]:
+    """si#1384: the jobs whose files or whose commit a job that can publish takes, directly or through a job between them,
+    and the one that uploads a GitHub Pages site for the job that deploys it. Each starts from an empty workspace as
+    the publishing job does."""
+    named = {job.name: job for job in jobs}
+    makers = _makers(handoffs)
+    reached = {job.name for job in jobs if not job.calls and _can_publish(
+        job, workflow.extras, expanded[job.name],
+        [leaf for at, step in enumerate(expanded[job.name])
+         for _, leaf in _leaves(manifest, step, f"workflow '{workflow.key}', job '{job.name}', step {at + 1}")])}
+    pages = UPLOAD_PAGES_ACTION.partition("@")[0]
+    found = {job.name for job in jobs
+             if any(str((step.verbatim or {}).get("uses", "")).partition("@")[0] == pages for step in expanded[job.name])}
+    todo = [*reached, *found]
+    while todo:
+        name = todo.pop()
+        sources = {makers[artifact] for names in handoffs[name].downloads.values() for artifact in names}
+        said = " ".join((named[name].checkout_ref, *(str(step.verbatim) for step in expanded[name] if step.verbatim)))
+        sources |= {source for source in _COMMIT_OF.findall(said) if source in named}
+        todo += sources - found
+        found |= sources
+    return found
 
 
 #: si#1311: said above the job's `env:` where the kernel sets `buildcopy.ENV`.
@@ -2657,7 +2782,8 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
                 declared_sources: "Sequence[sources.Source]" = (),
                 estate: "_CiEstate | None" = None, pull_request: bool = False,
                 toolchains: "Sequence[str]" = (),
-                conditions: "Mapping[str, str]", start_image: str = "", rehearsing: bool = False) -> list[str]:
+                conditions: "Mapping[str, str]", start_image: str = "", rehearsing: bool = False,
+                feeds: bool = False, cached: bool = False, makers: "Mapping[str, str] | None" = None) -> list[str]:
     where = f"workflow '{workflow}', job '{job.name}'"
     if job.calls:
         # si#1167: a job that runs another workflow file has no machine and no step of its own.
@@ -2687,6 +2813,10 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         for artifact in crossing.downloads.get(at, ()):
             first = not any(UNPACK_NOTE == each.note for each in steps)
             lands, when = artifacts[artifact].path, conditions.get(artifact, "")
+            if cached:
+                steps.extend(_receive_cached(artifact, lands, when, crossing.cells.get(artifact, ()),
+                                             (makers or {})[artifact], first=first))
+                continue
             steps.extend(_receive_cells(artifact, lands, when, crossing.cells[artifact], first=first)
                          if artifact in crossing.cells else _receive(artifact, lands, when, first=first))
         minted = _app_token(step, _leaves(manifest, step, f"{where}, step {at + 1}"), at, f"{where}, step {at + 1}")
@@ -2695,6 +2825,11 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         if at + 1 < len(expanded) and expanded[at + 1].holds_handoff:
             continue
         for artifact in pending:
+            if cached:
+                cells = crossing.cells.get(artifact, ())
+                steps.extend(_send_cached(artifact, artifacts[artifact].path, conditions.get(artifact, ""), cells, workflow))
+                extras = cachehandoff.handed_over(extras, cachehandoff.outputs(artifact, cells))
+                continue
             steps.extend(_send(artifact, artifacts[artifact].path, conditions.get(artifact, ""),
                                crossing.cells.get(artifact, ()), rehearsing=rehearsing))
         pending = []
@@ -2727,11 +2862,16 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         reclaim = _reclaim_step()
         lines += _comment(reclaim.note, "      ", manifest)
         lines += _dumped_step(reclaim.verbatim or {}, "      ")
-        if publishing:
-            # si#1311: after the reclaim, which gives back the files another user left, so they can be removed.
-            empty = _empty_step()
-            lines += _comment(empty.note, "      ", manifest)
-            lines += _dumped_step(empty.verbatim or {}, "      ")
+    empties = (publishing or feeds) and (job.reap or job.checkout)
+    if empties and not job.reap:
+        # si#1384: no container to look for, but a checkout: the reclaim stands here for the step after it.
+        lines += _comment(RECLAIM_ALONE_NOTE, "      ", manifest)
+        lines += _dumped_step(_reclaim_step().verbatim or {}, "      ")
+    if empties:
+        # si#1311: after the reclaim, which gives back the files another user left, so they can be removed.
+        empty = _empty_step(feeds=not publishing, reaped=job.reap)
+        lines += _comment(empty.note, "      ", manifest)
+        lines += _dumped_step(empty.verbatim or {}, "      ")
     # si#1139: after the two above, which run only the kernel's own script, and before anything of the pull
     # request's: the checkout, or a job's own that declines it.
     windows_host = (cell := host_cell(job.runner)) is not None and cell.windows

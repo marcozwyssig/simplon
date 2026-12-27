@@ -26,7 +26,7 @@ from simplon.adapters import estates, githubpackages
 from simplon.kernel import log
 from simplon.kernel.plan import aggregate_of
 from simplon.kernel.product import PLANNED
-from simplon.manifest import artifactsection, merge, runners, signatures, sources
+from simplon.manifest import artifactsection, handoffs, merge, runners, signatures, sources
 from simplon.manifest.load import (MAIN_QUEUE_MAX, MAIN_QUEUE_SINGLE, ROUTE_VARIABLE, SITE, TRIGGER_PUSH, Manifest,
                                    on_tag_alone)
 from simplon.model import automerge as merge_policy
@@ -34,7 +34,7 @@ from simplon.model import artifactschema, workflowschema
 from simplon.model.command import AggregateCommand, CiMatrix, CiVariant, Deploy, EnvValue, TaskCommand
 from simplon.model.task import body_of, class_ref, task_class
 from simplon.tasks import generated as generated_section
-from simplon.tasks import handoff, runreport, workflowgen
+from simplon.tasks import cachehandoff, handoff, runreport, workflowgen
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -1892,6 +1892,27 @@ def _hands_on(job: workflowschema.Job) -> bool:
     return any(step.kernel_step == RESULTS_UPLOAD for step in job.step)
 
 
+def _results_cached(job: workflowschema.Job) -> str:
+    """si#1389: the name `job`'s results cross under through the Actions cache, one entry per job and cell."""
+    return f"{RESULTS_ARTIFACT}-{job.key}"
+
+
+def _results_into_cache(job: workflowschema.Job, key: str, reports: str) -> list[workflowgen.Step]:
+    """`_results_step` for `handoffs: cache`: a failure is a warning, as the upload's is."""
+    axis = _cell_values(job)[0]
+    return workflowgen._steps_of(cachehandoff.send(
+        _results_cached(job), f"{reports}/{runreport.HANDINS}", workflow=key, tolerant=True,
+        cell=f"${{{{ matrix.{axis} }}}}" if axis else "", note=textwrap.fill(RESULTS_NOTE, width=95)))
+
+
+def _results_from_cache(jobs: Sequence[workflowschema.Job], reports: str) -> list[workflowgen.Step]:
+    """`_download_step` for `handoffs: cache`: what each job of `jobs` handed on, each into a directory of its own."""
+    return [step for job in jobs if _hands_on(job) for cell in _cell_values(job)[1]
+            for step in workflowgen._steps_of(cachehandoff.receive(
+                _results_cached(job), f"{reports}/{runreport.HANDINS}", job=job.key, unpack=workflowgen.UNPACK_SCRIPT,
+                cell=cell, into=f"{reports}/{runreport.JOBS}/{job.key}{f'-{cell}' if cell else ''}", tolerant=True))]
+
+
 def _results_step(job: workflowschema.Job, key: str, reports: str) -> workflowgen.Step:
     """The upload of a test job's hand-ins. The attempt is in the name: an artifact of the attempt before stays, and
     its name cannot be written twice."""
@@ -3071,7 +3092,8 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
 def _report_job(job: workflowschema.Job, derivation: Derivation, manifest: Manifest, data: Mapping[str, object],
                 key: str, product: str, permissions: Mapping[str, str]) -> workflowgen.Job:
     """The last job (si#1368): written as every job is, then told what to wait for and what to expect."""
-    made = _to_job(job, derivation.selection, manifest, data, key, product, workflow_permissions=permissions)
+    made = _to_job(job, derivation.selection, manifest, data, key, product, workflow_permissions=permissions,
+                   testing=derivation.model.job)
     env = made.extras.get("env")
     extras = {"needs": list(job.needs_declared), **made.extras, "continue-on-error": True,
               "env": {**(env if isinstance(env, Mapping) else {}), runreport.ATTEMPT_ENV: f"${{{{ {_ATTEMPT} }}}}",
@@ -3113,7 +3135,8 @@ def _input(given: workflowschema.DispatchInput) -> dict[str, object]:
 
 def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, data: Mapping[str, object],
             key: str, product: str, *, orphan: bool = False, reported: bool = False, run: GateRun | None = None,
-            chain: ChainRun | None = None, workflow_permissions: Mapping[str, str] | None = None) -> workflowgen.Job:
+            chain: ChainRun | None = None, workflow_permissions: Mapping[str, str] | None = None,
+            testing: Sequence[workflowschema.Job] = ()) -> workflowgen.Job:
     """One model job as the renderer's job, its conditions written as `to_workflow` describes.
 
     si#861 decision 6: in a gated job, a `Deploy` member (a command of an env-first group: netctl's `down`, `up`,
@@ -3227,9 +3250,11 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
             if also:
                 steps.append(workflowgen.evidence_upload(archive, also))
         elif step.kernel_step == RESULTS_UPLOAD:
-            steps.append(_results_step(job, key, _reports(data)))
+            steps += (_results_into_cache(job, key, _reports(data)) if handoffs.declared(data)
+                      else [_results_step(job, key, _reports(data))])
         elif step.kernel_step == RESULTS_DOWNLOAD:
-            steps.append(_download_step(key, _reports(data)))
+            steps += (_results_from_cache(testing, _reports(data)) if handoffs.declared(data)
+                      else [_download_step(key, _reports(data))])
         elif step.kernel_step == ARCH_CHECK:
             steps.append(arch_check_step(PREPARE["arch"] if chain is not None else ""))
         elif step.kernel_step == ANONYMOUS_PULL:
@@ -3309,6 +3334,10 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
     handed: dict[str, object] = {}
     if _hands_on(job):
         handed, gated["outputs"] = _handing_on(job)
+        if handoffs.declared(data):
+            axis, values = _cell_values(job)
+            gated = cachehandoff.handed_over(gated, cachehandoff.outputs(
+                _results_cached(job), values if axis else (), axis))
     if job.env or handed:
         gated["env"] = {**{env.env_name: env.env_value for env in job.env}, **handed}
     if job.permission:
@@ -3483,6 +3512,8 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
     # si#1234: the derived release asks ci.yml's runs by file name, so a workflow must be there, written or on disk
     # under `root`.
     releasepipeline.refuse_a_release_no_ci_speaks_for(out, root)
+    if handoffs.declared(data):
+        out = tuple(dataclasses.replace(workflow, cached=True) for workflow in out)
     return tuple(dataclasses.replace(workflow, start_image=start_image) for workflow in out) if start_image else out
 
 
@@ -3559,7 +3590,9 @@ def _called_scopes(manifest: Manifest, data: Mapping[str, object], run: GateRun,
     model = _logged_in(derive_gate(manifest, data, run, called=True), manifest, data, start_image).model
     base = ({p.scope: p.access for p in model.permission} if model.permission
             else dict(workflowgen._WORKFLOW_DEFAULT_PERMISSIONS))
-    return releasepipeline._raised(base, *({p.scope: p.access for p in job.permission} for job in model.job))
+    # si#1389: the job that removes the run's hand-offs, which the renderer adds, asks for this one.
+    removes = {"actions": "write"} if handoffs.declared(data) else {}
+    return releasepipeline._raised(base, removes, *({p.scope: p.access for p in job.permission} for job in model.job))
 
 
 def _refuse_chains_nobody_derives(matrices: Sequence[ChainRun], own: Set[str]) -> None:

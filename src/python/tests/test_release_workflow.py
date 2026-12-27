@@ -237,6 +237,9 @@ def test_simplons_release_yml_is_derived():
     expected_docs["outputs"] = {"newest": "${{ steps.newest.outputs.newest }}"}
     expected_pages["if"] = releasepipeline.NEWEST_IN_DOCS
     assert len(expected_pages["steps"]) == len(old["pages"]["steps"]) - len(workflowgen.PRE_CHECKOUT_NAMES)
+    # si#1384: `pages` publishes what `docs` builds, so `docs` starts from an empty workspace too
+    expected_docs["steps"].insert(len(workflowgen.PRE_CHECKOUT_NAMES), next(
+        step for step in jobs["docs"]["steps"] if step.get("name") == workflowgen.EMPTY_NAME))
     assert jobs["docs"] == expected_docs
     assert jobs["pages"] == expected_pages
 
@@ -298,6 +301,7 @@ def test_the_documentation_job_runs_unconditionally(docs_job, pages_job):
     # Arrange / Act
     opening = ("Cut the tag in this checkout", "The tag is on origin at this commit",  # held below
                *workflowgen.PRE_CHECKOUT_NAMES,  # si#756 and si#991, held in test_workflow_reap.py and _reclaim.py
+               workflowgen.EMPTY_NAME,  # si#1384, held in test_workflow_cachehandoff.py
                workflowgen.EMPTY_REF_NAME)  # si#1170, held in test_release_line.py
     conditions = [(step.get("uses"), step["if"]) for job in (docs_job, pages_job) for step in job["steps"]
                   if "if" in step and step.get("name") not in opening]
@@ -318,6 +322,7 @@ def test_the_documentation_job_runs_exactly_one_build_command(docs_job):
     # Arrange / Act
     opening = ("Cut the tag in this checkout", "The tag is on origin at this commit",
                *workflowgen.PRE_CHECKOUT_NAMES,  # si#756 and si#991, held in test_workflow_reap.py and _reclaim.py
+               workflowgen.EMPTY_NAME,  # si#1384, held in test_workflow_cachehandoff.py
                workflowgen.EMPTY_REF_NAME, START_IMAGE_PULL)  # si#1170, held in test_release_line.py
     commands = [str(step["run"]).strip() for step in docs_job["steps"]
                 if "run" in step and step.get("name") not in opening

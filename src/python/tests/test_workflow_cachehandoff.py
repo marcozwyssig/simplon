@@ -1,0 +1,673 @@
+"""si#1389: files crossing between the jobs of a run through the Actions cache, and si#1384: what starts from an empty
+workspace. AAA; the scripts are run for real, with a directory standing in for GitHub's cache. What only GitHub can show
+(that the action finds an entry again from another machine) is in the design document, not claimed here."""
+import dataclasses
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import textwrap
+import time
+
+import pytest
+import yaml
+
+from simplon.manifest import artifactsection, catalogue as catalogue_mod, load as manifest_mod
+from simplon.tasks import cachehandoff, workflowgen
+
+from test_release_hosted import _ACROSS, _rendered as _files
+from test_release_nightly import _ONE, _PRODUCT
+from test_workflow_handoff import ARTIFACTS, LOADED, SPLIT, _steps
+
+RUN = "4711"
+
+
+def _picked(body=SPLIT, key="ci"):
+    return next(w for w in workflowgen.parse(yaml.safe_load(textwrap.dedent(body))) if w.key == key)
+
+
+def _text(body=SPLIT, cached=True, key="ci"):
+    return workflowgen.render(dataclasses.replace(_picked(body, key), cached=cached), manifest=LOADED, product="demo",
+                              source="demo.yaml", artifacts=ARTIFACTS)
+
+
+class Runner:
+    """Just enough of a runner to run one job's hand-off steps: expressions this file knows, PATH, outputs, a cache."""
+
+    def __init__(self, tmp, name, cache, needs=None, attempt="1"):
+        self.ws, self.temp = tmp / name / "ws", tmp / name / "temp"
+        self.ws.mkdir(parents=True)
+        self.temp.mkdir()
+        self.cache, self.needs, self.attempt = cache, needs or {}, attempt
+        self.steps, self.path, self.said, self.summary = {}, os.environ["PATH"], "", ""
+
+    def value(self, text):
+        def one(found):
+            said = found[1].strip()
+            if match := re.fullmatch(r"steps\.([\w-]+)\.outputs\.([\w-]+)", said):
+                return self.steps.get(match[1], {}).get(match[2], "")
+            if match := re.fullmatch(r"needs\.([\w-]+)\.outputs\.([\w-]+)", said):
+                return self.needs.get(match[1], {}).get(match[2], "")
+            return {"github.run_id": RUN, "github.run_attempt": self.attempt, "github.token": "t"}[said]
+        return re.sub(r"\$\{\{(.*?)\}\}", one, text)
+
+    def run(self, step):
+        """The step's exit code."""
+        got, given = {}, {k: self.value(str(v)) for k, v in {**step.get("env", {}), **step.get("with", {})}.items()}
+        rc = 0
+        if uses := step.get("uses"):
+            entry = self.cache / hashlib.sha256((given["key"] + "\n" + given["path"]).encode()).hexdigest()
+            if uses == cachehandoff.SAVE_ACTION:
+                shutil.copy(self.ws / given["path"], entry)
+            else:
+                got["cache-hit"] = "true" if entry.exists() else ""
+                if entry.exists() and given.get("lookup-only") != "True":
+                    (self.ws / given["path"]).parent.mkdir()
+                    shutil.copy(entry, self.ws / given["path"])
+        else:
+            files = {name: self.temp / f"_{name}" for name in ("GITHUB_OUTPUT", "GITHUB_PATH", "GITHUB_STEP_SUMMARY")}
+            for file in files.values():
+                file.write_text("")
+            done = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]], cwd=self.ws,
+                env={**os.environ, **{k: str(v) for k, v in files.items()}, "GITHUB_WORKSPACE": str(self.ws),
+                     "RUNNER_TEMP": str(self.temp), "GITHUB_RUN_ID": RUN, "GITHUB_JOB": "test", "PATH": self.path,
+                     "GITHUB_REPOSITORY": "o/r", **given}, capture_output=True, text=True)
+            rc, self.said = done.returncode, self.said + done.stdout + done.stderr
+            got = dict(line.split("=", 1) for line in files["GITHUB_OUTPUT"].read_text().splitlines())
+            self.summary += files["GITHUB_STEP_SUMMARY"].read_text()
+            for line in files["GITHUB_PATH"].read_text().splitlines():
+                self.path = f"{line}:{self.path}"
+            for file in files.values():
+                file.unlink()
+        self.steps[step.get("id", "")] = got
+        return rc
+
+    def all(self, steps):
+        """Runs until a step is red, and says how many ran and whether the last was green."""
+        for at, step in enumerate(steps, 1):
+            if self.run(step):
+                return at, False
+        return len(steps), True
+
+
+@pytest.fixture
+def zstd(tmp_path, monkeypatch):
+    """A `zstd` that says its version: this machine has none, and the scripts only ask for it."""
+    where = tmp_path / "bin"
+    where.mkdir()
+    (where / "zstd").write_text("#!/bin/sh\necho v1.5.7\n")
+    (where / "zstd").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{where}:{os.environ['PATH']}")
+
+
+@pytest.fixture
+def cache(tmp_path):
+    (tmp_path / "cache").mkdir()
+    return tmp_path / "cache"
+
+
+def _parts():
+    doc = yaml.safe_load(_text())
+    return doc, _steps(doc, "test")[3:7], _steps(doc, "release")[1:4]
+
+
+def _sent(tmp_path, cache, name="producer", attempt="1", body='{"rc": 0}\n'):
+    """A producing job that handed its file on; its outputs as the consuming job reads them."""
+    doc, send, _ = _parts()
+    job = Runner(tmp_path, name, cache, attempt=attempt)
+    made = job.ws / "build" / "test" / "app.json"
+    made.parent.mkdir(parents=True)
+    made.write_text(body)
+    made.chmod(0o755)
+    assert job.all(send) == (4, True), job.said
+    return job, {"test": {k: job.value(v) for k, v in doc["jobs"]["test"]["outputs"].items()}}
+
+
+def test_the_producing_job_packs_saves_asks_and_hands_on():
+    # act
+    doc, send, _ = _parts()
+
+    # assert: the same path and the same key in both cache steps, and no artifact action left
+    save, ask = send[1], send[2]
+    assert [step.get("uses") for step in send] == [None, cachehandoff.SAVE_ACTION, cachehandoff.RESTORE_ACTION, None]
+    assert ask["with"] == {**save["with"], "lookup-only": True}
+    assert save["with"] == {
+        "path": ".simplon-handoff/app-checked.tar", "enableCrossOsArchive": True,
+        "key": "simplon-handoff/${{ github.run_id }}/ci/${{ github.run_attempt }}/app-checked"}
+    assert doc["jobs"]["test"]["outputs"] == {
+        "handoff-app-checked": "${{ steps.handoff-app-checked-sent.outputs.handed }}"}
+    assert "upload-artifact" not in str(doc) and "download-artifact" not in str(doc)
+
+
+def test_the_consuming_job_takes_the_key_and_the_digest_from_the_producing_job():
+    # act
+    doc, _, take = _parts()
+
+    # assert
+    assert doc["jobs"]["release"]["needs"] == "test"
+    assert take[0]["env"]["HANDED"] == "${{ needs.test.outputs.handoff-app-checked }}"
+    assert take[1]["uses"] == cachehandoff.RESTORE_ACTION
+    assert take[1]["with"] == {"path": ".simplon-handoff/app-checked.tar", "enableCrossOsArchive": True,
+                               "key": "${{ steps.handoff-test-app-checked-asked.outputs.key }}"}
+
+
+def test_without_the_setting_the_workflow_says_nothing_of_the_cache():
+    # act / assert
+    text = _text(cached=False)
+    assert "simplon-handoff/" not in text and cachehandoff.CLEANUP_JOB not in text and "upload-artifact" in text
+
+
+def test_the_path_and_its_mode_arrive_and_nothing_stays_in_either_checkout(tmp_path, cache, zstd):
+    # arrange
+    producer, needs = _sent(tmp_path, cache)
+    consumer = Runner(tmp_path, "consumer", cache, needs)
+
+    # act
+    done = consumer.all(_parts()[2])
+
+    # assert
+    assert done == (3, True), consumer.said
+    got = consumer.ws / "build" / "test" / "app.json"
+    assert got.read_text() == '{"rc": 0}\n' and got.stat().st_mode & 0o777 == 0o755
+    assert not (producer.ws / ".simplon-handoff").exists() and not (consumer.ws / ".simplon-handoff").exists()
+    assert re.search(r"`app-checked`: \d+ bytes, sha256 `[0-9a-f]{64}`, from `test`", producer.summary)
+
+
+def test_a_failed_job_run_again_alone_still_finds_the_file_of_the_first_attempt(tmp_path, cache, zstd):
+    # arrange: attempt 1 produced; attempt 2 runs only the consumer, with attempt 1's outputs
+    _, needs = _sent(tmp_path, cache)
+    consumer = Runner(tmp_path, "consumer", cache, needs, attempt="2")
+
+    # act / assert
+    assert consumer.all(_parts()[2]) == (3, True), consumer.said
+
+
+def test_a_producer_run_again_hands_on_what_it_built_last(tmp_path, cache, zstd):
+    # arrange: an entry cannot be written twice, so the second attempt writes one of its own
+    _sent(tmp_path, cache)
+    _, needs = _sent(tmp_path, cache, name="again", attempt="2", body="second\n")
+    consumer = Runner(tmp_path, "consumer", cache, needs, attempt="2")
+
+    # act
+    consumer.all(_parts()[2])
+
+    # assert
+    assert (consumer.ws / "build" / "test" / "app.json").read_text() == "second\n"
+
+
+def test_an_entry_the_cache_did_not_take_is_red_in_the_producing_job(tmp_path, cache, zstd):
+    # arrange: actions/cache/save warns and stays green when it saved nothing
+    doc, send, _ = _parts()
+    job = Runner(tmp_path, "producer", cache)
+    (job.ws / "build" / "test").mkdir(parents=True)
+    (job.ws / "build" / "test" / "app.json").write_text("x")
+
+    # act
+    done = job.all([send[0], send[2], send[3]])
+
+    # assert
+    assert done == (3, False)
+    assert "::error::the hand-off app-checked is not in the Actions cache after the step that saves it" in job.said
+    assert job.steps["handoff-app-checked-sent"] == {}
+
+
+def test_a_path_the_producer_did_not_write_is_red(tmp_path, cache, zstd):
+    # act
+    job = Runner(tmp_path, "producer", cache)
+
+    # assert
+    assert job.all(_parts()[1]) == (1, False) and "build/test/app.json" in job.said
+
+
+def test_an_entry_that_is_gone_is_red_and_says_what_helps(tmp_path, cache, zstd):
+    # arrange
+    _, needs = _sent(tmp_path, cache)
+    for entry in cache.iterdir():
+        entry.unlink()
+    consumer = Runner(tmp_path, "consumer", cache, needs)
+
+    # act / assert
+    assert consumer.all(_parts()[2]) == (3, False)
+    assert "::error::the hand-off app-checked from test is not in the Actions cache any more" in consumer.said
+    assert "Re-run all jobs" in consumer.said
+
+
+def test_a_different_file_is_red_and_does_not_reach_the_checkout(tmp_path, cache, zstd):
+    # arrange
+    _, needs = _sent(tmp_path, cache)
+    (entry,) = cache.iterdir()
+    entry.write_bytes(entry.read_bytes() + b"\0")
+    consumer = Runner(tmp_path, "consumer", cache, needs)
+
+    # act / assert
+    assert consumer.all(_parts()[2]) == (3, False)
+    assert "is not what that job handed on: sha256 " in consumer.said
+    assert not (consumer.ws / "build").exists()
+
+
+@pytest.mark.parametrize("handed", ["", "simplon-handoff/1/ci/1/app-checked " + "a" * 64,
+                                    f"simplon-handoff/{RUN}/ci/1/app-checked short"])
+def test_an_output_that_names_no_archive_of_this_run_is_red(tmp_path, cache, zstd, handed):
+    # act
+    consumer = Runner(tmp_path, "consumer", cache, {"test": {"handoff-app-checked": handed}})
+
+    # assert
+    assert consumer.all(_parts()[2]) == (1, False)
+    assert "was not handed on by the job test" in consumer.said
+
+
+def _tools(tmp_path, *more):
+    """A PATH with what the scripts call and neither zstd nor docker."""
+    where = tmp_path / "tools"
+    where.mkdir()
+    for name in ("bash", "sh", "tr", "cut", "sha256sum", "timeout", "rm", "mkdir", "tar", "wc", "chmod", "cat", *more):
+        (where / name).symlink_to(shutil.which(name))
+    return where
+
+
+def test_a_machine_with_neither_zstd_nor_docker_is_red_and_names_zstd(tmp_path, cache):
+    # arrange
+    job = Runner(tmp_path, "producer", cache)
+    job.path = str(_tools(tmp_path))
+
+    # act / assert
+    assert job.all(_parts()[1]) == (1, False)
+    assert "::error::the hand-off app-checked needs zstd" in job.said and "no docker to run it with" in job.said
+
+
+def test_a_machine_without_zstd_runs_it_through_docker_for_the_rest_of_the_job(tmp_path, cache):
+    # arrange: a docker that says what it was asked for
+    tools = _tools(tmp_path)
+    (tools / "docker").write_text(f'#!/bin/sh\necho "$*" >> {tmp_path}/asked\ncase "$1" in image) exit 1;; esac\n')
+    (tools / "docker").chmod(0o755)
+    job = Runner(tmp_path, "producer", cache)
+    job.path = str(tools)
+    (job.ws / "build" / "test").mkdir(parents=True)
+    (job.ws / "build" / "test" / "app.json").write_text("x")
+
+    # act
+    rc = job.run(_parts()[1][0])
+    subprocess.run(["zstdmt", "a b"], env={"PATH": job.path}, check=True)
+    subprocess.run(["unzstd"], env={"PATH": job.path}, check=True)
+
+    # assert: pulled by digest, and nothing of the machine is given to the container
+    image = cachehandoff.ZSTD_IMAGE
+    assert rc == 0, job.said
+    assert "@sha256:" in image
+    assert (tmp_path / "asked").read_text().splitlines() == [
+        f"image inspect {image}", f"pull --quiet {image}", f"run --rm -i --network none {image} zstd --version",
+        f"run --rm -i --network none {image} zstd -T0 a b", f"run --rm -i --network none {image} zstd -d"]
+
+
+def _consumer_without_zstd(tmp_path, cache, *, docker):
+    _, needs = _sent(tmp_path, cache)
+    tools = _tools(tmp_path, "mktemp", "find", "readlink", "dirname", "mv", "rmdir")
+    if docker:
+        (tools / "docker").write_text("#!/bin/sh\nexit 0\n")
+        (tools / "docker").chmod(0o755)
+    job = Runner(tmp_path, "consumer", cache, needs)
+    job.path = str(tools)
+    return job
+
+
+def test_a_consuming_job_without_zstd_needs_docker_on_the_runners_own_path(tmp_path, cache, zstd):
+    """The look-up stands before the launcher has fetched anything, a docker client included."""
+    # arrange
+    job = _consumer_without_zstd(tmp_path, cache, docker=False)
+
+    # act / assert
+    assert job.all(_parts()[2]) == (1, False)
+    assert "::error::the hand-off app-checked needs zstd" in job.said
+    assert "docker on the runner's own PATH" in job.said and "DELIVERY_DOCKER_BOOTSTRAP" in job.said
+
+
+def test_a_consuming_job_without_zstd_takes_the_file_with_docker(tmp_path, cache, zstd):
+    # arrange
+    job = _consumer_without_zstd(tmp_path, cache, docker=True)
+
+    # act / assert
+    assert job.all(_parts()[2]) == (3, True), job.said
+    assert (job.ws / "build" / "test" / "app.json").is_file() and "simplon-zstd" in job.path
+
+
+@pytest.mark.parametrize("side", ["producer", "consumer"])
+def test_windows_without_zstd_is_red_at_once_and_says_so(tmp_path, cache, zstd, side):
+    """The action looks a program up there by its Windows ending, so the wrappers would not be found."""
+    # arrange: docker is there and does not help
+    job = _consumer_without_zstd(tmp_path, cache, docker=True)
+    step = _parts()[1 if side == "producer" else 2][0]
+    step["env"]["RUNNER_OS"] = "Windows"
+
+    # act / assert
+    assert job.run(step) != 0
+    assert "::error::the hand-off app-checked needs zstd on this Windows machine" in job.said
+
+
+def test_an_image_that_cannot_be_pulled_is_red_and_names_zstd(tmp_path, cache):
+    # arrange
+    tools = _tools(tmp_path)
+    (tools / "docker").write_text("#!/bin/sh\nexit 1\n")
+    (tools / "docker").chmod(0o755)
+    job = Runner(tmp_path, "producer", cache)
+    job.path = str(tools)
+
+    # act / assert
+    assert job.all(_parts()[1]) == (1, False)
+    assert "::error::the hand-off app-checked needs zstd, and docker could not pull" in job.said
+
+
+def test_the_last_job_removes_the_entries_of_a_green_run_only():
+    # act
+    jobs = yaml.safe_load(_text())["jobs"]
+
+    # assert: it waits for every other job, holds one scope, and checks nothing out
+    last = jobs[cachehandoff.CLEANUP_JOB]
+    assert list(jobs)[-1] == cachehandoff.CLEANUP_JOB and last["needs"] == ["test", "release"]
+    assert last["permissions"] == {"actions": "write"}
+    assert last["runs-on"] == "ubuntu-latest" and len(last["steps"]) == 1
+
+
+def test_the_entries_stay_when_a_job_ended_cancelled_in_a_run_that_was_not():
+    """A job's own `timeout-minutes:` or a displaced concurrency group ends it `cancelled` while the run goes on:
+    `failure()` and `cancelled()` are both false then, and a re-run of that job still needs the entries."""
+    # act
+    last = yaml.safe_load(_text())["jobs"][cachehandoff.CLEANUP_JOB]
+
+    # assert: asked of every job's own result
+    assert last["if"] == ("${{ !cancelled() && !contains(needs.*.result, 'failure') "
+                          "&& !contains(needs.*.result, 'cancelled') }}")
+
+
+def test_the_last_job_is_never_the_runs_verdict_however_it_ends():
+    # act / assert: a machine that is lost, or a limit that is reached, says nothing about the run
+    assert yaml.safe_load(_text())["jobs"][cachehandoff.CLEANUP_JOB]["continue-on-error"] is True
+
+
+@pytest.mark.parametrize("hangs, said", [("actions/caches -f", "::warning::the hand-offs of this run stay"),
+                                         ("DELETE", "::warning::the hand-off with the cache id 11 stays")])
+def test_a_question_to_github_that_hangs_ends_in_the_warning(tmp_path, cache, hangs, said):
+    # arrange: a gh that never answers one of the two, and the limit of a minute made short
+    tools = _tools(tmp_path, "sleep")
+    (tools / "gh").write_text(f'#!/bin/sh\ncase "$*" in *"{hangs}"*) exec sleep 20;; esac\necho 11\n')
+    (tools / "gh").chmod(0o755)
+    job = Runner(tmp_path, "last", cache)
+    job.path = str(tools)
+    step = yaml.safe_load(_text())["jobs"][cachehandoff.CLEANUP_JOB]["steps"][0]
+    step["run"] = step["run"].replace("timeout 60 ", "timeout 1 ")
+
+    # act
+    begun = time.monotonic()
+    rc = job.run(step)
+
+    # assert
+    assert rc == 0 and said in job.said and time.monotonic() - begun < 15
+
+
+@pytest.mark.parametrize("list_rc, delete_rc, said", [
+    (0, 0, "removed 2 hand-offs"), (0, 1, "::warning::the hand-off with the cache id 11 stays"),
+    (1, 0, "::warning::the hand-offs of this run stay")])
+def test_removing_the_entries_is_never_the_runs_verdict(tmp_path, cache, list_rc, delete_rc, said):
+    # arrange
+    tools = _tools(tmp_path)
+    (tools / "gh").write_text(f'#!/bin/sh\necho "$*" >> {tmp_path}/asked\n'
+                              f'case "$*" in *DELETE*) exit {delete_rc};; esac\necho 11; echo 12; exit {list_rc}\n')
+    (tools / "gh").chmod(0o755)
+    job = Runner(tmp_path, "last", cache)
+    job.path = str(tools)
+
+    # act
+    rc = job.run(yaml.safe_load(_text())["jobs"][cachehandoff.CLEANUP_JOB]["steps"][0])
+
+    # assert: it asks for this file's entries of this run and no others
+    assert rc == 0 and said in job.said
+    assert f"key=simplon-handoff/{RUN}/ci/" in (tmp_path / "asked").read_text()
+
+
+def test_a_workflow_that_hands_nothing_on_gets_no_last_job():
+    # arrange
+    body = """
+    workflows:
+      ci:
+        exception: "a test fixture"
+        on: [push]
+        jobs:
+          all:
+            runs-on: ubuntu-latest
+            steps:
+              - command: build image
+              - command: test image
+              - command: release push-image
+    """
+
+    # act / assert
+    assert _text(body) == _text(body, cached=False)
+
+
+def test_a_job_of_the_last_jobs_name_stops_generation():
+    # act / assert
+    with pytest.raises(ValueError, match="has a job 'handoff-cleanup'"):
+        _text(SPLIT.replace("      release:", "      handoff-cleanup:"))
+
+
+@pytest.mark.parametrize("name", ["app+checked", "app@checked", "app$HOME", "app[1]", "ä-checked", "app'checked"])
+def test_an_odd_name_crosses(tmp_path, cache, zstd, name):
+    # arrange
+    where = {"artifact": name, "path": "build/x y.json"}
+    producer = Runner(tmp_path, "producer", cache)
+    (producer.ws / "build").mkdir()
+    (producer.ws / "build" / "x y.json").write_text("x")
+    (output, handed), = cachehandoff.outputs(name).items()
+
+    # act
+    sent = producer.all([each.body for each in cachehandoff.send(**where, workflow="ci")])
+    consumer = Runner(tmp_path, "consumer", cache, {"test": {output: producer.value(handed)}})
+    taken = consumer.all([each.body for each in cachehandoff.receive(**where, job="test", unpack=workflowgen.UNPACK_SCRIPT)])
+
+    # assert
+    assert sent == (4, True) and taken == (3, True), producer.said + consumer.said
+    assert re.fullmatch(r"[A-Za-z0-9_-]+", output)
+    assert (consumer.ws / "build" / "x y.json").read_text() == "x"
+
+
+def test_two_names_never_share_an_output():
+    # act / assert
+    assert len({cachehandoff.output(name) for name in ("a b", "a+b", "a_b", "a.b")}) == 4
+
+
+def test_the_cells_of_a_matrix_job_hand_on_under_a_name_each():
+    # act
+    out = cachehandoff.outputs("app", ("linux-x64", "macos-arm64"))
+    made = cachehandoff.send("app", "build/app", workflow="ci", cell="${{ matrix.cell }}")
+
+    # assert: the cells share one set of outputs, so each fills only its own
+    assert out == {
+        f"handoff-app_{cell}-{hashlib.sha256(f'app@{cell}'.encode()).hexdigest()[:8]}":
+            f"${{{{ matrix.cell == '{cell}' && steps.handoff-app-sent.outputs.handed || '' }}}}"
+        for cell in ("linux-x64", "macos-arm64")}
+    assert str(made[1].body["with"]["key"]).endswith("/app@${{ matrix.cell }}")
+
+
+def test_a_tolerant_handoff_with_nothing_to_hand_on_warns_and_stops(tmp_path, cache, zstd):
+    """The test results: a job that never reached its tests has none, and that is said by the report, not here."""
+    # arrange
+    steps = [each.body for each in cachehandoff.send("results", "build/levels", workflow="ci", tolerant=True)]
+    job = Runner(tmp_path, "producer", cache)
+
+    # act
+    rc = job.run(steps[0])
+
+    # assert: green with a warning, and the steps after it are skipped by their `if:`
+    assert rc == 0 and "::warning::the hand-off results has nothing to hand on" in job.said
+    assert job.steps["handoff-results-pack"] == {}
+    assert all(step["continue-on-error"] is True for step in steps)
+    assert all("handoff-results-pack.outputs.sha256 != ''" in step["if"] for step in steps[1:])
+
+
+# --- the derived files ---------------------------------------------------------------------------------------------
+
+_UNIT_ON_TWO = """
+product: app
+ci:
+  test:
+    commands:
+      unit: { task: "test:unit", with: { paths: [t], requirements: r.txt }, unattended: true, ci: { python: ["3.12", "3.13"] } }
+      report: { task: "test:report" }
+"""
+
+
+def _cached(text, tmp_path):
+    return _files(text + "\nhandoffs: cache\n", tmp_path)
+
+
+def test_the_test_results_of_every_job_and_cell_reach_the_report(tmp_path, cache, zstd):
+    # arrange
+    jobs = _cached(_UNIT_ON_TWO, tmp_path / "root")["ci.yml"]["jobs"]
+    cells, = [name for name in jobs if name not in ("ci", "test-report", cachehandoff.CLEANUP_JOB)]
+    needs = {}
+    for name, value in (("ci", ""), (cells, "3.12"), (cells, "3.13")):
+        runner = Runner(tmp_path, f"{name}{value}", cache)
+        told = runner.value
+        runner.value = lambda text, told=told, value=value: told(text.replace("${{ matrix.python }}", value))
+        made = runner.ws / "build" / "reports" / "levels" / "test-unit"
+        made.mkdir(parents=True)
+        (made / "level.json").write_text(name + value)
+        steps = [step for step in jobs[name]["steps"] if "simplon-handoff" in str(step)]
+        assert runner.all(steps) == (4, True), runner.said
+        for output, said in jobs[name]["outputs"].items():
+            if output.startswith("handoff-"):
+                if value and f"'{value}'" not in said:
+                    continue
+                needs.setdefault(name, {})[output] = runner.steps[re.search(r"steps\.([\w-]+)", said)[1]]["handed"]
+
+    # act
+    report = Runner(tmp_path, "report", cache, needs)
+    taken = report.all([step for step in jobs["test-report"]["steps"] if "simplon-handoff" in str(step)
+                        or "handoff-" in str(step)])
+
+    # assert: each into a directory of its own, where `test:report` looks for them at any depth
+    assert taken == (9, True), report.said
+    got = (report.ws / "build" / "reports" / "jobs").rglob("level.json")
+    assert sorted(file.read_text() for file in got) == ["ci", f"{cells}3.12", f"{cells}3.13"]
+
+
+def test_a_missing_test_result_is_a_warning_and_the_report_is_still_made(tmp_path):
+    # act
+    jobs = _cached(_UNIT_ON_TWO, tmp_path)["ci.yml"]["jobs"]
+    taking = [step for step in jobs["test-report"]["steps"] if "needs." in str(step.get("if"))]
+
+    # assert
+    assert len(taking) == 9 and all(step["continue-on-error"] is True for step in taking)
+    assert all(step["if"].endswith("!= '' }}") for step in taking)
+
+
+def test_the_advisory_records_reach_the_comparison_where_it_reads_them(tmp_path, cache, zstd):
+    # arrange
+    jobs = _cached(_ACROSS, tmp_path / "root")["release.yml"]["jobs"]
+    needs = {}
+    for name in ("test-native-macos", "test-native-windows"):
+        steps = [step for step in jobs[name]["steps"] if "simplon-advisory-" in str(step)]
+        runner = Runner(tmp_path, name, cache)
+        file = runner.ws / steps[0]["env"]["HANDOFF_PATH"]
+        file.parent.mkdir(parents=True)
+        file.write_text(name)
+        assert runner.all(steps) == (4, True), runner.said
+        needs[name] = {key: runner.value(said) for key, said in jobs[name]["outputs"].items() if "advisory" in key}
+    compare = jobs["advisory-across-cells"]["steps"]
+
+    # act
+    last = Runner(tmp_path, "compare", cache, needs)
+    assert last.all(compare[:-1]) == (6, True), last.said
+
+    # assert
+    (group,) = yaml.safe_load(compare[-1]["env"]["COMPARE"])["groups"]
+    assert [(last.ws / cell["dir"] / cell["record"]).read_text() for cell in group["cells"]] == [
+        "test-native-macos", "test-native-windows"]
+
+
+def test_no_derived_file_uses_the_artifact_storage_but_for_what_a_person_downloads(tmp_path):
+    # act
+    files = _cached(_ACROSS, tmp_path)
+    left = {str(step["with"]["name"]) for file in files.values() for job in file["jobs"].values()
+            for step in job.get("steps", []) if "upload-artifact@" in str(step.get("uses"))}
+
+    # assert
+    assert not any("simplon" in name or name.startswith("app") for name in left), left
+    assert cachehandoff.CLEANUP_JOB in files["release.yml"]["jobs"]
+
+
+def test_the_release_grants_a_nightly_it_calls_what_its_last_job_asks_for(tmp_path):
+    # act: GitHub refuses the whole run when a called file's job asks for more than its caller grants
+    jobs = _cached(_PRODUCT.replace("NIGHTLIES\n", _ONE), tmp_path)["release.yml"]["jobs"]
+
+    # assert
+    called = [job for job in jobs.values() if "uses" in job]
+    assert called and all(job["permissions"]["actions"] == "write" for job in called)
+
+
+# --- si#1384 -----------------------------------------------------------------------------------------------------
+
+READS = SPLIT.replace("    on: [push]\n", "    on: [push]\n    permissions: { contents: read }\n")
+#: The job that builds and tests, without the one that publishes what it hands on.
+TESTS = READS[:READS.index("      release:")]
+
+
+def _emptied(text):
+    return {job for job, body in yaml.safe_load(text)["jobs"].items()
+            if workflowgen.EMPTY_NAME in [step.get("name") for step in body["steps"]]}
+
+
+def test_the_job_that_fixes_the_releases_commit_starts_empty(tmp_path):
+    """Every job of the release checks out the commit this one names."""
+    # act
+    jobs = _files(_ACROSS, tmp_path)["release.yml"]["jobs"]
+    names = [step.get("name") or step.get("uses") for step in jobs["commit"]["steps"]]
+
+    # assert: what another user left is given back first, or it could not be removed; and no container is looked for
+    assert names[:3] == [workflowgen.RECLAIM_NAME, workflowgen.EMPTY_NAME, workflowgen.CHECKOUT_ACTION]
+    assert "Ask whether a GitHub App cuts the tag" in names[3:]
+
+
+def test_a_job_that_mints_an_app_token_and_starts_no_container_starts_empty_when_it_checks_out():
+    # arrange
+    minted = workflowgen.Step(verbatim={"uses": workflowgen.APP_TOKEN_ACTION})
+    job = workflowgen.Job(name="one", runs_on="ghr-1", steps=(minted,), reap=False, prepared=True,
+                          extras={"permissions": {"contents": "read"}})
+
+    def names(each):
+        workflow = workflowgen.Workflow(key="ci", path=".github/workflows/ci.yml", name="ci", on=["push"], jobs=(each,))
+        text = workflowgen.render(workflow, manifest=LOADED, product="demo", source="demo.yaml", artifacts=ARTIFACTS)
+        return [step.get("name") or step.get("uses") for step in yaml.safe_load(text)["jobs"]["one"]["steps"]]
+
+    # act / assert: and one that checks nothing out has no workspace to empty
+    assert names(job)[:3] == [workflowgen.RECLAIM_NAME, workflowgen.EMPTY_NAME, workflowgen.CHECKOUT_ACTION]
+    assert names(dataclasses.replace(job, checkout=False)) == [workflowgen.APP_TOKEN_ACTION]
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_a_job_that_builds_what_a_publishing_job_takes_starts_empty(cached):
+    # act: no token here may write, and `release push-image` publishes with a credential of its own
+    text = _text(READS, cached=cached)
+
+    # assert: and the file says which of the two reasons it is
+    assert _emptied(text) == {"test", "release"}
+    assert text.count("a job that can publish takes files or its commit from this one") == 1
+
+
+def test_a_job_nobody_publishes_from_keeps_its_workspace():
+    # act / assert
+    assert _emptied(_text(TESTS, cached=False)) == set()
+
+
+def test_a_job_that_hands_a_pages_site_on_starts_empty():
+    # arrange: the site crosses through GitHub's own pair, which the hand-off does not see
+    body = TESTS + """\
+      docs:
+        runs-on: ubuntu-latest
+        steps:
+          - uses: actions/upload-pages-artifact@v3
+"""
+
+    # act / assert
+    assert _emptied(_text(body, cached=False)) == {"docs"}
