@@ -7,7 +7,7 @@ AAA throughout.
 """
 from __future__ import annotations
 
-import json
+import shutil
 import subprocess
 import types
 from pathlib import Path
@@ -31,12 +31,6 @@ ci:
     commands:
       made: { task: "toolchain:run", with: { image: "img:1", argv: [sh] } }
 """
-SOUND = {"packages": {"": {}, "node_modules/a": {"integrity": "sha512-x"}, "node_modules/b": {"link": True}}}
-VERIFIED = """<verification-metadata xmlns="https://schema.gradle.org/dependency-verification"><configuration>
-<verify-metadata>true</verify-metadata>{more}</configuration><components><component group="g" name="n" version="1">
-<artifact name="n.jar"><{sum} value="x"/></artifact></component></components></verification-metadata>"""
-
-
 @pytest.fixture
 def product(tmp_path, monkeypatch):
     root = tmp_path / "tree"
@@ -84,8 +78,8 @@ def _line(lab, at=-1):
 @pytest.mark.parametrize(("argv", "file", "holds", "option", "words"), [
     (["npm", "ci"], "npmrc", f"registry={HTTPS}/repository/npm/", "npm_config_globalconfig=/simplon-packages/npmrc", ["npm", "ci"]),
     (["sh", "-c", "cd ui && npm ci"], "npmrc", HTTPS, "npm_config_globalconfig=/simplon-packages/npmrc", None),
-    (["mvn", "verify"], "settings.xml", f"{HTTPS}/repository/maven-central/", None, ["mvn", "-gs", "/simplon-packages/settings.xml", "verify"]),
-    (["sh", "-c", "mvn verify"], "settings.xml", HTTPS, "MAVEN_ARGS=-gs /simplon-packages/settings.xml", None),
+    (["mvn", "verify"], "settings.xml", f"{HTTPS}/repository/maven-central/", None, ["mvn", "-s", "/simplon-packages/settings.xml", "verify"]),
+    (["sh", "-c", "mvn verify"], "settings.xml", HTTPS, "MAVEN_ARGS=-s /simplon-packages/settings.xml", None),
     (["./gradlew", "test"], "init.gradle", f"{HTTPS}/repository/gradle-plugins/", None,
      ["./gradlew", "--init-script", "/simplon-packages/init.gradle", "test"]),
     (["dotnet", "build"], "nuget.config", f"{HTTPS}/repository/nuget/index.json", "RestoreConfigFile=/simplon-packages/nuget.config", None),
@@ -101,7 +95,7 @@ def test_each_tool_is_led_to_the_server_and_nothing_stays_in_the_tree(product, l
     assert [one.name for one in (product / "build").iterdir()] == ["home"]
 
 
-@pytest.mark.parametrize("off", ["no address", "no network", "no tool", "offline", "own registry"])
+@pytest.mark.parametrize("off", ["no address", "no network", "no tool", "a directory", "a version", "offline", "Maven offline", "own registry"])
 def test_where_nothing_is_to_be_done_nothing_is_asked_said_or_changed(product, lab, monkeypatch, capsys, off):
     # arrange
     argv, more = ["npm", "ci"], {}
@@ -111,8 +105,14 @@ def test_where_nothing_is_to_be_done_nothing_is_asked_said_or_changed(product, l
         more = {"network": "none"}
     elif off == "no tool":
         argv = ["make", "npm-packages"]
+    elif off == "a directory":
+        argv = ["ls", "src/gradle", "npm/lib"]
+    elif off == "a version":
+        argv = ["npm", "--version"]
     elif off == "offline":
-        argv = ["gradle", "--offline", "test"]
+        argv = ["npm", "ci", "--offline"]
+    elif off == "Maven offline":
+        argv = ["mvn", "-o", "verify"]
     else:
         more = {"env": {"NPM_CONFIG_REGISTRY": "https://mine/"}}
 
@@ -140,6 +140,42 @@ def test_a_server_that_gives_no_file_is_said_and_the_command_runs_as_before(prod
     assert why in said and "so npm loads from the internet" in said
 
 
+@pytest.mark.parametrize("argv", [["/opt/maven/bin/mvn", "verify"], ["sh", "-c", "cd app && ./mvnw verify"],
+                                  ["sh", "-c", "/opt/maven/bin/mvn verify"]])
+def test_a_tool_with_its_directory_in_front_is_still_one(product, lab, argv):
+    # act
+    _run(*argv)
+
+    # assert
+    assert "settings.xml" in lab.files[0]
+
+
+def test_the_first_no_is_enough(product, lab):
+    # arrange
+    lab.answer = (404, "")
+
+    # act
+    _run("gradle", "test")
+
+    # assert
+    assert len(lab.asked) == 1
+
+
+@pytest.mark.parametrize(("answer", "asked"), [((None, "no route"), 2), ((404, ""), 4)])
+def test_a_server_that_does_not_answer_is_asked_once_per_network_in_a_run(product, lab, capsys, answer, asked):
+    # arrange
+    lab.answer = answer
+
+    # act
+    with nexusclient.said_again():
+        for network in ("lan", "lan", "lan", None):
+            _run("npm", "ci", network=network)
+
+    # assert: every command still says it
+    assert len(lab.asked) == asked
+    assert capsys.readouterr().out.split("this run loaded")[0].count("so npm loads from the internet") == 4
+
+
 def test_gradle_needs_both_of_its_repositories(product, lab):
     # act
     _run("gradle", "test")
@@ -151,7 +187,20 @@ def test_gradle_needs_both_of_its_repositories(product, lab):
 @pytest.mark.parametrize(("argv", "more", "why"), [
     (["npm", "publish"], {}, "talks to the registry itself"),
     (["sh", "-c", "npm ci && npm audit"], {}, "talks to the registry itself"),
+    (["npx", "semantic-release"], {}, "talks to the registry itself"),
+    (["npx", "lerna", "version"], {}, "talks to the registry itself"),
+    (["sh", "-c", "npx changeset tag"], {}, "talks to the registry itself"),
+    (["npx", "release-it@17"], {}, "talks to the registry itself"),
+    (["mvn", "-B", "deploy"], {}, "talks to the registry itself"),
     (["sh", "-c", "gradle test"], {}, "starts with it"),
+    (["mvn", "-s", "ci/mine.xml", "test"], {}, "Maven settings of its own"),
+    (["mvn", "-B", "-gs", "/etc/mine.xml", "test"], {}, "Maven settings of its own"),
+    (["sh", "-c", "mvn test --global-settings=x"], {}, "Maven settings of its own"),
+    (["mvn", "test"], {"env": {"MAVEN_ARGS": "-B --settings x"}}, "Maven settings of its own"),
+    (["dotnet", "nuget", "add", "source", "https://mine/"], {}, "changes NuGet's sources"),
+    (["npm", "ci", "--userconfig", "x"], {}, "npmrc of its own"),
+    (["npm", "ci"], {"env": {"NPM_CONFIG_USERCONFIG": "x"}}, "npmrc of its own"),
+    (["npm", "ci"], {"env": {"npm_config_//registry.npmjs.org/:_authToken": "x"}}, "a login"),
     (["sh", "-c", "mvn test"], {"env": {"MAVEN_ARGS": "-B"}}, "MAVEN_ARGS itself"),
 ])
 def test_a_line_that_cannot_be_led_there_says_why(product, lab, capsys, argv, more, why):
@@ -175,113 +224,125 @@ def test_an_address_with_a_login_stops_the_command_and_is_not_shown(product, lab
     assert rc == 1 and lab.ran == [] and nexusclient.VARIABLE in said and "hunter2" not in said
 
 
-# --- over plain http --------------------------------------------------------------------------------------------
+def _write(root, path, text, ignored=False):
+    (root / path).parent.mkdir(parents=True, exist_ok=True)
+    (root / path).write_text(text, encoding="utf-8")
+    if ignored:
+        with (root / ".gitignore").open("a", encoding="utf-8") as kept:
+            kept.write(f"/{path}\n")
 
 
-def _npm(root, lock=None, **package):
-    (root / "package.json").write_text(json.dumps(package), encoding="utf-8")
-    (root / "package-lock.json").write_text(json.dumps(lock or SOUND), encoding="utf-8")
+@pytest.mark.parametrize("argv", [["npm", "ci"], ["gradle", "test"], ["gradle", "--offline", "test"], ["mvn", "verify"], ["dotnet", "restore"]])
+def test_over_plain_http_nothing_is_led_and_nobody_is_asked(product, lab, monkeypatch, capsys, argv):
+    # arrange
+    monkeypatch.setenv(nexusclient.VARIABLE, HTTP)
+
+    # act
+    rc = _run(*argv)
+
+    # assert
+    assert rc == 0 and lab.files == [{}] and lab.asked == [] and _line(lab) == argv
+    assert ("needs HTTPS), so" in capsys.readouterr().out) is ("--offline" not in argv)
 
 
-def _with(path="node_modules/c", **one):
-    return {"packages": {**SOUND["packages"], path: one}}
+# --- a setting of the product is not passed by ------------------------------------------------------------------
+
+POM = "<project xmlns='http://maven.apache.org/POM/4.0.0'>{}</project>"
+OWN = "<{0}><id>central</id><url>{1}</url></{0}>"
 
 
-@pytest.mark.parametrize(("argv", "lock", "package", "led"), [
-    (["npm", "ci"], None, {}, True),
-    (["npm", "ci", "--no-audit"], None, {"scripts": {"test": "x"}}, True),
-    (["npm", "ci", "--ignore-scripts"], _with(integrity="sha512-x", hasInstallScript=True), {"scripts": {"prepare": "x"}}, True),
-    (["npm", "install"], None, {}, False),
-    (["npm", "ci", "--prefix", "ui"], None, {}, False),
-    (["sh", "-c", "npm ci"], None, {}, False),
-    (["npm", "ci"], _with(resolved="https://registry.npmjs.org/c"), {}, False),
-    (["npm", "ci"], _with(integrity="sha1-x"), {}, False),
-    (["npm", "ci"], _with(resolved="git+ssh://git@github.com/o/c.git#1"), {}, False),
-    (["npm", "ci"], _with(integrity="sha512-x", hasInstallScript=True), {}, False),
-    (["npm", "ci"], None, {"scripts": {"postinstall": "x"}}, False),
-    (["npm", "ci"], {"dependencies": {}}, {}, False),
+@pytest.mark.parametrize(("path", "text", "led"), [
+    (".mvn/maven.config", "-T1C\n--settings\nci/mine.xml\n", False),
+    (".mvn/maven.config", "-gs mine.xml", False),
+    (".mvn/maven.config", "-T1C\n", True),
+    ("ci/settings.xml", "<settings><mirrors/></settings>", False),
+    ("build/home/.m2/settings.xml", "<settings/>", False),
+    ("build/gen/settings.xml", "<settings/>", True),
+    ("conf/app-settings.xml", "<app/>", True),
+    ("pom.xml", POM.format(f"<repositories>{OWN.format('repository', 'https://mine/')}</repositories>"), False),
+    ("a/pom.xml", POM.format(f"<pluginRepositories>{OWN.format('pluginRepository', '${mine}')}</pluginRepositories>"), False),
+    ("pom.xml", POM.format(f"<repositories>{OWN.format('repository', 'https://repo.maven.apache.org/maven2/')}</repositories>"), True),
+    ("pom.xml", POM.format(f"<distributionManagement>{OWN.format('repository', 'https://mine/')}</distributionManagement>"), True),
+    ("pom.xml", "<project>central", False),
 ])
-def test_npm_over_http_only_with_a_strong_hash_for_everything(product, lab, monkeypatch, capsys, argv, lock, package, led):
+@pytest.mark.parametrize("ignored", [False, True])
+def test_maven_is_led_only_when_no_file_of_the_product_speaks_against_it(product, lab, capsys, path, text, led, ignored):
     # arrange
-    monkeypatch.setenv(nexusclient.VARIABLE, HTTP)
-    _npm(product, lock, **package)
+    _write(product, path, text, ignored)
 
     # act
-    _run(*argv)
+    rc = _run("mvn", "verify")
 
     # assert
-    assert bool(lab.files[0]) is led and bool(lab.asked) is led
-    assert (nexusclient.PLAIN_HTTP in capsys.readouterr().out) is not led
+    assert rc == 0 and bool(lab.files[0]) is led and bool(lab.asked) is led
+    assert (path in capsys.readouterr().out) is not led
 
 
-@pytest.mark.parametrize(("argv", "more", "sum_", "led"), [
-    (["gradle", "test"], "", "sha256", True),
-    (["gradle", "test"], "", "sha1", False),
-    (["gradle", "test"], "<trusted-artifacts><trust group='g'/></trusted-artifacts>", "sha256", False),
-    (["gradle", "test"], "<trusted-keys><trusted-key id='1'/></trusted-keys>", "sha256", False),
-    (["gradle", "test", "--dependency-verification=off"], "", "sha256", False),
-    (["gradle", "-Flenient", "test"], "", "sha256", False),
-    (["gradle", "--write-verification-metadata", "sha256"], "", "sha256", False),
+def test_mavens_mirror_is_central_itself_and_no_login_goes_along(product, lab):
+    # act
+    _run("mvn", "verify")
+
+    # assert: the same id with and without the server, so an offline line finds what either loaded
+    document = ElementTree.fromstring(lab.files[0]["settings.xml"])
+    assert [(one.findtext("id"), one.findtext("mirrorOf")) for one in document.iterfind("mirrors/mirror")] == [("central", "central")]
+    assert [[(told.tag, told.text) for told in one] for one in document.iterfind("servers/server")] == [[("id", "central")]]
+
+
+@pytest.mark.parametrize(("path", "text", "led"), [
+    (".npmrc", "//registry.npmjs.org/:_authToken=${NPM_TOKEN}\n", False),
+    ("ui/.npmrc", "save-exact=true\n //registry.npmjs.org/:_auth = x\n", False),
+    ("build/home/.npmrc", "//registry.npmjs.org/:_authToken=x\n", False),
+    (".npmrc", "_authToken=x\n", False),
+    (".npmrc", "# //registry.npmjs.org/:_authToken=x\n@me:registry=https://npm.pkg.github.com/\n//npm.pkg.github.com/:_authToken=x\n", True),
+    ("node_modules/a/.npmrc", "//registry.npmjs.org/:_authToken=x\n", True),
 ])
-def test_gradle_over_http_only_with_its_own_check_on(product, lab, monkeypatch, argv, more, sum_, led):
+@pytest.mark.parametrize("ignored", [False, True])
+def test_npm_is_not_led_away_from_a_registry_it_has_a_login_for(product, lab, capsys, path, text, led, ignored):
     # arrange
-    monkeypatch.setenv(nexusclient.VARIABLE, HTTP)
-    (product / "settings.gradle").touch()
-    (product / "gradle").mkdir()
-    (product / "gradle" / "verification-metadata.xml").write_text(VERIFIED.format(more=more, sum=sum_), encoding="utf-8")
+    _write(product, path, text, ignored)
 
     # act
-    _run(*argv)
+    rc = _run("npm", "ci")
 
     # assert
-    assert bool(lab.files[0]) is led
-    assert not led or "allowInsecureProtocol = true" in lab.files[0]["init.gradle"]
+    said = capsys.readouterr().out
+    assert rc == 0 and bool(lab.files[0]) is led and (path in said) is not led and "NPM_TOKEN" not in said
 
 
-@pytest.mark.parametrize("spoilt", ["no file", "switched off", "a property", "java options"])
-def test_gradle_over_http_without_its_check_loads_from_the_internet(product, lab, monkeypatch, spoilt):
-    # arrange
-    monkeypatch.setenv(nexusclient.VARIABLE, HTTP)
-    (product / "settings.gradle").touch()
-    (product / "gradle").mkdir()
-    text = VERIFIED.format(more="", sum="sha256")
-    if spoilt == "switched off":
-        text = text.replace(">true<", ">false<")
-    if spoilt != "no file":
-        (product / "gradle" / "verification-metadata.xml").write_text(text, encoding="utf-8")
-    if spoilt == "a property":
-        (product / "gradle.properties").write_text("org.gradle.dependency.verification=lenient\n", encoding="utf-8")
+# --- offline ----------------------------------------------------------------------------------------------------
 
+
+@pytest.mark.parametrize(("argv", "more"), [(["gradle", "--offline", "test"], {}), (["./gradlew", "test"], {"network": "none"})])
+def test_gradle_offline_is_told_where_its_cache_may_be_from_and_nobody_is_asked(product, lab, capsys, argv, more):
     # act
-    _run("gradle", "test", env={"GRADLE_OPTS": "-Dorg.gradle.dependency.verification=off"} if spoilt == "java options" else {})
+    rc = _run(*argv, **more)
 
     # assert
-    assert lab.files == [{}] and lab.asked == []
+    assert rc == 0 and lab.asked == []
+    assert _line(lab) == [argv[0], "--init-script", "/simplon-packages/init.gradle", *argv[1:]]
+    assert "def lead = false\n" in lab.files[0]["init.gradle"] and HTTPS in lab.files[0]["init.gradle"]
+    assert "packages.example.org" not in "".join(capsys.readouterr())
 
 
-@pytest.mark.parametrize("argv", [["mvn", "verify"], ["dotnet", "restore", "--locked-mode"]])
-def test_maven_and_nuget_never_over_http(product, lab, monkeypatch, capsys, argv):
-    # arrange
-    monkeypatch.setenv(nexusclient.VARIABLE, HTTP)
-
-    # act
-    _run(*argv)
-
-    # assert
-    assert lab.files == [{}] and lab.asked == [] and "needs HTTPS or hashes" in capsys.readouterr().out
-
-
-def test_over_https_no_file_allows_plain_http(product, lab):
+def test_gradle_that_loads_leaves_the_offline_script_beside_its_cache(product, lab):
     # act
     _run("gradle", "test")
-    _run("mvn", "test")
 
-    # assert: and Maven keeps the block it ships with
-    assert "allowInsecureProtocol" not in lab.files[0]["init.gradle"]
-    assert "external:http:*" in lab.files[1]["settings.xml"] and "<blocked>true</blocked>" in lab.files[1]["settings.xml"]
+    # assert
+    script = lab.files[0]["init.gradle"]
+    assert "def lead = true\n" in script and "def keep = '/simplon-packages/init.gradle'" in script and "@" not in script
 
 
-# --- a red run --------------------------------------------------------------------------------------------------
+def test_gradle_keeps_a_login_for_the_address_it_was_made_for(product, lab):
+    # act
+    _run("gradle", "test")
+
+    # assert: what Gradle does with it is measured in the e2e test
+    script = lab.files[0]["init.gradle"]
+    assert script.index("} else if (to != null && login(one)) {") < script.index("one.url = to")
+
+
+# --- a red run# --- a red run --------------------------------------------------------------------------------------------------
 
 
 def test_a_red_command_names_the_server_and_does_not_run_again(product, lab, capsys):
@@ -339,16 +400,59 @@ def test_the_address_in_a_file_git_holds_is_red_and_named(product, lab, capsys, 
     rc = _run("npm", "install")
 
     # assert
-    assert rc == int(red) and (f"into {name}," in capsys.readouterr().err) is red
+    said = capsys.readouterr().err
+    assert rc == int(red) and (f"stands in {name} " in said and "or commit it" in said) is red
 
 
-def test_a_file_that_held_the_address_before_is_not_the_commands(product, lab):
+def _commit(root, *names):
+    who = ["-c", "user.name=a", "-c", "user.email=a@example.org"]
+    subprocess.run(["git", "-C", str(root), "add", *names], check=True)
+    subprocess.run(["git", "-C", str(root), *who, "commit", "-qm", "x"], check=True)
+
+
+def test_a_file_whose_last_commit_holds_the_address_is_fine(product, lab):
     # arrange
     (product / "notes").write_text(f"{HTTPS}/repository/npm/", encoding="utf-8")
-    subprocess.run(["git", "-C", str(product), "add", "notes"], check=True)
+    _commit(product, "notes")
 
     # act / assert
     assert _run("npm", "ci") == 0
+
+
+def test_the_address_is_red_the_second_time_too(product, lab):
+    # arrange
+    (product / "package-lock.json").write_text("{}", encoding="utf-8")
+    _commit(product, "package-lock.json")
+    lab.does = lambda: (product / "package-lock.json").write_text(f"{HTTPS}/repository/npm/a.tgz", encoding="utf-8")
+
+    # act / assert
+    assert [_run("npm", "install"), _run("npm", "install")] == [1, 1]
+
+
+def test_outside_of_a_git_repository_one_line_says_that_nothing_checks_it(product, lab, monkeypatch, capsys):
+    # arrange
+    shutil.rmtree(product / ".git")
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(product.parent))
+
+    # act
+    rc = _run("gradle", "test")
+
+    # assert
+    assert rc == 0 and capsys.readouterr().out.count("so nothing checks that") == 1
+
+
+@pytest.mark.parametrize("argv", [["npm", "ci"], ["mvn", "verify"], ["dotnet", "restore"]])
+def test_outside_of_a_git_repository_a_tool_whose_settings_cannot_be_seen_is_not_led(product, lab, monkeypatch, capsys, argv):
+    # arrange
+    shutil.rmtree(product / ".git")
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(product.parent))
+
+    # act
+    rc = _run(*argv)
+
+    # assert
+    assert rc == 0 and lab.files == [{}] and lab.asked == [] and _line(lab) == argv
+    assert capsys.readouterr().out.count("git does not say which") == 1
 
 
 # --- nuget.config -----------------------------------------------------------------------------------------------
@@ -402,6 +506,39 @@ def test_a_nuget_config_that_cannot_be_copied_is_said(product, lab, capsys, path
     assert rc == 0 and lab.files == [{}] and why in capsys.readouterr().out
 
 
+DEFAULT = '<add key="nuget.org" value="https://api.nuget.org/v3/index.json" protocolVersion="3"/>'
+
+
+@pytest.mark.parametrize(("path", "sources", "led"), [
+    ("nuget.config", PUBLIC + PRIVATE, False),
+    ("build/home/.nuget/NuGet/NuGet.Config", DEFAULT + PRIVATE, False),
+    ("build/home/.nuget/NuGet/NuGet.Config", DEFAULT, True),
+])
+def test_a_nuget_config_git_ignores_is_seen(product, lab, capsys, path, sources, led):
+    # arrange
+    _config(product, sources, path)
+    (product / ".gitignore").write_text(f"/{path}\n", encoding="utf-8")
+
+    # act
+    rc = _run("dotnet", "build")
+
+    # assert
+    assert rc == 0 and bool(lab.files[0]) is led and (path in capsys.readouterr().out) is not led
+
+
+def test_the_kernels_own_copies_are_no_files_of_the_product(product, lab, monkeypatch):
+    # arrange: `prepare:` leaves the generated file where the command looks for the product's
+    monkeypatch.setattr(toolchain.uptodate, "run", lambda argv, **_: Result(0, "sha256:1", ""))
+    (product / "lock").touch()
+    (product / "obj").mkdir()
+
+    # act
+    _run("dotnet", "build", prepare={"argv": ["dotnet", "restore"], "inputs": ["lock"], "makes": ["obj"]})
+
+    # assert
+    assert [set(files) for files in lab.files] == [{"nuget.config"}] * 2
+
+
 # --- build:image ------------------------------------------------------------------------------------------------
 
 
@@ -450,6 +587,19 @@ def test_every_other_build_is_the_one_it_was(product, lab, monkeypatch, capsys, 
     assert rc == 0 and "--secret" not in ran[0]
     assert ("loads from the internet" in capsys.readouterr().out) is (case in ("http", "no answer"))
     assert bool(lab.asked) is (case == "no answer")
+
+
+@pytest.mark.parametrize("answer", [(200, ""), (None, "no route")])
+def test_gradle_in_an_image_build_finds_an_earlier_layers_packages_and_leaves_no_address(product, lab, monkeypatch, answer):
+    # arrange
+    lab.answer = answer
+
+    # act
+    rc, ran = _build(product, monkeypatch, "FROM x\nRUN --mount=type=secret,id=simplon-gradle,target=/x gradle build --offline\n")
+
+    # assert
+    [(_, script)] = [word for word in ran[0] if isinstance(word, tuple)]
+    assert rc == 0 and "def keep = ''" in script and f"def lead = {'true' if answer[0] else 'false'}\n" in script
 
 
 def test_a_red_build_names_the_server_and_does_not_run_again(product, lab, monkeypatch, capsys):

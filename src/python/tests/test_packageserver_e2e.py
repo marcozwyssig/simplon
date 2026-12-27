@@ -32,7 +32,8 @@ from simplon.tasks import buildcopy, image, packageserver, toolchain
 pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run the tools on")
 
 PYTHON, NODE = "python:3.12-slim", "node:26.13.0-alpine"
-MAVEN, GRADLE, DOTNET = "maven:3.9-eclipse-temurin-21-alpine", "gradle:9.7.1-jdk21", "mcr.microsoft.com/dotnet/sdk:9.0"
+MAVEN, GRADLE, OLD_GRADLE = "maven:3.9-eclipse-temurin-21-alpine", "gradle:9.7.1-jdk21", "gradle:5.6.4-jdk11"
+DOTNET = "mcr.microsoft.com/dotnet/sdk:9.0"
 MANIFEST = """
 product: demo
 artifacts:
@@ -50,20 +51,19 @@ def _docker(*argv: str) -> str:
 
 @pytest.fixture(scope="module")
 def servers(tmp_path_factory):
-    """The stand-in over https and over http, on docker's default network, by its number there."""
+    """The stand-in over https, on docker's default network, by its number there."""
     here = tmp_path_factory.mktemp("server")
     here.chmod(0o755)
     (here / "forward.py").write_bytes((Path(__file__).parent / "packageforward.py").read_bytes())
     name = f"si1054-{uuid.uuid4().hex[:8]}"
-    _docker("run", "-d", "--rm", "--name", name, "-v", f"{here}:/here", PYTHON, "sleep", "900")
+    _docker("run", "-d", "--rm", "--name", name, "-v", f"{here}:/here", PYTHON, "sleep", "3600")
     try:
         number = _docker("inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}", name)
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=packages", "-addext",
                         f"subjectAltName=IP:{number}", "-keyout", str(here / "key.pem"), "-out", str(here / "cert.pem")],
                        check=True, capture_output=True)
-        found = types.SimpleNamespace(here=here, https=f"https://{number}:8443", http=f"http://{number}:8081")
-        for address in (found.https, found.http):
-            _docker("exec", "-d", name, "python", "/here/forward.py", "/here", address, json.dumps(nexusclient.PROBES))
+        found = types.SimpleNamespace(here=here, https=f"https://{number}:8443")
+        _docker("exec", "-d", name, "python", "/here/forward.py", "/here", found.https, json.dumps(nexusclient.PROBES))
         time.sleep(2)
         yield found
     finally:
@@ -85,8 +85,7 @@ def lab(servers, tmp_path, monkeypatch):
     monkeypatch.setenv(nexusclient.VARIABLE, servers.https)
     for leftover in ("asked", "mode"):
         (servers.here / leftover).unlink(missing_ok=True)
-    yield types.SimpleNamespace(root=root, server=servers, mode=servers.here / "mode", tag=tag,
-                                http=lambda: monkeypatch.setenv(nexusclient.VARIABLE, servers.http))
+    yield types.SimpleNamespace(root=root, server=servers, mode=servers.here / "mode", tag=tag)
     subprocess.run(["docker", "rmi", "-f", tag], capture_output=True)
 
 
@@ -97,8 +96,15 @@ def _asked(lab) -> str:
     return "\n".join(line for line in lines if line.split("/", 3)[3] not in nexusclient.PROBES.values())
 
 
-def _run(tool: str, *argv: str, **env: str) -> int:
-    return toolchain.run_toolchain(types.SimpleNamespace(command_path="./demo.sh build made"), image=tool, argv=list(argv), env=env)
+def _run(tool: str, *argv: str, network: "str | None" = None, **env: str) -> int:
+    return toolchain.run_toolchain(types.SimpleNamespace(command_path="./demo.sh build made"), image=tool, argv=list(argv), env=env,
+                                   network=network)
+
+
+def _without_server(tool: str, *argv: str, **env: str) -> int:
+    with pytest.MonkeyPatch.context() as patched:
+        patched.delenv(nexusclient.VARIABLE)
+        return _run(tool, *argv, **env)
 
 
 # --- npm --------------------------------------------------------------------------------------------------------
@@ -119,15 +125,15 @@ def _npm(root: Path, lock: bool = True) -> None:
         (root / "package-lock.json").write_text(json.dumps(LOCK))
 
 
-@pytest.mark.parametrize("plain", [False, True])
-def test_npm_ci_loads_through_the_server_and_leaves_the_lock_file_alone(lab, plain):
+TRUST = {"NODE_EXTRA_CA_CERTS": "/work/ca.pem"}
+
+
+def test_npm_ci_loads_through_the_server_and_leaves_the_lock_file_alone(lab):
     # arrange
     _npm(lab.root)
-    if plain:
-        lab.http()
 
     # act
-    rc = _run(NODE, "npm", "ci", "--no-audit", **({} if plain else {"NODE_EXTRA_CA_CERTS": "/work/ca.pem"}))
+    rc = _run(NODE, "npm", "ci", "--no-audit", **TRUST)
 
     # assert
     assert rc == 0 and (lab.root / "node_modules" / "is-number" / "package.json").is_file()
@@ -135,18 +141,40 @@ def test_npm_ci_loads_through_the_server_and_leaves_the_lock_file_alone(lab, pla
     assert json.loads((lab.root / "package-lock.json").read_text()) == LOCK
 
 
-def test_npm_ci_over_http_stops_at_a_wrong_byte(lab, capfd):
+def test_npm_ci_stops_at_a_wrong_byte(lab, capfd):
     # arrange
     _npm(lab.root)
-    lab.http()
     lab.mode.write_text("spoil")
+
+    # act
+    rc = _run(NODE, "npm", "ci", "--no-audit", **TRUST)
+
+    # assert
+    said = "".join(capfd.readouterr())
+    assert rc != 0 and "EINTEGRITY" in said and lab.server.https in said
+
+
+@pytest.mark.parametrize("filled_by_the_server", [True, False])
+def test_npm_ci_finds_offline_what_either_loaded(lab, filled_by_the_server):
+    # arrange
+    _npm(lab.root)
+    assert (_run if filled_by_the_server else _without_server)(NODE, "npm", "ci", "--no-audit", **TRUST) == 0
+    assert bool(_asked(lab)) is filled_by_the_server
+
+    # act / assert
+    assert _run(NODE, "npm", "ci", "--no-audit", "--offline", network="none") == 0
+
+
+def test_npm_with_a_login_for_npmjs_goes_there(lab, capfd):
+    # arrange
+    _npm(lab.root)
+    (lab.root / ".npmrc").write_text("//registry.npmjs.org/:always-auth=false\n")
 
     # act
     rc = _run(NODE, "npm", "ci", "--no-audit")
 
     # assert
-    said = "".join(capfd.readouterr())
-    assert rc != 0 and "EINTEGRITY" in said and lab.server.http in said
+    assert rc == 0 and _asked(lab) == "" and ".npmrc holds a login" in capfd.readouterr().out
 
 
 def test_npm_install_that_writes_the_address_into_the_lock_file_is_red(lab, capfd):
@@ -154,10 +182,10 @@ def test_npm_install_that_writes_the_address_into_the_lock_file_is_red(lab, capf
     _npm(lab.root, lock=False)
 
     # act
-    rc = _run(NODE, "npm", "install", "--no-audit", NODE_EXTRA_CA_CERTS="/work/ca.pem")
+    rc = _run(NODE, "npm", "install", "--no-audit", **TRUST)
 
     # assert
-    assert rc == 1 and "into package-lock.json," in capfd.readouterr().err
+    assert rc == 1 and "stands in package-lock.json " in capfd.readouterr().err
 
 
 def test_a_registry_in_the_products_own_npmrc_wins(lab):
@@ -182,7 +210,8 @@ def test_a_certificate_nobody_trusts_is_no_server(lab, monkeypatch, capfd):
 
     # assert
     said = capfd.readouterr().out
-    assert rc == 0 and _asked(lab) == "" and "SSL certificate problem" in said and "could not be asked" not in said and "so npm loads from the internet" in said
+    assert rc == 0 and _asked(lab) == "" and "SSL certificate problem" in said and "could not be asked" not in said
+    assert "so npm loads from the internet" in said
 
 
 def test_a_server_that_is_gone_costs_one_line(lab, monkeypatch, capfd):
@@ -201,19 +230,18 @@ def test_a_server_that_is_gone_costs_one_line(lab, monkeypatch, capfd):
 def test_a_server_that_gives_its_one_file_and_no_more_stops_the_command_and_not_a_preparation(lab, capfd):
     # arrange
     _npm(lab.root)
-    lab.http()
     lab.mode.write_text("probe")
     npm = ["npm", "ci", "--no-audit"]
     direct = types.SimpleNamespace(command_path="./demo.sh build made")
 
     # act
-    red = toolchain.run_toolchain(direct, image=NODE, argv=npm)
-    green = toolchain.run_toolchain(direct, image=NODE, argv=["node", "-e", "require('is-odd')"], prepare={
+    red = toolchain.run_toolchain(direct, image=NODE, argv=npm, env=TRUST)
+    green = toolchain.run_toolchain(direct, image=NODE, argv=["node", "-e", "require('is-odd')"], env=TRUST, prepare={
         "argv": npm, "inputs": ["package-lock.json"], "makes": ["node_modules"]})
 
     # assert
     said = capfd.readouterr()
-    assert red != 0 and lab.server.http in said.err
+    assert red != 0 and lab.server.https in said.err
     assert green == 0 and "It runs once more, from the internet" in said.out
 
 
@@ -247,6 +275,37 @@ def test_maven_loads_through_the_server(lab, line):
     assert rc == 0 and "/repository/maven-central/org/junit/junit-bom/5.11.4/junit-bom-5.11.4.pom" in _asked(lab)
 
 
+@pytest.mark.parametrize("filled_by_the_server", [True, False])
+@pytest.mark.parametrize(("line", "network"), [(["mvn", "-B", "-o", "validate"], None), (["mvn", "-B", "-o", "validate"], "none"),
+                                               (["sh", "-c", "mvn -B -o validate"], None)])
+def test_maven_finds_offline_what_either_loaded(lab, filled_by_the_server, line, network):
+    # arrange
+    _java_trusts(lab, MAVEN)
+    (lab.root / "pom.xml").write_text(POM)
+    kept = {"MAVEN_OPTS": f"{STORE} -Dmaven.repo.local=/work/build/m2"}
+    assert (_run if filled_by_the_server else _without_server)(MAVEN, "mvn", "-B", "validate", **kept) == 0
+    assert bool(_asked(lab)) is filled_by_the_server
+
+    # act / assert
+    assert _run(MAVEN, *line, network=network, **kept) == 0
+
+
+def test_mavens_own_settings_named_in_its_config_win(lab, capfd):
+    # arrange
+    (lab.root / "pom.xml").write_text(POM)
+    (lab.root / ".mvn").mkdir()
+    (lab.root / ".mvn" / "maven.config").write_text("-s\nmine.xml\n")
+    (lab.root / "mine.xml").write_text("<settings><mirrors><mirror><id>mine</id><mirrorOf>*</mirrorOf>"
+                                       "<url>https://repo1.maven.org/maven2</url></mirror></mirrors></settings>")
+
+    # act
+    rc = _run(MAVEN, "mvn", "-B", "validate", MAVEN_OPTS="-Dmaven.repo.local=/tmp/m2")
+
+    # assert
+    said = capfd.readouterr().out
+    assert rc == 0 and _asked(lab) == "" and "Downloaded from mine" in said and "maven.config names Maven settings of its own" in said
+
+
 SETTINGS = "rootProject.name = 'demo'\n"
 BUILD = """plugins {{ id 'java' {plugin} }}
 repositories {{ mavenCentral() }}
@@ -278,46 +337,98 @@ def test_gradle_loads_packages_and_plugins_through_the_server(lab, settings):
     assert "/repository/gradle-plugins/io/spring/dependency-management/" in asked
 
 
-def _sums(lab) -> None:
-    """The sums as Gradle writes them itself, from the internet."""
-    with pytest.MonkeyPatch.context() as patched:
-        patched.delenv(nexusclient.VARIABLE)
-        assert _run(GRADLE, "gradle", "-q", "--no-daemon", "--write-verification-metadata", "sha256", "load", GRADLE_USER_HOME="/tmp/g") == 0
-
-
-@pytest.mark.parametrize("case", ["as it is", "a wrong byte", "a package without a sum", "a build of its own without a sum"])
-def test_gradle_over_http_takes_only_what_its_file_has_a_sum_of(lab, capfd, case):
-    # arrange
+@pytest.mark.parametrize("login", ["credentials { username = 'me'; password = 'secret' }",
+                                   "credentials(HttpHeaderCredentials) { name = 'X-Me'; value = 'secret' }\n"
+                                   "authentication { header(HttpHeaderAuthentication) }"])
+def test_gradle_with_a_login_for_maven_central_goes_there(lab, capfd, login):
+    # arrange: the plugin still comes from the server
+    _java_trusts(lab, GRADLE)
     _gradle(lab, PLUGIN)
-    _sums(lab)
-    lab.http()
-    if case == "a wrong byte":
-        lab.mode.write_text("spoil")
-    elif case == "a package without a sum":
-        text = (lab.root / "build.gradle").read_text()
-        (lab.root / "build.gradle").write_text(text.replace("hamcrest:2.2", "hamcrest:3.0"))
-    elif case == "a build of its own without a sum":
-        (lab.root / "buildSrc").mkdir()
-        (lab.root / "buildSrc" / "build.gradle").write_text(
-            "plugins { id 'java' }\nrepositories { mavenCentral() }\ndependencies { implementation 'org.hamcrest:hamcrest:3.0' }\n")
-        source = lab.root / "buildSrc" / "src" / "main" / "java" / "A.java"
-        source.parent.mkdir(parents=True)
-        source.write_text("class A {}\n")
+    text = (lab.root / "build.gradle").read_text()
+    (lab.root / "build.gradle").write_text(text.replace("mavenCentral()", f"mavenCentral {{\n{login}\n}}"))
 
     # act
-    rc = _run(GRADLE, "gradle", "-q", "--no-daemon", "load", GRADLE_USER_HOME="/tmp/g")
+    rc = _run(GRADLE, "gradle", "-q", "--no-daemon", "load", GRADLE_OPTS=STORE, GRADLE_USER_HOME="/tmp/g")
 
     # assert
-    said = "".join(capfd.readouterr())
-    assert (rc == 0) is (case == "as it is") and ("Dependency verification failed" in said) is (rc != 0)
-    # a wrong byte is met in the plugin already, which is loaded first
-    assert ("/repository/gradle-plugins/" if case == "a wrong byte" else "/repository/maven-central/org/hamcrest/hamcrest/") in _asked(lab)
+    asked = _asked(lab)
+    assert rc == 0 and "org/hamcrest/hamcrest/2.2/" not in asked and "/repository/gradle-plugins/" in asked
+    assert "".join(capfd.readouterr()).count("has a login") == 1
+
+
+KEPT = {"GRADLE_OPTS": STORE, "GRADLE_USER_HOME": "/work/build/g"}
+
+
+@pytest.mark.parametrize("filled_by_the_server", [True, False])
+@pytest.mark.parametrize("named_in_the_settings", [True, False])
+def test_gradle_finds_offline_what_either_loaded(lab, filled_by_the_server, named_in_the_settings):
+    # arrange
+    _java_trusts(lab, GRADLE)
+    _gradle(lab, PLUGIN, "pluginManagement { repositories { gradlePluginPortal() } }\n"
+                         "dependencyResolutionManagement { repositories { mavenCentral() } }\n" + SETTINGS
+            if named_in_the_settings else SETTINGS)
+    load = ["gradle", "-q", "--no-daemon", "load"]
+    assert (_run if filled_by_the_server else _without_server)(GRADLE, *load, **KEPT) == 0
+    assert bool(_asked(lab)) is filled_by_the_server
+
+    # act: as a line of its own, in a shell, without a network, and on a machine that names no server
+    rcs = [_run(GRADLE, *load, "--offline", **KEPT), _run(GRADLE, "sh", "-c", " ".join([*load, "--offline"]), **KEPT),
+           _run(GRADLE, *load, network="none", **KEPT), _run(GRADLE, "sh", "-c", " ".join(load), network="none", **KEPT),
+           _without_server(GRADLE, *load, "--offline", **KEPT)]
+
+    # assert
+    assert rcs == [0] * 5
+
+
+def test_gradle_finds_offline_what_the_server_gave_when_only_its_cache_was_kept(lab):
+    # arrange
+    _java_trusts(lab, GRADLE)
+    _gradle(lab, PLUGIN)
+    load = ["gradle", "-q", "--no-daemon", "load"]
+    assert _run(GRADLE, *load, **KEPT) == 0
+    [script] = (lab.root / "build" / "g" / "init.d").iterdir()
+    script.unlink()
+
+    # act / assert
+    assert _run(GRADLE, *load, "--offline", **KEPT) == 0
+
+
+def test_gradle_stops_at_a_wrong_byte_when_the_product_keeps_sums(lab, capfd):
+    # arrange: the sums as Gradle writes them itself, from the internet
+    _java_trusts(lab, GRADLE)
+    _gradle(lab, PLUGIN)
+    home = {"GRADLE_OPTS": STORE, "GRADLE_USER_HOME": "/tmp/g"}
+    assert _without_server(GRADLE, "gradle", "-q", "--no-daemon", "--write-verification-metadata", "sha256", "load", **home) == 0
+    lab.mode.write_text("spoil")
+
+    # act
+    rc = _run(GRADLE, "gradle", "-q", "--no-daemon", "load", **home)
+
+    # assert
+    assert rc != 0 and "Dependency verification failed" in "".join(capfd.readouterr())
+
+
+def test_a_gradle_that_is_too_old_loads_from_the_internet_and_says_so(lab, capfd):
+    # arrange
+    _gradle(lab)
+
+    # act
+    rc = _run(OLD_GRADLE, "gradle", "-q", "--no-daemon", "load", GRADLE_USER_HOME="/tmp/g")
+
+    # assert
+    assert rc == 0 and _asked(lab) == "" and "this Gradle is older than 6.4" in "".join(capfd.readouterr())
 
 
 # --- NuGet ------------------------------------------------------------------------------------------------------
 
 PROJECT = """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net9.0</TargetFramework></PropertyGroup>
 <ItemGroup><PackageReference Include="Newtonsoft.Json" Version="13.0.3" /></ItemGroup></Project>"""
+
+
+def _public_certificates() -> str:
+    found = subprocess.run([sys.executable, "-c", "import ssl; print(ssl.get_default_verify_paths().cafile or "
+                            "'/etc/ssl/certs/ca-certificates.crt')"], capture_output=True, text=True, check=True)
+    return Path(found.stdout.strip()).read_text()
 
 
 @pytest.mark.parametrize("config", ["", '<configuration><packageSources><clear/><add key="public" '
@@ -328,9 +439,7 @@ def test_nuget_loads_through_the_server_and_the_products_file_stays(lab, config)
     (lab.root / ".gitignore").write_text("build/\nobj/\n")
     if config:
         (lab.root / "nuget.config").write_text(config)
-    (lab.root / "all.pem").write_text(Path(subprocess.run(
-        [sys.executable, "-c", "import ssl; print(ssl.get_default_verify_paths().cafile or '/etc/ssl/certs/ca-certificates.crt')"],
-        capture_output=True, text=True, check=True).stdout.strip()).read_text() + (lab.root / "ca.pem").read_text())
+    (lab.root / "all.pem").write_text(_public_certificates() + (lab.root / "ca.pem").read_text())
 
     # act
     rc = _run(DOTNET, "dotnet", "restore", SSL_CERT_FILE="/work/all.pem", NUGET_PACKAGES="/tmp/n")
@@ -338,6 +447,27 @@ def test_nuget_loads_through_the_server_and_the_products_file_stays(lab, config)
     # assert
     assert rc == 0 and "/repository/nuget/v3/content/0/newtonsoft.json/13.0.3/newtonsoft.json.13.0.3.nupkg" in _asked(lab)
     assert not config or (lab.root / "nuget.config").read_text() == config
+
+
+def test_nuget_is_led_until_the_product_adds_a_source_of_its_own(lab):
+    # arrange
+    (lab.root / "demo.csproj").write_text(PROJECT)
+    (lab.root / ".gitignore").write_text("build/\nobj/\n")
+    (lab.root / "all.pem").write_text(_public_certificates() + (lab.root / "ca.pem").read_text())
+    trust = {"SSL_CERT_FILE": "/work/all.pem"}
+
+    # act: the first run writes NuGet's own file into the home
+    first = _run(DOTNET, "dotnet", "restore", NUGET_PACKAGES="/tmp/n", **trust)
+    (lab.server.here / "asked").unlink()
+    second = _run(DOTNET, "dotnet", "restore", "--force", NUGET_PACKAGES="/tmp/n", **trust)
+    led = _asked(lab)
+    (lab.server.here / "asked").unlink()
+    added = _run(DOTNET, "dotnet", "nuget", "add", "source", "/work/mine", "--name", "mine", **trust)
+    (lab.root / "mine").mkdir()
+    third = _run(DOTNET, "dotnet", "restore", "--force", NUGET_PACKAGES="/tmp/n", **trust)
+
+    # assert
+    assert [first, second, added, third] == [0] * 4 and "/repository/nuget/" in led and _asked(lab) == ""
 
 
 # --- build:image ------------------------------------------------------------------------------------------------
@@ -383,3 +513,25 @@ def test_a_build_loads_through_the_server_and_the_image_does_not_know_it(lab, mo
     left = subprocess.run(["docker", "run", "--rm", lab.tag, "grep", "-rl", "--exclude-dir=proc", "--exclude-dir=sys", number, "/app",
                            "/usr/local/etc", "/root"], capture_output=True, text=True).stdout
     assert left == ""
+
+
+def test_gradle_in_an_image_build_finds_offline_what_an_earlier_layer_loaded(lab, monkeypatch):
+    # arrange
+    _java_trusts(lab, GRADLE)
+    _gradle(lab, PLUGIN)
+    mount = "RUN --mount=type=secret,id=simplon-gradle,target=/opt/gradle/init.d/simplon.gradle gradle -q --no-daemon load"
+    text = (f"FROM {GRADLE}\nWORKDIR /work\nCOPY ca.p12 settings.gradle build.gradle ./\nENV GRADLE_OPTS='{STORE}' GRADLE_USER_HOME=/g\n"
+            f"{mount} # {lab.tag}\n{mount} --offline")
+    (lab.root / "Dockerfile").write_text(f"{text}\n")
+
+    # act: the second time the first layer is there already, and the server is gone
+    first = image.build(name="app")
+    asked = _asked(lab)
+    monkeypatch.setenv(nexusclient.VARIABLE, lab.server.https)
+    monkeypatch.setattr(packageserver, "_asked", lambda network: lambda url: (None, "gone"))
+    (lab.root / "Dockerfile").write_text(f"{text} --quiet\n")
+    second = image.build(name="app")
+
+    # assert
+    assert first == 0 and second == 0 and "/repository/maven-central/org/hamcrest/" in asked
+    assert not _docker("run", "--rm", "--entrypoint", "sh", lab.tag, "-c", "ls /g/init.d 2>/dev/null || true")

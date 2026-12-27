@@ -3,14 +3,18 @@
 The address, the file that is asked for and what the answer means are `adapters.nexusclient`'s, as for pip. This module knows how each
 tool is told, and when it may be.
 
-NOTHING OF THE PRODUCT IS CHANGED. Each tool gets a generated file from outside of the tree, at the level where the product's own
-settings win: npm's global npmrc, Maven's global settings, an init script for Gradle, and for NuGet, which has no such level, a copy of
-the product's nuget.config with the address of nuget.org replaced. Only the public registries are led to the server; a repository the
-product names itself is asked as before.
+NOTHING OF THE PRODUCT IS CHANGED, AND NO SETTING OF ITS OWN IS PASSED BY. Each tool gets a generated file from outside of the tree: npm a
+global npmrc, Maven user settings, Gradle an init script, and NuGet, which has no level below the product's, a copy of the product's
+nuget.config with the address of nuget.org replaced. Only the public registries are led to the server. Where a setting of the product
+could be hidden by that file, or a login could go to the server, the tool is not led and one line says why. What stands only in the image
+is not seen, nor a login a Gradle build gives its repository after declaring it.
+
+WHAT WAS LOADED THROUGH THE SERVER IS FOUND OFFLINE, AND THE REVERSE. Maven files a package under the id of its repository, so the mirror
+has the id `central`. Gradle files it under the address, so a script beside its cache adds the server's repositories when it is offline.
 
 THE QUESTION IS ASKED FROM A CONTAINER ON THE COMMAND'S NETWORK. The machine may reach a server its containers do not, and the reverse.
 
-OVER PLAIN HTTP a tool is led there only when the checkout says what every loaded byte is (`_unchecked`). Otherwise it needs HTTPS.
+OVER PLAIN HTTP nothing is led there.
 
 A RED COMMAND IS NOT RUN AGAIN, because a line may do more than load; it names the server instead. A `prepare:` line is one that loads,
 and runs once more without it.
@@ -19,7 +23,7 @@ A TOOL IS KNOWN BY ITS NAME IN THE LINE. One that a script of the product starts
 """
 from __future__ import annotations
 
-import json
+import hashlib
 import posixpath
 import re
 import shutil
@@ -60,71 +64,144 @@ GRADLE = Tool("Gradle", frozenset({"gradle", "gradlew"}), ("maven-central", "gra
 NUGET = Tool("NuGet", frozenset({"dotnet"}), ("nuget",), "nuget.config")
 TOOLS = (NPM, MAVEN, GRADLE, NUGET)
 
-#: What npm does with the registry itself. The server only hands out copies.
-_NPM_TALKS = frozenset({"audit", "publish", "unpublish", "login", "logout", "adduser", "whoami", "deprecate", "dist-tag", "owner",
-                        "access", "token"})
-#: The scripts of the product itself that `npm ci` runs.
-_NPM_SCRIPTS = ("preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare")
-#: The options `npm ci` may have over plain http: they change neither the place nor what is checked.
-_NPM_HARMLESS = frozenset({"--ignore-scripts", "--no-audit", "--no-fund", "--prefer-offline", "--omit=dev"})
-#: What takes Gradle's check away, lets it write its own sums, or builds another directory.
-_GRADLE_LOOSER = ("-F", "--dependency-verification", "-M", "--write-verification-metadata", "-p", "--project-dir", "-I", "--init-script",
-                  "-Dorg.gradle.dependency.verification", "--include-build")
-#: Variables that can take it away as well.
-_JAVA_OPTIONS = frozenset({"gradle_opts", "java_opts", "java_tool_options"})
+#: The wrappers a product keeps in its tree, so a path in front of the name is no reason to doubt it.
+_WRAPPERS = frozenset({"mvnw", "gradlew"})
+#: A line of nothing but these loads no package.
+_LOADS_NOTHING = frozenset({"--version", "-v", "-V", "--help", "-h", "--info"})
+#: What talks to the registry itself, the publishers `npx` starts included. The server only hands out copies.
+_TALKS = {
+    NPM: frozenset({"audit", "publish", "unpublish", "login", "logout", "adduser", "whoami", "deprecate", "dist-tag", "owner", "access",
+                    "token", "semantic-release", "lerna", "changeset", "release-it"}),
+    MAVEN: frozenset({"deploy", "site-deploy", "perform"}),
+}
+_NPMJS = "registry.npmjs.org"
+#: A login in an npmrc for npmjs, or for whatever the registry is.
+_NPM_LOGIN = re.compile(rf"^\s*(?://{re.escape(_NPMJS)}\b|(?:_auth|_authToken|_password|username)\s*=)", re.MULTILINE)
+#: The same in the names of variables, and another npmrc of the user.
+_NPM_LOGIN_NAME = re.compile(rf"npm_config_(?://{re.escape(_NPMJS)}\b|_auth$|_authtoken$|_password$|username$|userconfig$)")
+#: Maven's options for a settings file, behind its name in a line or alone in a file of options.
+_SETTINGS_OPTION = r"(?:-g?s|--(?:global-)?settings)"
+_MAVEN_SETTINGS = re.compile(rf"\bmvnw?\b[^;&|]*\s{_SETTINGS_OPTION}")
+_OWN_SETTINGS = re.compile(rf"(?:^|\s){_SETTINGS_OPTION}")
+_CENTRAL = frozenset({"https://repo.maven.apache.org/maven2", "https://repo1.maven.org/maven2"})
 _NPM_LOCKS = (":(glob)**/package-lock.json", ":(glob)**/npm-shrinkwrap.json")
 _NUGET_ORG = "https://api.nuget.org/v3/index.json"
 _NUGET_NAME = "nuget.org"
 
 _NPMRC = "registry={npm}\n"
-#: The first mirror is the one Maven ships in the file this one stands in for: no repository over plain http.
+#: The mirror is called like what it stands for: a package is then found offline whichever of the two it came from. The empty login takes
+#: the place of one the image's own settings may have for `central`, which is not the server's.
 _SETTINGS = """<settings>
+  <servers>
+    <server>
+      <id>central</id>
+    </server>
+  </servers>
   <mirrors>
     <mirror>
-      <id>maven-default-http-blocker</id>
-      <mirrorOf>external:http:*</mirrorOf>
-      <url>http://0.0.0.0/</url>
-      <blocked>true</blocked>
-    </mirror>
-    <mirror>
-      <id>simplon-package-server</id>
+      <id>central</id>
       <mirrorOf>central</mirrorOf>
       <url>{maven_central}</url>
     </mirror>
   </mirrors>
 </settings>
 """
-#: Each repository keeps its place, its name and its filters; only the address changes. A settings file that names no repository for
-#: plugins uses the portal without saying so, and is given it by name.
-_INIT = """def served = [
-    'https://repo.maven.apache.org/maven2': '{maven_central}',
-    'https://repo1.maven.org/maven2': '{maven_central}',
-    'https://plugins.gradle.org/m2': '{gradle_plugins}',
+#: Online each repository keeps its place, its name and its filters, and only its address changes. Offline, or in a container without a
+#: network, nothing is changed: behind each repository comes one with the server's address, since Gradle's cache knows a package by the
+#: address it came from. A copy that does only that stays in Gradle's own directory (@KEEP@ is this file), for the next command that is
+#: offline, whoever starts it. A settings file that names no repository for plugins uses the portal without saying so, and is given it
+#: by name. A repository with a login stays where it is, since the login would go along; so does one that does not say whether it has
+#: one (Gradle does not promise that method). `beforeSettings` came with Gradle 6.0, and with 6.4 a repository says which files it reads.
+_INIT = """def lead = @LEAD@
+def keep = '@KEEP@'
+def past = { why -> System.err.println("simplon: ${why}, so Gradle loads from the internet and not from the package server") }
+if (org.gradle.util.GradleVersion.current().baseVersion < org.gradle.util.GradleVersion.version('6.4')) {
+    if (lead) {
+        past('this Gradle is older than 6.4')
+    }
+    return
+}
+def cut = gradle.startParameter.offline
+try {
+    cut = cut || Collections.list(NetworkInterface.getNetworkInterfaces()).findAll { it.up }.every { it.loopback }
+} catch (Exception ignored) {
+    // Gradle will say itself what it cannot reach
+}
+if (lead && !cut && keep) {
+    try {
+        def kept = new File(gradle.gradleUserHomeDir, 'init.d/simplon-packages-@HASH@.gradle')
+        def text = new File(keep).text.replaceFirst('def lead = true', 'def lead = false')
+        if (!kept.exists() || kept.text != text) {
+            kept.parentFile.mkdirs()
+            def made = new File(kept.path + '.' + UUID.randomUUID())
+            made.text = text
+            if (!made.renameTo(kept)) {
+                made.delete()
+                throw new IOException("${kept} cannot be written")
+            }
+        }
+    } catch (Exception why) {
+        lead = false
+        past("an offline build would not find the packages again (${why.message})")
+    }
+}
+if (!lead && !cut) {
+    return
+}
+def served = [
+    'https://repo.maven.apache.org/maven2': '@CENTRAL@',
+    'https://repo1.maven.org/maven2': '@CENTRAL@',
+    'https://plugins.gradle.org/m2': '@PLUGINS@',
 ]
-def lead = {{ repositories ->
-    repositories.withType(MavenArtifactRepository).configureEach {{ one ->
+def login = { one ->
+    try {
+        def held = one.getConfiguredCredentials()
+        return held instanceof Provider ? held.present : held != null
+    } catch (Exception ignored) {
+        return true
+    }
+}
+def said = false
+def point = { repositories ->
+    repositories.withType(MavenArtifactRepository).all { one ->
         def to = served[one.url?.toString()?.replaceAll('/+$', '')]
-        if (to != null) {{
-            one.url = to{insecure}
-        }}
-    }}
-}}
-beforeSettings {{ settings ->
-    lead(settings.buildscript.repositories)
-    lead(settings.pluginManagement.repositories)
-    if (settings.hasProperty('dependencyResolutionManagement')) {{
-        lead(settings.dependencyResolutionManagement.repositories)
-    }}
-}}
-settingsEvaluated {{ settings ->
-    if (settings.pluginManagement.repositories.isEmpty()) {{
+        if (to != null && cut) {
+            def from = one.getMetadataSources()
+            repositories.maven { two ->
+                two.url = to
+                two.metadataSources { into ->
+                    if (from.gradleMetadataEnabled) into.gradleMetadata()
+                    if (from.mavenPomEnabled) into.mavenPom()
+                    if (from.artifactEnabled) into.artifact()
+                    if (from.ignoreGradleMetadataRedirectionEnabled) into.ignoreGradleMetadataRedirection()
+                }
+            }
+        } else if (to != null && login(one)) {
+            if (!said) {
+                past("its repository ${one.name} has a login that is not the server's")
+            }
+            said = true
+        } else if (to != null) {
+            one.url = to
+        }
+    }
+}
+beforeSettings { settings ->
+    point(settings.buildscript.repositories)
+    point(settings.pluginManagement.repositories)
+    if (settings.hasProperty('dependencyResolutionManagement')) {
+        point(settings.dependencyResolutionManagement.repositories)
+    }
+}
+settingsEvaluated { settings ->
+    if (settings.pluginManagement.repositories.isEmpty()) {
         settings.pluginManagement.repositories.gradlePluginPortal()
-    }}
-}}
-allprojects {{ project ->
-    lead(project.buildscript.repositories)
-    lead(project.repositories)
-}}
+    }
+}
+allprojects { project ->
+    point(project.buildscript.repositories)
+    point(project.repositories)
+}
 """
 #: The server knows no list of vulnerable packages, so NuGet goes on asking nuget.org for it.
 _NUGET_CONFIG = f"""<?xml version="1.0" encoding="utf-8"?>
@@ -155,13 +232,21 @@ def _asked(network: "str | None") -> nexusclient.Fetch:
 
 
 def names_in(line: Sequence[str]) -> set[str]:
-    """The words of a line without their directories, a shell line's inside included."""
-    return {posixpath.basename(word) for word in re.findall(r"[\w./-]+", " ".join(line))}
+    """The words of a line, a shell line's inside included. What has a directory in front of it is none."""
+    return {word for word in _words(line) if "/" not in word}
+
+
+def _words(line: Sequence[str]) -> list[str]:
+    return re.findall(r"[\w./-]+", " ".join(line))
 
 
 def in_line(line: Sequence[str]) -> list[Tool]:
-    """The tools a line names."""
+    """The tools a line names. A path is one when the line starts with it, when it ends in a wrapper's name, or below a `bin`."""
     named = names_in(line)
+    for word in _words(line):
+        directory, name = posixpath.split(word)
+        if directory and (word == line[0] or name in _WRAPPERS or posixpath.basename(directory) == "bin"):
+            named.add(name)
     return [tool for tool in TOOLS if named & tool.words]
 
 
@@ -179,51 +264,66 @@ def _address_in(url: str) -> str:
     return url.partition("://")[2] + "/repository/"
 
 
-def _npm_unchecked(argv: Sequence[str], at: Path) -> bool:
-    """Whether `npm ci` would load anything its lock file holds no strong hash of. An install script may load what it likes."""
-    if len(argv) < 2 or posixpath.basename(argv[0]) != "npm" or argv[1] != "ci" or not set(argv[2:]) <= _NPM_HARMLESS:
-        return True
-    lock = at / "npm-shrinkwrap.json"
-    held = json.loads((lock if lock.is_file() else at / "package-lock.json").read_text(encoding="utf-8"))
-    own = json.loads((at / "package.json").read_text(encoding="utf-8"))
-    quiet = "--ignore-scripts" in argv
-    if not isinstance(held.get("packages"), dict) or not quiet and set(own.get("scripts") or {}) & set(_NPM_SCRIPTS):
-        return True
-    for path, one in held["packages"].items():
-        if one.get("hasInstallScript") and not quiet:
-            return True
-        if "node_modules/" not in path or one.get("link") or one.get("inBundle"):
-            continue  # the product itself, a part of it, or a part of a package that is checked
-        if not str(one.get("integrity", "")).startswith(("sha512-", "sha384-", "sha256-")):
-            return True
-    return False
+def _held(root: Path, what: str, *names: str) -> list[tuple[Path, str]]:
+    """The product's files with one of `names` and their text, the ignored ones included, since a file with a login in it is one. Of the
+    output only the commands' home counts: the rest is copies."""
+    listed = gitops.git(root, "ls-files", "-z", "--cached", "--others", "--", *(f":(icase,glob)**/{name}" for name in names),
+                        ":(exclude,glob)**/node_modules/**")
+    if not listed.ok:
+        raise _Not(f"git does not say which {what} this product has")
+    output = outputs.root()
+    found = []
+    for name in sorted(set(listed.out.split("\0")) - {""}):
+        path = root / name
+        if not path.is_file() or path.is_relative_to(output) and not path.is_relative_to(output / outputs.HOME):
+            continue
+        try:
+            found.append((Path(name), path.read_text(encoding="utf-8-sig")))
+        except (OSError, UnicodeDecodeError):
+            raise _Not(f"{name} cannot be read") from None
+    return found
 
 
-def _gradle_unchecked(argv: Sequence[str], at: Path) -> bool:
-    """Whether Gradle would load anything `verification-metadata.xml` holds no strong sum of. A file it does not name is red."""
-    if any(word.startswith(_GRADLE_LOOSER) for word in argv[1:]) or not any(at.glob("settings.gradle*")):
-        return True
-    properties = at / "gradle.properties"
-    if properties.is_file() and "dependency.verification" in properties.read_text(encoding="utf-8"):
-        return True
-    root = ElementTree.parse(at / "gradle" / "verification-metadata.xml").getroot()  # noqa: S314 - the product's own file
-    if root.findtext("{*}configuration/{*}verify-metadata") != "true":
-        return True
-    if any(root.find(f"{{*}}configuration/{{*}}{looser}/*") is not None for looser in ("trusted-artifacts", "trusted-keys")):
-        return True
-    return any(one.find("{*}sha256") is None and one.find("{*}sha512") is None for one in root.iterfind(".//{*}artifact"))
+def _npm_own(root: Path, line: Sequence[str], own: Mapping[str, str]) -> str:
+    """Why npm's own settings speak against another registry: a login goes to the address it was made for and to no other."""
+    text = " ".join(line)
+    if _NPMJS in text or "userconfig" in text or any(_NPM_LOGIN_NAME.match(name.lower()) for name in own):
+        return f"the command names {_NPMJS}, a login or an npmrc of its own"
+    held = [str(path) for path, said in _held(root, ".npmrc", ".npmrc") if _NPM_LOGIN.search(said)]
+    return f"{', '.join(held)} holds a login for {_NPMJS}, which is not the server's" if held else ""
 
 
-def _unchecked(tool: Tool, argv: Sequence[str], at: Path) -> bool:
-    """Whether `tool` may load something nobody checks. Maven has no file that says what it loads. NuGet has one, and the packs its SDK
-    loads by itself do not stand in it."""
-    check = {NPM: _npm_unchecked, GRADLE: _gradle_unchecked}.get(tool)
-    if check is None:
-        return True
+def _maven_own(root: Path, line: Sequence[str], own: Mapping[str, str]) -> str:
+    """Why Maven's own settings speak against it: a settings file the generated one would hide, or another `central`."""
+    if _MAVEN_SETTINGS.search(" ".join(line)) or _OWN_SETTINGS.search(own.get("MAVEN_ARGS", "")):
+        return "the command names Maven settings of its own"
+    for path, said in _held(root, "Maven files", "*settings*.xml", "maven.config", "*pom*.xml"):
+        if path.name.lower() == "maven.config":
+            if _OWN_SETTINGS.search(said):
+                return f"{path} names Maven settings of its own"
+        elif "settings" in path.name.lower():
+            if "<settings" in said:
+                return f"{path} is a Maven settings file of its own"
+        elif "central" in said:
+            try:
+                document = ElementTree.fromstring(said)  # noqa: S314 - the product's own file
+            except ElementTree.ParseError:
+                return f"{path} is no XML"
+            for one in (*document.iterfind(".//{*}repositories/{*}repository"),
+                        *document.iterfind(".//{*}pluginRepositories/{*}pluginRepository")):
+                named, at = ((one.findtext(f"{{*}}{what}") or "").strip() for what in ("id", "url"))
+                if named == "central" and at.rstrip("/") not in _CENTRAL:
+                    return f"{path} names a repository `central` of its own"
+    return ""
+
+
+def _says_nothing(config: str) -> bool:
+    """Whether a nuget.config is the one `dotnet` writes into a home that has none: nuget.org and nothing else."""
     try:
-        return check(argv, at)
-    except (OSError, ValueError, AttributeError, ElementTree.ParseError):  # no such file, or one the tool will refuse
-        return True
+        told = [one for section in ElementTree.fromstring(config) for one in section]  # noqa: S314 - written by a tool of the product
+    except ElementTree.ParseError:
+        return False
+    return [(one.tag, one.get("value", "").rstrip("/").lower()) for one in told] in ([], [("add", _NUGET_ORG)])
 
 
 def nuget_config(root: "Path | None", start: str, url: str) -> str:
@@ -231,14 +331,17 @@ def nuget_config(root: "Path | None", start: str, url: str) -> str:
     in place of every other one, so there may be one only, above where the command starts, and with no path relative to itself."""
     text = _NUGET_CONFIG
     if root is not None:
-        listed = gitops.git(root, "ls-files", "--cached", "--others", "--exclude-standard", "--", ":(icase,glob)**/nuget.config")
-        if not listed.ok:
-            raise _Not("git does not say which nuget.config this product has")
-        own = [Path(one) for one in listed.out.splitlines() if (root / one).is_file()]
-        if len(own) > 1 or own and own[0].parent not in (Path(start), *Path(start).parents):
-            raise _Not(f"one nuget.config above the project can be led there, and this product has {', '.join(map(str, own))}")
+        own = _held(root, "nuget.config", "nuget.config")
+        shown = gitops.git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ":(icase,glob)**/nuget.config")
+        hidden = {str(path) for path, _ in own} - set(shown.out.split("\0"))
+        own = [(path, said) for path, said in own if str(path) not in hidden or not _says_nothing(said)]
+        if held := [str(path) for path, _ in own if str(path) in hidden]:
+            raise _Not(f"git ignores {', '.join(held)}, so it may hold a source or a login of this machine")
+        if len(own) > 1 or own and own[0][0].parent not in (Path(start), *Path(start).parents):
+            raise _Not("one nuget.config above the project can be led there, and this product has "
+                       + ", ".join(str(path) for path, _ in own))
         if own:
-            text = (root / own[0]).read_text(encoding="utf-8-sig")
+            text = own[0][1]
     try:
         document = ElementTree.fromstring(text)  # noqa: S314 - the product's own file
     except ElementTree.ParseError:
@@ -265,16 +368,25 @@ def nuget_config(root: "Path | None", start: str, url: str) -> str:
     return ElementTree.tostring(document, encoding="unicode", xml_declaration=True)
 
 
-def content(tool: Tool, url: str, root: "Path | None" = None, start: str = "") -> str:
-    """The file that leads `tool` to the server at `url`."""
+def gradle_init(url: str, *, lead: bool, keep: str = "") -> str:
+    """Gradle's init script for the server at `url`. Without `lead` it only finds offline what the server gave before. `keep` is where
+    the script stands for Gradle, when Gradle's directory outlives the command; an image does not learn the address."""
     central, plugins = (nexusclient.repository(url, name) for name in GRADLE.repositories)
+    text = _INIT
+    for name, value in (("LEAD", str(lead).lower()), ("KEEP", keep), ("CENTRAL", central), ("PLUGINS", plugins),
+                        ("HASH", hashlib.sha256(url.encode()).hexdigest()[:12])):
+        text = text.replace(f"@{name}@", value)
+    return text
+
+
+def content(tool: Tool, url: str, root: "Path | None" = None, start: str = "") -> str:
+    """The file that leads `tool` to the server at `url`, for a command in the tree `root` or, without one, for an image build."""
     if tool is NPM:
         return _NPMRC.format(npm=nexusclient.repository(url, "npm"))
     if tool is MAVEN:
-        return _SETTINGS.format(maven_central=escape(central))
+        return _SETTINGS.format(maven_central=escape(nexusclient.repository(url, "maven-central")))
     if tool is GRADLE:
-        insecure = "" if url.startswith("https:") else "\n            one.allowInsecureProtocol = true"
-        return _INIT.format(maven_central=central, gradle_plugins=plugins, insecure=insecure)
+        return gradle_init(url, lead=True, keep=f"{INSIDE}/{GRADLE.file}" if root else "")
     return nuget_config(root, start, url)
 
 
@@ -292,7 +404,7 @@ class Server:
         self._where, self._root = where, root
         self._directory: "Path | None" = None
         self._asked: "dict[Tool, str]" = {}
-        self._before: "set[str] | None" = None
+        self._led_once = False
         self.url = ""
         self.used: "tuple[Tool, ...]" = ()
 
@@ -313,9 +425,17 @@ class Server:
     def _serves(self, tool: Tool, network: "str | None") -> str:
         """Why the server gives `tool` nothing, or "". Asked once per command."""
         if tool not in self._asked:
-            verdicts = [nexusclient.check(self.url, name, _asked(network)) for name in tool.repositories]
-            self._asked[tool] = next((one.said for one in verdicts if one.serves is not nexusclient.Serves.YES), "")
+            self._asked[tool] = nexusclient.no_answer(self.url, network or "") or self._refusal(tool, network)
         return self._asked[tool]
+
+    def _refusal(self, tool: Tool, network: "str | None") -> str:
+        for name in tool.repositories:
+            verdict = nexusclient.check(self.url, name, _asked(network))
+            if verdict.serves is nexusclient.Serves.NO_ANSWER:
+                nexusclient.gave_no_answer(self.url, network or "", verdict.said)
+            if verdict.serves is not nexusclient.Serves.YES:
+                return verdict.said
+        return ""
 
     def _past(self, tool: Tool, why: str) -> None:
         nexusclient.went_past(f"{self._where}: {self.url} gives no {tool.name} package ({why}), so {tool.name} loads from the internet")
@@ -327,40 +447,50 @@ class Server:
         self.url = self.url or (nexusclient.address() if tools else "")
         for tool in tools if self.url else ():
             try:
-                if why := why_not(tool) or self._serves(tool, network):
+                if self.url.startswith("http:"):
+                    raise _Not(f"{tool.name} needs HTTPS")
+                if why := why_not(tool):
                     raise _Not(why)
-                led[tool] = self._put(tool, content(tool, self.url, root, start))
+                text = content(tool, self.url, root, start)
+                if why := self._serves(tool, network):
+                    raise _Not(why)
+                led[tool] = self._put(tool, text)
             except _Not as reason:
                 self._past(tool, str(reason))
         self.used = tuple(led)
         return led
 
-    def for_line(self, argv: Sequence[str], start: str, network: "str | None", own: Sequence[str]) -> Handed:
+    def for_line(self, argv: Sequence[str], start: str, network: "str | None", own: Mapping[str, str]) -> Handed:
         """What the line `argv` gets, which starts in the directory `start` below the product root. `own` are the variables the command
         sets itself: its own registry wins, and nothing is asked or said, as with a PIP_INDEX_URL."""
+        self.used = ()
         line, words, mine = list(argv), names_in(argv), {name.lower() for name in own}
         first = posixpath.basename(line[0])
-        settled = {NPM: mine & {"npm_config_registry", "npm_config_globalconfig"}, NUGET: mine & {"restoreconfigfile"}}
-        tools = [] if network == "none" or "--offline" in words else [tool for tool in in_line(line) if not settled.get(tool)]
+        settled = {NPM: mine & {"npm_config_registry", "npm_config_globalconfig"}, NUGET: mine & {"restoreconfigfile"},
+                   MAVEN: first in MAVEN.words and "-o" in words}
+        named = [] if line[1:] and set(line[1:]) <= _LOADS_NOTHING else in_line(line)
+        if network == "none" or "--offline" in words:
+            return self._offline(line) if first in GRADLE.words and GRADLE in named else Handed((), line)
 
         def why_not(tool: Tool) -> str:
-            if self.url.startswith("http:") and (_unchecked(tool, line, self._root / start) or mine & _JAVA_OPTIONS):
-                return f"{tool.name} {nexusclient.PLAIN_HTTP}"
-            if tool is NPM and words & _NPM_TALKS:
+            if words & _TALKS.get(tool, frozenset()):
                 return "the line talks to the registry itself"
-            if tool is MAVEN and "maven_args" in mine and first not in MAVEN.words:
-                return "the command sets MAVEN_ARGS itself"
+            if tool is NPM:
+                return _npm_own(self._root, line, own)
+            if tool is MAVEN:
+                return ("the command sets MAVEN_ARGS itself" if "maven_args" in mine and first not in MAVEN.words else
+                        _maven_own(self._root, line, own))
             if tool is GRADLE and first not in GRADLE.words:
                 return "Gradle can only be told when the line starts with it"
+            if tool is NUGET and {"nuget", "source"} <= words:
+                return "the line changes NuGet's sources itself"
             return ""
 
-        led = self._led(tools, network, why_not, self._root, start)
+        led = self._led([tool for tool in named if not settled.get(tool)], network, why_not, self._root, start)
         if not led:
             return Handed((), line)
-        assert self._directory is not None
-        if self._before is None:
-            self._before = self._holding()
-        options = ["-v", f"{hostpath.translate(self._directory)}:{INSIDE}:ro"]
+        self._led_once = True
+        options = self._mount()
         if NPM in led:
             options += ["-e", f"npm_config_globalconfig={INSIDE}/{NPM.file}"]
         if NUGET in led:
@@ -368,29 +498,41 @@ class Server:
         if GRADLE in led:
             line[1:1] = ["--init-script", f"{INSIDE}/{GRADLE.file}"]
         if MAVEN in led and first in MAVEN.words:
-            line[1:1] = ["-gs", f"{INSIDE}/{MAVEN.file}"]
+            line[1:1] = ["-s", f"{INSIDE}/{MAVEN.file}"]
         elif MAVEN in led:
-            options += ["-e", f"MAVEN_ARGS=-gs {INSIDE}/{MAVEN.file}"]  # read since Maven 3.9
+            options += ["-e", f"MAVEN_ARGS=-s {INSIDE}/{MAVEN.file}"]  # read since Maven 3.9
         return Handed(tuple(options), line)
 
-    def _holding(self) -> set[str]:
-        """The tracked files that hold the server's address, and npm's lock files git does not know yet."""
-        grep = ("grep", "-l", "-z", "-I", "-F")
-        found = [gitops.git(self._root, *grep, "-e", _address_in(self.url)),
-                 gitops.git(self._root, *grep, "--untracked", "-e", _address_in(self.url), "--", *_NPM_LOCKS)]
-        if any(one.rc not in (0, 1) for one in found):
-            log.warn(f"{self._where}: git does not say which files hold the address of the package server, so nothing checks that")
-            return set()
-        return {name for one in found for name in one.out.split("\0") if name}
+    def _mount(self) -> list[str]:
+        assert self._directory is not None
+        return ["-v", f"{hostpath.translate(self._directory)}:{INSIDE}:ro"]
+
+    def _offline(self, line: list[str]) -> Handed:
+        """A Gradle line that loads nothing: the server is not asked, and Gradle is told where the packages in its cache may be from.
+        The script the filling command left in Gradle's directory says the same; it is not there when only the cache was kept."""
+        url = nexusclient.address()
+        if not url.startswith("https:"):
+            return Handed((), line)
+        self._put(GRADLE, gradle_init(url, lead=False))
+        return Handed(tuple(self._mount()), [line[0], "--init-script", f"{INSIDE}/{GRADLE.file}", *line[1:]])
 
     def left_behind(self) -> str:
-        """The refusal of a command that wrote the server's address into a file git holds or would take, or "". Nobody outside of this
-        network could use the file."""
-        if self._before is None:
+        """The refusal when a file git holds, or a lock file of npm it would take, has the server's address and the last commit does not,
+        or "". Nobody outside of this network could use the file. Compared with the commit, so a second run says it again."""
+        if not self._led_once:
             return ""
-        new = sorted(self._holding() - self._before)
-        return (f"{self._where}: it wrote the address of the package server into {', '.join(new)}, and nobody outside of this network can "
-                f"use that. Take the change back and run the command with `{nexusclient.VARIABLE}=` in front of it") if new else ""
+        grep, address = ("grep", "-l", "-z", "-I", "-F"), self.url.partition("://")[2] + "/repository/"
+        now = [gitops.git(self._root, *grep, "-e", address),
+               gitops.git(self._root, *grep, "--untracked", "-e", address, "--", *_NPM_LOCKS)]
+        if any(one.rc not in (0, 1) for one in now):
+            log.warn(f"{self._where}: git does not say which files hold the address of the package server, so nothing checks that")
+            return ""
+        new = {name for one in now for name in one.out.split("\0") if name}
+        if new and gitops.git(self._root, "rev-parse", "-q", "--verify", "HEAD").ok:
+            new -= {name.removeprefix("HEAD:") for name in gitops.git(self._root, *grep, "-e", address, "HEAD").out.split("\0")}
+        return (f"{self._where}: the address of the package server stands in {', '.join(sorted(new))} and not in the last commit, and nobody "
+                f"outside of this network can use that. Take the change back and run the command with `{nexusclient.VARIABLE}=` in front of "
+                f"it, or commit it") if new else ""
 
     def blamed(self, code: int) -> str:
         """What to say behind a red run whose packages came from the server."""
@@ -401,9 +543,10 @@ class Server:
         """docker's `--secret` values for each image: the files its Dockerfile mounts and the server can serve. A build reads the address
         nowhere else, so it is in no argument, layer or history entry."""
         wanted = {name: in_dockerfile(text) for name, text in dockerfiles.items()}
-        led = self._led([tool for tool in TOOLS if any(tool in some for some in wanted.values())], network,
-                        lambda tool: f"{tool.name} {nexusclient.PLAIN_HTTP.removesuffix(' or hashes')}" if self.url.startswith("http:") else "",
-                        None)
+        led = self._led([tool for tool in TOOLS if any(tool in some for some in wanted.values())], network, lambda tool: "", None)
+        if self.url.startswith("https:") and GRADLE not in led and any(GRADLE in some for some in wanted.values()):
+            # without `lead`: an earlier layer may hold packages of the server
+            led[GRADLE] = self._put(GRADLE, gradle_init(self.url, lead=False))
         return {name: [f"id={secret_id(tool)},src={led[tool]}" for tool in some if tool in led] for name, some in wanted.items()}
 
 

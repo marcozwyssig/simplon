@@ -5144,40 +5144,68 @@ login in it is refused and not shown.
 On a machine with `DELIVERY_NEXUS_URL`, a `toolchain:run` command that names `npm`, `npx`, `mvn`, `mvnw`, `gradle`, `gradlew` or
 `dotnet` loads through the server (si#1054). **The product changes nothing.** The kernel first asks for one file, from a container on the
 command's own network. When none comes, one line says why, the command loads from the internet, and the end of the run says it again.
+What only Gradle itself finds out (it is too old, its directory cannot be written, a repository has a login) is said once, in its own output.
 
-| Tool | What the kernel hands over | What of the product wins or stays |
+| Tool | What the kernel hands over | What it does |
 |---|---|---|
-| npm | a global npmrc with the registry | every `.npmrc`, option and variable of the product |
-| Maven | global settings with a mirror of Maven Central (`-gs`; inside `sh -c` as `MAVEN_ARGS`, which Maven reads since 3.9 and which replaces one the image sets) | its own repositories and `settings.xml` |
-| Gradle | an init script that leads Maven Central and the plugin portal there | every other repository, the order and the filters |
-| NuGet | a copy of the product's `nuget.config` in which the address of nuget.org is replaced | every other source and the source mapping. The list of vulnerable packages still comes from nuget.org |
+| npm | a global npmrc with the registry | every `.npmrc`, option and variable of the product wins |
+| Maven | user settings with a mirror of Maven Central (`-s`; inside `sh -c` as `MAVEN_ARGS`, which Maven reads since 3.9) | every other repository is asked as before |
+| Gradle, from 6.4 | an init script that leads Maven Central and the plugin portal there | every other repository, the order and the filters stay |
+| NuGet | a copy of the product's `nuget.config` in which the address of nuget.org is replaced | every other source and the source mapping stay. The list of vulnerable packages still comes from nuget.org |
+
+**A product's own settings come first.** Where the kernel cannot be sure that it only adds, it does not lead the tool to the server, and one line says why:
+
+- npm: an `.npmrc` in the checkout or a variable of the command holds a login for `registry.npmjs.org`, or the command names an npmrc;
+- Maven: the line, `MAVEN_ARGS` or `.mvn/maven.config` names a settings file, the checkout holds one, or a `pom.xml` names another repository `central`;
+- NuGet: git ignores a `nuget.config` that says more than NuGet's own, there are several, one names a directory relative to itself, or the line
+  changes the sources;
+- Gradle: its repository for Maven Central or the plugin portal has a login. That repository alone loads as before. A login the build adds after
+  declaring the repository is not seen and would go to the server.
+
+Files git ignores are read for this, too. Outside of a git repository the kernel cannot see a product's settings, so npm, Maven and NuGet are not led there.
+Not seen either: settings the line itself copies into place, the files of a submodule, and a parent POM from outside of the checkout.
+**What stands only in the image or in a cache is not seen.** These give way to the kernel's file: the
+image's global npmrc, a `settings.xml` in the `.m2` of its user, its `MAVEN_ARGS` (inside `sh -c`), and its NuGet configuration. Its global Maven settings
+stay, except a mirror or a login they have for Maven Central. For an image that needs its own, name the file in the manifest and the kernel stays
+away: `npm_config_globalconfig` or `RestoreConfigFile` under `env:`, or `-s <file>` in the Maven line.
+
+**Offline** the server is not asked. Maven finds what was loaded through the server and what was not; so does npm with a lock file, and NuGet in its
+package directory. Gradle's cache knows a package by the address it came from, so Gradle also looks for the server's address when it is offline: the kernel
+tells it so in a line that starts with `gradle` or `gradlew`, and a small script in Gradle's own directory
+(`init.d/simplon-packages-<number>.gradle`), which the loading command leaves there, does so everywhere else. `npm install --offline` and `npx --offline`
+without a lock file find only what came from the same address.
+
+- **`exclusiveContent` in a Gradle build** that names Maven Central or the plugin portal as the only repository of a group: offline, Gradle does not
+  find what the server gave for that group. Run the loading command with `DELIVERY_NEXUS_URL=` in front.
+- **A product that publishes its Gradle directory** publishes the server's address with that script. The file may be deleted; then only a line that starts
+  with `gradle` or `gradlew` finds the server's packages offline.
 
 **What the checkout checks.** The server hands out bytes; which bytes are right stands in the product's files: `integrity` in
 `package-lock.json` with `npm ci`, `gradle/verification-metadata.xml`, `contentHash` in `packages.lock.json` with `--locked-mode`. A product
 without such a file trusts the server as it trusted the public registry before. `npm install`, `npx`, Maven, and the packs the .NET SDK
 loads by itself are checked by none of them.
 
-**Over plain `http://`** only two are led there, and only when everything they load is checked:
-
-- `npm ci` as the whole line, with at most `--ignore-scripts`, `--no-audit`, `--no-fund`, `--prefer-offline` and `--omit=dev`. The lock file has a sha256 or
-  stronger for each package, and none of them runs an install script, which could load anything (`--ignore-scripts` lifts that).
-- `gradle` or `gradlew` with `verify-metadata` on, a sha256 or sha512 for each artifact, nothing under `trusted-artifacts` or `trusted-keys`, and no
-  option that weakens the check.
+**Over plain `http://`** none of them is led to the server, and one line says so.
 
 **A command that is red** with packages of the server names the server and does not run again, since it may do more than load. A `prepare:` line
 only makes what the command needs, so it runs once more, from the internet. `DELIVERY_NEXUS_URL=` in front of a command does that for all of it.
 
 **A command that writes the server's address into a file git holds is red** and names the file, because nobody outside of the network could use it.
-`npm install` does that for each package it adds to a lock file: run it with `DELIVERY_NEXUS_URL=` in front.
+It is red until the change is taken back or committed. `npm install` does that for each package it adds to a lock file: run it with
+`DELIVERY_NEXUS_URL=` in front. Outside of a git repository nothing checks this.
 
 What loads from the internet as before:
 
-- a tool that a script of the product starts, because its name is not in the line;
-- Gradle inside `sh -c`, npm lines with `audit`, `publish` or another word for the registry itself, and a command with its own registry, `MAVEN_ARGS` in
-  `sh -c` or `RestoreConfigFile`;
-- NuGet in a product with several `nuget.config`, or with one that names a directory relative to itself;
+- yarn and pnpm, and a tool that a script of the product starts, because its name is not in the line;
+- Gradle inside `sh -c`, and Gradle before 6.4;
+- npm lines with `audit`, `publish` or another word for the registry itself, or with `semantic-release`, `lerna`, `changeset` or `release-it`; Maven
+  lines with `deploy`;
+- a command with its own registry, `MAVEN_ARGS` in `sh -c`, or `RestoreConfigFile`;
 - a plugin in the `plugins` block of a `settings.gradle` that names no plugin repository, and what a wrapper loads to start itself;
-- a command with `network: none`, or with `--offline`: nothing is asked and nothing is said.
+- a command with `network: none` or `--offline`, and `mvn -o`: nothing is asked and nothing is said.
+
+**A script that publishes to npm** (`npm run release`) is not seen as one, and `npm publish` in it would go to the server, which takes nothing. Name the
+registry in `package.json` (`publishConfig: { registry: ... }`), or run the command with `DELIVERY_NEXUS_URL=` in front.
 
 **In an image build** only the Dockerfile can say which `RUN` line loads packages. It mounts the file it wants, and `build:image` hands it over
 as a build secret, so the address stands in no argument, layer or history entry:
@@ -5190,8 +5218,10 @@ RUN --mount=type=secret,id=simplon-nuget,target=/root/.nuget/NuGet/NuGet.Config 
 ```
 
 Without a server the file is not there and the line loads from the internet, so do not write `required=true`. A line that does not run as root
-adds `mode=0444`. In the image of `gradle`, whose home is another one, the target is `/opt/gradle/init.d/simplon.gradle`. Over plain `http://` nothing is handed over,
-because the kernel cannot see what a `RUN` line checks. What a tool writes into the image is yours: NuGet notes beside each package in its cache where it came from.
+adds `mode=0444`. In the image of `gradle`, whose home is another one, the target is `/opt/gradle/init.d/simplon.gradle`. Over plain `http://` nothing is handed over.
+The mounted file takes the place of one the image has there. A `RUN` line with `gradle --offline` mounts it as well, or it does not find what an earlier line loaded
+through the server. An image whose Gradle cache is to be used offline later does not mount it at all: the cache would know the server's address and
+nobody else would. What a tool writes into the image is yours: NuGet notes beside each package in its cache where it came from.
 
 **`support nexus status`** (the task `support:nexus`) says how the server is doing: licence, components and requests
 against the limits of the edition (40,000 and 100,000 a day; above either it stores nothing new), the disk, and a file of each

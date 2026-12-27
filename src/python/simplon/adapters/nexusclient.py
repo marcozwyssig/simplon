@@ -174,6 +174,28 @@ def went_past(line: str) -> None:
             kept.write(secrets.redact(line) + "\n")
 
 
+def _silent() -> "Path | None":
+    """The file of the servers that gave no answer in this run."""
+    return Path(os.environ[PAST_ENV] + ".silent") if os.environ.get(PAST_ENV) else None
+
+
+def gave_no_answer(url: str, network: str, said: str) -> None:
+    """Remember for this run that `url` does not answer from the docker network `network`, so its next command need not wait for it."""
+    if kept := _silent():
+        with suppress(OSError), open(kept, "a", encoding="utf-8") as lines:
+            lines.write(secrets.redact(f"{url}\t{network}\t{said.replace(chr(10), ' ')}") + "\n")
+
+
+def no_answer(url: str, network: str) -> str:
+    """What `gave_no_answer` remembers, or ""."""
+    if kept := _silent():
+        with suppress(OSError):
+            for line in kept.read_text(encoding="utf-8").splitlines():
+                if line.startswith(f"{url}\t{network}\t"):
+                    return line.split("\t", 2)[2]
+    return ""
+
+
 @contextmanager
 def said_again() -> Iterator[None]:
     """Around one start of the launcher. The outermost one says every line of `went_past` once more, each once."""
@@ -186,6 +208,7 @@ def said_again() -> Iterator[None]:
         yield
     finally:
         os.environ.pop(PAST_ENV, None)
+        Path(f"{kept}.silent").unlink(missing_ok=True)
         with suppress(OSError):
             lines = list(dict.fromkeys(kept.read_text(encoding="utf-8").splitlines()))
             kept.unlink()

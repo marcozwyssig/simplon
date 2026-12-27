@@ -429,6 +429,9 @@ READS_DYNAMIC: dict[tuple[str, str], str] = {
     ("simplon.tasks.image", "build_secrets"):
         "the GITHUB_TOKEN of an image's `secrets:`, only tested for being set; every value is registered, by "
         "`githubpackages.token` or `secrets.read` (si#1360)",
+    ("simplon.tasks.toolchain", "invocation"):
+        "si#1054: the variables of `launcher: env: pass:` that are set; `packageserver` asks for their names and whether MAVEN_ARGS "
+        "names a settings file, and neither prints nor keeps a value",
     ("simplon.tasks.dockerdisk", "_enabled"):
         "the product's own switch for the disk guard (`enabled_env`), 0 or 1; a wrong value is quoted (si#1055)",
     ("simplon.tasks.dockerdisk", "_min_free"):
