@@ -71,9 +71,12 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 675 | nothing - the declaration had no working meaning |
+| diagnosis | 676 | nothing - the declaration had no working meaning |
 | expression rule | 93 | something it could otherwise have said |
-| **all load-time refusals** | **768** | |
+| **all load-time refusals** | **769** | |
+
+si#1360 added one diagnosis around an image's `secrets:`: a value that is no variable's name, a token written there
+included (the message does not repeat it).
 
 si#1371 added two diagnoses around a `kind: file` entry's `executable:`: a value that is neither true nor false, and the
 key on an entry without `url:`, which nothing reads.

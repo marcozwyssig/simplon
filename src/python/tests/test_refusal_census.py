@@ -1828,6 +1828,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # github.com is sent no token, so the key would do nothing.
     ("artifactsection", "token_from", "is not the name of a variable"): DIAGNOSIS,
     ("artifactsection", "token_from", "is for a release asset on github.com"): DIAGNOSIS,
+    # si#1360: an image's `secrets:`, for the first of those reasons.
+    ("artifactsection", "build_secret_names", "is not the name of a variable"): DIAGNOSIS,
     ("artifactsection", "read_tag", "there is no such file"): DIAGNOSIS,
     ("artifactsection", "read_tag", "it could not be read"): DIAGNOSIS,
     ("artifactsection", "read_tag", "no line of it is"): DIAGNOSIS,

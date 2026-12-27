@@ -122,6 +122,7 @@ def check(document: Mapping[str, object], kinds: Mapping[str, str], source: str)
         entry_of = _validated(kind, body, where)
         tag_from(getattr(entry_of, "tag", None), getattr(entry_of, "tag_from", None), where)
         token_from(getattr(entry_of, "token_from", None), getattr(entry_of, "url", None), where)
+        build_secret_names(getattr(entry_of, "secrets", None), where)
         if getattr(entry_of, "executable", None) is not None and not getattr(entry_of, "url", None):
             raise ValueError(f"{where}: `executable:` is read by `build:fetch`, which fetches `url:`, and the entry writes "
                              f"none, so the key does nothing - delete it")
@@ -242,6 +243,43 @@ def fetch_secrets(document: Mapping[str, object]) -> dict[str, str]:
     return {str(name): str(body["token_from"]).strip()
             for name, body in (section.items() if isinstance(section, Mapping) else ())
             if isinstance(body, Mapping) and body.get("token_from")}
+
+
+def build_secret_names(names: Sequence[str] | None, where: str) -> tuple[str, ...]:
+    """An image's `secrets:` (si#1360), () for none. A DIAGNOSIS, `token_from`'s: a token written in the name's place,
+    which is not repeated here."""
+    for name in names or ():
+        if not _SECRET_NAME.fullmatch(name):
+            raise ValueError(f"{where}: an entry of `secrets:` is not the name of a variable (letters, digits and `_`, "
+                             f"not starting with a digit). It names the secret, never the token itself: a token "
+                             f"written into this file has to be revoked")
+    return tuple(names or ())
+
+
+def baked_images(document: Mapping[str, object]) -> frozenset[str]:
+    """The images with `platforms:`, whose push out of the builder runs their build again (si#1360)."""
+    section = document.get(SECTION)
+    return frozenset(str(name) for name, body in (section.items() if isinstance(section, Mapping) else ())
+                     if isinstance(body, Mapping) and body.get("platforms"))
+
+
+def build_secrets(document: Mapping[str, object]) -> dict[str, tuple[str, ...]]:
+    """si#1360: each image whose build is handed secrets -> their names, its own first, then those of the images its
+    `contexts:` name, which a build of several platforms bakes alongside. `check` has ruled on each name; a cycle or
+    a context that is no image is the build's to refuse."""
+    raw = document.get(SECTION)
+    section = raw if isinstance(raw, Mapping) else {}
+
+    def of(name: str, seen: tuple[str, ...]) -> tuple[str, ...]:
+        body = section.get(name)
+        if name in seen or not isinstance(body, Mapping):
+            return ()
+        beside = body.get("contexts") if body.get("platforms") or seen else ()
+        own = tuple(str(each).strip() for each in body.get("secrets") or ())
+        return own + tuple(each for dep in beside or () for each in of(str(dep), (*seen, name)))
+
+    found = {str(name): tuple(dict.fromkeys(of(str(name), ()))) for name in section}
+    return {name: names for name, names in found.items() if names}
 
 
 # The hosts that ARE GitHub Packages, and therefore the only ones GitHub's credential may be sent

@@ -1255,6 +1255,30 @@ and if the cache was pruned in between it is a second build, which this check tu
 publishing images nothing ran. An entry without `platforms:` builds and pushes with exactly the argv it
 always had.
 
+**A build that reads a private registry** (si#1360) names the secret on the image, and the Dockerfile mounts it
+for the one line that needs it:
+
+```yaml
+artifacts:
+  app:
+    kind: image
+    # registry, repository, dockerfile, context as above
+    platforms: [linux/amd64, linux/arm64]
+    secrets: [MAVEN_TOKEN]          # names, never values
+```
+
+```dockerfile
+RUN --mount=type=secret,id=MAVEN_TOKEN,env=MAVEN_TOKEN ./gradlew build
+```
+
+The value goes to docker through the environment, as a build secret: it stands in no build argument, layer,
+history entry or bake file, for whatever platform the build is. It is read from the variable of the same name; a
+derived workflow fills that from the Actions secret of the same name, for the steps that build this image and no
+others. `GITHUB_TOKEN` is the token the kernel uses anyway (the variable, else `gh`). A variable that is not set,
+or empty, is red before the build, because docker would mount an empty secret and stay green. What your own `RUN`
+line prints or writes is yours: a tool that copies the token into a file leaves it in the layer. A new value alone does
+not run a cached line again.
+
 **Was this image built from what is checked out?** (si#675) `test:image-provenance` compares labels of the
 image in the daemon with git. Your Dockerfile writes them, from the `REVISION` every build is handed:
 

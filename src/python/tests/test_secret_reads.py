@@ -415,6 +415,9 @@ PLAIN: dict[str, str] = {
 #: Reads whose name the walk cannot resolve, by (module, function), with what the name is and why its
 #: value cannot reach a sink unregistered.
 READS_DYNAMIC: dict[tuple[str, str], str] = {
+    ("simplon.tasks.image", "build_secrets"):
+        "the GITHUB_TOKEN of an image's `secrets:`, only tested for being set; every value is registered, by "
+        "`githubpackages.token` or `secrets.read` (si#1360)",
     ("simplon.tasks.dockerdisk", "_enabled"):
         "the product's own switch for the disk guard (`enabled_env`), 0 or 1; a wrong value is quoted (si#1055)",
     ("simplon.tasks.dockerdisk", "_min_free"):

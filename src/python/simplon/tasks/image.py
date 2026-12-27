@@ -133,7 +133,7 @@ from simplon.model import artifactschema
 from simplon.model.command import TaskCommand
 from simplon.manifest import results as results_mod
 from simplon.adapters import docker, github, githubpackages, hostpath, labinstance, systempackages
-from simplon.kernel import limits, log
+from simplon.kernel import limits, log, secrets
 from simplon.tasks import gitops, release as release_task, testrun, toolchain
 from simplon.adapters.labhost import BINFMT_IMAGE
 from simplon.manifest.layout import validate_relative_dir
@@ -191,6 +191,8 @@ class Image:
     #: si#1056. A further name `build:image` tags the image with on this machine, never pushed. With no registry and
     #: no repository beside it the image's only name (`local_only`).
     local: str = ""
+    #: si#1360. The names of the secrets this image's build mounts, each read from the variable of its name.
+    secrets: tuple[str, ...] = ()
 
     @property
     def local_only(self) -> bool:
@@ -419,6 +421,7 @@ def declared_image(section: Mapping, name: str, source: str, chain: tuple[str, .
         directories=_directory_contexts(entry.build_contexts or {}, entry.contexts or (), where),
         visibility=_visibility(entry.visibility or "", entry.registry or "", where),
         local=entry.local or "",
+        secrets=entry.secrets or (),
     )
 
 
@@ -832,6 +835,45 @@ _SYNTAX_DIRECTIVE = re.compile(r"\s*#\s*syntax\s*=", re.IGNORECASE)
 _READ_SCOPES = githubpackages.READ_SCOPES
 
 
+class BuildSecretMissing(Exception):
+    """A secret an image's `secrets:` names has no value here, so nothing is built (si#1360)."""
+
+
+def secret_specs(cfg: Image) -> list[str]:
+    """The build's `--secret` values: names only, so no argv and no bake file holds a value (si#1360)."""
+    return [f"id={name},env={name}" for name in cfg.secrets]
+
+
+@contextmanager
+def build_secrets(images: Iterable[Image]) -> Iterator[None]:
+    """The build with every secret of `images` in this process's environment, where docker reads it (si#1360).
+
+    AN UNSET ONE IS REFUSED HERE BECAUSE DOCKER DOES NOT. Measured 2026-12-27 with buildx 0.39.1, `docker build` and
+    `buildx bake` alike: `--secret id=X,env=X` with X unset mounts an EMPTY secret, `required=true` accepts it, and the
+    build is green. GITHUB_TOKEN is the token every kernel task uses (`githubpackages.token`: the variable, then `gh`),
+    set for the build alone where only `gh` had it."""
+    added: list[str] = []
+    try:
+        for name in dict.fromkeys(name for one in images for name in one.secrets):
+            if name == "GITHUB_TOKEN":
+                try:
+                    value = githubpackages.token()
+                except githubpackages.PackageError as absent:
+                    raise BuildSecretMissing(f"the build needs the secret {name}, and nothing was built: {absent}") from absent
+                if not os.environ.get(name):
+                    os.environ[name] = value
+                    added.append(name)
+            elif not secrets.read(name).strip():
+                raise BuildSecretMissing(
+                    f"the build needs the secret {name}, which the image's `secrets:` names, and the variable {name} is "
+                    f"not set or empty, so nothing was built: docker would mount an empty secret and say nothing. In a "
+                    f"derived workflow it comes from the Actions secret of the same name")
+        yield
+    finally:
+        for name in added:
+            os.environ.pop(name, None)
+
+
 def github_references(images: Iterable[Image], root: Path, args: Mapping[str, str]) -> list[str]:
     """Why this build may resolve an image from ghcr.io: one line per Dockerfile or build argument that names
     it, or the Dockerfile that could not be read; [] when nothing does (si#1235).
@@ -947,6 +989,8 @@ def build_image(cfg: Image, tag: str, root: Path, args: dict[str, str], dockerfi
         argv += ["--tag", cfg.local]
     for key in sorted(args):
         argv += ["--build-arg", f"{key}={args[key]}"]
+    for spec in secret_specs(cfg):
+        argv += ["--secret", spec]
     for name, directory in {**file_contexts(cfg, root), **directory_contexts(cfg, root)}.items():
         argv += ["--build-context", f"{name}={directory}"]
     # `root / "."` IS `root` - pathlib drops the segment - so the '.' the manifest may carry needs no
@@ -1153,9 +1197,9 @@ def build(name: str = "", tag: str = "", platform: str = "", archive: str = "") 
     if staging is None:
         return 1
     try:
-        with registry_login([cfg], root, args) as unauthenticated:
+        with build_secrets([cfg]), registry_login([cfg], root, args) as unauthenticated:
             rc = build_image(cfg, resolved, root, args, staged_dockerfile(staging, name, cfg))
-    except RegistryLoginRefused as refused:
+    except (RegistryLoginRefused, BuildSecretMissing) as refused:
         log.error(str(refused))
         return 1
     if rc != 0:
@@ -1953,6 +1997,8 @@ def bake_definition(cfg: Image, name: str, ref: str, derived: Mapping[str, str],
                       "platforms": list(chosen), "args": {**derived, **image_.build_args}}
         if image_.contexts or image_.files or image_.directories:
             body["contexts"] = _target_contexts(image_, derived.get(VERSION_ARG, ""), root)
+        if image_.secrets:
+            body["secret"] = secret_specs(image_)
         return body
 
     targets = {dep_name: target(dep_name, dep) for dep_name, dep in dependencies(cfg)}
@@ -2693,13 +2739,13 @@ def _build_platforms(cfg: Image, name: str, tag: str, root: Path, platform: str 
                 if cfg.contexts else ""))
     baked = [cfg, *(dep for _, dep in dependencies(cfg))]
     try:
-        with registry_login(baked, root, {f"{one.dockerfile}: {key}": value for one in baked
+        with build_secrets(baked), registry_login(baked, root, {f"{one.dockerfile}: {key}": value for one in baked
                                           for key, value in {**derived, **one.build_args}.items()}) as unauthenticated:
             rc = stream(["docker", "buildx", "bake", "--builder", BUILDER, "--file", str(path),
                          "--metadata-file", str(metadata),
                          *(platform_target(name, each) for each in chosen),
                          *([archive_target(name)] if archive is not None else [])], cwd=str(root))
-    except RegistryLoginRefused as refused:
+    except (RegistryLoginRefused, BuildSecretMissing) as refused:
         log.error(str(refused))
         return 1
     if rc != 0:
@@ -2816,7 +2862,13 @@ def _push_platforms(cfg: Image, name: str, root: Path, ref: str, derived: Mappin
     if path is None:
         return 1
     log.info(f"pushing {ref} for {', '.join(cfg.platforms)}")
-    rc = stream(["docker", "buildx", "bake", "--builder", BUILDER, "--file", str(path), name], cwd=str(root))
+    try:
+        with build_secrets([cfg, *(dep for _, dep in dependencies(cfg))]):
+            rc = stream(["docker", "buildx", "bake", "--builder", BUILDER, "--file", str(path), name], cwd=str(root))
+    except BuildSecretMissing as missing_secret:
+        log.error(f"{missing_secret}. The push takes the build out of the builder's cache, and builds again what is "
+                  f"gone from it")
+        return 1
     if rc != 0:
         advice = ("\nif the registry refused it rather than the network, the usual cause on GHCR is a "
                   "token without the package scopes:\n" + githubpackages.scope_advice()

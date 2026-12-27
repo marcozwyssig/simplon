@@ -1091,9 +1091,12 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     taxonomy = CommandTaxonomy.from_tree(tree)
     mirrored = artifactsection.mirrored_on_github(data)
     named = artifactsection.fetch_secrets(data)
+    building = artifactsection.build_secrets(data)
+    baked = artifactsection.baked_images(data)
     included = artifactsection.included_from_github(data)
-    commands = {group: {name: _reads_its_includes(_reads_its_secret(_reads_its_mirror(
-                            _command(spec, group, name, taxonomy, areas, product_tasks), mirrored), named), included)
+    commands = {group: {name: _reads_its_build_secrets(_reads_its_includes(_reads_its_secret(_reads_its_mirror(
+                            _command(spec, group, name, taxonomy, areas, product_tasks), mirrored), named), included),
+                            building, baked)
                         for name, spec in members.items()}
                 for group, members in model.groups.items()}
     for name in groups:
@@ -1792,6 +1795,8 @@ def _ci_params(value: object, where: str) -> dict[str, str | EnvValue]:
 
 #: The coordinate that fetches a declared file, and the only one a mirror's token is derived for (si#1299).
 FETCH = "build:fetch"
+#: The coordinates that run an image's build, and the only ones its `secrets:` are handed to (si#1360).
+BUILDS_AN_IMAGE: tuple[str, ...] = ("build:image", "release:image")
 #: The coordinate that builds the website, and the only one an include's token is derived for (si#1298).
 SITE = "docs:site"
 #: The coordinates whose `with: also:` names further tags of the digest they push (si#994, si#1163).
@@ -1818,6 +1823,22 @@ def _reads_its_secret(command: Command, named: Mapping[str, str]) -> Command:
     pinned = [name for name in (command.with_.get("name"), command.ci.params.get("name")) if name]
     wanted = [named[name] for name in pinned if isinstance(name, str) and name in named] if pinned else named.values()
     return replace(command, env_pass=tuple(dict.fromkeys((*command.env_pass, *wanted))))
+
+
+def _reads_its_build_secrets(command: Command, named: Mapping[str, tuple[str, ...]], baked: frozenset[str]) -> Command:
+    """`command`, with the secrets its image's `secrets:` names among its `env: pass:` names where it builds one
+    (si#1360), the way `_reads_its_secret` hands a fetch its own. `release:image` builds too, where it pushes several
+    platforms (`baked`) out of the builder and not from an archive. GITHUB_TOKEN stays out: the two tasks are
+    `token: github`, which hands it over already."""
+    if not isinstance(command, TaskCommand) or command.task not in BUILDS_AN_IMAGE:
+        return command
+    port = "consumes" if command.task == "release:image" else "produces"
+    images = [*getattr(command, port).get("image", ()), command.with_.get("name")]
+    if command.task == "release:image" and command.consumes.get("archive"):
+        return command
+    wanted = [each for name in images if isinstance(name, str) and (command.task == "build:image" or name in baked)
+              for each in named.get(name, ()) if each != "GITHUB_TOKEN"]
+    return replace(command, env_pass=tuple(dict.fromkeys((*command.env_pass, *wanted)))) if wanted else command
 
 
 def _reads_its_includes(command: Command, included: bool) -> Command:
