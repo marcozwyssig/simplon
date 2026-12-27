@@ -301,6 +301,7 @@ _WITH_ONLY = {
     ("test:image", "caches"): "a list of mappings, written in the manifest",
     ("toolchain:run", "env"): "a mapping, written in the manifest",
     ("toolchain:run", "caches"): "a list of mappings, written in the manifest",
+    ("toolchain:run", "prepare"): "a mapping of lists, written in the manifest",
 }
 #: And the one that takes a text as well as a list: it splits the text as a shell would.
 _TEXT_TOO = {("release:pin-pr", "repin")}

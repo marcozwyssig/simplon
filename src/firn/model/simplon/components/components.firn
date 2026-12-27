@@ -475,6 +475,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_buildcopy typeOf simplon.architecture.Module {
     path = "tasks.buildcopy"
   }
+  module m_tasks_uptodate typeOf simplon.architecture.Module {
+    path = "tasks.uptodate"
+  }
   module m_tasks_cachehandoff typeOf simplon.architecture.Module {
     path = "tasks.cachehandoff"
   }

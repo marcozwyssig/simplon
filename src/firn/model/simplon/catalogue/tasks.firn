@@ -3807,6 +3807,19 @@ toolchain_run typeOf simplon.pipeline.CatalogueTask {
     key = "mounts"
     help = "bind mounts `<path under the tree>:<absolute container path>[:ro]`; each path is created as the calling user before the run"
   }
+  // si#672: what a command need not do again, and what has to be there before it runs.
+  params p_inputs typeOf simplon.pipeline.TaskParam {
+    key = "inputs"
+    help = "files and directories the output is made from: nothing runs when they, the image and the line are as at the last green run and the declared output is there"
+  }
+  params p_prepare typeOf simplon.pipeline.TaskParam {
+    key = "prepare"
+    help = "`{ argv: [...], inputs: [...], makes: [...] }`: a line for the same container that runs first when its inputs changed or what it makes is not there"
+  }
+  params p_tools typeOf simplon.pipeline.TaskParam {
+    key = "tools"
+    help = "programs the image has to have; without one the command is refused by name before it starts"
+  }
   input source typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.Artifact
   }
