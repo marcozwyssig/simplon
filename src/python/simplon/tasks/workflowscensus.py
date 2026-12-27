@@ -184,12 +184,13 @@ def published(row: Row, private: bool) -> Row:
 
 def is_estate(manifest: str) -> bool:
     """Whether a manifest `classify` took says where something runs and nothing of its own: environments or carriers, and no
-    artifact built here, no suite and no task."""
+    artifact built here, no suite, no task and no command under `ci:`."""
     data = yaml.safe_load(manifest)
     artifacts = data.get("artifacts") or {}
     built = [one for one in artifacts.values()
              if not (isinstance(one, Mapping) and one.get("kind") == "image" and "dockerfile" not in one)]
-    return bool(data.get("cd") or data.get("carriers")) and not (built or data.get("suites") or data.get("tasks"))
+    commands = [phase for phase in (data.get("ci") or {}).values() if isinstance(phase, Mapping) and phase.get("commands")]
+    return bool(data.get("cd") or data.get("carriers")) and not (built or commands or data.get("suites") or data.get("tasks"))
 
 
 def _listing(get: Get, repository: str, path: str) -> list[Mapping[str, object]]:

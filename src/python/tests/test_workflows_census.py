@@ -142,6 +142,8 @@ def test_a_reason_written_in_a_private_repository_stays_there(said):
     ("cd: { environments: { home: {} } }\nartifacts: { app: { kind: image, dockerfile: Dockerfile } }\n", False),
     ("cd: { environments: { home: {} } }\nsuites: { unit: {} }\n", False),
     ("cd: { environments: { home: {} } }\ntasks: { lab: {} }\n", False),
+    ("cd: { environments: { home: {} } }\nci: { build: { commands: { app: { task: 'toolchain:run' } } } }\n", False),
+    ("cd: { environments: { home: {} } }\nci: { build: { commands: {} } }\n", True),
     ("product: swi\n", False),
 ])
 def test_an_estate_is_counted_and_not_named(monkeypatch, tmp_path, capsys, manifest, estate):
