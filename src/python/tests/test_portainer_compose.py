@@ -109,6 +109,18 @@ def test_a_value_that_would_not_arrive_is_refused_before_the_route_is_touched(be
     assert "SHOP_WORD" in str(refused.value) and value not in str(refused.value) and done == []
 
 
+@pytest.mark.parametrize("value", ["two\nlines", "a #b", "'quoted'"])
+def test_a_value_that_would_not_arrive_is_refused_before_anything_is_asked(product, calls, monkeypatch, value):
+    # arrange
+    env = product(_document(required=["SHOP_WORD"]))
+    monkeypatch.setenv("SHOP_WORD", value)
+    # act
+    with pytest.raises(portainer.PortainerError) as refused:
+        portainer.PortainerBackend().deploy(env, VERSION)
+    # assert
+    assert "SHOP_WORD" in str(refused.value) and value not in str(refused.value) and calls[1] == []
+
+
 def test_a_value_with_a_dollar_is_sent_doubled_and_read_back_as_it_was(product, calls, monkeypatch):
     # arrange
     env = product(_document(required=["SHOP_WORD"]))

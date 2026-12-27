@@ -38,7 +38,7 @@ them where one of these covers it: a package index through `DELIVERY_NEXUS_URL`,
 command that is green while what it declares under `produces:` is not there is now red in every run, and not only in a job that can
 publish (si#672). A file of an earlier run counts as there. A product that commits the page of `docs:reference` runs that command again: `toolchain:run` has
 new parameters, and there is a new task. A product with a `proxmox:` carrier that installs something commits `deploy/carriers/<carrier>.known_hosts` after its next
-`deploy carrier` (si#1410). A product with `compose:` on an environment that doubled a `$` in a value writes it once now (si#1408). When that run says the key is unchecked, compare it once with the container's console.
+`deploy carrier` (si#1410). When that run says the key is unchecked, compare it once with the container's console.
 
 **What a product can use now:**
 
@@ -120,7 +120,8 @@ volumes stay, and data in an anonymous volume is left behind, as with every depl
   the library: a missing one ends the command before it starts and is named, and a secret in `estate.yaml` is refused.
 - **`simplon init <product> --estate <library>`** (si#1149) writes those two files.
 - **`compose:` on an environment** (si#1149): the kernel sends the compose file to Portainer itself, which then needs no
-  access to a repository ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)).
+  access to a repository ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)). A value arrives as
+  given, a `$` in it included; one with a line break, a leading quote or ` #` is refused by name.
 - **`deploy up` names a missing value before it asks the registry for the version** (si#1149), and what Portainer does
   not answer is a sentence and no traceback.
 - **A stack or container of another deployment is left alone** (si#1149): `deploy up`, `down`, `stop`, `start` and
