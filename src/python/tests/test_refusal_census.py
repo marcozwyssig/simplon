@@ -332,6 +332,8 @@ BORROWS_A_READER = {
     "adapters.carrierproxy": "hands the proxy's own compose document to `portainer.deploy`; its refusals are decided on "
                              "the carrier's containers and route files, and the manifest's `proxy:` is ruled on in "
                              "`environments._proxy` (si#1338)",
+    "tasks.packageserver": "asks `outputs` where its generated files go; it refuses nothing, and what the product's lock files "
+                           "and nuget.config hold only decides whether a tool loads from the internet (si#1054)",
     "tasks.monitor": "asks `deploy._environment` which environment and `instancerecord.find` what runs there; it rules on "
                      "what docker or Portainer answered, never on the manifest (si#1015)",
     "tasks.dockerdisk": "asks `nexusproxy.config_if_declared` for the cache volume's name; every refusal on the "

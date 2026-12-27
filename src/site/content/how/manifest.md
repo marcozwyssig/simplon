@@ -5119,12 +5119,67 @@ named and stays.
 **On each machine that should use it**, set `DELIVERY_NEXUS_URL` to its address, `https://<name>`. Without it a machine loads from the
 internet, as before. The first thing that uses it is pip (si#1053): the launcher on both routes, and the venvs of the test
 suites. Each asks for one file first. When the server gives none, one line says why, and pip loads from the internet. When pip
-fails although that file came, a line names the server and pip runs once more without it. A `PIP_INDEX_URL` of your own wins.
+fails although that file came, a line names the server and pip runs once more without it. A `PIP_INDEX_URL` of your own wins. Then come
+npm, Maven, Gradle and NuGet, [below](#npm-maven-gradle-and-nuget-through-the-server).
 
 **Over plain `http://` nothing that is not checked is loaded from a server.** That is for a server simplon did not set up. pip installs
 without hashes, so with such an address it loads from the internet and says "needs HTTPS or hashes". With an authority of your own,
 `SSL_CERT_FILE` names its certificate. Use a name in the address, not a number: pip cannot do HTTPS on a number. An address with a
 login in it is refused and not shown.
+
+#### npm, Maven, Gradle and NuGet through the server
+
+On a machine with `DELIVERY_NEXUS_URL`, a `toolchain:run` command that names `npm`, `npx`, `mvn`, `mvnw`, `gradle`, `gradlew` or
+`dotnet` loads through the server (si#1054). **The product changes nothing.** The kernel first asks for one file, from a container on the
+command's own network. When none comes, one line says why, the command loads from the internet, and the end of the run says it again.
+
+| Tool | What the kernel hands over | What of the product wins or stays |
+|---|---|---|
+| npm | a global npmrc with the registry | every `.npmrc`, option and variable of the product |
+| Maven | global settings with a mirror of Maven Central (`-gs`; inside `sh -c` as `MAVEN_ARGS`, which Maven reads since 3.9 and which replaces one the image sets) | its own repositories and `settings.xml` |
+| Gradle | an init script that leads Maven Central and the plugin portal there | every other repository, the order and the filters |
+| NuGet | a copy of the product's `nuget.config` in which the address of nuget.org is replaced | every other source and the source mapping. The list of vulnerable packages still comes from nuget.org |
+
+**What the checkout checks.** The server hands out bytes; which bytes are right stands in the product's files: `integrity` in
+`package-lock.json` with `npm ci`, `gradle/verification-metadata.xml`, `contentHash` in `packages.lock.json` with `--locked-mode`. A product
+without such a file trusts the server as it trusted the public registry before. `npm install`, `npx`, Maven, and the packs the .NET SDK
+loads by itself are checked by none of them.
+
+**Over plain `http://`** only two are led there, and only when everything they load is checked:
+
+- `npm ci` as the whole line, with at most `--ignore-scripts`, `--no-audit`, `--no-fund`, `--prefer-offline` and `--omit=dev`. The lock file has a sha256 or
+  stronger for each package, and none of them runs an install script, which could load anything (`--ignore-scripts` lifts that).
+- `gradle` or `gradlew` with `verify-metadata` on, a sha256 or sha512 for each artifact, nothing under `trusted-artifacts` or `trusted-keys`, and no
+  option that weakens the check.
+
+**A command that is red** with packages of the server names the server and does not run again, since it may do more than load. A `prepare:` line
+only makes what the command needs, so it runs once more, from the internet. `DELIVERY_NEXUS_URL=` in front of a command does that for all of it.
+
+**A command that writes the server's address into a file git holds is red** and names the file, because nobody outside of the network could use it.
+`npm install` does that for each package it adds to a lock file: run it with `DELIVERY_NEXUS_URL=` in front.
+
+What loads from the internet as before:
+
+- a tool that a script of the product starts, because its name is not in the line;
+- Gradle inside `sh -c`, npm lines with `audit`, `publish` or another word for the registry itself, and a command with its own registry, `MAVEN_ARGS` in
+  `sh -c` or `RestoreConfigFile`;
+- NuGet in a product with several `nuget.config`, or with one that names a directory relative to itself;
+- a plugin in the `plugins` block of a `settings.gradle` that names no plugin repository, and what a wrapper loads to start itself;
+- a command with `network: none`, or with `--offline`: nothing is asked and nothing is said.
+
+**In an image build** only the Dockerfile can say which `RUN` line loads packages. It mounts the file it wants, and `build:image` hands it over
+as a build secret, so the address stands in no argument, layer or history entry:
+
+```dockerfile
+RUN --mount=type=secret,id=simplon-npm,target=/usr/local/etc/npmrc npm ci
+RUN --mount=type=secret,id=simplon-maven,target=/root/.m2/settings.xml mvn package
+RUN --mount=type=secret,id=simplon-gradle,target=/root/.gradle/init.d/simplon.gradle gradle build
+RUN --mount=type=secret,id=simplon-nuget,target=/root/.nuget/NuGet/NuGet.Config dotnet restore
+```
+
+Without a server the file is not there and the line loads from the internet, so do not write `required=true`. A line that does not run as root
+adds `mode=0444`. In the image of `gradle`, whose home is another one, the target is `/opt/gradle/init.d/simplon.gradle`. Over plain `http://` nothing is handed over,
+because the kernel cannot see what a `RUN` line checks. What a tool writes into the image is yours: NuGet notes beside each package in its cache where it came from.
 
 **`support nexus status`** (the task `support:nexus`) says how the server is doing: licence, components and requests
 against the limits of the edition (40,000 and 100,000 a day; above either it stores nothing new), the disk, and a file of each

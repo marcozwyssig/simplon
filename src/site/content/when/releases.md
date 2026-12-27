@@ -23,6 +23,23 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.96.0
+
+This is M4.4.
+
+**What a product has to do:** nothing. On a machine with `DELIVERY_NEXUS_URL`, a command that writes the server's address into a file git holds is now
+red; `npm install` does that when it adds a package. Run such a line with `DELIVERY_NEXUS_URL=` in front.
+
+**What a product can use now:**
+
+- **npm, Maven, Gradle and NuGet load through the network's Nexus** (si#1054) in every `toolchain:run` command, on a machine whose `DELIVERY_NEXUS_URL` names it.
+  The product changes nothing, and its own repositories stay
+  ([how](../../how/manifest/#npm-maven-gradle-and-nuget-through-the-server)). A server that does not answer costs one line, and the command loads from
+  the internet. Over plain `http://` only `npm ci` and Gradle are led there, and only when the checkout holds a hash of everything they load.
+- **An image build loads through it, too** (si#1054), when its Dockerfile mounts one of the files `build:image` offers: `simplon-npm`, `simplon-maven`,
+  `simplon-gradle` or `simplon-nuget`.
+- **The end of a run says once more what it loaded past the server** (si#1054), pip included.
+
 ## 0.95.0
 
 This is M4.3 (one package server for the network).

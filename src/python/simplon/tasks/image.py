@@ -132,9 +132,9 @@ from simplon.manifest import artifactsection, context, outputs, ports
 from simplon.model import artifactschema
 from simplon.model.command import TaskCommand
 from simplon.manifest import results as results_mod
-from simplon.adapters import docker, github, githubpackages, hostpath, labinstance, pins, systempackages
+from simplon.adapters import docker, github, githubpackages, hostpath, labinstance, nexusclient, pins, systempackages
 from simplon.kernel import limits, log, secrets
-from simplon.tasks import gitops, release as release_task, testrun, toolchain
+from simplon.tasks import gitops, packageserver, release as release_task, testrun, toolchain
 from simplon.adapters.labhost import BINFMT_IMAGE
 from simplon.manifest.layout import validate_relative_dir
 from simplon.kernel.run import Result, run, run_stream, stream
@@ -1007,7 +1007,14 @@ def _github_login_advice() -> str:
     return ("set GITHUB_TOKEN, or run `gh auth login` and `gh auth refresh -h github.com -s read:packages`")
 
 
-def build_image(cfg: Image, tag: str, root: Path, args: dict[str, str], dockerfile: Path, platform: str = "") -> int:
+def _served(server: packageserver.Server, images: Iterable[tuple[str, Image]], root: Path, network: "str | None") -> dict[str, list[str]]:
+    """The `--secret` values that lead each image's npm, Maven, Gradle and NuGet to the network's package server (si#1054). `network` is
+    where the build's RUN lines are, and so where the question is asked from."""
+    return server.for_build({name: (root / one.dockerfile).read_text(encoding="utf-8", errors="replace") for name, one in images}, network)
+
+
+def build_image(cfg: Image, tag: str, root: Path, args: dict[str, str], dockerfile: Path, platform: str = "",
+                served: Sequence[str] = ()) -> int:
     """Build the declared image under `root` and return docker's real rc.
 
     `--file` and the context are joined onto the product root rather than passed as the manifest wrote
@@ -1020,6 +1027,8 @@ def build_image(cfg: Image, tag: str, root: Path, args: dict[str, str], dockerfi
 
     `dockerfile` is the copy `stage` wrote (si#964), whose sibling `.dockerignore` keeps the declared outputs
     out of the context.
+
+    `served` are the `--secret` values of the package server (si#1054).
     """
     ref = reference(cfg, tag)
     argv = ["docker", "build", *(["--platform", platform] if platform else []), "--file", str(dockerfile), "--tag", ref]
@@ -1027,7 +1036,7 @@ def build_image(cfg: Image, tag: str, root: Path, args: dict[str, str], dockerfi
         argv += ["--tag", cfg.local]
     for key in sorted(args):
         argv += ["--build-arg", f"{key}={args[key]}"]
-    for spec in secret_specs(cfg):
+    for spec in (*secret_specs(cfg), *served):
         argv += ["--secret", spec]
     for name, directory in {**file_contexts(cfg, root), **directory_contexts(cfg, root)}.items():
         argv += ["--build-context", f"{name}={directory}"]
@@ -1242,14 +1251,18 @@ def build(name: str = "", tag: str = "", platform: str = "", archive: str = "", 
     if staging is None:
         return 1
     try:
-        with build_secrets([cfg]), registry_login([cfg], root, args) as unauthenticated:
-            rc = build_image(cfg, resolved, root, args, staged_dockerfile(staging, name, cfg), platform)
-    except (RegistryLoginRefused, BuildSecretMissing) as refused:
+        with build_secrets([cfg]), registry_login([cfg], root, args) as unauthenticated, \
+                packageserver.of(f"image '{name}'", root) as server:
+            rc = build_image(cfg, resolved, root, args, staged_dockerfile(staging, name, cfg), platform,
+                             _served(server, [(name, cfg)], root, None)[name])
+    except (RegistryLoginRefused, BuildSecretMissing, nexusclient.AddressError) as refused:
         log.error(str(refused))
         return 1
     if rc != 0:
         log.error(f"docker build failed (rc={rc}); {reference(cfg, resolved)} was not built "
                   f"(see output above)" + unauthenticated)
+        if server.used:
+            log.error(server.blamed(rc))
         return rc
     ref = reference(cfg, resolved)
     if not present_locally(ref):
@@ -2013,7 +2026,8 @@ def archive_target(name: str) -> str:
 
 
 def bake_definition(cfg: Image, name: str, ref: str, derived: Mapping[str, str], root: Path,
-                    platform: str = "", archive: Path | None = None, *, staging: Path, part: bool = False) -> dict:
+                    platform: str = "", archive: Path | None = None, *, staging: Path, part: bool = False,
+                    served: Mapping[str, Sequence[str]] | None = None) -> dict:
     """The bake file for `cfg`: its dependencies, the pushing target `name`, and one loading target per
     platform. Pure.
 
@@ -2033,6 +2047,8 @@ def bake_definition(cfg: Image, name: str, ref: str, derived: Mapping[str, str],
 
     `staging` is the directory `stage` wrote each target's Dockerfile copy into (si#964): every target bakes
     from its copy, whose sibling `.dockerignore` keeps the declared outputs out of its context.
+
+    `served` are the `--secret` values of the package server by image (si#1054). They name files, never the address.
     """
     chosen = [platform] if platform else list(cfg.platforms)
     trees = {name_: _tree_argument(image_, root, derived) for name_, image_ in ((name, cfg), *dependencies(cfg))}
@@ -2043,8 +2059,8 @@ def bake_definition(cfg: Image, name: str, ref: str, derived: Mapping[str, str],
                       "platforms": list(chosen), "args": {**derived, **trees[name_], **image_.build_args}}
         if image_.contexts or image_.files or image_.directories:
             body["contexts"] = _target_contexts(image_, derived.get(VERSION_ARG, ""), root)
-        if image_.secrets:
-            body["secret"] = secret_specs(image_)
+        if specs := [*secret_specs(image_), *(served or {}).get(name_, ())]:
+            body["secret"] = specs
         return body
 
     targets = {dep_name: target(dep_name, dep) for dep_name, dep in dependencies(cfg)}
@@ -3011,10 +3027,6 @@ def _build_platforms(cfg: Image, name: str, tag: str, root: Path, platform: str 
     staging = stage([(name, cfg), *dependencies(cfg)], root)
     if staging is None:
         return 1
-    path = write_bake(bake_definition(cfg, name, ref, derived, root, platform, archive, staging=staging, part=part), name)
-    if path is None:
-        return 1
-    metadata = path.parent / f"bake-{name}.metadata.json"
     log.info(f"building {ref} for {', '.join(chosen)}"
              + (", from " + ", ".join(context_name(dep, derived.get(VERSION_ARG, ""))
                                       for _, dep in cfg.contexts) + " built alongside"
@@ -3022,17 +3034,26 @@ def _build_platforms(cfg: Image, name: str, tag: str, root: Path, platform: str 
     baked = [cfg, *(dep for _, dep in dependencies(cfg))]
     try:
         with build_secrets(baked), registry_login(baked, root, {f"{one.dockerfile}: {key}": value for one in baked
-                                          for key, value in {**derived, **one.build_args}.items()}) as unauthenticated:
+                                          for key, value in {**derived, **one.build_args}.items()}) as unauthenticated, \
+                packageserver.of(f"image '{name}'", root) as server:
+            served = _served(server, [(name, cfg), *dependencies(cfg)], root, "host")  # the builder's network
+            path = write_bake(bake_definition(cfg, name, ref, derived, root, platform, archive, staging=staging, part=part,
+                                              served=served), name)
+            if path is None:
+                return 1
+            metadata = path.parent / f"bake-{name}.metadata.json"
             rc = stream(["docker", "buildx", "bake", "--builder", BUILDER, "--file", str(path),
                          "--metadata-file", str(metadata),
                          *(platform_target(name, each) for each in chosen),
                          *([archive_target(name)] if archive is not None else [])], cwd=str(root))
-    except (RegistryLoginRefused, BuildSecretMissing) as refused:
+    except (RegistryLoginRefused, BuildSecretMissing, nexusclient.AddressError) as refused:
         log.error(str(refused))
         return 1
     if rc != 0:
         log.error(f"docker buildx bake failed (rc={rc}); {ref} was not built for "
                   f"{', '.join(chosen)} (see output above)" + _emulation_advice(unrunnable) + unauthenticated)
+        if server.used:
+            log.error(server.blamed(rc))
         return rc
     loaded = {each: platform_reference(ref, each) for each in chosen}
     absent = [each for each in loaded.values() if not present_locally(each)]
