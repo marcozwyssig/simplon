@@ -600,6 +600,11 @@ _PANE = ("the TUI's details pane, whose `_SelectableLog.write` redacts every lin
 #: Every output primitive whose own call does not redact, by (module, function), with why its text cannot
 #: carry a secret value - or where it is redacted instead.
 UNREDACTED: dict[tuple[str, str], str] = {
+    ("simplon.cli.bootstrap", "_init_estate"): "si#1149: the launcher's template and the library named on the line",
+    ("simplon.cli.library", "log_in"):
+        "si#1149: the login itself, into the docker config `oras` and `docker` read it from, in a container that is "
+        "removed with the run",
+    ("simplon.tasks.library", "_loads"): "si#1149: the packed manifest, read back once and removed",
     ("simplon.cli.library", "product_context"):
         "si#1149: the library's manifest with the names of the estates; no value of the environment or the estate",
     ("simplon.tasks.library", "build"): "si#1149: the product, a simplon version, an image and the NAMES of secrets",

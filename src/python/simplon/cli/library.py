@@ -47,9 +47,9 @@ def root() -> Path:
 def log_in(registry: str, home: Path) -> None:
     """Leave the one login handed in where `oras` and `docker` look for it, and take it off the environment."""
     said = secrets.read(LOGIN_ENV)
-    os.environ.pop(LOGIN_ENV, None)
     if not said:
         return
+    del os.environ[LOGIN_ENV]
     if said.startswith("{"):
         held = json.loads(said)
         secrets.register(LOGIN_ENV, str(held.get("Secret") or ""))

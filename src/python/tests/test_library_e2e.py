@@ -47,7 +47,15 @@ COMPOSE = """services:
 def kernel(tmp_path_factory):
     """An image with this checkout's simplon in it."""
     work, tag = tmp_path_factory.mktemp("kernel"), f"localhost/si1149-e2e-{uuid.uuid4().hex[:8]}:v{KERNEL}"
-    subprocess.run([sys.executable, "-m", "build", "--wheel", "--outdir", str(work), str(REPOSITORY)], check=True,
+    # a copy, since a build leaves its `egg-info` beside the sources, and other tests read the version from there
+    source = work / "simplon"
+    listed = subprocess.run(["git", "ls-files", "-co", "--exclude-standard"], cwd=REPOSITORY, check=True, text=True,
+                            capture_output=True).stdout.splitlines()
+    for name in listed:
+        if (REPOSITORY / name).is_file():
+            (source / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPOSITORY / name, source / name)
+    subprocess.run([sys.executable, "-m", "build", "--wheel", "--outdir", str(work), str(source)], check=True,
                    capture_output=True, timeout=300, env={**os.environ, "SETUPTOOLS_SCM_PRETEND_VERSION": KERNEL})
     base = context.first_reference(str(REPOSITORY / "deploy/image/image.pin"))
     (work / "Dockerfile").write_text(f"FROM {base}\nCOPY *.whl /tmp/\nRUN pip install -q --no-deps --force-reinstall /tmp/*.whl\n")

@@ -1,6 +1,7 @@
 # A product's commands as a published library, run without a checkout (si#1149)
 
-Status: design, nothing built. The example product is called `shop`, its estate `home`. Sizes marked "about" are
+Status: approved by Marco on 2026-12-27 with every proposal, and built; "As built" names the differences.
+The example product is called `shop`, its estate `home`. Sizes marked "about" are
 estimates; everything under "Measured" was run.
 
 ## Decided by Marco
@@ -105,7 +106,7 @@ itself still needs what it talks to.
 | A name in `values:` that the library does not know (a typo would otherwise be silent) | diagnosis |
 | The library names no exact simplon version (at `build:library`) | diagnosis |
 | A manifest value of an estate inside the library: `build:library` refuses `values:` and a carrier's address | expression rule, decided by Marco |
-| A value the library calls secret stands in `estate.yaml` | expression rule, see the open decisions |
+| A value the library calls secret stands in `estate.yaml` | expression rule, decided by Marco |
 
 ## Measured
 
@@ -152,15 +153,38 @@ The trial used a virtual environment instead of the kernel image.
 
 Steps 1 and 2 are useful without the rest. Steps 6 and 7 are tickets in the product's and the estate's repositories.
 
-## Open decisions
+## Decided on 2026-12-27
 
-| Question | Options | Recommendation |
+Marco took every recommendation.
+
+| Question | Options | Decision |
 |---|---|---|
 | What does the first version cover? | (a) deployments through a kernel backend; (b) also a product's own lab | (a). A lab builds images from source and compares them with git, so it needs the checkout anyway |
 | How does the compose file reach Portainer? | (a) the kernel sends it out of the library; (b) it is copied into the estate's repository and Portainer clones that | (a). No copy that can drift and no repository credential in Portainer. The price: Portainer shows no commit; the instance record names the library's version and digest instead |
 | What does the operator's machine need? | (a) only docker; (b) docker or Python | (a). The kernel image fixes every dependency, a virtual environment takes what PyPI has that day |
 | A product's own Python packages | (a) from PyPI at the first start; (b) as wheels in the package | (a), pinned exactly. (b) needs one set per platform; it comes back when an estate without internet asks for it |
 | A secret written into `estate.yaml` | (a) refuse; (b) warn | (a). A secret that was committed stays in the history, and a warning comes too late |
+
+## As built, where it differs from the text above
+
+- The product named in the ticket is called suone since 2026-12-27.
+- The address of a carrier's Portainer is an ordinary name in `values:` (`<url_from>_URL`), not a `carrier:` block: the
+  manifest already derives the name, and one list is easier to fill in than two.
+- `estate.yaml` starts with `library: <registry>/<repository>`; the first `use` adds version and digest. Without a digest
+  the launcher starts nothing.
+- One launcher, `<product>.sh`. A `.cmd` for Windows is not built: nothing here can run one, and an unrun launcher is no
+  capability. It comes when an operator on Windows asks for it.
+- `build:library` takes `environments`, `describe`, `commands` and `files`; the list of what is packed stands in the
+  command's `with:`, and there is no new artifact kind (`directory` holds the wheel and a note a shell can read).
+- `build:library` also refuses a compose variable the environment does not declare, with a default or without: a default
+  in the file would be a value of an estate out of the library.
+- A stack Portainer cloned is refused by `up` with `compose:`; it is taken down once and deployed again.
+- The Portainer route that sends a text returned before the containers were up, and so before a failure was known. The
+  end-to-end test found it; `deploy up` waits now, as it does for a repository.
+- `deploy up` in a library deploys the library's own version, so the image and the library are published under one tag.
+
+Measured with a real registry, a real Portainer and a machine that had docker, curl and a shell, but no python. Still not
+measured: a private package on ghcr.io, a real credential helper, macOS.
 
 ## Rejected
 

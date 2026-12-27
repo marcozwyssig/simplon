@@ -46,7 +46,8 @@ ENTRY = artifactschema.DirectoryEntry
 TASKS = ("deploy:up", "deploy:down", "deploy:stop", "deploy:start", "deploy:version", "deploy:run",
          "monitor:status", "monitor:collect-logs")
 AREAS = ("deploy", "monitor")
-IMAGE = "ghcr.io/marcozwyssig/simplon"
+#: The kernel's published image, without a tag: the tag is the simplon the product pins.
+KERNEL_REPOSITORY = "ghcr.io/marcozwyssig/simplon"
 
 _EXACT = re.compile(r"^[A-Za-z0-9][\w.-]*(\[[^\]]*\])?==[^\s*;,]+(\s*;.+)?$")
 #: `${NAME}`, `${NAME:-text}`, `${NAME:?text}` and `$NAME` of a compose document; `$$` is a plain dollar.
@@ -137,7 +138,7 @@ def _image(simplon: str) -> str:
     pin = os.environ.get("LAUNCH_IMAGE_PIN", "").strip()
     reference = context.first_reference(pin)
     if not reference:
-        return f"{IMAGE}:v{simplon}"
+        return f"{KERNEL_REPOSITORY}:v{simplon}"
     tagged = kernelpins.tagged_in(Path(pin))
     if tagged != simplon:
         raise context.TaskRefused(

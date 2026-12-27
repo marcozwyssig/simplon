@@ -16,7 +16,7 @@ import pytest
 
 from simplon.adapters import estates
 from simplon.manifest import context, environments, manifestmodel
-from simplon.tasks import carrier, completiongen, deploy, env
+from simplon.tasks import carrier, completiongen, deploy, env, library
 
 SRC = Path(__file__).resolve().parents[1] / "simplon"
 
@@ -41,6 +41,13 @@ def _env_listing(document: dict) -> None:
     env.environments()  # reads the document the test set as the product's
 
 
+def _packing(document: dict) -> None:
+    spec = document["cd"]["environments"]["e"]
+    spec["backend"] = "portainer"
+    with pytest.raises(context.TaskRefused):    # no `compose:`, asked for after every other key it reads
+        library._environment("e", spec)
+
+
 #: Each module that calls `matrix_section`, with a call that makes it read a spec of the matrix it is handed.
 READERS = {
     "manifest.environments": lambda doc: (environments.parse_data(doc), environments.declared_backends(doc)),
@@ -49,6 +56,7 @@ READERS = {
     "tasks.carrier": lambda doc: (carrier._backends(doc), carrier.variable_roles(doc)),
     "tasks.completiongen": lambda doc: completiongen.environments_of(doc),
     "tasks.env": _env_listing,
+    "tasks.library": _packing,      # si#1149
     # si#883 beside si#880: the derived run line's `--estate` reads an environment's `estate:`.
     "adapters.estates": lambda doc: estates.ci_estate(doc, estates.EstateSpec(env_var="E", paths={}), None),
 }

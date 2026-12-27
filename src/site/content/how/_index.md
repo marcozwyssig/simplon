@@ -22,4 +22,5 @@ everything that EXPLAINS is here, and [With what](../with-what/) keeps only what
   {{< card link="running/" title="Running a command" subtitle="What you see while a command runs, where its output is kept, and how to ask for the plain version." >}}
   {{< card link="ci-hosts/" title="Preparing a CI host" subtitle="What a self-hosted runner needs before a workflow points at it: the two privileges, the docker disk, and the sweep that warns before a build dies of a full one." >}}
   {{< card link="releasing/" title="Cutting a release" subtitle="One command. Why the tag *is* the version, why it pushes one tag and not all of them, what the guard refuses - and why a push to `main` publishes nothing." >}}
+  {{< card link="library/" title="Deploying without the repository" subtitle="A product's deployment as a published library: an estate needs two files and docker." >}}
 {{< /cards >}}

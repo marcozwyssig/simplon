@@ -178,6 +178,10 @@ MODULES: dict[str, tuple[str, ...]] = {
     "cli.__init__": (),
     # si#671: hands the document to `environments.declared_backends`, which `manifest.environments` answers for.
     "cli.product": (),
+    # si#1149: hands the document on, to the environments and to the task that asks for values
+    "cli.library": (),
+    # it copies `tasks:`, a key of the tree that `manifest.load` reads, for the commands it packs
+    "tasks.library": ("cd", "artifacts"),
     "tasks.artifact": ("artifacts",),
     "tasks.asset": ("assets",),
     "tasks.githubrelease": ("artifacts",),
