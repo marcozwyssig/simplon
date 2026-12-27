@@ -40,8 +40,7 @@ whose `firn.pin` names a version keeps that version.
 - **The kernel starts firn v0.30.0** (si#1363) where a product names no version of its own; it was v0.27.1. The machine
   pulls the new image once.
 
-**Also in this release:** the kernel pins its own image of the release before (TODO-PIN-PR: the number of that pin pull
-request).
+**Also in this release:** the kernel pins its own 0.90.0 image (#1397).
 
 ## 0.90.0
 
