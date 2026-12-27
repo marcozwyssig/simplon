@@ -240,20 +240,23 @@ def _refuse_anothers(env: environments.Environment, held: "instancerecord.Held |
     when simplon did not deploy it (si#1149).
 
     NO RECORD, BUT SIMPLON'S: an older kernel deployed it, or the product had no estates then. That is named and taken
-    over, since nothing could tell it apart later either."""
+    over, since nothing could tell it apart later either. ANOTHER PRODUCT'S NAME is no refusal but a warning: a product
+    that was renamed finds its own stack like that, and could not even take it down."""
     if held is None:
         return
     product, estate = context.current().name, instancerecord.current_estate(env.name)
     way_out = ("Two deployments do not share one name on one machine: give this one another name in the manifest, or remove "
-               "the other from where it was deployed")
+               "the other from where it was deployed. If it is this one under its former name, remove it in Portainer or "
+               "docker once; named volumes stay")
     if not held.simplon:
         raise context.TaskRefused(f"{held.what} is there and was not deployed by simplon, so it was left alone. {way_out}")
     record = held.record
     for kind, theirs, ours in () if record is None else (
-            ("product", record.product, product), ("environment", record.environment, env.name),
-            ("estate", record.estate, estate)):
+            ("environment", record.environment, env.name), ("estate", record.estate, estate)):
         if theirs and ours and theirs != ours:
             raise context.TaskRefused(f"{held.what} is {kind} {theirs}'s and not {ours}'s, so it was left alone. {way_out}")
+    if record is not None and record.product != product:
+        log.warn(f"{held.what} was deployed by the product {record.product}, and this run takes it for {product}")
     if record is None or estate and not record.estate:
         log.warn(f"{held.what} carries no record of {'the estate' if record else 'who deployed it'}; this run takes it for "
                  f"{product}/{env.name}{f', estate {estate}' if estate else ''}")

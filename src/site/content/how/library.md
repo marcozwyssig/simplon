@@ -180,7 +180,7 @@ A value is taken as it is written: `0755` stays `0755`, and `no` stays `no`.
 
 **Two estates on one Portainer** need two names for their stacks, and the name comes from the library: the product
 declares an environment for each. `up`, `down`, `stop`, `start` and a command in the stack leave a stack alone that is
-recorded for another estate, environment or product, and one simplon did not deploy.
+recorded for another estate or environment, and one simplon did not deploy.
 
 **Changing the version** is `./shop.sh use v1.5.0`, a look at the diff, a commit and `up`. Another version stays in the
 cache of the machine, so going back is the same command.

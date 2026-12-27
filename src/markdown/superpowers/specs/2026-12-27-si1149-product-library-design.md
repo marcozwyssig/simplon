@@ -185,7 +185,8 @@ Marco took every recommendation.
   (`<url_from>_ENDPOINT`, `<url_from>_INSECURE`), named by `from_estate:` in the packed carrier.
 - The product's files lie in a folder of their own in the wheel, so none can take the name of the manifest there. Only
   files git tracks are packed, and of the code the modules the commands import. The build starts the library once.
-- `up`, `down`, `stop`, `start` and `run` leave a stack alone that is recorded for another estate, environment or product.
+- `up`, `down`, `stop`, `start` and `run` leave a stack alone that is recorded for another estate or environment; another
+  product is a warning, since a renamed product finds its own stack like that.
 - The Portainer route that sends a text returned before the containers were up, and so before a failure was known. The
   end-to-end test found it; `deploy up` waits now, as it does for a repository.
 - `deploy up` in a library deploys the library's own version, so the image and the library are published under one tag.

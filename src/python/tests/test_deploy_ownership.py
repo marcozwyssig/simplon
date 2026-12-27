@@ -55,8 +55,7 @@ def stack(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("word", WORDS)
 @pytest.mark.parametrize("change, said", [
-    ({"ESTATE": "cabin"}, "estate cabin"), ({"ENVIRONMENT": "uat"}, "environment uat"),
-    ({"PRODUCT": "bakery"}, "bakery")])
+    ({"ESTATE": "cabin"}, "estate cabin"), ({"ENVIRONMENT": "uat"}, "environment uat")])
 def test_a_stack_of_another_deployment_is_left_alone(stack, word, change, said):
     # arrange: a failed deployment's stack is somebody's too
     sent = stack({**RECORD, **{f"SIMPLON_DEPLOYMENT_{key}": value for key, value in change.items()}}, portainer.STATUS_FAILED)
@@ -90,6 +89,18 @@ def test_a_stack_that_does_not_say_whose_it_is_is_named_and_taken(stack, monkeyp
         deploy.up("v1.4.0")
     # assert
     assert sent and [line for line in warned if "stack shop" in line and "home" in line]
+
+
+def test_a_product_that_was_renamed_keeps_its_stack_and_hears_it(stack, monkeypatch):
+    # arrange
+    sent = stack({**RECORD, "SIMPLON_DEPLOYMENT_PRODUCT": "bakery"})
+    warned: list[str] = []
+    monkeypatch.setattr(log, "warn", warned.append)
+    # act
+    with pytest.raises(context.TaskRefused, match="that is far enough"):
+        deploy.up("v1.4.0")
+    # assert
+    assert sent and [line for line in warned if "bakery" in line and "shop" in line]
 
 
 @pytest.mark.parametrize("variables", [RECORD, None])

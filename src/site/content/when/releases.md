@@ -27,31 +27,32 @@ it is the one section held only to existing.
 
 This is M4.2 (a product's commands as a published library).
 
-**What a product has to do:** nothing; without `build:library` nothing changes. A product that wants to be deployed
-without its repository names the compose file under `compose:` in the environment instead of a `repository:`, places
+**What a product has to do:** nothing, unless an environment was renamed and kept its `stack:`: remove that stack in
+Portainer once, since `deploy up` and `down` now leave it alone. A product that wants to be deployed without its
+repository names the compose file under `compose:` in the environment instead of a `repository:`, places
 `build:library` and `release:library`, and describes each value ([how](../../how/library/)). An existing stack that
-Portainer cloned takes the file with the next `deploy up`; its named volumes stay, and data in an anonymous volume is left
-behind, as with every deployment through Portainer
+Portainer cloned takes the file with the next `deploy up`; its named volumes stay, and data in an anonymous volume is
+left behind, as with every deployment through Portainer
 ([measured](../../how/library/#a-stack-portainer-cloned-until-now)).
 
 **What changed in every release:**
 
 - **A product's deployment can be published as a library** (si#1149): `build:library` packs the deploy and monitor
   commands and the compose files, `release:library` publishes them ([how](../../how/library/)). An operator's repository
-  then holds two files, a launcher and `estate.yaml`, and the machine needs docker. No value of an estate comes out of the library: a missing one
-  ends the command before it starts and is named, and a secret in `estate.yaml` is refused.
+  then holds two files, a launcher and `estate.yaml`, and the machine needs docker. No value of an estate comes out of
+  the library: a missing one ends the command before it starts and is named, and a secret in `estate.yaml` is refused.
 - **`simplon init <product> --estate <library>`** (si#1149) writes those two files.
 - **`compose:` on an environment** (si#1149): the kernel sends the compose file to Portainer itself, which then needs no
   access to a repository ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)).
-- **`deploy up` names a missing value before it asks the registry for the version** (si#1149), and what Portainer does not
-  answer is a sentence and no traceback.
-- **A stack or container of another deployment is left alone** (si#1149): `deploy up`, `down`, `stop`, `start` and `run`
-  refuse when the record of what runs names another estate, environment or product, or when simplon did not deploy it. One
-  an older simplon deployed without a record is named, and taken over.
+- **`deploy up` names a missing value before it asks the registry for the version** (si#1149), and what Portainer does
+  not answer is a sentence and no traceback.
+- **A stack or container of another deployment is left alone** (si#1149): `deploy up`, `down`, `stop`, `start` and
+  `run` refuse when the record of what runs names another estate or environment, or when simplon did not deploy it.
+  One an older simplon deployed without a record, or another product did, is named and taken over.
 - **`deploy up` through Portainer names a container that ended with an error** (si#1149). It looks once, right after the
   start, and stays green.
-- **`context.work` is where a product's task writes** (si#1149), beside `context.root`, where it reads. In a checkout both
-  are the same directory.
+- **`context.work` is where a product's task writes** (si#1149), beside `context.root`, where it reads. In a checkout
+  both are the same directory.
 
 **Also in this release:** the kernel pins its own 0.92.0 image (TODO-PIN-PR).
 
