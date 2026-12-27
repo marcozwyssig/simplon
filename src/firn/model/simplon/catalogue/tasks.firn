@@ -1216,7 +1216,7 @@ test_image typeOf simplon.pipeline.CatalogueTask {
   }
   params p_platform typeOf simplon.pipeline.TaskParam {
     key = "platform"
-    help = "one of the image's declared `platforms:` to run; default every declared one"
+    help = "one of the image's declared `platforms:` to run, or `native` for the docker daemon's own; default every declared one"
   }
   params p_results typeOf simplon.pipeline.TaskParam {
     key = "results"
@@ -1255,6 +1255,43 @@ test_image typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// si#675: whether the image was built from the commit that is checked out, asked of the labels the product's own
+// Dockerfile writes. The label names are the product's, because the standard ones are inherited from the base image.
+test_image_provenance typeOf simplon.pipeline.CatalogueTask {
+  key = "test:image-provenance"
+  body = "simplon.tasks.imageprovenance:check"
+  help = "Check that the container image was built from this checkout"
+  details = "Compares the labels the Dockerfile writes from REVISION with git. An image without the label, or a tree with uncommitted changes, is red as `cannot tell`."
+  unattended = true
+  params p_name typeOf simplon.pipeline.TaskParam {
+    key = "name"
+    required = true
+    help = "the image to ask (normally bound with `consumes:`)"
+  }
+  params p_tag typeOf simplon.pipeline.TaskParam {
+    key = "tag"
+    help = "the tag to ask, when it is not the one the build derives"
+  }
+  params p_platform typeOf simplon.pipeline.TaskParam {
+    key = "platform"
+    help = "one of the image's declared `platforms:` to ask, or `native` for the docker daemon's own; default every declared one"
+  }
+  params p_revision typeOf simplon.pipeline.TaskParam {
+    key = "revision"
+    required = true
+    help = "the label that holds the commit, as your Dockerfile writes it from the `REVISION` build argument"
+  }
+  params p_source typeOf simplon.pipeline.TaskParam {
+    key = "source"
+    help = "the label that holds the repository's address, compared with the remote `origin`; without it only the commit is compared"
+  }
+  input image typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.Image
+    param = "name"
+    needs = simplon.vocabulary.Artifact.registry, simplon.vocabulary.Image.repository, simplon.vocabulary.Image.dockerfile, simplon.vocabulary.Image.context
+  }
+}
+
 build_image typeOf simplon.pipeline.CatalogueTask {
   key = "build:image"
   body = "simplon.tasks.image:build"
@@ -1278,7 +1315,7 @@ build_image typeOf simplon.pipeline.CatalogueTask {
   }
   params p_platform typeOf simplon.pipeline.TaskParam {
     key = "platform"
-    help = "one of the image's declared `platforms:` to build; default every declared one"
+    help = "one of the image's declared `platforms:` to build, or `native` for the docker daemon's own; default every declared one"
   }
   params p_archive typeOf simplon.pipeline.TaskParam {
     key = "archive"

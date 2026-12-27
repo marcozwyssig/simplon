@@ -737,7 +737,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 
 | key | read by | what it carries |
 | --- | --- | --- |
-| `artifacts:` | `release:artifact`, `build:nuget-pack`, `test:nuget`, `release:nuget`, `release:conan-*`, `build:maven-pack`, `release:maven`, `build:image`, `release:image`, `test:image` | one entry per artifact, each with its `kind:` (`image`, `directory`, `nuget`, `maven`, `conan`, ...) and that kind's keys - see [the kinds](../../with-what/kinds/) |
+| `artifacts:` | `release:artifact`, `build:nuget-pack`, `test:nuget`, `release:nuget`, `release:conan-*`, `build:maven-pack`, `release:maven`, `build:image`, `release:image`, `test:image`, `test:image-provenance` | one entry per artifact, each with its `kind:` (`image`, `directory`, `nuget`, `maven`, `conan`, ...) and that kind's keys - see [the kinds](../../with-what/kinds/) |
 | `assets:` | `release:asset` | one entry per set of files attached to a GitHub release, each with a `.sha256` beside it and read back by size and digest (si#685): `source:` (a glob under the product root), optional `asset_name:`, `repository:`, `tag:`, `title:` and `notes:` (the last two only for a release it creates), and `draft:`. Without `draft:` the step attaches to the one release the tag names, draft or published, and creates a published one when there is none. With `draft: true` it attaches only to the one draft `release:github-draft` made: it never creates a release and never touches a published one, so a missing draft (or one the listing does not show yet) is red and says whether it found no release or only a published one. `asset_name:` and `source:` may say `{tag}`, and `{os}` (`linux`, `darwin`, `windows`), `{arch}` (`amd64`, `arm64`) and `{exe}` (`.exe` on Windows, else empty), which the host it runs on fills in, so one entry names every runner's binary: `firn-{tag}-{os}-{arch}{exe}`. A same-named asset is replaced, so matrix cells whose `asset_name:` (or file name) does not carry `{os}`/`{arch}` replace each other's file on the one release, and only the last cell's survives. `source:` is relative to the product root; an absolute one is refused |
 | `build:` | `build:cmake-files`, `build:dotnet-solution` | `targets:`, the dependency edges between build targets that a directory layout cannot show |
 | `carriers:` | the environment selector | one entry per thing an environment is realised ON: its `proxmox:` node and kind, the `portainer:` on it, the shared `proxy:` in that Portainer (si#1338), and a self-hosted actions `runner:` |
@@ -1244,7 +1244,9 @@ loads each platform into the daemon under its own reference - `ghcr.io/example/a
 tags the host's own platform under the plain reference too, so anything that runs the image by name still
 does. `build:image` and `test:image` both take `platform:` to work on one declared platform only - pin
 `platform: linux/amd64` with `with:` on the commands a developer and CI run every day, so they stay one
-native build on a host with no emulator. `release:image` refuses until every declared platform has been
+native build on a host with no emulator. `platform: native` (si#675) is the docker daemon's own platform,
+read when the command runs and said, so one manifest serves an amd64 and an arm64 machine; a daemon that
+does not say which it has, or an image not declared for it, is red. `release:image` refuses until every declared platform has been
 built: run `build image` without `platform:` before it. It then pushes **one manifest list**, fetches the
 index from the registry and looks for every declared platform in it - a tag that resolves but lost a
 platform is red - and holds each platform's manifest digest against the one the build recorded. The push
@@ -1252,6 +1254,26 @@ re-runs the bake; with the builder's cache warm that is an export of exactly the
 and if the cache was pruned in between it is a second build, which this check turns red instead of
 publishing images nothing ran. An entry without `platforms:` builds and pushes with exactly the argv it
 always had.
+
+**Was this image built from what is checked out?** (si#675) `test:image-provenance` compares labels of the
+image in the daemon with git. Your Dockerfile writes them, from the `REVISION` every build is handed:
+
+```dockerfile
+ARG REVISION
+LABEL com.example.app.revision=$REVISION
+```
+
+```yaml
+provenance:
+  task: "test:image-provenance"
+  consumes: { image: app }
+  with: { revision: com.example.app.revision }   # optional: source: <the label with the repository's address>
+```
+
+Another commit is red, and both are named. An image without the label, a tree with uncommitted changes and a
+checkout with no commit are red as "cannot tell". Use a label name of your own: the standard
+`org.opencontainers.image.revision` is inherited from the base image and then names a commit of the base.
+With `platforms:` every platform is asked, or the one `platform:` names.
 
 **A base image on ghcr.io** (si#1235). When the Dockerfile of the build, or of a context baked alongside,
 names the host `ghcr.io` (bare, with a path or with a port) on a line that is not a comment, or in its

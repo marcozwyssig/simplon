@@ -343,6 +343,9 @@ BORROWS_A_READER = {
                           "testrun reads and refuses on itself; this module rules on the junit files on disk, "
                           "never on the manifest (si#679); its one refusal, an empty `not_started` mark, is "
                           "decided on a `with:` value and is class B (si#1052)",
+    "tasks.imageprovenance": "asks `image._declared_for` for the image, whose refusals are `image`'s; it rules on the "
+                             "labels docker answers with and on git, and its one refusal, no `revision`, is decided on "
+                             "a `with:` value and is class B (si#675)",
     "tasks.nexus": "`nexus` is a thin task over `nexusproxy.dispatch`, which reads the `nexus:` section "
                    "itself and is the module the census accounts for; this module raises nothing",
     "tasks.releasepipeline": "`_to_job` hands `workflowgen._release_archive` the `suites: reports:` directory it "

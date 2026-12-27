@@ -35,6 +35,7 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         "test:image": (P("image", "input", "image", "name", IMAGE_NEEDS),
                        P("source", "input", "directory", "", ("path",)),
                        P("test-result", "output", "test-result", "results", ("path",))),
+        "test:image-provenance": (P("image", "input", "image", "name", IMAGE_NEEDS),),  # si#675
         # si#552: the file port binds `file`, the image port keeps `name`
         "build:image-file": (P("image", "input", "image", "name", IMAGE_NEEDS),
                              P("file", "output", "file", "file", ("path",))),

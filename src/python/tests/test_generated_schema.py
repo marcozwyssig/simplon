@@ -91,7 +91,7 @@ def test_every_reader_names_a_catalogue_coordinate_a_kind_and_needs_of_that_kind
              for c, needs in artifactschema.NEEDS.items()}
 
     # assert
-    assert len(artifactschema.READERS) == 23
+    assert len(artifactschema.READERS) == 24
     assert unknown == []
     assert set(artifactschema.READERS.values()) <= set(artifactschema.REFINES)
     assert set(artifactschema.NEEDS) == set(artifactschema.READERS)
@@ -103,6 +103,7 @@ def test_a_reader_needs_what_its_body_checked_before_si344_b2():
     # act / assert: the needs moved out of the five task modules (Task 5 deletes their presence checks)
     assert artifactschema.NEEDS == {
         "test:image": ("registry", "repository", "dockerfile", "context"),
+        "test:image-provenance": ("registry", "repository", "dockerfile", "context"),  # si#675
         "build:image": ("registry", "repository", "dockerfile", "context"),
         "build:fetch": ("path", "url", "sha256"),
         "build:compile": ("path", "platform"),

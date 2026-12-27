@@ -199,7 +199,7 @@ class Image:
 
 
 #: si#1056: the tasks an image with only a `local:` name is for. `release:image` has nowhere to push it.
-LOCAL_READERS = ("build:image", "test:image")
+LOCAL_READERS = ("build:image", "test:image", "test:image-provenance")
 
 #: si#1127: the one registry whose packages have a linked repository and a visibility to ask about.
 GHCR = "ghcr.io"
@@ -550,8 +550,12 @@ def run_platforms(name: str, declared: Sequence[str]) -> dict[str, list[tuple[st
             if not (isinstance(spec, TaskCommand) and spec.task == "test:image"
                     and name in spec.consumes.get("image", ())):
                 continue
-            pinned = spec.with_.get("platform")
-            for platform in ((str(pinned),) if pinned else declared):
+            pinned = str(spec.with_.get("platform") or "")
+            if pinned == NATIVE:
+                pinned = next(iter(_carrying(declared, _native_platform())), "")
+                if not pinned:
+                    continue    # the daemon did not say, or the image has none for it: `smoke` answers that
+            for platform in ((pinned,) if pinned else declared):
                 out.setdefault(platform, []).append((group, command))
     return out
 
@@ -1066,7 +1070,8 @@ def build(name: str = "", tag: str = "", platform: str = "", archive: str = "") 
     `platform` builds ONE of the declared `platforms:` (si#347, fix round 1). Without it a multi-platform
     image is built for every declared platform, which is what a release needs; with it, the everyday
     "build the image I can run here" stays one native build on a host with no emulator, and a product
-    pins it per command - firn's CI and devcontainer with `platform: linux/amd64`.
+    pins it per command - firn's CI and devcontainer with `platform: linux/amd64`. `platform: native` (si#675) is
+    the docker daemon's own platform, so one command serves an amd64 and an arm64 machine.
 
     `archive` names the `directory` artifact (bound with `produces: { archive: ... }`) a build of every
     declared platform also writes the OCI archive of the index into, with its digests (si#789). A
@@ -1074,7 +1079,7 @@ def build(name: str = "", tag: str = "", platform: str = "", archive: str = "") 
     """
     cfg, root = _declared_for(name, "build:image")
     archive_dir = _archive_directory(context.current().manifest_data(), archive, root) if archive else None
-    if not _platform_declared(cfg, name, platform):
+    if platform != NATIVE and not _platform_declared(cfg, name, platform):
         return 1
     if archive and not cfg.platforms:
         log.error(f"`archive: {archive}` was bound, but image '{name}' declares no `platforms:` - a "
@@ -1132,6 +1137,10 @@ def build(name: str = "", tag: str = "", platform: str = "", archive: str = "") 
     if cfg.local_only and tag:
         log.info(f"image '{name}' is only ever {cfg.local}: {tag} does not name it, and is only its VERSION if it is a "
                  f"release version")
+    chosen = _said_platform(cfg, name, platform)
+    if chosen is None:
+        return 1
+    platform = chosen
     if cfg.platforms:
         if not _runnable_where_it_is_run(cfg, name, (platform,) if platform else cfg.platforms):
             return 1
@@ -1266,8 +1275,10 @@ def smoke(name: str = "", tag: str = "", argv: str = "", mount: str = "", expect
     resolved = resolve_tag(cfg, tag, build_arguments(cfg, root, tag).get(VERSION_ARG, ""))
     ref = reference(cfg, resolved)
     expected = expand_tag(expect, resolved)
-    if not _platform_declared(cfg, name, platform):
+    chosen = _said_platform(cfg, name, platform)
+    if chosen is None or not _platform_declared(cfg, name, chosen):
         return 1
+    platform = chosen
     if timeout <= 0:
         log.error(f"`timeout: {timeout}` is no limit, and a run without one has no verdict; give `timeout:` "
                   f"in seconds, greater than 0, or leave it out for {SMOKE_TIMEOUT}")
@@ -2247,6 +2258,41 @@ def _contexts_in_the_daemon(cfg: Image, name: str, version: str) -> bool:
                       f"try to pull an image that was never published")
             return False
     return True
+
+
+#: si#675: the `platform:` that stands for the docker daemon's own.
+NATIVE = "native"
+
+
+def _carrying(declared: Iterable[str], native: str) -> list[str]:
+    """The declared platforms a daemon of platform `native` runs by itself: that one, or, because a daemon names no
+    variant, those that add one to it. Pure."""
+    return [each for each in declared if native and (each == native or each.startswith(native + "/"))]
+
+
+def _said_platform(cfg: Image, name: str, platform: str) -> str | None:
+    """`platform`, with `native` read as the daemon's own (si#675), which is said; None after saying why there is no
+    answer. An image without `platforms:` is built for the daemon's platform anyway: ""."""
+    if platform != NATIVE:
+        return platform
+    native = _native_platform()
+    if not native:
+        log.error(f"image '{name}': `platform: {NATIVE}` is the docker daemon's own platform, and the daemon did not "
+                  f"say which it has (`docker version`), so nothing was done. Name the platform")
+        return None
+    if not cfg.platforms:
+        log.info(f"image '{name}': `platform: {NATIVE}` is {native} on this docker daemon")
+        return ""
+    found = _carrying(cfg.platforms, native)
+    if len(found) != 1:
+        log.error(f"image '{name}' is not built for {native}, the platform `platform: {NATIVE}` stands for on this "
+                  f"docker daemon; its declared platforms are {', '.join(cfg.platforms)}" if not found else
+                  f"image '{name}': `platform: {NATIVE}` is {native} on this docker daemon, and {', '.join(found)} "
+                  f"are declared: name the one you mean")
+        return None
+    log.info(f"image '{name}': `platform: {NATIVE}` is {native} on this docker daemon"
+             + (f", built as {found[0]}" if found[0] != native else ""))
+    return found[0]
 
 
 def _platform_declared(cfg: Image, name: str, platform: str) -> bool:
