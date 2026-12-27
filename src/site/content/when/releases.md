@@ -48,7 +48,8 @@ volumes stay, and data in an anonymous volume is left behind, as with every depl
 - **`simplon init <product> --estate <library>`** (si#1149) writes those two files.
 - **`compose:` on an environment** (si#1149): the kernel sends the compose file to Portainer itself, which then needs no
   access to a repository ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)). A value arrives as
-  given, a `$` in it included; one with a line break, a leading quote or ` #` is refused by name.
+  given, a `$` in it included; one with a line break, a leading quote or ` #` is refused
+  by name, and blanks at either end are cut off.
 - **`deploy up` names a missing value before it asks the registry for the version** (si#1149), and what Portainer does
   not answer is a sentence and no traceback.
 - **A stack or container of another deployment is left alone** (si#1149): `deploy up`, `down`, `stop`, `start` and
@@ -60,7 +61,7 @@ volumes stay, and data in an anonymous volume is left behind, as with every depl
   start, and stays green.
 - **A generated workflow has no id that GitHub refuses** (si#1411): with `handoffs: cache` and long names of jobs and
   artifacts a step id reached 100 characters, and the workflow never started. A long one is cut and carries a digest
-  now, and any id over 99 characters is refused when the file is written. Ids that fit are what they were. The way out
+  now, and any id over 99 characters is refused when the file is written. Shorter ids are what they were. The way out
   for a product that had this: bump, run `support github workflows`, commit.
 - **`context.work` is where a product's task writes** (si#1149), beside `context.root`, where it reads. In a checkout
   both are the same directory.

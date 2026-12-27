@@ -175,7 +175,8 @@ export BOX_TOKEN=... SHOP_PASSWORD=...
 ```
 
 A value is taken as it is written: `0755` stays `0755`, `no` stays `no`, and `a$b` arrives as `a$b`. For an environment on Portainer, one that starts with a
-quote, or has a line break or a ` #` in it, would not arrive as it is, so `up` refuses it by name.
+quote, or has a line break or a ` #` in it, would not arrive as it is, so `up` refuses it by name. Blanks at either end are
+cut off, as from every value the kernel reads.
 
 | of Portainer, beside `BOX_URL` and `BOX_TOKEN` | |
 |---|---|
