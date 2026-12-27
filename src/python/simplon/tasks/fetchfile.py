@@ -328,6 +328,11 @@ def _fetched_from(path: Path) -> str:
         return ""
 
 
+def _other(recorded: str) -> str:
+    """A record that names none of the declared urls, for a message. Never its text: the file may come out of a cache."""
+    return "another url" if recorded else "no recorded url"
+
+
 def _either(sources: tuple[str, ...]) -> str:
     return " or ".join(sources)
 
@@ -345,9 +350,9 @@ def _restore(cached: Path, spec: File, dest: Path, sources: tuple[str, ...]) -> 
         return False, f"the download cache held nothing at {cached}"
     recorded = _fetched_from(cached)
     if recorded not in sources:
-        log.info(f"the download cache holds {cached} for {recorded or 'no recorded url'}, "
+        log.info(f"the download cache holds {cached} for {_other(recorded)}, "
                  f"not {_either(sources)}; the url is fetched so the checksum rules on what it serves now")
-        return False, f"the download cache held {cached} for {recorded or 'no recorded url'}, not this url"
+        return False, f"the download cache held {cached} for {_other(recorded)}, not this url"
     copy: Path | None = None
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -484,7 +489,7 @@ def _delivered(name: str, spec: File, where: str, root: Path, credential: Creden
             return 0
         else:
             log.info(f"{spec.path} has the declared sha256 and was verified against "
-                     f"{recorded or 'no recorded url'}, not {_either(sources)}; the url is fetched so the checksum "
+                     f"{_other(recorded)}, not {_either(sources)}; the url is fetched so the checksum "
                      f"rules on what it serves now")
     cache = cache_dir()
     cached = cache / spec.sha256 / dest.name if cache is not None else None

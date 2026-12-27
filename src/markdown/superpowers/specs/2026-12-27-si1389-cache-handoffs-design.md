@@ -78,14 +78,21 @@ program of ours keeps the entry as it came and gives `tar` an empty archive. Fou
 4. **Take**: decompresses the entry in the runner's temp directory, lists it, compares the list with the one expected name,
    takes that file as a stream and compares its sha256. Then the checks of si#1311 follow.
 
+- **No name is taken from an entry.** What it lists is only compared with names this machine computed itself.
+- **What is unpacked is bounded**: a hand-off by the size the producing job handed on beside the sha256, a download by
+  2 GiB, the most GitHub takes as one release asset. A larger one is refused.
+- **Nothing of an entry stays on the disk**, however the last step ends. That step runs whenever the check was green, also
+  after a fetch that failed, and gives the job its real zstd back. A fetch that broke off with part of an entry kept, by a
+  full disk for example, is said in a line of its own.
+
 - **Rejected: a filter that passes the entry on when its listing is right.** `tar` would then read it again, and whether two
-  programs read one archive alike would matter. Now the listing only decides what is said; the sha256 is over the very
-  bytes that go on.
+  programs read one archive alike would matter. The sha256 is over the very bytes that go on.
 - **Rejected: fetching without the action.** The cache service's interface is not documented for others, and has changed once.
 - **The small program is switched on by a file**, not by a variable: bsdtar starts it without any environment (measured with
   bsdtar 3.7.4). Outside the two steps it is the real zstd.
 - **It answers the question for the version itself.** Without an answer the action would take gzip and look for another entry.
 - **Windows:** the action calls `zstd -d` there, through the tar of Git for Windows. Without that tar the check is red.
+  The action finds only a `zstd.exe` there, so nothing else counts as zstd.
 
 Measured on 2026-12-27 with the action's own bundle (v4, restore) against a local service, zstd through docker: an entry with the
 one file arrives; an entry with anything more is red, and nothing of it is written, with and without debug logging. The
@@ -94,9 +101,9 @@ unpacking it inside the fetch took about 25 s. The entry is never on disk more t
 
 **The download cache of a host job** (si#1265) goes the same four steps, with or without `handoffs: cache`. Its entry is a
 directory with the file and its record. It is taken only when it lists that directory and those two names, once each. The
-directory's own name differs per system (absolute on Windows, where the tool cache is on another drive than the checkout)
-and is only compared; the files are written into this machine's download cache by name. `build:fetch` rules on the sha256 as
-before. Nothing here is a verdict: a refused entry is a warning and the file is downloaded, a miss says nothing, and a
+directory's name differs per system (relative to the checkout, or absolute on Windows, where the tool cache is on another
+drive), so the step computes it from the two paths as the action does. The files are written into this machine's
+download cache by name. `build:fetch` rules on the sha256 as before. Nothing here is a verdict: a refused entry is a warning and the file is downloaded, a miss says nothing, and a
 machine that would not keep the entry whole restores none and saves none. A refused entry stays in the way until it is
 deleted, because an entry cannot be written twice; the warning says so.
 

@@ -346,6 +346,107 @@ def test_an_entry_that_cannot_be_read_is_red(tmp_path, cache, zstd):
     assert _tree(consumer.ws) == []
 
 
+def _left(job):
+    """What the steps left of an entry, which can be larger than a gigabyte."""
+    return sorted({path.name for path in (job.temp / "simplon-whole").iterdir()} - {"zstd", "unzstd"}
+                  | {path.name for path in job.temp.glob("simplon-received-*")} | {
+                      path.name for path in job.temp.glob("simplon-unpack.*")})
+
+
+@pytest.mark.parametrize("held", ["the file", "another", "more", "unreadable"])
+def test_nothing_of_an_entry_stays_on_the_disk(tmp_path, cache, zstd, held):
+    # arrange
+    _, needs = _sent(tmp_path, cache)
+    (entry,) = cache.iterdir()
+    if held == "unreadable":
+        entry.write_bytes(entry.read_bytes()[:700])
+    elif held != "the file":
+        _packed(entry, [(HELD, b"another"), *([("more.txt", b"x")] if held == "more" else [])])
+    consumer = Runner(tmp_path, "consumer", cache, needs)
+
+    # act
+    done = consumer.all(_parts()[2])
+
+    # assert
+    assert done == (4, held == "the file") and _left(consumer) == []
+
+
+def test_an_archive_the_unpacking_refuses_does_not_stay_either(tmp_path, cache, zstd):
+    # arrange: the file is the one handed on, and the declared path is not in it
+    _, needs = _sent(tmp_path, cache)
+    consumer = Runner(tmp_path, "consumer", cache, needs)
+    steps = _parts()[2]
+    steps[3]["env"]["HANDOFF_PATH"] = "build/other"
+
+    # act / assert
+    assert consumer.all(steps) == (4, False) and "it holds no build/other" in consumer.said
+    assert _left(consumer) == []
+
+
+def test_an_entry_larger_than_what_was_handed_on_is_red(tmp_path, cache, zstd):
+    # arrange
+    _, needs = _sent(tmp_path, cache)
+    (entry,) = cache.iterdir()
+    _packed(entry, [(HELD, b"\0" * 5_000_000)])
+    consumer = Runner(tmp_path, "consumer", cache, needs)
+
+    # act / assert
+    assert consumer.all(_parts()[2]) == (4, False)
+    assert re.search(r"::error::the hand-off app-checked from test cannot be read, .* larger than the 10240 bytes", consumer.said)
+
+
+def test_a_fetch_that_broke_off_says_so_and_leaves_nothing(tmp_path, cache, zstd):
+    # arrange: the disk was full while the entry was kept, and the action is green without a hit
+    _, needs = _sent(tmp_path, cache)
+    consumer = Runner(tmp_path, "consumer", cache, needs)
+    look_up, check, _, take = _parts()[2]
+    consumer.all([look_up, check])
+    (consumer.temp / "simplon-whole" / "entry.part").write_text("half")
+
+    # act / assert
+    assert consumer.run(take) != 0
+    assert "::error::the hand-off app-checked from test was found, and its fetch broke off" in consumer.said
+    assert _left(consumer) == []
+
+
+def test_a_check_that_breaks_off_leaves_the_real_zstd(tmp_path, cache, zstd):
+    # arrange: no directory for the small archive
+    _, needs = _sent(tmp_path, cache)
+    consumer = Runner(tmp_path, "consumer", cache, needs)
+    look_up, check, *_ = _parts()[2]
+    consumer.run(look_up)
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "mktemp").write_text("#!/bin/sh\nexit 1\n")
+    (broken / "mktemp").chmod(0o755)
+    consumer.path = f"{broken}:{consumer.path}"
+
+    # act / assert
+    assert consumer.run(check) != 0 and _left(consumer) == []
+
+
+def test_the_step_after_a_fetch_runs_however_the_fetch_ended():
+    # act
+    made = [each.body for each in cachehandoff.receive("app", "build/app", job="test", unpack="")]
+
+    # assert: it is what switches the kept entry off
+    assert [step.get("if") for step in made[:3]] == [None] * 3
+    assert made[3]["if"] == "${{ always() && steps.handoff-test-app-kept.outcome == 'success' }}"
+
+
+@pytest.mark.parametrize("side", [1, 2])
+def test_a_zstd_the_action_does_not_see_on_windows_is_red(tmp_path, cache, zstd, side):
+    # arrange: a `zstd` without the ending
+    _, needs = _sent(tmp_path, cache)
+    job = Runner(tmp_path, "windows", cache, needs)
+    step = _parts()[side][0]
+    step["env"]["RUNNER_OS"] = "Windows"
+
+    # act / assert
+    assert job.run(step) != 0
+    assert "::error::the hand-off app-checked needs zstd on this Windows machine" in job.said
+
+
 def test_the_fetch_does_not_run_when_the_cache_action_would_unpack_the_entry_itself(tmp_path, cache, zstd):
     # arrange: another program of that name comes first on PATH after the look-up
     _, needs = _sent(tmp_path, cache)
@@ -395,7 +496,8 @@ def test_a_condition_does_not_let_the_fetch_run_after_a_red_check():
     assert [step.get("if") for step in made] == [
         "${{ always() || failure() }}",
         "${{ (always() || failure()) && steps.handoff-test-app-asked.outcome == 'success' }}",
-        *2 * ["${{ (always() || failure()) && steps.handoff-test-app-kept.outcome == 'success' }}"]]
+        "${{ (always() || failure()) && steps.handoff-test-app-kept.outcome == 'success' }}",
+        "${{ always() && steps.handoff-test-app-kept.outcome == 'success' }}"]
 
 
 def test_two_hand_offs_in_one_job_each_arrive(tmp_path, cache, zstd):
@@ -409,8 +511,12 @@ def test_two_hand_offs_in_one_job_each_arrive(tmp_path, cache, zstd):
         assert consumer.all(_parts()[2]) == (4, True), consumer.said
 
 
-@pytest.mark.parametrize("handed", ["", "simplon-handoff/1/ci/1/app-checked " + "a" * 64,
-                                    f"simplon-handoff/{RUN}/ci/1/app-checked short"])
+KEY = f"simplon-handoff/{RUN}/ci/1/app-checked"
+
+
+@pytest.mark.parametrize("handed", ["", "simplon-handoff/1/ci/1/app-checked " + "a" * 64 + " 5", f"{KEY} short 5",
+                                    f"{KEY} {'a' * 64}", f"{KEY} {'a' * 63}- 5", f"{KEY} {'a' * 64} -5",
+                                    f"{KEY} {'a' * 64} 05", f"{KEY} {'a' * 64} 5 6"])
 def test_an_output_that_names_no_archive_of_this_run_is_red(tmp_path, cache, zstd, handed):
     # act
     consumer = Runner(tmp_path, "consumer", cache, {"test": {"handoff-app-checked": handed}})
@@ -689,6 +795,10 @@ def _fetched(job):
     (held / "j.zip.url").write_text(URL + "\n")
 
 
+def _under(at):
+    return [_directory(at), (f"{at}/j.zip", ZIP), (f"{at}/j.zip.url", b"u")]
+
+
 def _saved(tmp_path, cache):
     """The entry an earlier run saved, and the names it holds."""
     first = Runner(tmp_path, "first", cache)
@@ -725,8 +835,10 @@ def test_a_download_an_earlier_run_saved_is_in_the_download_cache_again(tmp_path
     lambda at: [_directory(at), (f"{at}/j.zip", ZIP), (f"{at}/j.zip", ZIP), (f"{at}/j.zip.url", b"u")],
     lambda at: [_directory(at), (f"{at}/j.zip", ZIP)],
     lambda at: [_directory("other"), ("other/j.zip", ZIP), ("other/j.zip.url", b"u")],
+    lambda at: _under(f"other/simplon/dist/{SHA}"),
+    lambda at: _under(f"-second/simplon/dist/{SHA}"),
     lambda at: [],
-], ids=["beside", "last", "first", "twice", "no-record", "other", "empty"])
+], ids=["beside", "last", "first", "twice", "no-record", "other", "other-parent", "dash", "empty"])
 def test_a_download_entry_with_other_names_is_not_taken_and_says_so(tmp_path, cache, zstd, held):
     # arrange
     entry, names = _saved(tmp_path, cache)
@@ -742,6 +854,50 @@ def test_a_download_entry_with_other_names_is_not_taken_and_says_so(tmp_path, ca
     assert "::warning::the download cache for jdk does not hold exactly the expected files" in second.said
     assert "::error::" not in second.said
     assert not second.tools.exists() and not list(second.ws.parent.rglob("more.txt"))
+    assert _left(second) == []
+
+
+@pytest.mark.parametrize("ws, tools, said", [
+    ("/a/work/r/r", "/a/tools", "../../../tools/"), ("/a/r", "/opt/tools", "../../opt/tools/"),
+    ("/a/r", "/a/r/tools", "tools/"), ("D:\\a\\r\\r", "C:\\tools\\windows", "C:/tools/windows/"),
+    ("D:\\a\\r\\r", "D:\\tools", "../../../tools/")])
+def test_the_name_of_the_directory_is_computed_as_the_action_computes_it(ws, tools, said):
+    """The right column is what node's `path.relative` gives, which the action names a path with (asked 2026-12-27)."""
+    # arrange
+    script = cachehandoff.DOWNLOAD_TAKE_SCRIPT
+    script = script[script.index('from="${GITHUB_WORKSPACE%/}"'):script.index("held=")] + 'printf "%s" "$at"'
+
+    # act
+    out = subprocess.run(["bash", "-eu", "-c", script], capture_output=True, text=True, env={
+        "PATH": os.environ["PATH"], "GITHUB_WORKSPACE": ws, "RUNNER_TOOL_CACHE": tools, "SHA256": "s",
+        "RUNNER_OS": "Windows" if ":" in ws else "Linux"})
+
+    # assert
+    assert out.stdout == f"{said}simplon/dist/s", out.stderr
+
+
+def test_a_download_entry_over_the_ceiling_is_not_taken(tmp_path, cache, zstd):
+    # arrange
+    _saved(tmp_path, cache)
+    second = Runner(tmp_path, "second", cache)
+    steps = _downloads()[0]
+    steps[3]["run"] = steps[3]["run"].replace(str(cachehandoff.DOWNLOAD_MOST), "2000")
+
+    # act / assert
+    assert second.all(steps) == (4, False) and "or unpacks to more than 2000 bytes" in second.said
+    assert not second.tools.exists() and _left(second) == []
+
+
+def test_a_download_whose_fetch_broke_off_says_so(tmp_path, cache, zstd):
+    # arrange
+    job = Runner(tmp_path, "first", cache)
+    ready, check, _, take = _downloads()[0]
+    job.all([ready, check])
+    (job.temp / "simplon-whole" / "entry.part").write_text("half")
+
+    # act / assert
+    assert job.run(take) != 0
+    assert "::warning::the download cache for jdk was found, and its fetch broke off" in job.said and _left(job) == []
 
 
 def test_a_machine_that_would_not_keep_the_entry_restores_none_and_saves_none(tmp_path, cache):
@@ -757,7 +913,8 @@ def test_a_machine_that_would_not_keep_the_entry_restores_none_and_saves_none(tm
     assert done == (1, False) and "::warning::the download cache for jdk needs zstd" in job.said
     ready, kept, restore, take = [step["id"] for step in before]
     assert before[1]["if"] == f"${{{{ steps.{ready}.outcome == 'success' }}}}"
-    assert before[2]["if"] == before[3]["if"] == f"${{{{ steps.{kept}.outcome == 'success' }}}}"
+    assert before[2]["if"] == f"${{{{ steps.{kept}.outcome == 'success' }}}}"
+    assert before[3]["if"] == f"${{{{ always() && steps.{kept}.outcome == 'success' }}}}"
     assert after[0]["if"] == (f"${{{{ always() && steps.{kept}.outcome == 'success' "
                               f"&& steps.{restore}.outputs.cache-hit != 'true' }}}}")
 
@@ -836,7 +993,7 @@ def test_the_test_results_of_every_job_and_cell_reach_the_report(tmp_path, cache
 def test_a_missing_test_result_is_a_warning_and_the_report_is_still_made(tmp_path):
     # act
     jobs = _cached(_UNIT_ON_TWO, tmp_path)["ci.yml"]["jobs"]
-    taking = [step for step in jobs["test-report"]["steps"] if "needs." in str(step.get("if"))]
+    taking = [step for step in jobs["test-report"]["steps"] if re.search(r"needs\.|-kept\.", str(step.get("if")))]
 
     # assert
     assert len(taking) == 12 and all(step["continue-on-error"] is True for step in taking)

@@ -32,7 +32,7 @@ that entry, or the load refuses it by name: `{}`, and also one that only wrote `
 that uses `support git submodules` places it: `support: groups: git: commands: submodules: { task: "vcs:submodules" }`. An
 entry that names the task and `hidden: true` loads as before, and can go. A product with `handoffs: cache`,
 or with a derived job on a GitHub-hosted platform cell that fetches a toolchain file, runs `support github workflows` and
-commits the result: only the new workflow has the checks below.
+commits the result.
 
 **What changed in every release:**
 

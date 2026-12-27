@@ -9,7 +9,7 @@ ago.
 
 WHAT EACH SIDE DOES
 - The producing job packs the declared path, saves the archive and ASKS whether the cache has it: `actions/cache/save`
-  warns and stays green when it saved nothing. Then it hands on, as an output of the job, the key and the sha256.
+  warns and stays green when it saved nothing. Then it hands on, as an output of the job, the key, the sha256 and the size.
 - The consuming job takes the key from that output, so it reads what this run's producer saved last, also when only the
   failed jobs are run again: an entry cannot be written twice, so its key carries the attempt that wrote it. The archive
   is taken into the checkout only when the entry holds exactly that one file and its sha256 is the one handed on; a
@@ -75,6 +75,9 @@ _HEAD = r"""red() {
 ws="$(cd -- "${GITHUB_WORKSPACE:?}" && pwd -P)"
 temp="$(cd -- "${RUNNER_TEMP:?}" && pwd -P)"
 cd -- "$ws"
+# On Windows the action finds a program by its ending, so only that zstd counts there.
+zstd=zstd; if [ "${RUNNER_OS:-}" = Windows ]; then zstd=zstd.exe; fi
+keep="$temp/simplon-whole"
 digest() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi < "$1" | cut -d ' ' -f 1; }
 """
 
@@ -84,7 +87,7 @@ digest() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum 
 #: is what fetches a client under `DELIVERY_DOCKER_BOOTSTRAP`. The look-up does not move behind that start, because the
 #: steps after a red look-up must not run, and in a derived job they wait for the preparation steps alone. A client an
 #: earlier step of the same job did fetch is used.
-_ZSTD = r"""if ! zstd --version >/dev/null 2>&1; then
+_ZSTD = r"""if ! "$zstd" --version >/dev/null 2>&1; then
   if [ "${RUNNER_OS:-}" = Windows ]; then
     red "needs zstd on this Windows machine, or no other job would find it. Install zstd there, on the PATH of the runner"
   fi
@@ -112,9 +115,8 @@ fi
 #: second look-up would take this program for the real one; named on GITHUB_PATH every time, which puts it first again.
 #: They keep the entry only while the file `on` is there, from the check before the fetch to the step after it, and are the
 #: real zstd otherwise. A file and no variable: bsdtar starts the program without any environment (measured, 3.7.4).
-_KEEP = r"""keep="$temp/simplon-whole"
-if [ ! -d "$keep" ]; then
-  real="$(command -v zstd)" || red "needs zstd, and this machine has none"
+_KEEP = r"""if [ ! -d "$keep" ]; then
+  real="$(command -v "$zstd")" || red "needs zstd, and this machine has no $zstd"
   mkdir -- "$keep"
   for name in "zstd:" "unzstd: -d"; do
     {
@@ -144,26 +146,29 @@ SENT_SCRIPT = _HEAD + r"""rm -rf -- .simplon-handoff
 if [ "$HIT" != true ]; then
   red "is not in the Actions cache after the step that saves it, which says why; no later job could take it"
 fi
-echo "handed=$KEY $SHA256" >> "$GITHUB_OUTPUT"
+echo "handed=$KEY $SHA256 $SIZE" >> "$GITHUB_OUTPUT"
 echo "handed on: $NAMED, $SIZE bytes, sha256 $SHA256"
 echo "- **hand-off** \`$NAMED\`: $SIZE bytes, sha256 \`$SHA256\`, from \`$GITHUB_JOB\`" >> "$GITHUB_STEP_SUMMARY"
 """
 
-ASK_SCRIPT = _HEAD + r"""read -r key sha256 rest <<< "$HANDED" || true
+ASK_SCRIPT = _HEAD + r"""read -r key sha256 size rest <<< "$HANDED" || true
 case "$key" in "simplon-handoff/${GITHUB_RUN_ID:?}/"*) ;; *) key="" ;; esac
-if [ -z "$key" ] || [ "${#sha256}" -ne 64 ] || [ -n "$rest" ]; then
+case "$sha256" in *[!0-9a-f]*) key="" ;; esac
+case "$size" in [1-9]*) ;; *) key="" ;; esac
+case "$size" in *[!0-9]*) key="" ;; esac
+if [ -z "$key" ] || [ "${#sha256}" -ne 64 ] || [ "${#size}" -gt 15 ] || [ -n "$rest" ]; then
   red "was not handed on by the job $FROM: its output names no archive of this run. Re-run all jobs"
 fi
 """ + _ZSTD + _KEEP + r"""rm -rf -- .simplon-handoff
 echo "key=$key" >> "$GITHUB_OUTPUT"
 echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+echo "size=$size" >> "$GITHUB_OUTPUT"
 """
 
 #: Before the entry is fetched: the tar command of actions/cache v4.3.0 (its bundle, read 2026-12-27) on a small archive, with
 #: the tar it picks on each system. Red when the archive is not kept whole or anything of it is written, so the fetch never
 #: runs on a machine where that would not hold. A step of its own, because GITHUB_PATH counts from the next step on.
-KEPT_SCRIPT = _HEAD + r"""keep="$temp/simplon-whole"
-no() { rm -f -- "$keep/on"; red "${FROM:+from $FROM }is not fetched: this machine would not keep its entry whole ($1)"; }
+KEPT_SCRIPT = _HEAD + r"""no() { red "${FROM:+from $FROM }is not fetched: this machine would not keep its entry whole ($1)"; }
 tar=tar; with=unzstd
 case "${RUNNER_OS:-}" in
   macOS) if command -v gtar >/dev/null; then tar=gtar; fi ;;
@@ -171,31 +176,49 @@ case "${RUNNER_OS:-}" in
     with="zstd -d"; tar="$(cygpath -u "${PROGRAMFILES:?}")/Git/usr/bin/tar.exe"
     if [ ! -f "$tar" ]; then no "there is no tar of Git for Windows in its usual place"; fi ;;
 esac
-rm -f -- "$keep/entry"
+# Off again however this ends, but for a green end: then the step after the fetch switches it off, in every case.
+trap 'rm -f -- "$keep/on" "$keep/entry" "$keep/entry.part"' EXIT
+rm -f -- "$keep/entry" "$keep/entry.part"
 : > "$keep/on"
 probe="$(mktemp -d "$temp/simplon-probe.XXXXXX")"
 mkdir -- "$probe/from" "$probe/to"
 echo probe > "$probe/from/probe"
 tar -cf "$probe/cache.tzst" -C "$probe/from" probe
-if [ -z "$(zstd --quiet --version)" ]; then no "zstd says no version"; fi
+if [ -z "$("$zstd" --quiet --version)" ]; then no "zstd says no version"; fi
 "$tar" -xf "$probe/cache.tzst" -P -C "$probe/to" --use-compress-program "$with" || no "tar says why above"
 if [ -n "$(ls -A "$probe/to")" ] || [ ! -f "$keep/entry" ] \
     || [ "$(digest "$keep/entry")" != "$(digest "$probe/cache.tzst")" ]; then
   no "another $with comes first on PATH"
 fi
 rm -f -- "$keep/entry"
+trap - EXIT
 """
 
-#: What stands before `workflowgen.UNPACK_SCRIPT`, which judges what the archive holds and takes the declared path.
-TAKE_SCRIPT = _HEAD + r"""rm -f -- "$temp/simplon-whole/on"
-if [ "$HIT" != true ]; then
+#: The head of both steps that read a kept entry. Whatever way the step ends, nothing of the entry stays on the disk and the
+#: programs of `_KEEP` are the real zstd again. What is unpacked is bounded, by `upto`.
+_OPEN = r"""clean() {
+  rm -f -- "$keep/on" "$keep/entry.part" "$keep/entry" "$keep/entry.tar" "$keep/file" "$keep/record"
+  if [ -n "${HANDOFF_FROM:-}" ]; then rm -rf -- "$temp/$HANDOFF_FROM"; fi
+}
+trap clean EXIT
+rm -f -- "$keep/on"
+upto() { head -c "$(($1 + 1))" > "$2" && [ "$(wc -c < "$2")" -le "$1" ]; }
+entry="$keep/entry"
+if [ "$HIT" != true ] && { [ -e "$entry" ] || [ -e "$entry.part" ]; }; then
+  red "${FROM:+from $FROM }was found, and its fetch broke off; the step above says why, a full disk for example"
+fi
+"""
+
+#: What stands before `workflowgen.UNPACK_SCRIPT`, which judges what the archive holds and takes the declared path. The
+#: archive around the one file is a few headers and the end mark, so 100 KiB above the file's size is ample.
+TAKE_SCRIPT = _HEAD + _OPEN + r"""if [ "$HIT" != true ]; then
   red "from $FROM is not in the Actions cache any more, unless the step above names another reason. GitHub removes an entry nobody read for 7 days, and the ones read longest ago when the repository's cache is full; a run that went green removes its own. Re-run all jobs, not only the failed ones"
 fi
-entry="$temp/simplon-whole/entry"
 if [ ! -f "$entry" ]; then
   red "from $FROM was not kept whole by the step above, so nothing of it is taken"
 fi
-zstd -d < "$entry" > "$entry.tar" || red "from $FROM cannot be read, and zstd says why above"
+"$zstd" -d < "$entry" | upto "$((SIZE + 102400))" "$entry.tar" \
+  || red "from $FROM cannot be read, and a line above says why, or it is larger than the $SIZE bytes that job handed on"
 rm -f -- "$entry"
 # To the last byte, not only to the archive's end mark.
 if ! held="$(tar --ignore-zeros -tf - < "$entry.tar")" || [ "$held" != "$ARCHIVE" ]; then
@@ -204,7 +227,8 @@ fi
 mkdir -- "$temp/$HANDOFF_FROM"
 taken="$temp/$HANDOFF_FROM/$HANDOFF_ARCHIVE"
 # As a stream, so tar writes no name of its own; a link has no bytes here.
-tar -xOf - "$ARCHIVE" < "$entry.tar" > "$taken" || red "from $FROM cannot be read, and tar says why above"
+tar -xOf - -- "$ARCHIVE" < "$entry.tar" | upto "$SIZE" "$taken" \
+  || red "from $FROM cannot be read, and a line above says why, or it is larger than the $SIZE bytes that job handed on"
 rm -f -- "$entry.tar"
 if [ ! -s "$taken" ]; then red "from $FROM is not exactly the one file $ARCHIVE"; fi
 found="$(digest "$taken")"
@@ -214,33 +238,49 @@ fi
 if [ -n "$INTO" ]; then mkdir -p -- "$INTO" && cd -- "$INTO"; fi
 """
 
+
+def _joined(unpack: str) -> str:
+    """`unpack` with its own trap also doing what `_OPEN` set one for: a shell has one trap for its end."""
+    theirs, both = """trap 'rm -rf -- "$into"' EXIT""", """trap 'clean; rm -rf -- "$into"' EXIT"""
+    assert not unpack or unpack.count(theirs) == 1, "workflowgen.UNPACK_SCRIPT sets its trap in another way now"
+    return unpack.replace(theirs, both)
+
+
 #: What puts the programs of `_KEEP` on PATH for the download cache. No zstd out of docker here: a platform cell has none.
 DOWNLOAD_READY_SCRIPT = _HEAD + _KEEP
 
+#: The most a download cache entry may unpack to, 2 GiB: what GitHub takes as one release asset. Its record is one url.
+DOWNLOAD_MOST = 2 * 1024 ** 3
 #: Takes the download cache's directory out of the entry: that directory, the file and its record, once each and nothing
-#: else. The names are only compared; where the files go is this machine's own download cache. The sha256 stays with
-#: `build:fetch`, which rules on its copy as before. A miss says nothing.
-DOWNLOAD_TAKE_SCRIPT = _HEAD + r"""rm -f -- "$temp/simplon-whole/on"
-if [ "$HIT" != true ]; then exit 0; fi
-again="so nothing of it is taken, and the file is downloaded. Delete the entry in the repository's Actions cache, and the next run saves a new one"
-entry="$temp/simplon-whole/entry"
-if [ ! -f "$entry" ]; then red "was not kept whole by the step above, $again"; fi
-zstd -d < "$entry" > "$entry.tar" || red "cannot be read, and zstd says why above, $again"
+#: else. The names are computed and only compared with the entry's: the action names a path relative to the checkout, or
+#: absolute where none leads there (another drive on Windows). The files go into this machine's own download cache. The
+#: sha256 stays with `build:fetch`, which rules on its copy as before. A plain miss says nothing.
+DOWNLOAD_TAKE_SCRIPT = _HEAD + _OPEN + r"""if [ "$HIT" != true ]; then exit 0; fi
+none="so nothing of it is taken, and the file is downloaded"
+again="$none. Delete the entry in the repository's Actions cache, and the next run saves a new one"
+if [ ! -f "$entry" ]; then red "was not kept whole by the step above, $none"; fi
+"$zstd" -d < "$entry" | upto @MOST@ "$entry.tar" || red "cannot be read, or unpacks to more than @MOST@ bytes, $again"
 rm -f -- "$entry"
+from="${GITHUB_WORKSPACE%/}"
+at="${RUNNER_TOOL_CACHE:?}/simplon/dist/$SHA256"
+into="$at"
+if [ "${RUNNER_OS:-}" = Windows ]; then from="${from//\\//}"; at="${at//\\//}"; fi
+up=""
+while true; do
+  case "$at" in "$from"/*) at="$up${at#"$from"/}"; break ;; esac
+  case "$from" in */*) from="${from%/*}"; up="../$up" ;; *) break ;; esac
+done
 held="$(tar --ignore-zeros -P -tf - < "$entry.tar")" || red "cannot be read, and tar says why above, $again"
-at="${held%%$'\n'*}"
-case "$at" in */"simplon/dist/$SHA256/") ;; *) at="simplon/dist/$SHA256/" ;; esac
-if [ "$(sort <<< "$held")" != "$(printf '%s\n' "$at" "$at$FILE" "$at$FILE.url" | sort)" ]; then
+if [ "$(sort <<< "$held")" != "$(printf '%s\n' "$at/" "$at/$FILE" "$at/$FILE.url" | sort)" ]; then
   red "does not hold exactly the expected files, $again"
 fi
-into="${RUNNER_TOOL_CACHE:?}/simplon/dist/$SHA256"
+tar -P -xOf - -- "$at/$FILE" < "$entry.tar" | upto @MOST@ "$keep/file" || red "cannot be read, $again"
+tar -P -xOf - -- "$at/$FILE.url" < "$entry.tar" | upto 8192 "$keep/record" || red "cannot be read, $again"
 mkdir -p -- "$into"
-for name in "$FILE" "$FILE.url"; do
-  tar -P -xOf - "$at$name" < "$entry.tar" > "$into/$name" || red "cannot be read, and tar says why above, $again"
-done
-rm -f -- "$entry.tar"
-echo "$FILE is in the download cache again"
-"""
+mv -f -- "$keep/file" "$into/$FILE"
+mv -f -- "$keep/record" "$into/$FILE.url"
+echo "the download cache holds $FILE again"
+""".replace("@MOST@", str(DOWNLOAD_MOST))
 
 CLEANUP_JOB = "handoff-cleanup"
 #: Every job's own result, because one that ends `cancelled` by itself (its time limit, a displaced concurrency group) sets
@@ -333,6 +373,11 @@ def send(artifact: str, path: str, *, workflow: str, condition: str = "", cell: 
                       "SIZE": f"${{{{ steps.handoff-{slug}-pack.outputs.size }}}}"}, "run": SENT_SCRIPT})]
 
 
+def _after(ident: str) -> str:
+    """When the step after a fetch runs: always once its check was green, since it switches the programs of `_KEEP` off."""
+    return f"${{{{ always() && steps.{ident}-kept.outcome == 'success' }}}}"
+
+
 def receive(artifact: str, path: str, *, job: str, unpack: str, condition: str = "", cell: str = "", into: str = "",
             tolerant: bool = False, note: str = "") -> list[Made]:
     """The steps that take `artifact` from `job`, before anything reads it: read what it handed on, see that an entry is
@@ -363,12 +408,13 @@ def receive(artifact: str, path: str, *, job: str, unpack: str, condition: str =
         Made({"name": f"Fetch {named} from the Actions cache", "id": f"{ident}-got", **kept, "uses": RESTORE_ACTION,
               "with": {"path": archive, "key": f"${{{{ steps.{ident}-asked.outputs.key }}}}",
                        "enableCrossOsArchive": True}}),
-        Made({"name": f"Take {named} into {into or 'the checkout'}", **kept, "shell": "bash",
+        Made({"name": f"Take {named} into {into or 'the checkout'}", "if": _after(ident), **more, "shell": "bash",
               "env": {**says, "HIT": f"${{{{ steps.{ident}-got.outputs.cache-hit }}}}",
-                      "SHA256": f"${{{{ steps.{ident}-asked.outputs.sha256 }}}}", "ARCHIVE": archive, "INTO": into,
+                      "SHA256": f"${{{{ steps.{ident}-asked.outputs.sha256 }}}}",
+                      "SIZE": f"${{{{ steps.{ident}-asked.outputs.size }}}}", "ARCHIVE": archive, "INTO": into,
                       "HANDOFF_FROM": f"simplon-received-{each}", "HANDOFF_ARCHIVE": PurePosixPath(archive).name,
                       "HANDOFF_PATH": PurePosixPath(path).as_posix()},
-              "run": TAKE_SCRIPT + unpack + "\n"})]
+              "run": TAKE_SCRIPT + _joined(unpack) + "\n"})]
 
 
 def restore_download(named: str, ident: str, cache: Mapping[str, str], *, sha256: str, file: str, note: str,
@@ -385,7 +431,8 @@ def restore_download(named: str, ident: str, cache: Mapping[str, str], *, sha256
               "env": dict(says), "run": KEPT_SCRIPT}),
         Made({"name": f"Restore the download cache for {named}", "id": ident, **kept, "uses": RESTORE_ACTION,
               "with": dict(cache)}),
-        Made({"name": f"Take the download cache for {named}", "id": f"{ident}-taken", **kept, "shell": "bash",
+        Made({"name": f"Take the download cache for {named}", "id": f"{ident}-taken", "if": _after(ident),
+              "continue-on-error": True, "shell": "bash",
               "env": {**says, "HIT": f"${{{{ steps.{ident}.outputs.cache-hit }}}}", "SHA256": sha256, "FILE": file},
               "run": DOWNLOAD_TAKE_SCRIPT})], (
         f"${{{{ always() && steps.{ident}-kept.outcome == 'success' && steps.{ident}.outputs.cache-hit != 'true' }}}}")
