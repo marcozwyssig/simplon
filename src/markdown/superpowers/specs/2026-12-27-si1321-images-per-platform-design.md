@@ -60,6 +60,28 @@ Rejected:
 
 Two platforms left over for `artifacts` are refused: both would write one archive and one record.
 
+### What the release aggregate plans itself
+
+A product whose release command builds, tests and pushes the image in one plan has nothing in `artifacts`. The leaves of the
+native platform leave the `release` job as si#686's host members do, into a job before it:
+
+```
+commit ─┬─ release-linux-arm64   the plan's leaves for linux/arm64: build, tests, files
+        └─ release               the rest of the plan; takes the part and the files, pushes one index
+```
+
+- `release-linux-arm64` checks out the commit the `commit` job fixed, cuts the tag in its checkout and stamps the version. It
+  publishes nothing, and `release` needs it, so a red one stops the release before the tag is pushed.
+- A leaf goes by its image's `platforms:`, by its file's `platform:`, or by `with: platform:`, whatever its task: a product's
+  own test of the image is known by nothing else. A leaf that publishes never moves.
+- `release` builds a part itself, in the archive's own place, and joins it with the ones under `build/cells/`. A whole archive
+  left over there is a platform built twice, and red.
+- What cannot move is refused when the workflows are generated, by name and with the way out: a push without `archive:` (it
+  bakes again on its own machine), a mount of a path the plan makes elsewhere, a copy out of the published image, and an input
+  `release` makes (a loop of jobs). Not seen: an input no declaration names. The command is red there, before the tag.
+- Not built: running the maker of such an input a second time in the native job. `ci: prepare:` already says that, and the
+  product decides it. Reopens when a preparation for it costs too much in every other job.
+
 ## Build secrets (si#1360)
 
 `secrets:` on the image, not `platform:` on `toolchain:run`. A toolchain image has to exist for the platform, and the
@@ -76,13 +98,19 @@ works for every platform the image is built for.
 ## `platform: native` and provenance (si#675)
 
 `native` is the docker daemon's own platform, read when the command runs, and the run says which. A daemon that does not
-say, or a platform the image does not declare, is red.
+say, or a platform the image does not declare, is red. It is passed to docker as `--platform`, because
+`DOCKER_DEFAULT_PLATFORM` would decide otherwise. In a release with `ci: native:` a command pinned to it runs on every machine.
 
 `test:image-provenance` compares labels with the checkout: `revision` names the label that holds `git rev-parse HEAD`,
 `source` (optional) the one that holds the repository. The product names them, because the standard
 `org.opencontainers.image.*` labels are inherited from the base image and then speak about the base. An absent label is
-"cannot tell" and red, in words of its own. A tree with uncommitted changes is red as well: the revision does not
-describe it. The product's Dockerfile writes the label from the `REVISION` argument the kernel passes already.
+"cannot tell" and red, in words of its own. A checkout with uncommitted or untracked files is red as well: the revision does
+not describe it. The product's Dockerfile writes the label from the `REVISION` argument the kernel passes already.
+
+The commit says nothing of a tree that was dirty at the build and is clean now. So a Dockerfile that declares `ARG
+SOURCE_TREE` is handed `clean` or `dirty`, and `tree:` names the label that holds it. Only such a Dockerfile gets it: no other
+build's arguments change. `REVISION` stays the bare commit, because products compare it. Without `tree:` the output says what
+was not asked, so a product with a revision label alone keeps its check.
 
 Not built: labels the kernel sets by itself. They would change the digest of every image at every commit, for every
 product.
@@ -90,5 +118,5 @@ product.
 ## `local:` (si#1056)
 
 `build:image` also tags the image with `local:`. An entry with `local:` and neither `registry:` nor `repository:` is
-built under that name alone; `release:image` refuses it, because there is nowhere to push. One of the two keys alone is
+built under that name alone; a `release:image` of it is refused at load, because there is nowhere to push. One of the two keys alone is
 a mistake and stays refused. Several platforms: the daemon's own one gets the local name.

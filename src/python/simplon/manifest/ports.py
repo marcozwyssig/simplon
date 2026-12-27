@@ -209,6 +209,7 @@ def check(manifest: "Manifest", declared: Mapping[str, "artifactsection.Declared
                             producers.setdefault(artifact, []).append(where)
                         else:
                             consumers.append((where, artifact))
+            _check_has_a_registry(where, spec, declared)
             _check_index_archive(where, spec, declared)
     for where, artifact in consumers:
         if artifact not in producers and not declared[artifact].registry:
@@ -225,6 +226,17 @@ def check(manifest: "Manifest", declared: Mapping[str, "artifactsection.Declared
     _check_release_first(manifest, release_commands or {})
     about = _check_results(manifest, declared, kinds)
     _check_release(manifest, declared, kinds, about)
+
+
+def _check_has_a_registry(where: str, spec: TaskCommand, declared: Mapping[str, "artifactsection.Declared"]) -> None:
+    """si#1056: a `release:image` of an entry that has a `local:` name and no `registry:` has nowhere to publish to. Its
+    body refuses that too, and on a release after the tag is cut. A DIAGNOSIS."""
+    for image in spec.consumes.get("image", ()) if spec.task == PUBLISHES_THE_IMAGE_COORDINATE else ():
+        if declared[image].local and not declared[image].registry:
+            raise ValueError(
+                f"command '{where}' publishes '{image}', which has only a `local:` name: that is a tag in the docker daemon "
+                f"that built it, and no registry. Give `{artifactsection.SECTION}.{image}` its `registry:` and "
+                f"`repository:` beside `local:`, or take the command out")
 
 
 def _check_index_archive(where: str, spec: TaskCommand, declared: Mapping[str, "artifactsection.Declared"]) -> None:

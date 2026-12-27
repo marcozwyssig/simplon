@@ -71,13 +71,17 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 679 | nothing - the declaration had no working meaning |
+| diagnosis | 684 | nothing - the declaration had no working meaning |
 | expression rule | 93 | something it could otherwise have said |
-| **all load-time refusals** | **772** | |
+| **all load-time refusals** | **777** | |
 
 si#1321 added three diagnoses around a release aggregate's `ci: { native: }`: a platform GitHub hosts no Linux machine for,
 a platform nothing in the release is built for, and an image with more than one platform left for the `artifacts` job,
 whose archive and test record would then hold two builds under one name.
+Four more name what the release aggregate plans and that machine cannot do before `release`: a push without `archive:`, a mount
+of a path the plan makes elsewhere, a copy out of the published image, and an input `release` makes.
+
+si#1056 added one diagnosis: a `release:image` of an image that has a `local:` name and no `registry:`.
 
 si#1360 added one diagnosis around an image's `secrets:`: a value that is no variable's name, a token written there
 included (the message does not repeat it).

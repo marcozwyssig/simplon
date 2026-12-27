@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -252,7 +252,12 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
                             raise ValueError(
                                 f"{where} runs '{path}' (step {at + 1}) before '{maker}' (step {made_at + 1}), and "
                                 f"'{path}' consumes '{artifact}', which '{maker}' produces - put '{maker}' first")
-                        continue
+                        # si#1321: its own part is here, and the other machines' are not.
+                        others = {job: after for job, after in makers.items() if job != run.job}
+                        if not (others and makers.keys() <= partial
+                                and (artifact in _verified(spec) or artifact in _evidence(spec))):
+                            continue
+                        makers = others
                     declared = artifacts.get(artifact)
                     if not makers:
                         if declared is not None and declared.registry:
@@ -261,7 +266,7 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
                             f"{where}: '{path}' consumes '{artifact}', and no job in this workflow produces it - "
                             f"run its producer in a job here, or give '{artifact}' a `registry:` it is fetched from")
                     pathless = declared is None or not declared.path
-                    split = len(makers) > 1 and makers.keys() <= partial and (
+                    split = (len(makers) > 1 or run.job in last.get(artifact, {})) and makers.keys() <= partial and (
                         pathless or artifact in _verified(spec) or artifact in _evidence(spec))
                     if len(makers) > 1 and not split:
                         raise ValueError(
@@ -328,17 +333,19 @@ def plan(workflow: str, runs: Sequence[Run], artifacts: Mapping[str, "Declared"]
                         if source not in needs[run.job] and source not in run.needs:
                             needs[run.job].append(source)
                             added[run.job].add(source)
-    _acyclic(workflow, {run.job: (*run.needs, *needs[run.job]) for run in runs}, added)
+    _acyclic(workflow, {run.job: (*run.needs, *needs[run.job]) for run in runs}, added,
+             partial - {"release", "artifacts"})
     return {run.job: Handoff(tuple(needs[run.job]),
                              {at: tuple(names) for at, names in uploads[run.job].items()},
                              {at: tuple(names) for at, names in downloads[run.job].items()}, cells[run.job], parts[run.job])
             for run in runs}
 
 
-def _acyclic(workflow: str, needs: Mapping[str, tuple[str, ...]], added: Mapping[str, set[str]]) -> None:
+def _acyclic(workflow: str, needs: Mapping[str, tuple[str, ...]], added: Mapping[str, set[str]],
+             parts: Set[str] = frozenset()) -> None:
     """Refuse jobs that wait for each other, through the hand-off or the product's own `needs:`. `added` is the
     edges the hand-off contributed (job -> jobs it was made to wait for); a loop with none of them is the
-    product's own, and is not blamed on artifacts."""
+    product's own, and is not blamed on artifacts. `parts` are the jobs a release's `ci: native:` derived (si#1321)."""
     done: set[str] = set()
 
     def visit(job: str, trail: tuple[str, ...]) -> None:
@@ -349,6 +356,12 @@ def _acyclic(workflow: str, needs: Mapping[str, tuple[str, ...]], added: Mapping
             head = f"workflow '{workflow}': jobs need each other: {' -> '.join(loop)}"
             if not any(b in added.get(a, ()) for a, b in zip(loop, loop[1:])):
                 raise ValueError(f"{head} - the jobs' own `needs:` form the loop; remove one of them")
+            if parts & set(loop):
+                # Point at the key, not at the jobs: the product wrote neither of them.
+                raise ValueError(
+                    f"{head} - the release aggregate's `ci: native:` put {', '.join(sorted(parts & set(loop)))} on a machine "
+                    f"of its own, and something there consumes what a job after it makes. Name the command that makes it in "
+                    f"`ci: prepare:`, whose commands run on every machine, or take the key off")
             raise ValueError(
                 f"{head} - an artifact one of them consumes is produced by a job that waits for it; move a "
                 f"producer or a consumer so the jobs form a chain")

@@ -10,7 +10,7 @@ import pytest
 
 from simplon.adapters import docker
 from simplon.kernel.run import Result
-from simplon.manifest import context
+from simplon.manifest import catalogue, context, load
 from simplon.manifest.context import ProductContext
 from simplon.tasks import image
 
@@ -79,6 +79,18 @@ def test_a_local_only_image_is_not_released(calls):
     with pytest.raises(ValueError, match="no `registry:`"):
         image.release(name="alone", tag="1.0")
     assert not [call for call in calls if "push" in call]
+
+
+@pytest.mark.parametrize("bound", ["consumes: { image: alone }", "with: { name: alone }"])
+def test_a_release_of_a_local_only_image_is_refused_when_the_manifest_is_loaded(bound):
+    """At run time it is red after the tag is cut."""
+    commands = """
+ci:
+  build: { commands: { alone: { task: "build:image", produces: { image: alone } } } }
+  release: { commands: { push: { task: "release:image", BOUND } } }
+""".replace("BOUND", bound)
+    with pytest.raises(ValueError, match="'release push' publishes 'alone', which has only a `local:` name"):
+        load.load(_MANIFEST + commands, catalogue=catalogue.load(), manifest_path="demo.yaml")
 
 
 def test_one_registry_key_beside_the_local_name_is_a_mistake_and_not_a_local_only_image(calls):

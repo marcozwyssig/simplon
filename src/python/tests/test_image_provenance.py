@@ -114,3 +114,62 @@ def test_every_declared_platform_is_asked_and_one_stale_one_is_red(lab, capsys):
     said = _said(capsys)
     assert "demo:1-linux-arm64" in said and "f" * 40 in said
     assert imageprovenance.check(name="app", revision="demo.revision", platform="linux/amd64") == 0
+
+
+TREE = {"revision": "demo.revision", "tree": "demo.tree"}
+
+
+def test_an_image_built_from_a_dirty_tree_that_was_cleaned_since_is_red(lab, capsys):
+    lab[1]["demo-lab:local"] = {"demo.revision": lab[0], "demo.tree": "dirty"}
+    assert imageprovenance.check(name="lab", **TREE) == 1
+    assert "uncommitted or untracked" in _said(capsys)
+
+
+def test_an_image_built_from_a_clean_tree_at_this_commit_passes(lab):
+    lab[1]["demo-lab:local"] = {"demo.revision": lab[0], "demo.tree": "clean"}
+    assert imageprovenance.check(name="lab", **TREE) == 0
+
+
+@pytest.mark.parametrize("said", [None, "", "$SOURCE_TREE"])
+def test_an_image_that_does_not_say_how_its_tree_was_is_cannot_tell(lab, capsys, said):
+    lab[1]["demo-lab:local"] = {"demo.revision": lab[0], **({"demo.tree": said} if said is not None else {})}
+    assert imageprovenance.check(name="lab", **TREE) == 1
+    assert "cannot tell" in _said(capsys)
+
+
+def test_without_the_label_named_the_output_says_what_was_not_asked(lab, capsys):
+    lab[1]["demo-lab:local"] = {"demo.revision": lab[0]}
+    assert imageprovenance.check(name="lab", revision="demo.revision") == 0
+    said = _said(capsys)
+    assert "not asked" in said and "SOURCE_TREE" in said
+
+
+def test_an_untracked_file_is_a_change_and_an_ignored_one_is_not(lab, capsys, tmp_path):
+    lab[1]["demo-lab:local"] = {"demo.revision": lab[0], "demo.tree": "clean"}
+    (tmp_path / ".git/info/exclude").write_text("ignored\n", encoding="utf-8")
+    (tmp_path / "ignored").write_text("x", encoding="utf-8")
+    assert imageprovenance.check(name="lab", **TREE) == 0
+    (tmp_path / "new.txt").write_text("x", encoding="utf-8")
+    assert imageprovenance.check(name="lab", **TREE) == 1
+    assert "cannot tell" in _said(capsys)
+
+
+@pytest.mark.parametrize("made, state", [(None, "clean"), ("new.txt", "dirty"), ("Dockerfile", "dirty")])
+def test_the_build_hands_over_the_state_of_its_tree_to_a_dockerfile_that_asks_for_it(tmp_path, monkeypatch, made, state):
+    monkeypatch.undo()
+    monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
+    asking = "FROM scratch\nARG REVISION SOURCE_TREE\nLABEL demo.tree=$SOURCE_TREE\n"
+    (tmp_path / "Dockerfile").write_text(asking, encoding="utf-8")
+    _git(tmp_path, "commit", "-qam", "ask")
+    if made:
+        (tmp_path / made).write_text(asking + "# more\n", encoding="utf-8")
+    cfg, root = image._declared_for("lab", "build:image")
+    found = image.build_arguments(cfg, root)
+    assert found["SOURCE_TREE"] == state and found["REVISION"] == _git(tmp_path, "rev-parse", "HEAD")
+
+
+def test_a_dockerfile_that_does_not_ask_is_handed_nothing_new(tmp_path, monkeypatch):
+    monkeypatch.undo()
+    monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
+    cfg, root = image._declared_for("lab", "build:image")
+    assert set(image.build_arguments(cfg, root)) == {"VERSION", "REVISION"}

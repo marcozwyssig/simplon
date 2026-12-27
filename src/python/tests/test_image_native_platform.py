@@ -86,5 +86,20 @@ def test_an_image_without_platforms_is_native_anyway(daemon):
     assert any(call[:2] == ["docker", "build"] for call in daemon.calls)
 
 
+def test_the_platform_that_was_said_is_the_one_docker_is_told(daemon, monkeypatch):
+    """DOCKER_DEFAULT_PLATFORM decides for a command line that names none, whatever the log said."""
+    monkeypatch.setenv("DOCKER_DEFAULT_PLATFORM", "linux/arm64")
+    assert image.build(name="plain", tag="1", platform="native") == 0
+    assert image.smoke(name="plain", tag="1", platform="native") == 0
+    for verb in ("build", "run"):
+        call = next(call for call in daemon.calls if call[:2] == ["docker", verb])
+        assert call[call.index("--platform") + 1] == "linux/amd64"
+
+
+def test_without_a_platform_docker_is_told_none(daemon):
+    assert image.build(name="plain", tag="1") == 0 and image.smoke(name="plain", tag="1") == 0
+    assert not [call for call in daemon.calls if "--platform" in call]
+
+
 def test_a_test_pinned_to_native_counts_as_a_run_on_the_daemons_platform(daemon):
     assert image.run_platforms("app", ("linux/amd64", "linux/arm64/v8")) == {"linux/amd64": [("test", "image")]}

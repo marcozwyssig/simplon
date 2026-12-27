@@ -144,14 +144,28 @@ def test_a_part_without_its_record_is_red(tmp_path, pushed):
     assert _release() == 1 and not pushed
 
 
-def test_an_archive_in_its_own_place_beside_the_parts_is_red(tmp_path, pushed, capsys):
+def _own(root: Path, platform: str) -> None:
+    """The part this job built itself: where a build always writes, not under `build/cells/`."""
+    _part(root, "own", platform)
+    (root / "build/cells/own/build/oci").rename(root / "build/oci")
+    (root / "build/cells/own/build/check.json").rename(root / "build/check.json")
+    (root / "build/cells/own/build").rmdir()
+    (root / "build/cells/own").rmdir()
+
+
+def test_the_releasing_jobs_own_part_joins_the_other_machines(tmp_path, pushed):
+    _own(tmp_path, "linux/amd64")
+    _part(tmp_path, "release-linux-arm64", "linux/arm64")
+    assert _release() == 0 and len(pushed) == 1
+
+
+def test_an_archive_left_over_in_that_place_is_a_platform_built_twice_and_red(tmp_path, pushed, capsys):
     """Two answers to what is released, and neither is picked."""
+    _own(tmp_path, "linux/amd64")
     _part(tmp_path, "artifacts", "linux/amd64")
     _part(tmp_path, "artifacts-linux-arm64", "linux/arm64")
-    (tmp_path / "build/oci").mkdir()
-    (tmp_path / "build/oci/app.digests.json").write_text("{}")
     assert _release() == 1 and not pushed
-    assert "build/cells" in "".join(capsys.readouterr())
+    assert "linux/amd64 was built by 'this one' and 'artifacts'" in "".join(capsys.readouterr())
 
 
 @pytest.mark.parametrize("spoil", ["red", "absent", "other"])

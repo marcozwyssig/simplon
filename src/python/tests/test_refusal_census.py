@@ -1240,6 +1240,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # it at run time ("a single-platform build makes no index to archive"), so the manifest had no working meaning:
     # diagnosis, moved from run time to load.
     ("ports", "_check_index_archive", "a single-platform build makes no index to archive"): DIAGNOSIS,
+    # si#1056: a push of an image that has no registry; its body refused it too, after the tag was cut.
+    ("ports", "_check_has_a_registry", "which has only a `local:` name"): DIAGNOSIS,
     # si#1094: `archive:` on a `build:image` whose `with:` pins one platform. The body writes no archive and exits 0,
     # so the binding has no working meaning and the push reading it fails a job later: diagnosis. firn's `build
     # builder` was where handoff.plan's way out pointed; `ci: { params: { platform: } }` narrows ci.yml alone.
@@ -1930,10 +1932,17 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("releasepipeline", "_artifacts", "no CI leaf builds on the tag what release.yml consumes"): DIAGNOSIS,
     # si#1093: what the release consumes, nothing on the tag builds and no registry holds - the consuming step would
     # fail on a missing file; `handoff.plan` refused the same input later, without why each producer is left out.
-    # si#1321: `ci: native:`. No machine, no producer, or two platforms in one job whose archive and record hold one.
+    # si#1321: `ci: native:`. No machine, no producer, or two platforms in one job whose archive and record hold one; and
+    # what the release aggregate plans and the platform's machine cannot do before `release`: a push that would bake the
+    # platform again emulated, a mount nothing hands over, a copy out of an image nobody has published yet, and an input
+    # `release` makes, which is a loop of jobs.
     ("releasepipeline", "_on_machines", "GitHub has no hosted Linux machine for"): DIAGNOSIS,
     ("releasepipeline", "_on_machines", "one job builds one platform"): DIAGNOSIS,
-    ("releasepipeline", "_on_machines", "so the key would shape nothing - it names platforms"): DIAGNOSIS,
+    ("releasepipeline", "_artifacts", "and nothing the release builds or tests is for"): DIAGNOSIS,
+    ("releasepipeline", "_refuse_what_cannot_move", "would build every platform again on its own machine"): DIAGNOSIS,
+    ("releasepipeline", "_refuse_what_cannot_move", "where nothing is mounted"): DIAGNOSIS,
+    ("releasepipeline", "_refuse_what_cannot_move", "before anything is published"): DIAGNOSIS,
+    ("handoff", "visit", "something there consumes what a job after it makes"): DIAGNOSIS,
     ("releasepipeline", "_refuse_unbuilt_on_tag", "and no `registry:` holds"): DIAGNOSIS,
     # si#1098: a leaf on the tag alone (`ci: { skip: <reason>, cadence: tag }`) that nothing on the tag runs - the
     # release consumes nothing it produces, it is attended, or no release.yml is derived - would run nowhere while

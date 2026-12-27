@@ -12,6 +12,7 @@ import io
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import tarfile
 import threading
@@ -132,14 +133,17 @@ RUN --mount=type=secret,id=DEMO_LIBRARY_TOKEN wget -q -O /library --header "Auth
     assert written and all(TOKEN.encode() not in path.read_bytes() for path in written)
 
 
-def test_a_local_only_image_is_built_labelled_and_held_against_its_checkout(product):
+def test_a_local_only_image_is_built_labelled_and_held_against_its_checkout(product, monkeypatch):
+    # another platform than the daemon's, which `platform: native` overrules
+    monkeypatch.setenv("DOCKER_DEFAULT_PLATFORM", FOREIGN)
     # arrange: a real checkout, and an image the registry never sees
     (product / "demo.yaml").write_text(f"""
 product: demo
 artifacts:
   lab: {{ kind: image, dockerfile: Dockerfile, context: ., local: "si1056-{RUN}:local" }}
 """, encoding="utf-8")
-    (product / "Dockerfile").write_text("FROM scratch\nARG REVISION\nLABEL demo.revision=$REVISION\nCOPY demo.yaml /\n",
+    (product / "Dockerfile").write_text("FROM scratch\nARG REVISION\nARG SOURCE_TREE\n"
+                                        "LABEL demo.revision=$REVISION demo.tree=$SOURCE_TREE\nCOPY demo.yaml /\n",
                                         encoding="utf-8")
     (product / ".gitignore").write_text("build/\n", encoding="utf-8")
 
@@ -155,6 +159,15 @@ artifacts:
     assert image.build(name="lab", platform="native") == 0
     assert json.loads(_docker("image", "inspect", f"si1056-{RUN}:local"))[0]["RepoTags"] == [f"si1056-{RUN}:local"]
     assert imageprovenance.check(name="lab", revision="demo.revision") == 0
+    assert _docker("image", "inspect", "--format", "{{.Architecture}}", f"si1056-{RUN}:local").strip() == "amd64"
+
+    # act / assert: built with an untracked file in the context, and the file gone again
+    tree = {"revision": "demo.revision", "tree": "demo.tree"}
+    assert imageprovenance.check(name="lab", **tree) == 0
+    (product / "new.txt").write_text("x", encoding="utf-8")
+    assert image.build(name="lab", platform="native") == 0
+    (product / "new.txt").unlink()
+    assert imageprovenance.check(name="lab", **tree) == 1
     git("commit", "-q", "--allow-empty", "-m", "two")
     assert imageprovenance.check(name="lab", revision="demo.revision") == 1
 
@@ -169,6 +182,11 @@ def _machine(root: Path, name: str, text: str) -> ProductContext:
     (root / "Dockerfile").write_text(f"FROM {imagefile.FILE_TEST_IMAGE}\nRUN uname -m > /machine\nCMD [\"cat\", \"/machine\"]\n",
                                      encoding="utf-8")
     return ProductContext(name, root, root / "demo.yaml")
+
+
+def _context_of(root: Path) -> ProductContext:
+    """The product in a machine `_machine` made."""
+    return ProductContext("demo", root, root / "demo.yaml")
 
 
 def _run_the_producers(job: dict, ctx: ProductContext, temp: Path) -> None:
@@ -255,3 +273,13 @@ def test_two_machines_parts_become_one_index_in_a_registry_and_a_missing_one_is_
         ref = f"{registry}/si1321-{RUN}/app@{served[platform]}"
         assert _docker("run", "--rm", "--platform", platform, ref).strip() == machine
         subprocess.run(["docker", "image", "rm", "-f", ref], capture_output=True)
+
+    # act / assert: a machine that built one platform itself takes the other's part and releases the same index, as the
+    # `release` job does where the aggregate plans the build
+    own = _context_of(tmp_path / "artifacts")
+    shutil.copytree(push.root / f"build/cells/{derived.NATIVE}", own.root / f"build/cells/{derived.NATIVE}")
+    monkeypatch.setattr(context, "_current", own)
+    _invoke(own, "release", "push-app", "--tag", VERSION)
+    with urllib.request.urlopen(asked, timeout=10) as answer:
+        again = json.load(answer)
+    assert {each["digest"] for each in again["manifests"]} == {each["digest"] for each in index["manifests"]}

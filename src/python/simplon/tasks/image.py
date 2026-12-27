@@ -152,6 +152,10 @@ ENTRY = artifactschema.ImageEntry
 #: agile-cockpit's Dockerfile already uses and the only reason these two names rather than any others.
 VERSION_ARG = "VERSION"
 REVISION_ARG = "REVISION"
+#: si#675: how the tree was that the image is built from, `TREE_CLEAN` or `TREE_DIRTY`. REVISION names the commit whatever
+#: was changed on top of it. Handed only to a Dockerfile that asks for it (`_asks_for`), so no other build changes.
+TREE_ARG = "SOURCE_TREE"
+TREE_CLEAN, TREE_DIRTY = "clean", "dirty"
 
 
 @dataclass(frozen=True)
@@ -690,6 +694,23 @@ def stamped(tag: str, described: str) -> str:
     return tag + ("-dirty" if described.endswith("-dirty") else "")
 
 
+def tree_state(root: Path) -> str:
+    """Whether the checkout at `root` is its commit: `TREE_DIRTY` with a changed or an untracked file, which a build
+    context holds as well, `TREE_CLEAN` without one, "" when git did not say. An ignored file does not count."""
+    asked = gitops.git(root, "status", "--porcelain", "--untracked-files=normal")
+    return "" if not asked.ok else TREE_DIRTY if asked.out.strip() else TREE_CLEAN
+
+
+def _asks_for(cfg: Image, root: Path, argument: str) -> bool:
+    """Whether the image's Dockerfile declares `ARG <argument>`; False for one that cannot be read, which the build says."""
+    try:
+        text = (root / cfg.dockerfile).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    return any(argument == word.partition("=")[0]
+               for line in re.findall(r"(?im)^\s*ARG\s+(.+)$", text) for word in line.split())
+
+
 def derived_arguments(cfg: Image, root: Path, tag: str = "") -> dict[str, str]:
     """The build arguments the kernel derives: VERSION and REVISION (`provenance`, VERSION `stamped` for a
     release `tag`, si#1125) and the `SYSTEM_PACKAGES_<MANAGER>` the product's `system_packages:` declares
@@ -699,6 +720,10 @@ def derived_arguments(cfg: Image, root: Path, tag: str = "") -> dict[str, str]:
     found = provenance(root)
     if VERSION_ARG in found:
         found[VERSION_ARG] = stamped(tag, found[VERSION_ARG])
+    if found and _asks_for(cfg, root, TREE_ARG):
+        state = tree_state(root)
+        if state:
+            found[TREE_ARG] = state
     return {**found, **cfg.system_packages}
 
 
@@ -974,7 +999,7 @@ def _github_login_advice() -> str:
     return ("set GITHUB_TOKEN, or run `gh auth login` and `gh auth refresh -h github.com -s read:packages`")
 
 
-def build_image(cfg: Image, tag: str, root: Path, args: dict[str, str], dockerfile: Path) -> int:
+def build_image(cfg: Image, tag: str, root: Path, args: dict[str, str], dockerfile: Path, platform: str = "") -> int:
     """Build the declared image under `root` and return docker's real rc.
 
     `--file` and the context are joined onto the product root rather than passed as the manifest wrote
@@ -983,11 +1008,13 @@ def build_image(cfg: Image, tag: str, root: Path, args: dict[str, str], dockerfi
     `args` is handed in rather than computed here since si#200: the tag may BE the derived VERSION, so
     the caller has to hold the arguments before it can name the reference to build.
 
+    `platform` is what `platform: native` stands for, "" to leave it to docker (si#675).
+
     `dockerfile` is the copy `stage` wrote (si#964), whose sibling `.dockerignore` keeps the declared outputs
     out of the context.
     """
     ref = reference(cfg, tag)
-    argv = ["docker", "build", "--file", str(dockerfile), "--tag", ref]
+    argv = ["docker", "build", *(["--platform", platform] if platform else []), "--file", str(dockerfile), "--tag", ref]
     if cfg.local and not cfg.local_only:
         argv += ["--tag", cfg.local]
     for key in sorted(args):
@@ -1208,7 +1235,7 @@ def build(name: str = "", tag: str = "", platform: str = "", archive: str = "", 
         return 1
     try:
         with build_secrets([cfg]), registry_login([cfg], root, args) as unauthenticated:
-            rc = build_image(cfg, resolved, root, args, staged_dockerfile(staging, name, cfg))
+            rc = build_image(cfg, resolved, root, args, staged_dockerfile(staging, name, cfg), platform)
     except (RegistryLoginRefused, BuildSecretMissing) as refused:
         log.error(str(refused))
         return 1
@@ -1330,7 +1357,7 @@ def smoke(name: str = "", tag: str = "", argv: str = "", mount: str = "", expect
     ref = reference(cfg, resolved)
     expected = expand_tag(expect, resolved)
     chosen = _said_platform(cfg, name, platform)
-    if chosen is None or not _platform_declared(cfg, name, chosen):
+    if chosen is None or (platform != NATIVE and not _platform_declared(cfg, name, chosen)):
         return 1
     platform = chosen
     if timeout <= 0:
@@ -1340,7 +1367,7 @@ def smoke(name: str = "", tag: str = "", argv: str = "", mount: str = "", expect
     if environment is None:
         return 1
     runs = ([(each, platform_reference(ref, each)) for each in ([platform] if platform else cfg.platforms)]
-            if cfg.platforms else [("", ref)])
+            if cfg.platforms else [(platform, ref)])
     absent = [each for _, each in runs if not present_locally(each)]
     if absent:
         log.error(f"the daemon does not hold {', '.join(absent)}; nothing was run.\n"
@@ -2328,7 +2355,7 @@ def _carrying(declared: Iterable[str], native: str) -> list[str]:
 
 def _said_platform(cfg: Image, name: str, platform: str) -> str | None:
     """`platform`, with `native` read as the daemon's own (si#675), which is said; None after saying why there is no
-    answer. An image without `platforms:` is built for the daemon's platform anyway: ""."""
+    answer. Of an image without `platforms:` too: it is handed to docker, which else takes DOCKER_DEFAULT_PLATFORM."""
     if platform != NATIVE:
         return platform
     native = _native_platform()
@@ -2338,7 +2365,7 @@ def _said_platform(cfg: Image, name: str, platform: str) -> str | None:
         return None
     if not cfg.platforms:
         log.info(f"image '{name}': `platform: {NATIVE}` is {native} on this docker daemon")
-        return ""
+        return native
     found = _carrying(cfg.platforms, native)
     if len(found) != 1:
         log.error(f"image '{name}' is not built for {native}, the platform `platform: {NATIVE}` stands for on this "
@@ -2562,20 +2589,18 @@ def archive_problems(tar: Path, held: Mapping[str, object]) -> tuple[list[str], 
     return problems, children
 
 
-def _assembled(name: str, directory: Path, parts: Mapping[str, Path], platforms: Sequence[str],
-               root: Path) -> Path | None:
+#: What a message calls the job that builds one part and publishes them all.
+OWN_PART = "this one"
+
+
+def _assembled(name: str, parts: Mapping[str, Path], platforms: Sequence[str]) -> Path | None:
     """The directory of ONE archive and record made of the archives several jobs wrote, a platform or more each
     (si#1321), or None after saying why there is none. The path of si#789 then runs over it as over any other.
 
     Offline, before any push, so a dry run proves it. Each part is held against its OWN record first. The parts'
     blobs are taken as they are and only the index is new: every platform's manifest, and the attestation beside it,
     keeps the digest its test ran. A platform no part holds is red, and so is one that two hold, because which of the
-    two would be published is a guess."""
-    if directory.exists() and any(directory.iterdir()):
-        log.error(f"{directory} holds an archive, and {', '.join(str(each) for each in parts.values())} hold parts of "
-                  f"one, so which of them is released is not said and nothing was pushed. Remove the one that is left "
-                  f"over: `{results_mod.CELLS_DIRECTORY}/` is where a workflow lays down what several jobs built")
-        return None
+    two would be published is a guess: an archive left over where this checkout writes its own is found that way."""
     tars, owner = {job: part / ARCHIVE.format(name=name) for job, part in parts.items()}, dict[str, str]()
     digests: dict[str, str] = {}
     problems: list[str] = []
@@ -2695,7 +2720,10 @@ def _release_archive(cfg: Image, name: str, root: Path, tag: str, directory: Pat
         return 1
     parts = results_mod.copies(directory)
     if parts:
-        assembled = _assembled(name, directory, parts, cfg.platforms, root)
+        # A job that builds a part itself (the release aggregate's own, si#1321) has it where it always is.
+        if directory.exists() and any(directory.iterdir()):
+            parts = {OWN_PART: directory, **parts}
+        assembled = _assembled(name, parts, cfg.platforms)
         if assembled is None:
             return 1
         directory = assembled

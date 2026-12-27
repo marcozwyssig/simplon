@@ -1261,7 +1261,7 @@ test_image_provenance typeOf simplon.pipeline.CatalogueTask {
   key = "test:image-provenance"
   body = "simplon.tasks.imageprovenance:check"
   help = "Check that the container image was built from this checkout"
-  details = "Compares the labels the Dockerfile writes from REVISION with git. An image without the label, or a tree with uncommitted changes, is red as `cannot tell`."
+  details = "Compares the labels the Dockerfile writes from REVISION with git. An image without the label, or a tree with uncommitted or untracked files, is red as `cannot tell`."
   unattended = true
   params p_name typeOf simplon.pipeline.TaskParam {
     key = "name"
@@ -1284,6 +1284,10 @@ test_image_provenance typeOf simplon.pipeline.CatalogueTask {
   params p_source typeOf simplon.pipeline.TaskParam {
     key = "source"
     help = "the label that holds the repository's address, compared with the remote `origin`; without it only the commit is compared"
+  }
+  params p_tree typeOf simplon.pipeline.TaskParam {
+    key = "tree"
+    help = "the label that holds how the tree was at the build, as your Dockerfile writes it from the `SOURCE_TREE` build argument; without it that is said not to be asked"
   }
   input image typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.Image

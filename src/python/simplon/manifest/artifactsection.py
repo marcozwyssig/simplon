@@ -157,6 +157,8 @@ class Declared(NamedTuple):
     mirrors: tuple[str, ...] = ()
     #: si#1321: the `platform:` a file entry says its bytes are for, "" for none.
     platform: str = ""
+    #: si#1056: whether an image entry names a `local:` tag, which only the daemon that built it knows.
+    local: bool = False
 
 
 def _texts(kind: str, body: Mapping[str, object], key: str) -> tuple[str, ...]:
@@ -179,7 +181,7 @@ def declared(document: Mapping[str, object]) -> dict[str, Declared]:
                                 _texts(str(body["kind"]), body, "platforms"),
                                 str(body.get("sha256") or "").strip().lower(),
                                 str(body.get("url") or "").strip(), _texts(str(body["kind"]), body, "mirrors"),
-                                str(body.get("platform") or "").strip())
+                                str(body.get("platform") or "").strip(), bool(body.get("local")))
             for name, body in section.items() if isinstance(body, Mapping) and "kind" in body}
 
 

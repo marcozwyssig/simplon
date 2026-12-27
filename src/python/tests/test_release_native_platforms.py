@@ -157,7 +157,7 @@ def test_without_the_key_the_release_is_what_it_was():
 @pytest.mark.parametrize("before, after, said", [
     ("native: [linux/arm64]", "native: linux/arm64", "non-empty list of platforms as buildx spells them"),
     ("native: [linux/arm64]", "native: [linux/arm/v7]", "GitHub has no hosted Linux machine for linux/arm/v7"),
-    ("platforms: [linux/amd64, linux/arm64]", "platforms: [linux/amd64]", "nothing the `artifacts` job builds is for linux/arm64"),
+    ("platforms: [linux/amd64, linux/arm64]", "platforms: [linux/amd64]", "nothing the release builds or tests is for linux/arm64"),
     ("platforms: [linux/amd64, linux/arm64]", "platforms: [linux/amd64, linux/arm64, linux/s390x]",
      "one job builds one platform of it"),
 ])
@@ -176,3 +176,158 @@ def test_a_command_pinned_to_a_platform_runs_on_that_machine_alone():
     jobs = _jobs(text)
     assert 'test app-arm --tag "$RELEASE_VERSION"' in _commands(jobs[NATIVE])
     assert not any("app-arm" in each for each in _commands(jobs["artifacts"]))
+
+
+# The release aggregate itself builds, tests and pushes (the review of si#1321): the shape of a product whose one release
+# command plans everything. `probe` is a task of the product, which the kernel knows only by its `platform:`.
+PLANNED = """
+product: demo
+runner: { kind: self-hosted-container, labels: [self-hosted, demo] }
+tasks:
+  probe: { impl: "test_release_native_platforms:probe", help: "Ask the image.", unattended: true }
+artifacts:
+  app: { kind: image, registry: ghcr.io, repository: owner/app, dockerfile: Dockerfile, context: ., platforms: [linux/amd64, linux/arm64] }
+  app-oci: { kind: directory, path: build/oci/app }
+  tools: { kind: directory, path: build/tools }
+  fixture: { kind: directory, path: build/fixture }
+  runs-amd64: { kind: test-result, path: build/test/runs-amd64.json }
+  runs-arm64: { kind: test-result, path: build/test/runs-arm64.json }
+  bin-amd64: { kind: file, path: build/bin/app-amd64, asset_name: app-amd64, platform: linux/amd64 }
+  bin-arm64: { kind: file, path: build/bin/app-arm64, asset_name: app-arm64, platform: linux/arm64 }
+  bin-amd64-check: { kind: test-result, path: build/test/bin-amd64.json }
+  bin-arm64-check: { kind: test-result, path: build/test/bin-arm64.json }
+  assets: { kind: release-assets }
+  notes: { kind: release-notes, path: build/release/notes.md }
+  tag: { kind: tag }
+  release: { kind: release }
+ci:
+  prepare: [build tools]
+  build:
+    commands:
+      tools: { task: "toolchain:run", produces: { out: tools }, with: { image: "busybox:1", argv: [make, tools] }, ci: { skip: "a preparation" } }
+      fixture: { task: "toolchain:run", produces: { out: fixture }, with: { image: "busybox:1", argv: [make] } }
+      app: { task: "build:image", produces: { image: app, archive: app-oci }, ci: { skip: "the release" } }
+      bin-amd64: { task: "build:image-file", consumes: { image: app }, produces: { file: bin-amd64 }, with: { inside: /app, source: local }, ci: { skip: "the release" } }
+      bin-arm64: { task: "build:image-file", consumes: { image: app }, produces: { file: bin-arm64 }, with: { inside: /app, source: local }, ci: { skip: "the release" } }
+  test:
+    commands:
+      runs-amd64: { task: "test:image", consumes: { image: app }, produces: { test-result: runs-amd64 }, with: { platform: linux/amd64 }, ci: { skip: "the release" } }
+      runs-arm64: { task: "test:image", consumes: { image: app }, produces: { test-result: runs-arm64 }, with: { platform: linux/arm64 }, ci: { skip: "the release" } }
+      probe-amd64: { task: probe, with: { platform: linux/amd64 }, ci: { skip: "the release" } }
+      probe-arm64: { task: probe, with: { platform: linux/arm64 }, ci: { skip: "the release" } }
+      bin-amd64: { task: "test:file", consumes: { file: bin-amd64 }, produces: { test-result: bin-amd64-check }, ci: { skip: "the release" } }
+      bin-arm64: { task: "test:file", consumes: { file: bin-arm64 }, produces: { test-result: bin-arm64-check }, ci: { skip: "the release" } }
+  release:
+    commands:
+      check: { task: "release:check" }
+      notes: { task: "release:notes", produces: { release-notes: notes } }
+      draft: { task: "release:github-draft", consumes: { release-notes: notes } }
+      attach: { task: "release:github-attach", consumes: { files: [bin-amd64, bin-arm64], evidence: [bin-amd64-check, bin-arm64-check] }, produces: { release-assets: assets } }
+      tag: { task: "release:tag", consumes: { release-notes: notes }, produces: { tag: tag } }
+      push: { task: "release:image", consumes: { image: app, archive: app-oci, evidence: [runs-amd64, runs-arm64] } }
+      publish: { task: "release:github-publish" }
+      all:
+        depends_on: [check, notes, draft, build fixture, build app, test runs-amd64, test runs-arm64, test probe-amd64, test probe-arm64,
+                     build bin-amd64, build bin-arm64, test bin-amd64, test bin-arm64, attach, tag, release push, publish]
+        passes: [tag]
+        produces: { release: release }
+        stop_on_failure: true
+        help: "The release."
+        ci: { native: [linux/arm64] }
+"""
+BEFORE = "release-linux-arm64"
+
+
+def probe(platform: str = "") -> int:
+    return 0
+
+
+def _short(job: dict) -> list[str]:
+    return [each.split(" --")[0] for each in _commands(job)]
+
+
+def test_what_the_release_command_itself_plans_for_the_platform_moves_too():
+    """Everything of the platform runs on its machine, before `release`, which pushes after the parts."""
+    jobs = _jobs(PLANNED)
+    assert set(jobs) == {"commit", BEFORE, "release"}
+    native = jobs[BEFORE]
+    assert native["runs-on"] == "ubuntu-24.04-arm" and native["needs"] == "commit"
+    assert _short(native) == ["build tools", "build app", "test runs-arm64", "test probe-arm64", "build bin-arm64", "test bin-arm64"]
+    assert "build app --tag \"$RELEASE_VERSION\" --platform linux/arm64 --part" in _commands(native)
+    release = jobs["release"]
+    assert set(release["needs"]) == {"commit", BEFORE}
+    assert "build app --tag \"$RELEASE_VERSION\" --platform linux/amd64 --part" in _commands(release)
+    assert not any("arm64" in each for each in _commands(release))
+    assert _short(release)[-3:] == ["release tag", "release push", "release publish"]
+
+
+def test_the_release_job_takes_the_other_machines_part_beside_its_own():
+    jobs = _jobs(PLANNED)
+
+    def names(job: str, action: str) -> set[str]:
+        return {step["with"]["name"] for step in jobs[job]["steps"] if action in str(step.get("uses"))}
+
+    sent = {f"app-oci@{BEFORE}", "runs-arm64", "bin-arm64", "bin-arm64-check"}
+    assert names(BEFORE, "upload-artifact") == sent == names("release", "download-artifact")
+    assert not names("release", "upload-artifact") - {"test-report"}
+
+
+def test_the_native_job_builds_the_release_commit_under_the_release_version_and_writes_nothing():
+    native = _jobs(PLANNED)[BEFORE]
+    checkout = next(step for step in native["steps"] if "actions/checkout" in str(step.get("uses")))
+    assert checkout["with"]["ref"] == "${{ needs.commit.outputs.commit }}"
+    assert {"Cut the tag in this checkout", "The build will be stamped with the version"} <= {
+        step.get("name") for step in native["steps"]}
+    assert "write" not in native["permissions"].values()
+
+
+def test_a_release_command_that_plans_nothing_for_the_platform_has_no_job_before_it():
+    assert set(_jobs()) & {"commit", BEFORE} == set()
+
+
+def test_without_the_key_the_planned_release_is_one_job():
+    assert set(_jobs(PLANNED.replace("ci: { native: [linux/arm64] }", "ci: { timeout_minutes: 90 }"))) == {"release"}
+
+
+@pytest.mark.parametrize("before, after, said", [
+    # The push that bakes again from this machine's builder would build the other platform emulated.
+    ("image: app, archive: app-oci, evidence", "image: app, evidence", "'release push' publishes 'app' without `archive:`"),
+    # A path is not a declared input, so nothing would hand it over.
+    ("with: { platform: linux/arm64 }, ci: { skip: \"the release\" } }\n      probe-amd64",
+     "with: { platform: linux/arm64, mount: \"build/fixture:/work\" }, ci: { skip: \"the release\" } }\n      probe-amd64",
+     "'test runs-arm64' mounts 'build/fixture', which 'build fixture' makes"),
+    # Reads the published image on a real run, and runs before anything is published.
+    ("bin-arm64: { task: \"build:image-file\", consumes: { image: app }, produces: { file: bin-arm64 }, with: { inside: /app, source: local }",
+     "bin-arm64: { task: \"build:image-file\", consumes: { image: app }, produces: { file: bin-arm64 }, with: { inside: /app }",
+     "Pin `source: local`"),
+])
+def test_what_cannot_move_is_named_at_generation_with_the_way_out(before, after, said):
+    assert before in PLANNED
+    text = PLANNED.replace(before, after, 1)
+    if "source: local" in said:    # only a copy listed after the push reads the registry
+        text = text.replace("build bin-arm64, test bin-amd64, test bin-arm64, attach, tag, release push,",
+                            "test bin-amd64, tag, release push, build bin-arm64, test bin-arm64, attach,")
+    with pytest.raises(ValueError, match=re.escape(said)):
+        _text(text)
+
+
+def test_a_mounted_path_a_preparation_makes_is_there_on_every_machine():
+    text = PLANNED.replace("prepare: [build tools]", "prepare: [build tools, build fixture]").replace(
+        "with: { platform: linux/arm64 }, ci: { skip: \"the release\" } }\n      probe-amd64",
+        "with: { platform: linux/arm64, mount: \"build/fixture:/work\" }, ci: { skip: \"the release\" } }\n      probe-amd64")
+    assert "build fixture" in _short(_jobs(text)[BEFORE])
+
+
+def test_an_input_the_release_job_makes_is_a_loop_and_the_message_names_the_key():
+    text = PLANNED.replace("consumes: { image: app }, produces: { test-result: runs-arm64 }",
+                           "consumes: { image: app, source: fixture }, produces: { test-result: runs-arm64 }")
+    with pytest.raises(ValueError, match="jobs need each other") as refused:
+        _text(text)
+    assert "ci: native:" in str(refused.value) and "ci: prepare:" in str(refused.value)
+
+
+def test_a_test_of_the_machines_own_platform_runs_on_each_machine():
+    """`platform: native` is one platform, and an image is published once every platform was tested."""
+    jobs = _jobs(DEMO.replace("produces: { test-result: app-check } }", "produces: { test-result: app-check }, with: { platform: native } }"))
+    for job in ("artifacts", NATIVE):
+        assert "test app --tag \"$RELEASE_VERSION\"" in _commands(jobs[job])

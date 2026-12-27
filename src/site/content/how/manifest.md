@@ -1246,7 +1246,8 @@ does. `build:image` and `test:image` both take `platform:` to work on one declar
 `platform: linux/amd64` with `with:` on the commands a developer and CI run every day, so they stay one
 native build on a host with no emulator. `platform: native` (si#675) is the docker daemon's own platform,
 read when the command runs and said, so one manifest serves an amd64 and an arm64 machine; a daemon that
-does not say which it has, or an image not declared for it, is red. `release:image` refuses until every declared platform has been
+does not say which it has, or an image not declared for it, is red. Docker is told that platform by name, so a
+`DOCKER_DEFAULT_PLATFORM` on the machine changes nothing. `release:image` refuses until every declared platform has been
 built: run `build image` without `platform:` before it. It then pushes **one manifest list**, fetches the
 index from the registry and looks for every declared platform in it - a tag that resolves but lost a
 platform is red - and holds each platform's manifest digest against the one the build recorded. The push
@@ -1279,23 +1280,33 @@ or empty, is red before the build, because docker would mount an empty secret an
 line prints or writes is yours: a tool that copies the token into a file leaves it in the layer. A new value alone does
 not run a cached line again.
 
+**A pull request from a fork gets no Actions secret, and neither does one from Dependabot**, so the build of such an image
+is red there, before it starts. For Dependabot, store the secret a second time under the repository's Dependabot secrets.
+For forks there is no such place, and no key leaves a command out for them alone. If you take pull requests from forks,
+take the build and what consumes it out of ci.yml: `ci: { cadence: nightly }` runs them every night on the default
+branch, `ci: { skip: "<why>", cadence: tag }` in the release only.
+
 **Was this image built from what is checked out?** (si#675) `test:image-provenance` compares labels of the
 image in the daemon with git. Your Dockerfile writes them, from the `REVISION` every build is handed:
 
 ```dockerfile
 ARG REVISION
-LABEL com.example.app.revision=$REVISION
+ARG SOURCE_TREE
+LABEL com.example.app.revision=$REVISION com.example.app.tree=$SOURCE_TREE
 ```
 
 ```yaml
 provenance:
   task: "test:image-provenance"
   consumes: { image: app }
-  with: { revision: com.example.app.revision }   # optional: source: <the label with the repository's address>
+  with: { revision: com.example.app.revision, tree: com.example.app.tree }   # optional: source: <the label with the repository's address>
 ```
 
-Another commit is red, and both are named. An image without the label, a tree with uncommitted changes and a
-checkout with no commit are red as "cannot tell". Use a label name of your own: the standard
+Another commit is red, and both are named. An image without the label, a checkout with uncommitted or untracked files and
+a checkout with no commit are red as "cannot tell". `REVISION` is the commit whatever was changed on top of it, so
+`SOURCE_TREE` says how the tree was when the image was built: `clean`, or `dirty` with a changed or an untracked file
+(an ignored one does not count). `dirty` is red, and an image without that label is "cannot tell". The build hands it only to
+a Dockerfile that declares it. Without `tree:` the check still compares the commit, and says that it did not ask this. Use a label name of your own: the standard
 `org.opencontainers.image.revision` is inherited from the base image and then names a commit of the base.
 With `platforms:` every platform is asked, or the one `platform:` names.
 
@@ -2517,20 +2528,30 @@ What the kernel writes:
   `runner:arm64` task, as si#358 describes, and drop `emulates:`, or name a kind that can with
   `ci: { runner: }` on the release aggregate, as simplon does with `github-ubuntu`.
 - **A native machine instead of emulation** (si#1321). `ci: { native: [linux/arm64] }` on the release aggregate builds and
-  tests that platform of your images in a job of its own, `artifacts-linux-arm64`, on a GitHub-hosted machine of that
-  platform. `artifacts` keeps the platform left over and runs beside it. That is all a product writes:
+  tests that platform in a job of its own, on a GitHub-hosted machine of that platform: `artifacts-linux-arm64` for what
+  `artifacts` builds, and `release-linux-arm64`, before `release`, for what the aggregate itself plans. The jobs `artifacts` and
+  `release` keep the platform left over. Where the image crosses as an archive, that is all a product writes:
 
   ```yaml
   all: { depends_on: [check, notes, tag], passes: [tag], produces: { release: app-release },
          ci: { native: [linux/arm64] } }
   ```
 
-  - **What moves:** `build:image` and `test:image` of every image that declares the platform, for that platform, and
-    `build:image-file` and `test:file` of a file entry whose `platform:` names it. Everything else runs in `artifacts`
-    alone. What the native job needs of it is handed over, and then it starts after `artifacts`, not beside it.
+  - **What moves:** `build:image`, `test:image` and `test:image-provenance` of every image that declares the platform, for
+    that platform; `build:image-file` and `test:file` of a file entry whose `platform:` names it; and any other command that
+    pins it in `with: { platform: }` and publishes nothing, a task of your own included. `platform: native` runs on every
+    machine. No other command of the release moves.
+  - **Every native job is prepared as the others are**: it runs each command of `ci: prepare:` first, on its own machine. A
+    preparation that works on amd64 alone is red there.
+  - **What a moved command reads** has to be there. What it `consumes:` is handed over from `artifacts`, and the job then starts
+    after `artifacts`, not beside it. `release-linux-arm64` runs before `release`, so nothing `release` makes can reach
+    it. A command that makes such an input goes into `ci: prepare:`. A `mount:` of a path the aggregate makes, a
+    `release:image` in the aggregate without `archive:`, and a copy out of the image the aggregate has published are refused when the
+    workflows are generated, naming the command and what to change. An input that is declared nowhere is not seen, and the
+    command is red in the native job, before the tag.
   - **One tag over all of them.** Each job hands on its archive and its test record. `release:image` checks each archive
     against its own record, puts them together into one index, holds every platform against its test, pushes, and reads
-    the index back. A platform that is missing, or that was built twice, is red before the push, in a dry run too. The image
+    the index back, in the `release` job as in a promotion's. A platform that is missing, or that was built twice, is red before the push, in a dry run too. The image
     has to cross as an archive: `archive:` on the build and on the push.
   - **Machines and cost.** `linux/arm64` runs on `ubuntu-24.04-arm`, `linux/amd64` on `ubuntu-24.04`. They are free for a
     public repository; a private one pays for the minutes, which is why the kernel does not choose it for you. Name all
@@ -2550,7 +2571,7 @@ What the kernel writes:
   when the workflows are generated, because it would shape nothing.
   The `artifacts` job (si#789) takes the release job's limit too, unless the release aggregate writes
   `ci: { artifacts_timeout_minutes: <n> }` (si#1084), that job's limit over every step of it, and the limit of
-  each `native:` job. Where no
+  each `artifacts-…` job of `native:`; a `release-…` one has the release job's. Where no
   `artifacts` job is derived, because no CI leaf is rebuilt on the tag, the key is refused when the workflows
   are generated, because it would shape nothing.
 
@@ -3030,8 +3051,8 @@ release.yml's jobs do (si#1135): an image `ci: prepare:` builds on your own mach
 asking for firn's never-published toolchain image got a 404 and held every leaf back. **Reopen** when a
 platform cell pulls a private ghcr.io image none of its leaves names (a test suite on a `ci: platforms:` cell).
 
-The derived release.yml reads it too (si#992, decision F5): the `release` job, `artifacts`, every
-promotion job and the website's `docs` job run the named commands, in order, before any command of their
+The derived release.yml reads it too (si#992, decision F5): the `release` job, `artifacts`, each job of
+`ci: native:` (si#1321, a GitHub-hosted Linux machine with docker), every promotion job and the website's `docs` job run the named commands, in order, before any command of their
 own. In `release` they run after the launcher is provisioned and before the tag is cut, so a failed
 preparation stops the release before the tag exists. `pages` and `rollout` run no command of the product
 and get none. pages.yml's `docs` job (`website: pages: push`) runs them before its command too.
