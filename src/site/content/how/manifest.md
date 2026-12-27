@@ -4810,8 +4810,7 @@ myctl typeOf Product {
 `vocabulary` and `catalogue`, whose names are the catalogue's tasks (`docs:site` is `docs_site`). What the product
 declares itself needs no import. The migration writes the imports the model needs and every name as short as it can be.
 `firn fmt` keeps it so. It also writes the class where it may be left out: `run wheel {` becomes `run wheel typeOf
-TaskCommand {`.
-
+TaskCommand {`. Three things to know:
 
 - The nearest thing of a name wins. Inside a command `wheel` the task `wheel` is `myctl.wheel`.
 - `Deploy` and `Site` stand in two of the packages and are written in full, `simplon.manifest.Deploy`.
