@@ -169,7 +169,9 @@ full fetch in those jobs on a self-hosted machine.
 
 ## What only a real run on GitHub shows
 
-- That the check of the second step is green on a hosted Windows and macOS machine. If it is not, the job is red there.
+- ~~That the check of the second step is green on a hosted Windows and macOS machine.~~ Measured on 2026-12-27 on
+  ubuntu-latest, macos-latest, windows-latest and simplon's own runner (runs 52057881676 and 52057881712): on each one the
+  good entries arrived, and those with another file were refused, for the hand-offs and for the download cache.
 - Save on a hosted macOS or Windows machine and restore on a self-hosted one through the docker programs, and back.
 - That the entry is found by the question right after the save.
 - That the cleanup job may list and remove entries with `actions: write` alone.
