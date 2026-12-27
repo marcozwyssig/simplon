@@ -83,6 +83,12 @@ Image typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
   }
+  // si#1360: the names of the secrets the build mounts (`RUN --mount=type=secret,id=NAME`), each read from the
+  // variable of its name when the build runs. Names, never values: the value stands in no argv, layer or history.
+  property secrets typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
 }
 
 Directory typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {

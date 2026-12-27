@@ -1091,9 +1091,12 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     taxonomy = CommandTaxonomy.from_tree(tree)
     mirrored = artifactsection.mirrored_on_github(data)
     named = artifactsection.fetch_secrets(data)
+    building = artifactsection.build_secrets(data)
+    baked = artifactsection.baked_images(data)
     included = artifactsection.included_from_github(data)
-    commands = {group: {name: _reads_its_includes(_reads_its_secret(_reads_its_mirror(
-                            _command(spec, group, name, taxonomy, areas, product_tasks), mirrored), named), included)
+    commands = {group: {name: _reads_its_build_secrets(_reads_its_includes(_reads_its_secret(_reads_its_mirror(
+                            _command(spec, group, name, taxonomy, areas, product_tasks), mirrored), named), included),
+                            building, baked)
                         for name, spec in members.items()}
                 for group, members in model.groups.items()}
     for name in groups:
@@ -1199,7 +1202,7 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
         # si#862: a release aggregate's `ci:` shapes the one job a derived release runs in: its machine, the
         # emulators it registers and its time limit. Any other key would shape nothing there.
         # si#1084: `artifacts_timeout_minutes:` is the time limit of the `artifacts` job the release derives after it.
-        held: tuple[str, ...] = ("emulates", "timeout_minutes", "artifacts_timeout_minutes", "runner")
+        held: tuple[str, ...] = ("emulates", "native", "timeout_minutes", "artifacts_timeout_minutes", "runner")
         offending = [str(key) for key in raw if key not in held] if isinstance(raw, Mapping) else [written]
         if not isinstance(raw, Mapping):
             said = f"`ci: {json.dumps(raw, default=str)}`"
@@ -1212,7 +1215,8 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
                 f"release aggregate '{where}' declares {said}, and a release aggregate's `ci:` holds "
                 f"`emulates:`, `timeout_minutes:` and `runner:`, the machine, emulation and time limit of the "
                 f"one job a derived release runs in, and `artifacts_timeout_minutes:`, the time limit of the "
-                f"`artifacts` job it derives after it - any other key would shape nothing there")
+                f"`artifacts` job it derives after it, and `native:`, the platforms that job leaves to a machine of "
+                f"their own - any other key would shape nothing there")
         return ""
     if aggregate:
         # si#861, si#993: an aggregate's `ci:` holds `gate:` or a matrix axis, with `cadence:` and `timeout_minutes:`
@@ -1421,6 +1425,8 @@ def _ci_release(spec: "_CommandSpecModel", where: str) -> CiRelease:
         return CiRelease()
     runner = _ci_runner(raw, where)
     return CiRelease(emulates=_ci_emulates(raw.get("emulates"), where),
+                     # A platform is one machine, however often it is written.
+                     native=tuple(dict.fromkeys(_ci_emulates(raw.get("native"), where, "native"))),
                      timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where),
                      artifacts_timeout_minutes=_ci_timeout(raw.get("artifacts_timeout_minutes"), where,
                                                            "artifacts_timeout_minutes"),
@@ -1762,14 +1768,15 @@ def _ci_timeout(value: object, where: str, key: str = "timeout_minutes") -> int 
     return value
 
 
-def _ci_emulates(value: object, where: str) -> tuple[str, ...]:
+def _ci_emulates(value: object, where: str, key: str = "emulates") -> tuple[str, ...]:
     """si#860: the platforms a job registers an emulator for before this leaf, () when unwritten. The spelling
-    is `runners.spelt_for_buildx`, the one a workflow's `emulates:` took (si#570) until si#862 moved it here."""
+    is `runners.spelt_for_buildx`, the one a workflow's `emulates:` took (si#570) until si#862 moved it here.
+    si#1321: `key: native` is read the same way."""
     if value is None:
         return ()
     if not runners.spelt_for_buildx(value):
         raise ValueError(
-            f"'{where}' declares `ci: emulates: {json.dumps(value, default=str)}`. `ci: emulates:` is a "
+            f"'{where}' declares `ci: {key}: {json.dumps(value, default=str)}`. `ci: {key}:` is a "
             f"non-empty list of platforms as buildx spells them, e.g. `[linux/arm64]`")
     return tuple(value)
 
@@ -1792,6 +1799,8 @@ def _ci_params(value: object, where: str) -> dict[str, str | EnvValue]:
 
 #: The coordinate that fetches a declared file, and the only one a mirror's token is derived for (si#1299).
 FETCH = "build:fetch"
+#: The coordinates that run an image's build, and the only ones its `secrets:` are handed to (si#1360).
+BUILDS_AN_IMAGE: tuple[str, ...] = ("build:image", "release:image")
 #: The coordinate that builds the website, and the only one an include's token is derived for (si#1298).
 SITE = "docs:site"
 #: The coordinates whose `with: also:` names further tags of the digest they push (si#994, si#1163).
@@ -1818,6 +1827,22 @@ def _reads_its_secret(command: Command, named: Mapping[str, str]) -> Command:
     pinned = [name for name in (command.with_.get("name"), command.ci.params.get("name")) if name]
     wanted = [named[name] for name in pinned if isinstance(name, str) and name in named] if pinned else named.values()
     return replace(command, env_pass=tuple(dict.fromkeys((*command.env_pass, *wanted))))
+
+
+def _reads_its_build_secrets(command: Command, named: Mapping[str, tuple[str, ...]], baked: frozenset[str]) -> Command:
+    """`command`, with the secrets its image's `secrets:` names among its `env: pass:` names where it builds one
+    (si#1360), the way `_reads_its_secret` hands a fetch its own. `release:image` builds too, where it pushes several
+    platforms (`baked`) out of the builder and not from an archive. GITHUB_TOKEN stays out: the two tasks are
+    `token: github`, which hands it over already."""
+    if not isinstance(command, TaskCommand) or command.task not in BUILDS_AN_IMAGE:
+        return command
+    port = "consumes" if command.task == "release:image" else "produces"
+    images = [*getattr(command, port).get("image", ()), command.with_.get("name")]
+    if command.task == "release:image" and command.consumes.get("archive"):
+        return command
+    wanted = [each for name in images if isinstance(name, str) and (command.task == "build:image" or name in baked)
+              for each in named.get(name, ()) if each != "GITHUB_TOKEN"]
+    return replace(command, env_pass=tuple(dict.fromkeys((*command.env_pass, *wanted)))) if wanted else command
 
 
 def _reads_its_includes(command: Command, included: bool) -> Command:

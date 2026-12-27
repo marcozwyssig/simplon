@@ -23,9 +23,9 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
-## 0.93.0
+## 0.94.0
 
-This is M4.2 (a product's commands as a published library).
+This is M3.5 (a product's commands as a published library).
 
 **What a product has to do:** nothing, except in two cases, in which `deploy up` and `down` now leave the stack alone:
 
@@ -33,10 +33,10 @@ This is M4.2 (a product's commands as a published library).
   once.
 - The stack was made by hand in Portainer. Remove it there once and deploy it; its named volumes stay.
 
-A product that wants to be deployed without its repository names the compose file under `compose:` in the environment instead of a `repository:`, places
-`build:library` and `release:library`, and describes each value ([how](../../how/library/)). An existing stack that
-Portainer cloned takes the file with the next `deploy up`; its named volumes stay, and data in an anonymous volume is
-left behind, as with every deployment through Portainer
+A product that wants to be deployed without its repository names the compose file under `compose:` in the
+environment instead of a `repository:`, places `build:library` and `release:library`, and describes each value
+([how](../../how/library/)). An existing stack that Portainer cloned takes the file with the next `deploy up`; its named
+volumes stay, and data in an anonymous volume is left behind, as with every deployment through Portainer
 ([measured](../../how/library/#a-stack-portainer-cloned-until-now)).
 
 **What changed in every release:**
@@ -58,7 +58,49 @@ left behind, as with every deployment through Portainer
 - **`context.work` is where a product's task writes** (si#1149), beside `context.root`, where it reads. In a checkout
   both are the same directory.
 
-**Also in this release:** the kernel pins its own 0.92.0 image (TODO-PIN-PR).
+**Also in this release:** the kernel pins its own 0.93.0 image (TODO-PIN-PR).
+
+## 0.93.0
+
+This is M4.2 (images for every platform).
+
+**What a product has to do:** each key below is opt-in, and most products that write none of them generate the workflows
+they had. Three do something:
+
+- A product whose release aggregate runs `test:report`, and a test level of it on another host, runs
+  `support github workflows` and commits the result. The report then names the job that ran the level, where it said "NOT RUN".
+- So does a product with a command that is built again on the tag, after the `release` job, and reads secrets:
+  under `env: pass:`, or through the `token_from:` of a file that `build:fetch` fetches again there. The `release` job now
+  checks before the tag that they are set. Until now only the job after the tag did.
+- A product that commits the page of `docs:reference` runs that command again: the `platform:` of the image commands has a new
+  text, and `build:image` a new option.
+
+**What a product can use now:**
+
+- **A release builds each platform on a machine that is it** (si#1321): `ci: { native: [linux/arm64] }` on the release
+  aggregate, in place of `emulates:` for that platform. The derived release.yml builds and tests it in jobs of their own on
+  GitHub's arm64 machine, what the release aggregate itself plans included, and publishes one tag over all platforms. A missing
+  platform is red before the tag, and before another package is pushed, where the aggregate itself pushes and builds first. A
+  cross-compiled file is tested in the job that makes it and publishes it. An
+  aggregate that pushes the image needs `archive:` on the build and on the push
+  ([how](../../how/manifest/#workflows---the-ci-files-generated-from-this-same-manifest)). On a private repository those minutes are billed.
+- **An image's build can read a private registry** (si#1360): `secrets: [MAVEN_TOKEN]` on the image, and
+  `RUN --mount=type=secret` in the Dockerfile, for every platform. The value stands in no layer, argument or bake file. A
+  variable that is not set is red before the build, and in a release before the tag. Run `support launchers` after
+  adding a name, as with `token_from:`
+  ([how](../../how/manifest/#kind-image---the-container-image)).
+- **`platform: native`** (si#675) on `build:image` and `test:image` is the docker daemon's own platform, so one command
+  serves an amd64 and an arm64 machine, whatever `DOCKER_DEFAULT_PLATFORM` says.
+- **New task `test:image-provenance`** (si#675) compares labels of a built image with the checkout, and says which commit the
+  image was built from when it is another one. With `tree:` and `ARG SOURCE_TREE` in the Dockerfile it also finds an image
+  built from changed or untracked files.
+- **`build:image` also sets the image's `local:` name** (si#1056), and an entry with `local:` and no `registry:` and
+  `repository:` is built under that name alone; a `release:image` of such an entry is refused when the manifest is loaded. A product that has
+  `local:` beside its registry keys gets one more tag in its daemon.
+
+**Also in this release:** the kernel pins its own 0.92.0 image (TODO-PIN-PR: the number of the pin pull request that
+follows v0.92.0). The product netctl is called suone in the kernel's list of its products. A product's commands as a
+published library (si#1149) follow in 0.94.0.
 
 ## 0.92.0
 
@@ -104,7 +146,9 @@ commits the result.
   elsewhere inside `src/adoc`. It refuses nothing, and a tree without `src/adoc` sees no change
   ([the parts, what docToolchain needs, and how to move](../../how/manifest/#an-asciidoc-document)).
 
-**Also in this release:** the kernel pins its own 0.91.0 image (#1400).
+**Also in this release:** the kernel pins its own 0.91.0 image (#1400). A test of the shared proxy no longer compares for
+how many seconds a container runs (si#1338). The batch was built on the short names in delivery models (si#1363), which
+came with 0.91.0.
 
 ## 0.91.0
 

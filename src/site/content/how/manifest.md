@@ -737,7 +737,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 
 | key | read by | what it carries |
 | --- | --- | --- |
-| `artifacts:` | `release:artifact`, `build:nuget-pack`, `test:nuget`, `release:nuget`, `release:conan-*`, `build:maven-pack`, `release:maven`, `build:image`, `release:image`, `test:image` | one entry per artifact, each with its `kind:` (`image`, `directory`, `nuget`, `maven`, `conan`, ...) and that kind's keys - see [the kinds](../../with-what/kinds/) |
+| `artifacts:` | `release:artifact`, `build:nuget-pack`, `test:nuget`, `release:nuget`, `release:conan-*`, `build:maven-pack`, `release:maven`, `build:image`, `release:image`, `test:image`, `test:image-provenance` | one entry per artifact, each with its `kind:` (`image`, `directory`, `nuget`, `maven`, `conan`, ...) and that kind's keys - see [the kinds](../../with-what/kinds/) |
 | `assets:` | `release:asset` | one entry per set of files attached to a GitHub release, each with a `.sha256` beside it and read back by size and digest (si#685): `source:` (a glob under the product root), optional `asset_name:`, `repository:`, `tag:`, `title:` and `notes:` (the last two only for a release it creates), and `draft:`. Without `draft:` the step attaches to the one release the tag names, draft or published, and creates a published one when there is none. With `draft: true` it attaches only to the one draft `release:github-draft` made: it never creates a release and never touches a published one, so a missing draft (or one the listing does not show yet) is red and says whether it found no release or only a published one. `asset_name:` and `source:` may say `{tag}`, and `{os}` (`linux`, `darwin`, `windows`), `{arch}` (`amd64`, `arm64`) and `{exe}` (`.exe` on Windows, else empty), which the host it runs on fills in, so one entry names every runner's binary: `firn-{tag}-{os}-{arch}{exe}`. A same-named asset is replaced, so matrix cells whose `asset_name:` (or file name) does not carry `{os}`/`{arch}` replace each other's file on the one release, and only the last cell's survives. `source:` is relative to the product root; an absolute one is refused |
 | `build:` | `build:cmake-files`, `build:dotnet-solution` | `targets:`, the dependency edges between build targets that a directory layout cannot show |
 | `carriers:` | the environment selector | one entry per thing an environment is realised ON: its `proxmox:` node and kind, the `portainer:` on it, the shared `proxy:` in that Portainer (si#1338), and a self-hosted actions `runner:` |
@@ -1109,11 +1109,23 @@ artifacts:
       PYTHON_VERSION: "3.12"
 ```
 
-The first four are required, `registry` included even if you only ever build locally: the reference the
-build tags is the reference the release pushes, and an unqualified name is one docker resolves against
-Docker Hub. `dockerfile` and `context` must stay under the product root - `context: /` would stream your
-whole filesystem to the daemon as a build context. A `local:` image -
-one only your own code builds - needs none of them, and no kernel task builds or publishes it.
+The first four are required of every image you publish: the reference the build tags is the reference the
+release pushes, and an unqualified name is one docker resolves against Docker Hub. `dockerfile` and `context` must stay under the product root - `context: /` would stream your
+whole filesystem to the daemon as a build context.
+
+**`local:` is a further name on this machine (si#1056).** `build:image` tags the image with it beside the
+registry reference, so what names it locally, a lab topology or a compose file, finds the image just
+built. An entry with `local:` and neither `registry:` nor `repository:` never leaves the machine: it is
+built and tested under that name alone, a `--tag` does not rename it, and `release:image` refuses it. One of
+the two registry keys alone is refused as a mistake. With `platforms:`, the platform of the docker daemon
+gets the local name. An entry with `local:` and nothing to build from is an image your own code builds, and
+no kernel task touches it.
+
+```yaml
+artifacts:
+  router:  { kind: image, registry: ghcr.io/example, repository: router, dockerfile: router/Dockerfile, context: router, local: "router:local" }
+  sidecar: { kind: image, dockerfile: sidecar/Dockerfile, context: sidecar, local: "sidecar:local" }
+```
 
 **`VERSION` and `REVISION` are passed on every build, and you do not declare them.** The kernel derives
 them from *your* checkout - `git describe --tags --always --dirty` and `git rev-parse HEAD` - so the
@@ -1232,7 +1244,10 @@ loads each platform into the daemon under its own reference - `ghcr.io/example/a
 tags the host's own platform under the plain reference too, so anything that runs the image by name still
 does. `build:image` and `test:image` both take `platform:` to work on one declared platform only - pin
 `platform: linux/amd64` with `with:` on the commands a developer and CI run every day, so they stay one
-native build on a host with no emulator. `release:image` refuses until every declared platform has been
+native build on a host with no emulator. `platform: native` (si#675) is the docker daemon's own platform,
+read when the command runs and said, so one manifest serves an amd64 and an arm64 machine; a daemon that
+does not say which it has, or an image not declared for it, is red. Docker is told that platform by name, so a
+`DOCKER_DEFAULT_PLATFORM` on the machine changes nothing. `release:image` refuses until every declared platform has been
 built: run `build image` without `platform:` before it. It then pushes **one manifest list**, fetches the
 index from the registry and looks for every declared platform in it - a tag that resolves but lost a
 platform is red - and holds each platform's manifest digest against the one the build recorded. The push
@@ -1240,6 +1255,60 @@ re-runs the bake; with the builder's cache warm that is an export of exactly the
 and if the cache was pruned in between it is a second build, which this check turns red instead of
 publishing images nothing ran. An entry without `platforms:` builds and pushes with exactly the argv it
 always had.
+
+**A build that reads a private registry** (si#1360) names the secret on the image, and the Dockerfile mounts it
+for the one line that needs it:
+
+```yaml
+artifacts:
+  app:
+    kind: image
+    # registry, repository, dockerfile, context as above
+    platforms: [linux/amd64, linux/arm64]
+    secrets: [MAVEN_TOKEN]          # names, never values
+```
+
+```dockerfile
+RUN --mount=type=secret,id=MAVEN_TOKEN,env=MAVEN_TOKEN ./gradlew build
+```
+
+The value goes to docker through the environment, as a build secret: it stands in no build argument, layer,
+history entry or bake file, for whatever platform the build is. It is read from the variable of the same name; a
+derived workflow fills that from the Actions secret of the same name, for the steps that build this image and no
+others. The launcher carries the name, so re-render the launchers after adding or changing one. `GITHUB_TOKEN` is the token the kernel uses anyway (the variable, else `gh`). A variable that is not set,
+or empty, is red before the build, because docker would mount an empty secret and stay green. What your own `RUN`
+line prints or writes is yours: a tool that copies the token into a file leaves it in the layer. A new value alone does
+not run a cached line again.
+
+**A pull request from a fork gets no Actions secret, and neither does one from Dependabot**, so the build of such an image
+is red there, before it starts. For Dependabot, store the secret a second time under the repository's Dependabot secrets.
+For forks there is no such place, and no key leaves a command out for them alone. If you take pull requests from forks,
+take the build and what consumes it out of ci.yml: `ci: { cadence: nightly }` runs them every night on the default
+branch, `ci: { skip: "<why>", cadence: tag }` in the release only.
+
+**Was this image built from what is checked out?** (si#675) `test:image-provenance` compares labels of the
+image in the daemon with git. Your Dockerfile writes them, from the `REVISION` every build is handed:
+
+```dockerfile
+ARG REVISION
+ARG SOURCE_TREE
+LABEL com.example.app.revision=$REVISION com.example.app.tree=$SOURCE_TREE
+```
+
+```yaml
+provenance:
+  task: "test:image-provenance"
+  consumes: { image: app }
+  with: { revision: com.example.app.revision, tree: com.example.app.tree }   # optional: source: <the label with the repository's address>
+```
+
+Another commit is red, and both are named. An image without the label, a checkout with uncommitted or untracked files and
+a checkout with no commit are red as "cannot tell". `REVISION` is the commit whatever was changed on top of it, so
+`SOURCE_TREE` says how the tree was when the image was built: `clean`, or `dirty` with a changed or an untracked file
+(an ignored one does not count). `dirty` is red, and an image without that label is "cannot tell", as is `unknown`, which
+the build hands over when git does not say. Each image gets it only when its own Dockerfile declares it, an image of `contexts:` too. Without `tree:` the check still compares the commit, and says that it did not ask this. Use a label name of your own: the standard
+`org.opencontainers.image.revision` is inherited from the base image and then names a commit of the base.
+With `platforms:` every platform is asked, or the one `platform:` names.
 
 **A base image on ghcr.io** (si#1235). When the Dockerfile of the build, or of a context baked alongside,
 names the host `ghcr.io` (bare, with a path or with a port) on a line that is not a comment, or in its
@@ -2397,7 +2466,7 @@ its Python text.
 
 **A release aggregate derives `.github/workflows/release.yml`, the whole dispatch release** (si#490,
 si#862). The aggregate under `ci: release:` that `produces: { release: <artifact> }` (a ReleaseCommand) is
-all it takes: no `workflows:` entry names it. Its `ci:` holds three keys, as on a CI leaf:
+all it takes: no `workflows:` entry names it. Its `ci:` holds the machine, the platforms and the time limits:
 
 ```yaml
 ci:
@@ -2413,7 +2482,7 @@ ci:
 
 - **`runner:`** the release job's machine, a kind with its labels as the top-level `runner:` takes it.
   Without it the job runs on the product's top-level `runner:`.
-- **`emulates:`**, **`timeout_minutes:`** and **`artifacts_timeout_minutes:`**, below.
+- **`emulates:`**, **`native:`**, **`timeout_minutes:`** and **`artifacts_timeout_minutes:`**, below.
 
 **`workflows: release:` adds jobs** to the derived release.yml, beside the `release` job (they can `needs:
 release` and read `inputs.version` and `inputs.dry_run`), with the workflow's `permissions:`, `env:`, `name:`
@@ -2459,6 +2528,55 @@ What the kernel writes:
   so the job would fail in its first step. Register the emulator once on the LXC runner itself with the
   `runner:arm64` task, as si#358 describes, and drop `emulates:`, or name a kind that can with
   `ci: { runner: }` on the release aggregate, as simplon does with `github-ubuntu`.
+- **A native machine instead of emulation** (si#1321). `ci: { native: [linux/arm64] }` on the release aggregate builds and
+  tests that platform in a job of its own, on a GitHub-hosted machine of that platform: `artifacts-linux-arm64` for what
+  `artifacts` builds, and `release-linux-arm64`, before `release`, for what the aggregate itself plans. The jobs `artifacts` and
+  `release` keep the platform left over. Where the image crosses as an archive, that is all a product writes:
+
+  ```yaml
+  all: { depends_on: [check, notes, tag], passes: [tag], produces: { release: app-release },
+         ci: { native: [linux/arm64] } }
+  ```
+
+  - **What moves:** `build:image`, `test:image` and `test:image-provenance` of every image that declares the platform, for
+    that platform (a `test:image-provenance` runs in a release only when the aggregate plans it); `build:image-file` and
+    `test:file` of a file entry whose `platform:` names it; and any other command that
+    pins it in `with: { platform: }` and publishes nothing, a task of your own included. `platform: native` runs on every
+    machine, unless the command makes a file: that runs once. No other command of the release moves.
+  - **A cross-compiled file** (`platform: linux/arm64` on the entry, made by a toolchain on the release's own machine) is
+    built once, and the copy that goes out is the copy that was tested. What `artifacts` makes is handed to the native job
+    and tested there. What `release` makes, or a preparation, is tested in `release`: that `test:file` runs the file there,
+    emulated, so keep `emulates:` for the platform beside `native:`, or the emulator on an LXC runner.
+  - **Every native job is prepared as the others are**: it runs each command of `ci: prepare:` first, on its own machine. A
+    preparation that works on amd64 alone is red there. Each preparation costs its time in every job of the workflows, so
+    keep in `prepare:` what every job needs. One that pulls an image from ghcr.io, named in its `with: { image: }`, does so logged in.
+  - **What a moved command reads** has to be there. What it `consumes:` is handed over from `artifacts`, and the job then starts
+    after `artifacts`, not beside it. `release-linux-arm64` runs before `release`, so nothing `release` makes can reach
+    it. A command that makes such an input can go into `ci: prepare:`, and then every job makes its own. That is no way for
+    what is published or is the record of a test, because the copy that goes out would not be the one that was tested: there,
+    take the key off, or let nothing on the native machine read it. Refused when the workflows are generated, naming the
+    command and what to change: a `mount:` of a path another job makes or of a directory above one (what `artifacts` makes is
+    handed over once the command also `consumes:` it), a `release:image` in
+    the aggregate without `archive:`, a copy out of the image the aggregate has published, and a pinned command listed after
+    the push, which would run before it. An input that is declared nowhere is not seen: a mount of the whole checkout, or a
+    file a command of yours opens by itself. Such a command is red in the native job when it needs the file, and says nothing
+    when it does not mind that the file is missing.
+  - **One tag over all of them.** Each job hands on its archive and its test record. `release:image` checks each archive
+    against its own record, puts them together into one index, holds every platform against its test, pushes, and reads
+    the index back, in the `release` job as in a promotion's. A platform that is missing, or that was built twice, is red
+    before the push, in a dry run too. Where the aggregate itself pushes, that is before anything else is out as well: in
+    every release, `release` runs the push with `--dry-run` as soon as the parts are there: right after its
+    own build and tests of the image, ahead of every command listed after them. What `depends_on:` lists before those, a tag
+    or a package, is out before the parts can be joined, so list what publishes after the build and its tests. Where a
+    promotion job pushes, `artifacts` builds on the tag, so the tag is already out. The image has to cross as an archive: `archive:` on the build and on the push.
+  - **A `test:report` in the aggregate** holds the results of its own job. A test level that ran in the native job, or in the
+    job of another host, stands there as "ran in" with that job's name: it was green, or the release job would not have
+    started, and its output is in that job's log. An `advisory: true` one may have been red there, and the report says so. A level that ran nowhere is still "NOT RUN".
+  - **Machines and cost.** `linux/arm64` runs on `ubuntu-24.04-arm`, `linux/amd64` on `ubuntu-24.04`. They are free for a
+    public repository; a private one pays for the minutes, which is why the kernel does not choose it for you. Name all
+    but one platform of the image. A base image has to exist for the platform, as under emulation.
+  - The key works the same with `handoffs: cache`. A platform with no hosted Linux machine, or one nothing in the release is
+    built for, is refused when the workflows are generated.
 - **A time limit** (si#720). The job carries `timeout-minutes`, by default the kernel's
   `RELEASE_TIMEOUT_MINUTES` (the source of its value is named where it is set, in `workflowgen.py`), so a
   hung release does not hold its runner for GitHub's default of 360 minutes. `ci: { timeout_minutes: <n> }`
@@ -2471,7 +2589,8 @@ What the kernel writes:
   declares `unattended: false`, or no release.yml is derived, and no publish aggregate plans it) is refused
   when the workflows are generated, because it would shape nothing.
   The `artifacts` job (si#789) takes the release job's limit too, unless the release aggregate writes
-  `ci: { artifacts_timeout_minutes: <n> }` (si#1084), that job's limit over every step of it. Where no
+  `ci: { artifacts_timeout_minutes: <n> }` (si#1084), that job's limit over every step of it, and the limit of
+  each `artifacts-…` job of `native:`; a `release-…` one has the release job's. Where no
   `artifacts` job is derived, because no CI leaf is rebuilt on the tag, the key is refused when the workflows
   are generated, because it would shape nothing.
 
@@ -2951,8 +3070,8 @@ release.yml's jobs do (si#1135): an image `ci: prepare:` builds on your own mach
 asking for firn's never-published toolchain image got a 404 and held every leaf back. **Reopen** when a
 platform cell pulls a private ghcr.io image none of its leaves names (a test suite on a `ci: platforms:` cell).
 
-The derived release.yml reads it too (si#992, decision F5): the `release` job, `artifacts`, every
-promotion job and the website's `docs` job run the named commands, in order, before any command of their
+The derived release.yml reads it too (si#992, decision F5): the `release` job, `artifacts`, each job of
+`ci: native:` (si#1321, a GitHub-hosted Linux machine with docker), every promotion job and the website's `docs` job run the named commands, in order, before any command of their
 own. In `release` they run after the launcher is provisioned and before the tag is cut, so a failed
 preparation stops the release before the tag exists. `pages` and `rollout` run no command of the product
 and get none. pages.yml's `docs` job (`website: pages: push`) runs them before its command too.

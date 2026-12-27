@@ -134,11 +134,14 @@ from simplon.kernel import moved
 #: and import count per repository are in the si#1089 pull request, not here, for the reason
 #: `MOVED_CONSUMERS` gives.
 #:
+#: suone is the product that was called netctl until 2026-12-27 (its repository, launcher and manifest carry the new
+#: name). Prose, notes and fixtures from before that day keep the old one: they name what was measured then.
+#:
 #: This is a snapshot and it ages. What it is good for is not proving who consumes the kernel tomorrow,
 #: but keeping the kernel's prose from inventing somebody today; that much a test can hold without a
 #: network (`test_surface.py`).
-CONSUMERS = ("agile-cockpit", "asbundle", "biz-cockpit", "cleon", "cleon-firn", "firn", "netctl",
-             "secure-windows-images", "smcctl")
+CONSUMERS = ("agile-cockpit", "asbundle", "biz-cockpit", "cleon", "cleon-firn", "firn",
+             "secure-windows-images", "smcctl", "suone")
 
 #: Repositories in the same family that do NOT install this kernel, with the measurement that says so.
 #: They are here because naming one as a consumer is the defect #51 exists for, and this is what lets a

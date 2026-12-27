@@ -145,7 +145,7 @@ What stays with the checkout: a lab, dev servers, `deploy carrier`, and everythi
 Once, to write the two files:
 
 ```bash
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/here" ghcr.io/marcozwyssig/simplon:v0.93.0 \
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/here" ghcr.io/marcozwyssig/simplon:v0.94.0 \
   python -m simplon.cli.bootstrap init shop --estate ghcr.io/example/shop-library --dir /here
 ```
 

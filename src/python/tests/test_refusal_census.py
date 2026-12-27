@@ -346,6 +346,9 @@ BORROWS_A_READER = {
                           "testrun reads and refuses on itself; this module rules on the junit files on disk, "
                           "never on the manifest (si#679); its one refusal, an empty `not_started` mark, is "
                           "decided on a `with:` value and is class B (si#1052)",
+    "tasks.imageprovenance": "asks `image._declared_for` for the image, whose refusals are `image`'s; it rules on the "
+                             "labels docker answers with and on git, and its one refusal, no `revision`, is decided on "
+                             "a `with:` value and is class B (si#675)",
     "tasks.nexus": "`nexus` is a thin task over `nexusproxy.dispatch`, which reads the `nexus:` section "
                    "itself and is the module the census accounts for; this module raises nothing",
     "tasks.releasepipeline": "`_to_job` hands `workflowgen._release_archive` the `suites: reports:` directory it "
@@ -1026,7 +1029,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_python", "`ci: python:` is a non-empty list of distinct versions"): DIAGNOSIS,
     # si#1084: the same reader takes a release aggregate's `artifacts_timeout_minutes:`, naming the key as written.
     ("load", "_ci_timeout", ":` is a positive whole number of minutes"): DIAGNOSIS,
-    ("load", "_ci_emulates", "`ci: emulates:` is a non-empty list of platforms as buildx spells them"): DIAGNOSIS,
+    ("load", "_ci_emulates", "is a non-empty list of platforms as buildx spells them"): DIAGNOSIS,
     # si#863: `ci: params:` that is no mapping, or an empty one, hands a derived step nothing it could name. Its
     # values are read by `command.param_value`, counted above with a declared step's `params:`.
     ("load", "_ci_params", "`ci: params:` is a non-empty mapping of parameter names to values"): DIAGNOSIS,
@@ -1264,6 +1267,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # it at run time ("a single-platform build makes no index to archive"), so the manifest had no working meaning:
     # diagnosis, moved from run time to load.
     ("ports", "_check_index_archive", "a single-platform build makes no index to archive"): DIAGNOSIS,
+    # si#1056: a push of an image that has no registry; its body refused it too, after the tag was cut.
+    ("ports", "_check_has_a_registry", "which has only a `local:` name"): DIAGNOSIS,
     # si#1094: `archive:` on a `build:image` whose `with:` pins one platform. The body writes no archive and exits 0,
     # so the binding has no working meaning and the push reading it fails a job later: diagnosis. firn's `build
     # builder` was where handoff.plan's way out pointed; `ci: { params: { platform: } }` narrows ci.yml alone.
@@ -1854,6 +1859,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # github.com is sent no token, so the key would do nothing.
     ("artifactsection", "token_from", "is not the name of a variable"): DIAGNOSIS,
     ("artifactsection", "token_from", "is for a release asset on github.com"): DIAGNOSIS,
+    # si#1360: an image's `secrets:`, for the first of those reasons.
+    ("artifactsection", "build_secret_names", "is not the name of a variable"): DIAGNOSIS,
     ("artifactsection", "read_tag", "there is no such file"): DIAGNOSIS,
     ("artifactsection", "read_tag", "it could not be read"): DIAGNOSIS,
     ("artifactsection", "read_tag", "no line of it is"): DIAGNOSIS,
@@ -1954,6 +1961,20 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("releasepipeline", "_artifacts", "no CI leaf builds on the tag what release.yml consumes"): DIAGNOSIS,
     # si#1093: what the release consumes, nothing on the tag builds and no registry holds - the consuming step would
     # fail on a missing file; `handoff.plan` refused the same input later, without why each producer is left out.
+    # si#1321: `ci: native:`. No machine, no producer, or two platforms in one job whose archive and record hold one; and
+    # what the release aggregate plans and the platform's machine cannot do before `release`: a push that would bake the
+    # platform again emulated, a mount nothing hands over, a copy out of an image nobody has published yet, and an input
+    # `release` makes, which is a loop of jobs.
+    ("releasepipeline", "_on_machines", "GitHub has no hosted Linux machine for"): DIAGNOSIS,
+    ("releasepipeline", "_on_machines", "one job builds one platform"): DIAGNOSIS,
+    ("releasepipeline", "_artifacts", "and nothing the release builds or tests is for"): DIAGNOSIS,
+    ("releasepipeline", "_refuse_what_cannot_move", "would build every platform again on its own machine"): DIAGNOSIS,
+    ("releasepipeline", "_refuse_unmounted", "where nothing is mounted"): DIAGNOSIS,
+    ("releasepipeline", "_refuse_what_cannot_move", "before anything is published"): DIAGNOSIS,
+    # A command pinned to the platform and listed after the push. As a check of what was published it would be green about
+    # nothing; one that needs only the build would have worked, which is what makes it an expression rule.
+    ("releasepipeline", "_refuse_what_cannot_move", "stays in that job after the push"): EXPRESSION,
+    ("handoff", "visit", "something there consumes what a job after it makes"): DIAGNOSIS,
     ("releasepipeline", "_refuse_unbuilt_on_tag", "and no `registry:` holds"): DIAGNOSIS,
     # si#1098: a leaf on the tag alone (`ci: { skip: <reason>, cadence: tag }`) that nothing on the tag runs - the
     # release consumes nothing it produces, it is attended, or no release.yml is derived - would run nowhere while
@@ -2431,6 +2452,8 @@ REACH: dict[tuple[str, str, str], str] = {
     ("library", "_environment", "`directories:` names"): REACH_SEAM,
     ("library", "_places", "publishes a port on"): REACH_SEAM,
     ("library", "_places", "mounts"): REACH_SEAM,
+    # si#1321: MERGED - the release aggregate's plan is read off the merged tree, the catalogue's placements included.
+    ("releasepipeline", "_refuse_what_cannot_move", "stays in that job after the push"): REACH_MERGED,
     # si#1167: MERGED - `gates` walks every aggregate of the merged tree's `ci build` and `ci test` groups, the
     # catalogue's placements included.
     ("cipipeline", "_refuse_publishing_member", "only the release publishes"): REACH_MERGED,

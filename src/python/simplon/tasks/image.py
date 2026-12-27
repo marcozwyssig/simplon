@@ -133,7 +133,7 @@ from simplon.model import artifactschema
 from simplon.model.command import TaskCommand
 from simplon.manifest import results as results_mod
 from simplon.adapters import docker, github, githubpackages, hostpath, labinstance, systempackages
-from simplon.kernel import limits, log
+from simplon.kernel import limits, log, secrets
 from simplon.tasks import gitops, release as release_task, testrun, toolchain
 from simplon.adapters.labhost import BINFMT_IMAGE
 from simplon.manifest.layout import validate_relative_dir
@@ -152,6 +152,12 @@ ENTRY = artifactschema.ImageEntry
 #: agile-cockpit's Dockerfile already uses and the only reason these two names rather than any others.
 VERSION_ARG = "VERSION"
 REVISION_ARG = "REVISION"
+#: si#675: how the tree was that the image is built from, `TREE_CLEAN` or `TREE_DIRTY`. REVISION names the commit whatever
+#: was changed on top of it. Handed only to a Dockerfile that asks for it (`_asks_for`), so no other build changes.
+TREE_ARG = "SOURCE_TREE"
+TREE_CLEAN, TREE_DIRTY = "clean", "dirty"
+#: What such a Dockerfile is handed when git did not say: its own default would speak for a tree nobody asked about.
+TREE_UNKNOWN = "unknown"
 
 
 @dataclass(frozen=True)
@@ -188,6 +194,22 @@ class Image:
     #: si#1127. `private` or `public`: what `release:image` holds the ghcr.io package's visibility to after the
     #: push. Empty: reported, not judged.
     visibility: str = ""
+    #: si#1056. A further name `build:image` tags the image with on this machine, never pushed. With no registry and
+    #: no repository beside it the image's only name (`local_only`).
+    local: str = ""
+    #: si#1360. The names of the secrets this image's build mounts, each read from the variable of its name.
+    secrets: tuple[str, ...] = ()
+
+    @property
+    def local_only(self) -> bool:
+        """Built and run under `local:` alone, with nowhere to push it (si#1056)."""
+        return bool(self.local) and not self.registry
+
+
+def _for_a_local_image(coordinate: str) -> bool:
+    """si#1056: whether the task is one an image with only a `local:` name is for: its build and its two tests.
+    `release:image` has nowhere to push it."""
+    return coordinate == "build:image" or coordinate.startswith("test:image")
 
 
 #: si#1127: the one registry whose packages have a linked repository and a visibility to ask about.
@@ -353,10 +375,11 @@ def declared(data: Mapping[str, object], name: str, source: str = "manifest",
     The four required keys are required to BE declared rather than defaulted, for the reason every
     catalogue task states: each is a statement about a product's own tree or its own publishing target,
     and a kernel that assumed `Dockerfile` at the root would build the wrong thing - or nothing - for the
-    next product. `registry` is required even for a purely local build, deliberately: the reference a
+    next product. `registry` is required of every image a release may push, deliberately: the reference a
     build tags is the reference a release pushes, and an unqualified one is what docker resolves against
     Docker Hub (`simplon.adapters.imagenames.require_registry` records that failure in full). Building under one name
-    and publishing under another is how an image gets pushed somewhere nobody meant.
+    and publishing under another is how an image gets pushed somewhere nobody meant. An image that never leaves the
+    machine says so with `local:` and neither registry key (si#1056), and `release:image` refuses it.
 
     `coordinate` is the catalogue task asking - its NEEDS apply; a product's own call keeps `build:image`'s,
     the four keys it was always held to.
@@ -382,7 +405,13 @@ def declared_image(section: Mapping, name: str, source: str, chain: tuple[str, .
     (si#344 B2); what is left here is what only a BUILD can judge: two paths that stay under the product root,
     platforms buildx can name, contexts that form no cycle. `or ""` is for the type checker - the needs are
     there."""
-    entry = artifactsection.entry(section, name, ENTRY, source, coordinate)
+    # si#1056: an entry with `local:` and neither registry key never leaves the machine, so building and running it
+    # needs neither, nor does an image built from it (`chain`), whatever is done with that one.
+    body = section[name]
+    local = (isinstance(body, Mapping) and bool(body.get("local")) and "registry" not in body
+             and "repository" not in body and (_for_a_local_image(coordinate) or bool(chain)))
+    entry = artifactsection.entry(section, name, ENTRY, source, coordinate,
+                                  spared=("registry", "repository") if local else ())
     where = f"{source}: '{SECTION}.{name}'"
     platforms = _platforms(entry.platforms or (), where)
     if platforms:
@@ -400,6 +429,8 @@ def declared_image(section: Mapping, name: str, source: str, chain: tuple[str, .
         files=_file_contexts(section, entry.contexts or (), where),
         directories=_directory_contexts(entry.build_contexts or {}, entry.contexts or (), where),
         visibility=_visibility(entry.visibility or "", entry.registry or "", where),
+        local=entry.local or "",
+        secrets=entry.secrets or (),
     )
 
 
@@ -531,8 +562,12 @@ def run_platforms(name: str, declared: Sequence[str]) -> dict[str, list[tuple[st
             if not (isinstance(spec, TaskCommand) and spec.task == "test:image"
                     and name in spec.consumes.get("image", ())):
                 continue
-            pinned = spec.with_.get("platform")
-            for platform in ((str(pinned),) if pinned else declared):
+            pinned = str(spec.with_.get("platform") or "")
+            if pinned == NATIVE:
+                pinned = next(iter(_carrying(declared, _native_platform())), "")
+                if not pinned:
+                    continue    # the daemon did not say, or the image has none for it: `smoke` answers that
+            for platform in ((pinned,) if pinned else declared):
                 out.setdefault(platform, []).append((group, command))
     return out
 
@@ -562,6 +597,8 @@ def resolve_tag(cfg: Image, tag: str, derived: str = "") -> str:
     stating `build_args: { VERSION: ... }` moves the tag with it, which is the property that keeps one
     number in one place whichever place that turns out to be.
     """
+    if cfg.local_only:
+        return tag or cfg.tag or derived    # `local:` is the whole name; this is what `{tag}` in an `expect:` reads
     # si#1286: `tag_from:` stands where `tag:` does, before the derived VERSION, and is red rather than falling to it.
     read = (artifactsection.read_tag(cfg.tag_from, context.current().root)
             if cfg.tag_from is not None and not tag else "")
@@ -659,6 +696,23 @@ def stamped(tag: str, described: str) -> str:
     return tag + ("-dirty" if described.endswith("-dirty") else "")
 
 
+def tree_state(root: Path) -> str:
+    """Whether the checkout at `root` is its commit: `TREE_DIRTY` with a changed or an untracked file, which a build
+    context holds as well, `TREE_CLEAN` without one, "" when git did not say. An ignored file does not count."""
+    asked = gitops.git(root, "status", "--porcelain", "--untracked-files=normal")
+    return "" if not asked.ok else TREE_DIRTY if asked.out.strip() else TREE_CLEAN
+
+
+def _asks_for(cfg: Image, root: Path, argument: str) -> bool:
+    """Whether the image's Dockerfile declares `ARG <argument>`; False for one that cannot be read, which the build says."""
+    try:
+        text = (root / cfg.dockerfile).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    return any(argument == word.partition("=")[0]
+               for line in re.findall(r"(?im)^\s*ARG\s+(.+)$", text) for word in line.split())
+
+
 def derived_arguments(cfg: Image, root: Path, tag: str = "") -> dict[str, str]:
     """The build arguments the kernel derives: VERSION and REVISION (`provenance`, VERSION `stamped` for a
     release `tag`, si#1125) and the `SYSTEM_PACKAGES_<MANAGER>` the product's `system_packages:` declares
@@ -671,6 +725,15 @@ def derived_arguments(cfg: Image, root: Path, tag: str = "") -> dict[str, str]:
     return {**found, **cfg.system_packages}
 
 
+def _tree_argument(cfg: Image, root: Path, derived: Mapping[str, str]) -> dict[str, str]:
+    """si#675: SOURCE_TREE for the one image `cfg`, or nothing where its own Dockerfile does not declare it. Apart from
+    `derived`, which one bake hands to every image it builds. Where git named no commit of this product (no REVISION in
+    `derived`), the tree has no answer either."""
+    if not _asks_for(cfg, root, TREE_ARG):
+        return {}
+    return {TREE_ARG: (tree_state(root) if REVISION_ARG in derived else "") or TREE_UNKNOWN}
+
+
 def build_arguments(cfg: Image, root: Path, tag: str = "") -> dict[str, str]:
     """Every `--build-arg` the build passes: the derived ones (`derived_arguments`) first, the product's
     declared ones over it.
@@ -680,14 +743,15 @@ def build_arguments(cfg: Image, root: Path, tag: str = "") -> dict[str, str]:
     default for the products that have not said. Silently winning over a manifest would make the manifest
     a suggestion.
     """
-    return {**derived_arguments(cfg, root, tag), **cfg.build_args}
+    derived = derived_arguments(cfg, root, tag)
+    return {**derived, **_tree_argument(cfg, root, derived), **cfg.build_args}
 
 
 def reference(cfg: Image, tag: str) -> str:
     """`ghcr.io/owner/repo:tag` - the same joining `release:artifact` publishes under, from
     `githubpackages.reference`, so an image and an artifact of one product cannot end up spelled
-    differently."""
-    return githubpackages.reference(cfg.registry, cfg.repository, tag)
+    differently. An image with only a `local:` name is that name, whatever the tag (si#1056)."""
+    return cfg.local if cfg.local_only else githubpackages.reference(cfg.registry, cfg.repository, tag)
 
 
 # --- si#964: the build context leaves out what the manifest already says is output ---------------------
@@ -807,6 +871,45 @@ _SYNTAX_DIRECTIVE = re.compile(r"\s*#\s*syntax\s*=", re.IGNORECASE)
 _READ_SCOPES = githubpackages.READ_SCOPES
 
 
+class BuildSecretMissing(Exception):
+    """A secret an image's `secrets:` names has no value here, so nothing is built (si#1360)."""
+
+
+def secret_specs(cfg: Image) -> list[str]:
+    """The build's `--secret` values: names only, so no argv and no bake file holds a value (si#1360)."""
+    return [f"id={name},env={name}" for name in cfg.secrets]
+
+
+@contextmanager
+def build_secrets(images: Iterable[Image]) -> Iterator[None]:
+    """The build with every secret of `images` in this process's environment, where docker reads it (si#1360).
+
+    AN UNSET ONE IS REFUSED HERE BECAUSE DOCKER DOES NOT. Measured 2026-12-27 with buildx 0.39.1, `docker build` and
+    `buildx bake` alike: `--secret id=X,env=X` with X unset mounts an EMPTY secret, `required=true` accepts it, and the
+    build is green. GITHUB_TOKEN is the token every kernel task uses (`githubpackages.token`: the variable, then `gh`),
+    set for the build alone where only `gh` had it."""
+    added: list[str] = []
+    try:
+        for name in dict.fromkeys(name for one in images for name in one.secrets):
+            if name == "GITHUB_TOKEN":
+                try:
+                    value = githubpackages.token()
+                except githubpackages.PackageError as absent:
+                    raise BuildSecretMissing(f"the build needs the secret {name}, and nothing was built: {absent}") from absent
+                if not os.environ.get(name):
+                    os.environ[name] = value
+                    added.append(name)
+            elif not secrets.read(name).strip():
+                raise BuildSecretMissing(
+                    f"the build needs the secret {name}, which the image's `secrets:` names, and the variable {name} is "
+                    f"not set or empty, so nothing was built: docker would mount an empty secret and say nothing. In a "
+                    f"derived workflow it comes from the Actions secret of the same name")
+        yield
+    finally:
+        for name in added:
+            os.environ.pop(name, None)
+
+
 def github_references(images: Iterable[Image], root: Path, args: Mapping[str, str]) -> list[str]:
     """Why this build may resolve an image from ghcr.io: one line per Dockerfile or build argument that names
     it, or the Dockerfile that could not be read; [] when nothing does (si#1235).
@@ -904,7 +1007,7 @@ def _github_login_advice() -> str:
     return ("set GITHUB_TOKEN, or run `gh auth login` and `gh auth refresh -h github.com -s read:packages`")
 
 
-def build_image(cfg: Image, tag: str, root: Path, args: dict[str, str], dockerfile: Path) -> int:
+def build_image(cfg: Image, tag: str, root: Path, args: dict[str, str], dockerfile: Path, platform: str = "") -> int:
     """Build the declared image under `root` and return docker's real rc.
 
     `--file` and the context are joined onto the product root rather than passed as the manifest wrote
@@ -913,13 +1016,19 @@ def build_image(cfg: Image, tag: str, root: Path, args: dict[str, str], dockerfi
     `args` is handed in rather than computed here since si#200: the tag may BE the derived VERSION, so
     the caller has to hold the arguments before it can name the reference to build.
 
+    `platform` is what `platform: native` stands for, "" to leave it to docker (si#675).
+
     `dockerfile` is the copy `stage` wrote (si#964), whose sibling `.dockerignore` keeps the declared outputs
     out of the context.
     """
     ref = reference(cfg, tag)
-    argv = ["docker", "build", "--file", str(dockerfile), "--tag", ref]
+    argv = ["docker", "build", *(["--platform", platform] if platform else []), "--file", str(dockerfile), "--tag", ref]
+    if cfg.local and not cfg.local_only:
+        argv += ["--tag", cfg.local]
     for key in sorted(args):
         argv += ["--build-arg", f"{key}={args[key]}"]
+    for spec in secret_specs(cfg):
+        argv += ["--secret", spec]
     for name, directory in {**file_contexts(cfg, root), **directory_contexts(cfg, root)}.items():
         argv += ["--build-context", f"{name}={directory}"]
     # `root / "."` IS `root` - pathlib drops the segment - so the '.' the manifest may carry needs no
@@ -1033,7 +1142,7 @@ def _platform_lines(platforms: Mapping[str, tuple[str, str]]) -> str:
     return "".join(lines)
 
 
-def build(name: str = "", tag: str = "", platform: str = "", archive: str = "") -> int:
+def build(name: str = "", tag: str = "", platform: str = "", archive: str = "", part: bool = False) -> int:
     """Build the container image `name` declares, tagged with the reference it will be published under.
 
     `name` is normally pinned per command with `with: { name: ... }`, the shape `test:gate` and
@@ -1043,20 +1152,28 @@ def build(name: str = "", tag: str = "", platform: str = "", archive: str = "") 
     `platform` builds ONE of the declared `platforms:` (si#347, fix round 1). Without it a multi-platform
     image is built for every declared platform, which is what a release needs; with it, the everyday
     "build the image I can run here" stays one native build on a host with no emulator, and a product
-    pins it per command - firn's CI and devcontainer with `platform: linux/amd64`.
+    pins it per command - firn's CI and devcontainer with `platform: linux/amd64`. `platform: native` (si#675) is
+    the docker daemon's own platform, so one command serves an amd64 and an arm64 machine.
 
     `archive` names the `directory` artifact (bound with `produces: { archive: ... }`) a build of every
     declared platform also writes the OCI archive of the index into, with its digests (si#789). A
     `platform:` build writes none, and an image without `platforms:` has no index to archive.
+
+    `part` (si#1321) is a `platform:` build that does write one, of its platform alone: one of the parts
+    `release:image` puts together when each platform was built on a machine of its own.
     """
     cfg, root = _declared_for(name, "build:image")
     archive_dir = _archive_directory(context.current().manifest_data(), archive, root) if archive else None
-    if not _platform_declared(cfg, name, platform):
+    if platform != NATIVE and not _platform_declared(cfg, name, platform):
         return 1
     if archive and not cfg.platforms:
         log.error(f"`archive: {archive}` was bound, but image '{name}' declares no `platforms:` - a "
                   f"single-platform build makes no index to archive. Declare `platforms:` on "
                   f"`{SECTION}.{name}`, or drop the `archive` binding")
+        return 1
+    if part and not (platform and archive):
+        log.error(f"`part` is one platform's archive, so it needs `platform:` and a bound `archive`; image '{name}' was "
+                  f"asked for one without")
         return 1
     # si#74, and the order is the point: the manifest's own paths are checked BEFORE the tool is demanded,
     # so a declaration that points at nothing is answered as itself on a host that has no docker either.
@@ -1106,10 +1223,17 @@ def build(name: str = "", tag: str = "", platform: str = "", archive: str = "") 
         log.error(f"image '{name}' would hold a file that is not current:\n  " + "\n  ".join(outdated))
         return 1
     docker.ensure_docker()
+    if cfg.local_only and tag:
+        log.info(f"image '{name}' is only ever {cfg.local}: {tag} does not name it, and is only its VERSION if it is a "
+                 f"release version")
+    chosen = _said_platform(cfg, name, platform)
+    if chosen is None:
+        return 1
+    platform = chosen
     if cfg.platforms:
         if not _runnable_where_it_is_run(cfg, name, (platform,) if platform else cfg.platforms):
             return 1
-        return _build_platforms(cfg, name, tag, root, platform, archive_dir)
+        return _build_platforms(cfg, name, tag, root, platform, archive_dir, part=part)
     args = build_arguments(cfg, root, tag)
     if not _contexts_in_the_daemon(cfg, name, args.get(VERSION_ARG, "")):
         return 1
@@ -1118,9 +1242,9 @@ def build(name: str = "", tag: str = "", platform: str = "", archive: str = "") 
     if staging is None:
         return 1
     try:
-        with registry_login([cfg], root, args) as unauthenticated:
-            rc = build_image(cfg, resolved, root, args, staged_dockerfile(staging, name, cfg))
-    except RegistryLoginRefused as refused:
+        with build_secrets([cfg]), registry_login([cfg], root, args) as unauthenticated:
+            rc = build_image(cfg, resolved, root, args, staged_dockerfile(staging, name, cfg), platform)
+    except (RegistryLoginRefused, BuildSecretMissing) as refused:
         log.error(str(refused))
         return 1
     if rc != 0:
@@ -1240,8 +1364,10 @@ def smoke(name: str = "", tag: str = "", argv: str = "", mount: str = "", expect
     resolved = resolve_tag(cfg, tag, build_arguments(cfg, root, tag).get(VERSION_ARG, ""))
     ref = reference(cfg, resolved)
     expected = expand_tag(expect, resolved)
-    if not _platform_declared(cfg, name, platform):
+    chosen = _said_platform(cfg, name, platform)
+    if chosen is None or (platform != NATIVE and not _platform_declared(cfg, name, chosen)):
         return 1
+    platform = chosen
     if timeout <= 0:
         log.error(f"`timeout: {timeout}` is no limit, and a run without one has no verdict; give `timeout:` "
                   f"in seconds, greater than 0, or leave it out for {SMOKE_TIMEOUT}")
@@ -1249,7 +1375,7 @@ def smoke(name: str = "", tag: str = "", argv: str = "", mount: str = "", expect
     if environment is None:
         return 1
     runs = ([(each, platform_reference(ref, each)) for each in ([platform] if platform else cfg.platforms)]
-            if cfg.platforms else [("", ref)])
+            if cfg.platforms else [(platform, ref)])
     absent = [each for _, each in runs if not present_locally(each)]
     if absent:
         log.error(f"the daemon does not hold {', '.join(absent)}; nothing was run.\n"
@@ -1887,7 +2013,7 @@ def archive_target(name: str) -> str:
 
 
 def bake_definition(cfg: Image, name: str, ref: str, derived: Mapping[str, str], root: Path,
-                    platform: str = "", archive: Path | None = None, *, staging: Path) -> dict:
+                    platform: str = "", archive: Path | None = None, *, staging: Path, part: bool = False) -> dict:
     """The bake file for `cfg`: its dependencies, the pushing target `name`, and one loading target per
     platform. Pure.
 
@@ -1903,19 +2029,22 @@ def bake_definition(cfg: Image, name: str, ref: str, derived: Mapping[str, str],
     `archive` is the directory an un-narrowed build writes `<name>.oci.tar` into (si#789): one more target,
     every platform, `type=oci`, baked in the same invocation as the loading targets so the archive and the
     images `test image` runs are one build. A narrowed build writes none - it is not the image a release
-    publishes.
+    publishes - unless it is a `part` of it (si#1321), and then of its own platform.
 
     `staging` is the directory `stage` wrote each target's Dockerfile copy into (si#964): every target bakes
     from its copy, whose sibling `.dockerignore` keeps the declared outputs out of its context.
     """
     chosen = [platform] if platform else list(cfg.platforms)
+    trees = {name_: _tree_argument(image_, root, derived) for name_, image_ in ((name, cfg), *dependencies(cfg))}
 
     def target(name_: str, image_: Image) -> dict:
         body: dict = {"context": str(root / image_.context),
                       "dockerfile": str(staged_dockerfile(staging, name_, image_)),
-                      "platforms": list(chosen), "args": {**derived, **image_.build_args}}
+                      "platforms": list(chosen), "args": {**derived, **trees[name_], **image_.build_args}}
         if image_.contexts or image_.files or image_.directories:
             body["contexts"] = _target_contexts(image_, derived.get(VERSION_ARG, ""), root)
+        if image_.secrets:
+            body["secret"] = secret_specs(image_)
         return body
 
     targets = {dep_name: target(dep_name, dep) for dep_name, dep in dependencies(cfg)}
@@ -1924,7 +2053,7 @@ def bake_definition(cfg: Image, name: str, ref: str, derived: Mapping[str, str],
         targets[platform_target(name, each)] = {
             **target(name, cfg), "platforms": [each],
             "output": [f"type=docker,name={platform_reference(ref, each)}"]}
-    if archive is not None and not platform:
+    if archive is not None and (part or not platform):
         targets[archive_target(name)] = {**target(name, cfg), "tags": [ref],
                                          "output": [f"type=oci,dest={archive / ARCHIVE.format(name=name)}"]}
     return {"target": targets}
@@ -2223,6 +2352,41 @@ def _contexts_in_the_daemon(cfg: Image, name: str, version: str) -> bool:
     return True
 
 
+#: si#675: the `platform:` that stands for the docker daemon's own.
+NATIVE = "native"
+
+
+def _carrying(declared: Iterable[str], native: str) -> list[str]:
+    """The declared platforms a daemon of platform `native` runs by itself: that one, or, because a daemon names no
+    variant, those that add one to it. Pure."""
+    return [each for each in declared if native and (each == native or each.startswith(native + "/"))]
+
+
+def _said_platform(cfg: Image, name: str, platform: str) -> str | None:
+    """`platform`, with `native` read as the daemon's own (si#675), which is said; None after saying why there is no
+    answer. Of an image without `platforms:` too: it is handed to docker, which else takes DOCKER_DEFAULT_PLATFORM."""
+    if platform != NATIVE:
+        return platform
+    native = _native_platform()
+    if not native:
+        log.error(f"image '{name}': `platform: {NATIVE}` is the docker daemon's own platform, and the daemon did not "
+                  f"say which it has (`docker version`), so nothing was done. Name the platform")
+        return None
+    if not cfg.platforms:
+        log.info(f"image '{name}': `platform: {NATIVE}` is {native} on this docker daemon")
+        return native
+    found = _carrying(cfg.platforms, native)
+    if len(found) != 1:
+        log.error(f"image '{name}' is not built for {native}, the platform `platform: {NATIVE}` stands for on this "
+                  f"docker daemon; its declared platforms are {', '.join(cfg.platforms)}" if not found else
+                  f"image '{name}': `platform: {NATIVE}` is {native} on this docker daemon, and {', '.join(found)} "
+                  f"are declared: name the one you mean")
+        return None
+    log.info(f"image '{name}': `platform: {NATIVE}` is {native} on this docker daemon"
+             + (f", built as {found[0]}" if found[0] != native else ""))
+    return found[0]
+
+
 def _platform_declared(cfg: Image, name: str, platform: str) -> bool:
     """Whether `platform` - '' for "all of them" - is one this image can be asked for, or a refusal that
     names the declared list. Shared by `build` and `smoke`, so the two answer one question in one way."""
@@ -2434,6 +2598,96 @@ def archive_problems(tar: Path, held: Mapping[str, object]) -> tuple[list[str], 
     return problems, children
 
 
+#: What a message calls the job that builds one part and publishes them all.
+OWN_PART = "this one"
+
+
+def _assembled(name: str, parts: Mapping[str, Path], platforms: Sequence[str]) -> Path | None:
+    """The directory of ONE archive and record made of the archives several jobs wrote, a platform or more each
+    (si#1321), or None after saying why there is none. The path of si#789 then runs over it as over any other.
+
+    Offline, before any push, so a dry run proves it. Each part is held against its OWN record first. The parts'
+    blobs are taken as they are and only the index is new: every platform's manifest, and the attestation beside it,
+    keeps the digest its test ran. A platform no part holds is red, and so is one that two hold, because which of the
+    two would be published is a guess: an archive left over where this checkout writes its own is found that way."""
+    tars, owner = {job: part / ARCHIVE.format(name=name) for job, part in parts.items()}, dict[str, str]()
+    digests: dict[str, str] = {}
+    problems: list[str] = []
+    for job, part in parts.items():
+        try:
+            held = json.loads((part / DIGESTS.format(name=name)).read_text(encoding="utf-8"))
+            recorded = {str(each): str(digest) for each, digest in held["platforms"].items()}
+            index = str(held["index"])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as broken:
+            problems.append(f"job '{job}' handed on no readable record of its archive: {broken}")
+            continue
+        problems += [f"job '{job}': {line}" for line in archive_problems(tars[job], {"index": index, "platforms": recorded})[0]]
+        for platform in recorded:
+            if platform not in platforms:
+                problems.append(f"job '{job}' built {platform}, which image '{name}' does not declare")
+            elif platform in owner:
+                problems.append(f"{platform} was built by '{owner[platform]}' and '{job}'")
+            owner.setdefault(platform, job)
+        digests.update(recorded)
+    absent = [platform for platform in platforms if platform not in owner]
+    if absent and not problems:
+        problems.append(f"no job built {', '.join(absent)}; the jobs {', '.join(parts)} built {', '.join(owner)}")
+    if problems:
+        log.error(f"image '{name}' cannot be put together, so nothing was pushed:\n  " + "\n  ".join(problems))
+        return None
+    into = outputs.for_kind("docker") / "assembled"
+    try:
+        into.mkdir(parents=True, exist_ok=True)
+        index = _merge([tars[job] for job in dict.fromkeys(owner[platform] for platform in platforms)],
+                       into / ARCHIVE.format(name=name))
+    except (OSError, ValueError, KeyError) as broken:
+        log.error(f"image '{name}' could not be put together under {into}, so nothing was pushed: {broken}")
+        return None
+    log.info(f"put {name} together from {', '.join(f'{platform} ({owner[platform]})' for platform in platforms)}")
+    return into if _write_archive_digests(into, name, {"index": index, "platforms": digests}) else None
+
+
+def _merge(tars: Sequence[Path], target: Path) -> str:
+    """Write the OCI archive `target`: every blob of `tars` once, and one index over what each `index.json` names; that
+    index's digest. The same archives in the same order make the same index."""
+    import hashlib
+    import io
+    import tarfile
+
+    media = "application/vnd.oci.image.index.v1+json"
+    children: list[dict] = []
+    with tarfile.open(target, "w") as out:
+        def add(path: str, raw: bytes) -> None:
+            member = tarfile.TarInfo(path)
+            member.size = len(raw)
+            out.addfile(member, io.BytesIO(raw))
+
+        written: set[str] = set()
+        for tar in tars:
+            with tarfile.open(tar) as archive:
+                def read(path: str, archive: "tarfile.TarFile" = archive) -> dict:
+                    held = archive.extractfile(path)
+                    return json.loads(held.read()) if held is not None else {}
+
+                top = read("index.json")["manifests"][0]
+                under = read(f"blobs/{top['digest'].replace(':', '/', 1)}").get("manifests")
+                # si#1168: a one-platform archive may name the manifest itself, and then its platform stands there.
+                children += under if under else [{key: top[key] for key in ("mediaType", "digest", "size", "platform")}]
+                for each in archive:
+                    if each.isfile() and each.name.startswith("blobs/") and each.name not in written:
+                        written.add(each.name)
+                        member = tarfile.TarInfo(each.name)
+                        member.size = each.size
+                        out.addfile(member, archive.extractfile(each))
+        raw = json.dumps({"schemaVersion": 2, "mediaType": media, "manifests": children}, separators=(",", ":")).encode()
+        digest = "sha256:" + hashlib.sha256(raw).hexdigest()
+        add(f"blobs/{digest.replace(':', '/', 1)}", raw)
+        add("oci-layout", b'{"imageLayoutVersion":"1.0.0"}')
+        add("index.json", json.dumps({"schemaVersion": 2, "mediaType": media, "manifests": [
+            {"mediaType": media, "digest": digest, "size": len(raw)}]}).encode())
+    return digest
+
+
 def _is_manifest(raw: bytes) -> bool:
     """True when `raw` is an image manifest (it names a config), not an index. Pure."""
     try:
@@ -2473,6 +2727,15 @@ def _release_archive(cfg: Image, name: str, root: Path, tag: str, directory: Pat
     ref = reference(cfg, resolved)
     if not aliases_hold("release:image", name, resolved, aliases):
         return 1
+    parts = results_mod.copies(directory)
+    if parts:
+        # A job that builds a part itself (the release aggregate's own, si#1321) has it where it always is.
+        if directory.exists() and any(directory.iterdir()):
+            parts = {OWN_PART: directory, **parts}
+        assembled = _assembled(name, parts, cfg.platforms)
+        if assembled is None:
+            return 1
+        directory = assembled
     tar, record = directory / ARCHIVE.format(name=name), directory / DIGESTS.format(name=name)
     held = _held_record(record, tar, cfg.platforms)
     if held is None:
@@ -2582,7 +2845,7 @@ def _push_archive(cfg: Image, ref: str, tar: Path, index: str) -> int:
 
 
 def _build_platforms(cfg: Image, name: str, tag: str, root: Path, platform: str = "",
-                     archive: Path | None = None) -> int:
+                     archive: Path | None = None, *, part: bool = False) -> int:
     """`build` for an image with `platforms:` - see the block above for the shape and why. `platform`
     narrows it to one declared platform; `archive` is where an un-narrowed build writes the OCI archive.
     si#1094: a `platform` that IS every declared platform narrows nothing, so it builds - and archives - as
@@ -2596,7 +2859,7 @@ def _build_platforms(cfg: Image, name: str, tag: str, root: Path, platform: str 
     ready, unrunnable = prepare_builder(chosen)
     if not ready:
         return 1
-    if archive is not None and platform:
+    if archive is not None and platform and not part:
         log.info(f"built for {platform} alone, so no OCI archive is written to {archive}: only a build of every "
                  f"declared platform is the image a release publishes")
         archive = None
@@ -2611,7 +2874,7 @@ def _build_platforms(cfg: Image, name: str, tag: str, root: Path, platform: str 
     staging = stage([(name, cfg), *dependencies(cfg)], root)
     if staging is None:
         return 1
-    path = write_bake(bake_definition(cfg, name, ref, derived, root, platform, archive, staging=staging), name)
+    path = write_bake(bake_definition(cfg, name, ref, derived, root, platform, archive, staging=staging, part=part), name)
     if path is None:
         return 1
     metadata = path.parent / f"bake-{name}.metadata.json"
@@ -2621,13 +2884,13 @@ def _build_platforms(cfg: Image, name: str, tag: str, root: Path, platform: str 
                 if cfg.contexts else ""))
     baked = [cfg, *(dep for _, dep in dependencies(cfg))]
     try:
-        with registry_login(baked, root, {f"{one.dockerfile}: {key}": value for one in baked
+        with build_secrets(baked), registry_login(baked, root, {f"{one.dockerfile}: {key}": value for one in baked
                                           for key, value in {**derived, **one.build_args}.items()}) as unauthenticated:
             rc = stream(["docker", "buildx", "bake", "--builder", BUILDER, "--file", str(path),
                          "--metadata-file", str(metadata),
                          *(platform_target(name, each) for each in chosen),
                          *([archive_target(name)] if archive is not None else [])], cwd=str(root))
-    except RegistryLoginRefused as refused:
+    except (RegistryLoginRefused, BuildSecretMissing) as refused:
         log.error(str(refused))
         return 1
     if rc != 0:
@@ -2644,11 +2907,15 @@ def _build_platforms(cfg: Image, name: str, tag: str, root: Path, platform: str 
     if native in loaded:
         if not run(["docker", "tag", loaded[native], ref]).ok:
             log.warn(f"{loaded[native]} was built but could not be tagged {ref}")
+        # si#1056: red, unlike the line above: whoever names the image by its `local:` name would get yesterday's.
+        if cfg.local and not run(["docker", "tag", loaded[native], cfg.local]).ok:
+            log.error(f"{loaded[native]} was built but could not be tagged {cfg.local}, its `local:` name")
+            return 1
     else:
         why = ("is not among the platforms built here" if native in cfg.platforms
                else "is not among the declared platforms")
         log.info(f"this host ({native or 'platform not readable'}) {why} ({', '.join(chosen)}), "
-                 f"so nothing is tagged {ref} here; each platform is under its own reference")
+                 f"so nothing is tagged {ref}{f' or {cfg.local}' if cfg.local and not cfg.local_only else ''} here; each platform is under its own reference")
     try:
         reported = metadata.read_text(encoding="utf-8")
     except OSError:
@@ -2740,7 +3007,13 @@ def _push_platforms(cfg: Image, name: str, root: Path, ref: str, derived: Mappin
     if path is None:
         return 1
     log.info(f"pushing {ref} for {', '.join(cfg.platforms)}")
-    rc = stream(["docker", "buildx", "bake", "--builder", BUILDER, "--file", str(path), name], cwd=str(root))
+    try:
+        with build_secrets([cfg, *(dep for _, dep in dependencies(cfg))]):
+            rc = stream(["docker", "buildx", "bake", "--builder", BUILDER, "--file", str(path), name], cwd=str(root))
+    except BuildSecretMissing as missing_secret:
+        log.error(f"{missing_secret}. The push takes the build out of the builder's cache, and builds again what is "
+                  f"gone from it")
+        return 1
     if rc != 0:
         advice = ("\nif the registry refused it rather than the network, the usual cause on GHCR is a "
                   "token without the package scopes:\n" + githubpackages.scope_advice()
