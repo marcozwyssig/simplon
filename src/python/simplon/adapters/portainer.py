@@ -594,12 +594,12 @@ def check_registry_access(target: PortainerTarget, repository: "Repository | Non
 
 def written(values: "Mapping[str, str]") -> dict[str, str]:
     """Values as a stack that is sent as text needs them (si#1408). Compose reads `$` in one as the start of a variable, and it arrives
-    when it is doubled. A line break, a quote at the start or a `#` after a blank ends or changes the value, so that is refused (all
-    measured). `stack_env` is the way back."""
-    changed = [name for name, value in values.items() if re.search(r"""[\r\n]|(^|\s)#|^["']""", value)]
+    when it is doubled. A line break, a quote at the start, a `#` after a blank or a blank at either end ends or changes the value, so that is
+    refused (all measured). `stack_env` is the way back."""
+    changed = [name for name, value in values.items() if re.search(r"""[\r\n]|(^|\s)#|^["']|^\s|\s$""", value)]
     if changed:
-        raise PortainerError(f"the value of {', '.join(changed)} would not arrive as it is: it starts with a quote, or has a line break "
-                             f"or a ` #` in it. Nothing was changed")
+        raise PortainerError(f"the value of {', '.join(changed)} would not arrive as it is: it starts with a quote, has a blank at "
+                             f"either end, or has a line break or a ` #` in it. Nothing was changed")
     return {name: value.replace("$", "$$") for name, value in values.items()}
 
 
@@ -1568,7 +1568,7 @@ class PortainerBackend:
                 *tight, Phase("stack", stack, f"Portainer brings {env.stack} up from {'its repository' if repository else env.compose}"), *after])
         finally:
             if rc != 0 and proxy is not None and route is not None:
-                log.error(f"what the name does now: {carrierproxy.after_red(proxy, route, begun)}")
+                log.error(f"what the name does now: {carrierproxy.after_red(proxy, route, target if begun else None)}")
         return rc
 
     def destroy(self, env: "Environment") -> int:

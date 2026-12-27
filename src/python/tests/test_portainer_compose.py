@@ -122,6 +122,14 @@ def test_a_value_with_a_dollar_is_sent_doubled_and_read_back_as_it_was(product, 
     assert portainer.stack_env({"Env": sent, "GitConfig": {"URL": "x"}})["SHOP_WORD"] == "a$$b$$$$c"
 
 
+@pytest.mark.parametrize("value", [" a", "a ", "a\t", "\u00a0a"])
+def test_a_value_with_a_blank_at_an_end_is_refused(value):
+    # act / assert: it is dropped on the way, or compose fails when the document was sent
+    with pytest.raises(portainer.PortainerError, match="SHOP_WORD would not arrive"):
+        portainer.written({"SHOP_WORD": value})
+    assert portainer.written({"SHOP_WORD": "a b", "EMPTY": ""}) == {"SHOP_WORD": "a b", "EMPTY": ""}
+
+
 def test_a_stack_portainer_could_not_bring_up_is_red(product, calls):
     # arrange: Portainer answers 200 for accepting the stack, and fails afterwards
     env = product(_document())

@@ -4970,8 +4970,8 @@ The proxy can ask the product before each request whether it may pass (si#1408).
 - **A login that is new or changed shuts the name while the stack is deployed**, with a 403 for everybody, and narrower `networks:` hold from before the stack is
   touched. Another `port:` or other `paths:` on a name with a login count as a changed one. When the deployment ends red, that stays, and the message says what the name does. The next green one opens it.
 - **A name that is open with the same login stays open while the stack is deployed**, since every deployment would be an outage otherwise. The login is
-  asked at the end, also when the deployment ends red, and the name is shut unless it refuses. Until then a new version whose login says yes to everybody
-  lets everybody in. A run that is killed in between leaves it so until the next one; `monitor status` shows it.
+  asked at the end, also when the deployment ends red, and the name is shut unless it refuses. While Portainer is still deploying when a run ends red, the name is shut too. Until then a new version whose login says yes to everybody
+  lets everybody in. A run that is killed in between, or a CI job that is cancelled, can leave it so until the next one; `monitor status` shows it.
 - **Do not deploy one environment twice at the same time.** The run that ends later can open a name for a moment that the other one shut.
 - **`headers:` are taken from the answer of the login only.** What a caller sends under such a name reaches the product on no path, the open ones
   included, and neither does the same name with `_` in place of `-`. A header the product relies on and that does not stand here comes from the caller. `Authorization` and `Cookie` may stand here: the login
