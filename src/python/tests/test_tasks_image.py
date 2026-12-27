@@ -18,6 +18,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pathlib
@@ -2156,6 +2157,13 @@ def _bake_reports(digests, index=_INDEX):
     return effect
 
 
+@pytest.fixture(autouse=True)
+def _builder_lock(monkeypatch, tmp_path):
+    """A lock of this test's own: the machine's is held by whatever builds here."""
+    monkeypatch.setattr(image, "BUILDER_LOCK", tmp_path / "builder.lock")
+    return tmp_path / "builder.lock"
+
+
 def _fake(monkeypatch, *, verdict=None, outputs=None, loaded=None, index=_INDEX) -> _Cli:
     fake = _Cli(verdict=verdict, outputs={("docker", "buildx", "ls"): _BUILDER_BOTH,
                                           ("docker", "version"): "linux/amd64",
@@ -2813,6 +2821,94 @@ def test_a_builder_whose_image_cannot_be_read_is_named_and_left(monkeypatch, _no
     # assert
     assert rc == 0 and fake.argv_starting("docker", "buildx", "rm") == []
     assert "could not read which image" in "".join(capsys.readouterr())
+
+
+def test_a_builder_another_run_made_again_first_is_used(monkeypatch, _no_provenance, _multi, capsys):
+    """Two builds found the old one at once: the second is told `existing instance`, which is no failure."""
+    # arrange
+    fake = _fake(monkeypatch, verdict={("docker", "buildx", "create"): 1})
+    images = iter(["moby/buildkit:v0.1"])
+    monkeypatch.setattr(image, "_builder_image", lambda: next(images, pins.IMAGES["buildkit"]))
+
+    # act
+    rc = image.build(name="multi", tag="1.0")
+
+    # assert
+    assert rc == 0 and len(fake.argv_starting("docker", "buildx", "bake")) == 1
+    assert "made again meanwhile by another run" in "".join(capsys.readouterr())
+
+
+@pytest.fixture
+def _other_run(_builder_lock):
+    """Another process that holds the builder: `sh` as a build does, `ex` as one that makes it again."""
+    children = []
+
+    def hold(how: str, seconds: float) -> None:
+        child = subprocess.Popen([sys.executable, "-c", (
+            f"import fcntl,os,time; f=os.open({str(_builder_lock)!r},os.O_RDWR|os.O_CREAT,0o644); "
+            f"fcntl.flock(f,fcntl.LOCK_{how.upper()}); print('held',flush=True); time.sleep({seconds})")],
+            stdout=subprocess.PIPE, text=True)
+        children.append(child)
+        assert child.stdout.readline() == "held\n"
+
+    yield hold
+    for child in children:
+        child.kill()
+        child.wait()
+
+
+@pytest.mark.parametrize("outputs", [{_NODE_IMAGE: "moby/buildkit:v0.1\n"},
+                                     {("docker", "exec", "buildx_buildkit_simplon0", "cat", "/etc/resolv.conf"):
+                                      "nameserver 127.0.0.53\n"}])
+def test_a_builder_another_build_is_about_to_use_is_left(outputs, monkeypatch, _no_provenance, _multi, _other_run, capsys):
+    """Between another run's look at the builder and its build, the builder's history shows nothing yet."""
+    # arrange
+    fake = _fake(monkeypatch, outputs=outputs)
+    _other_run("sh", 60)
+
+    # act
+    rc = image.build(name="multi", tag="1.0")
+
+    # assert
+    assert rc == 0 and fake.argv_starting("docker", "buildx", "rm") == []
+    assert "another build on this machine uses it" in "".join(capsys.readouterr())
+
+
+def test_a_build_waits_while_another_run_makes_the_builder_again(monkeypatch, _no_provenance, _multi, _other_run, capsys):
+    # arrange
+    fake = _fake(monkeypatch)
+    _other_run("ex", 1.5)
+
+    # act
+    rc = image.build(name="multi", tag="1.0")
+
+    # assert
+    assert rc == 0 and len(fake.argv_starting("docker", "buildx", "bake")) == 1
+    assert "waiting for it" in "".join(capsys.readouterr())
+
+
+def test_a_build_holds_the_builder_until_it_has_ended(monkeypatch, _no_provenance, _multi, _builder_lock):
+    # arrange
+    fake, seen = _fake(monkeypatch), []
+    real_run, real = fake.run, fake.stream
+
+    def free(how: str) -> bool:
+        probe = f"import fcntl,os,sys; fcntl.flock(os.open(sys.argv[1],os.O_RDONLY),fcntl.LOCK_{how}|fcntl.LOCK_NB)"
+        return subprocess.run([sys.executable, "-c", probe, str(_builder_lock)], capture_output=True).returncode == 0
+
+    def asked(argv, *a, **k):
+        if tuple(argv) == _NODE_IMAGE:
+            seen.append(("prepared", free("SH"), free("EX")))
+        return real_run(argv, *a, **k)
+
+    monkeypatch.setattr(image, "run", asked)
+    monkeypatch.setattr(image, "stream", lambda *a, **k: (seen.append(("built", free("SH"), free("EX"))), real(*a, **k))[1])
+
+    # act
+    image.build(name="multi", tag="1.0")
+
+    # assert: alone while it looks after the builder, then beside other builds, and nobody replaces it before the end
+    assert seen == [("prepared", False, False), ("built", True, False)] and free("EX")
 
 
 def test_a_builder_that_cannot_be_replaced_is_red_before_anything_is_built(monkeypatch, _no_provenance, _multi):

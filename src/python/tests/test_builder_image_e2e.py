@@ -5,6 +5,7 @@ A builder of its own name, so the one the products of this machine share is not 
 from __future__ import annotations
 
 import subprocess
+import sys
 import uuid
 from pathlib import Path
 
@@ -75,3 +76,32 @@ def test_while_a_build_runs_it_is_named_and_left(old, capsys):
     building.stdout.read()
     assert ready and _runs(name) == before and "a build is running on it" in "".join(capsys.readouterr())
     assert building.wait(timeout=60) == 0
+
+
+_BUILD = """
+import subprocess, sys
+from pathlib import Path
+from simplon.tasks import image
+image.BUILDER, image.BUILDER_LOCK = sys.argv[1], Path(sys.argv[2])
+with image.builder_held():
+    ready = image.ensure_builder()
+    built = ready and subprocess.run(["docker", "buildx", "build", "--builder", sys.argv[1], sys.argv[3]]).returncode == 0
+sys.exit(0 if built else 1)
+"""
+
+
+def test_builds_that_start_together_on_an_old_builder_all_end_well(old):
+    """Each ran into the other before: `existing instance`, or a builder taken away under a build."""
+    # arrange
+    name, where = old
+    lock = where / "lock"
+
+    # act
+    runs = [subprocess.Popen([sys.executable, "-c", _BUILD, name, str(lock), str(where)], stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True) for _ in range(2)]
+    said = [run.communicate(timeout=300)[0] for run in runs]
+
+    # assert: one made it again, the other waited
+    assert [run.returncode for run in runs] == [0, 0], said
+    assert _runs(name) == pins.IMAGES["buildkit"]
+    assert sum("making it again" in one for one in said) == 1, said
