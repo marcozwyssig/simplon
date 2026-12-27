@@ -159,7 +159,7 @@ def test_a_stack_portainer_cloned_runs_the_text_afterwards(product, calls, monke
     stack = {"Id": 7, "Name": "shop", "Status": portainer.STATUS_UP, "Env": [{"name": "SIMPLON_VERSION", "value": "v1"}],
              "GitConfig": {"URL": "https://git.example.org/shop"}}
     calls[0].append(stack)
-    monkeypatch.setattr(portainer, "deploy", lambda *_: stack.pop("GitConfig") and "updated")
+    monkeypatch.setattr(portainer, "deploy", lambda *_, **__: stack.pop("GitConfig") and "updated")
     # act / assert
     assert portainer.PortainerBackend().deploy(env, VERSION) == 0
 

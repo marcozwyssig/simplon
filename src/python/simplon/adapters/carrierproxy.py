@@ -829,7 +829,7 @@ def register(proxy: portainer.PortainerTarget, route: Route) -> None:
 def after_red(proxy: portainer.PortainerTarget, route: Route, *, touched: bool, ended: bool) -> str:
     """What the name does after a deployment that ended red, for its message. Once the stack was `touched`, another version may answer
     behind an open name, so its login is asked once, and the name is shut unless it refuses. `ended` is that this run saw the deployment
-    end, or saw that Portainer refused it and the same containers run. Without it the one that answers may be the version before, so
+    end, or saw that Portainer refused it and the stack has the same containers. Without it the one that answers may be the version before, so
     nobody is asked and the name is shut."""
     if touched and route.login is not None:
         try:

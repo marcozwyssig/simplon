@@ -618,8 +618,9 @@ def written(values: "Mapping[str, str]") -> dict[str, str]:
     return {name: value.replace("$", "$$") for name, value in values.items()}
 
 
-def deploy(target: PortainerTarget, compose_yaml: str, env_vars: dict[str, str], *, pull: bool = True) -> str:
-    """Create or update the stack. Returns what happened.
+def deploy(target: PortainerTarget, compose_yaml: str, env_vars: dict[str, str], *, pull: bool = True,
+           sends: "Callable[[], None] | None" = None) -> str:
+    """Create or update the stack. Returns what happened. `sends` is called right before the first request that changes something.
 
     On update `pullImage` is set: the whole point of this path is that Portainer fetches the NEW image.
     Without it, it cheerfully keeps running the old one and the failure looks like "the deployment did
@@ -631,6 +632,8 @@ def deploy(target: PortainerTarget, compose_yaml: str, env_vars: dict[str, str],
     """
     payload_env = [{"name": name, "value": value} for name, value in sorted(written(env_vars).items())]
     existing = find_stack(target)
+    if sends is not None:
+        sends()
     if existing is None:
         _request(
             target,
@@ -720,8 +723,10 @@ def _authentication(credential: "tuple[str, str] | None") -> dict:
 
 def deploy_from_repository(target: PortainerTarget, repository: "Repository",
                            credential: "tuple[str, str] | None" = None,
-                           env_vars: "dict[str, str] | None" = None, *, ended: "Callable[[object], None] | None" = None) -> str:
-    """Create the stack from its repository, or redeploy the one that is there. Returns what happened.
+                           env_vars: "dict[str, str] | None" = None, *, sends: "Callable[[], None] | None" = None,
+                           ended: "Callable[[object], None] | None" = None) -> str:
+    """Create the stack from its repository, or redeploy the one that is there. Returns what happened. `sends` is called right before
+    the first request that changes something.
 
     THE TWO CALLS ARE NOT THE SAME CALL with a different verb, which is why this is not `deploy`'s shape
     with a URL swapped in. Creating takes the whole description - where the repository is, which reference,
@@ -739,6 +744,8 @@ def deploy_from_repository(target: PortainerTarget, repository: "Repository",
     payload_env = [{"name": name, "value": value}
                    for name, value in sorted((env_vars or {}).items())]
     existing = find_stack(target)
+    if sends is not None:
+        sends()
     if existing is None:
         _request(
             target,
@@ -1097,14 +1104,14 @@ def _docker_json(target: PortainerTarget, method: str, path: str, body: "dict | 
                              f"{_said(error)}") from error
 
 
-def _running(target: PortainerTarget) -> "list[dict]":
-    """The running containers of the stack (one-offs of `compose run` excluded).
+def _containers(target: PortainerTarget, *, running: bool) -> "list[dict]":
+    """The containers of the stack, only the `running` ones or all (one-offs of `compose run` excluded).
 
     An answer that could not be had RAISES: "could not tell" read as "nothing runs" would let a restore
     replace a database under a running service.
     """
-    filters = json.dumps({"label": [f"{_PROJECT_LABEL}={target.stack_name}"], "status": ["running"]})
-    listed = _docker_json(target, "GET", "/containers/json?filters=" + urllib.parse.quote(filters))
+    filters = json.dumps({"label": [f"{_PROJECT_LABEL}={target.stack_name}"], **({"status": ["running"]} if running else {})})
+    listed = _docker_json(target, "GET", f"/containers/json?{'' if running else 'all=true&'}filters=" + urllib.parse.quote(filters))
     if not isinstance(listed, list):
         raise PortainerError(f"Docker on endpoint {target.endpoint_id} did not list the containers of "
                              f"stack {target.stack_name}, so whether a service runs cannot be told")
@@ -1113,26 +1120,27 @@ def _running(target: PortainerTarget) -> "list[dict]":
 
 def running_services(target: PortainerTarget) -> set[str]:
     """The services of the stack that have a running container now."""
-    return {str(labels[_SERVICE_LABEL]) for labels in (one.get("Labels") or {} for one in _running(target))
+    return {str(labels[_SERVICE_LABEL]) for labels in (one.get("Labels") or {} for one in _containers(target, running=True))
             if labels.get(_SERVICE_LABEL)}
 
 
-def _running_ids(target: PortainerTarget) -> "frozenset[str] | None":
-    """The ids of the running containers of the stack, or None when they could not be read."""
+def _container_ids(target: PortainerTarget) -> "frozenset[str] | None":
+    """The ids of all containers of the stack, running or not, or None when they could not be read. Docker gives an id when it makes
+    a container, so one that ends or restarts keeps it, and a deployment that replaces one shows."""
     try:
-        return frozenset(str(one["Id"]) for one in _running(target))
+        return frozenset(str(one["Id"]) for one in _containers(target, running=False))
     except PortainerError:
         return None
 
 
 def _untouched(target: PortainerTarget, before: "frozenset[str] | None") -> bool:
-    """Whether a request that Portainer refused left the stack as it was: it says what the stack is and not that it deploys, and the
-    containers of `before` run. What could not be read is no proof."""
+    """Whether a request that Portainer refused left the stack as it was: it says what the stack is and not that it deploys, and it
+    has the containers of `before`. What could not be read is no proof."""
     try:
         status = (find_stack(target) or {}).get("Status")
     except PortainerError:
         return False
-    return status in (STATUS_UP, STATUS_FAILED) and before is not None and _running_ids(target) == before
+    return status in (STATUS_UP, STATUS_FAILED) and before is not None and _container_ids(target) == before
 
 
 def _server_version(target: PortainerTarget) -> str:
@@ -1568,20 +1576,23 @@ class PortainerBackend:
             nonlocal ended, stopped_with
             ended, stopped_with = status in (STATUS_UP, STATUS_FAILED), status
 
+        def sends() -> None:
+            nonlocal touched
+            touched = True
+
         def sent() -> str:
             if repository:
                 log.info(f"{env.stack} <- {_shown(repository.url)} ({repository.ref}), {repository.compose}")
-                return deploy_from_repository(target, repository, credential, env_vars=values, ended=end)
+                return deploy_from_repository(target, repository, credential, env_vars=values, sends=sends, ended=end)
             log.info(f"{env.stack} <- {env.compose}, sent as text")
-            message = deploy(target, document, values)
+            message = deploy(target, document, values, sends=sends)
             _names_no_repository(target, _settled(target, find_stack(target), "sent", ended=end))
             return message
 
         def stack() -> None:
-            nonlocal touched, ended
+            nonlocal ended
             login = route.login if route is not None else None
-            before = _running_ids(target) if login is not None else None
-            touched = True
+            before = _container_ids(target) if login is not None else None
             try:
                 message = sent()
             except Refused:

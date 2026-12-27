@@ -72,6 +72,7 @@ def _compose(mark: str) -> str:
 
 
 BROKEN = "services:\n  app: [this is: not\n"
+JOB = _compose("job") + '  job:\n    image: alpine:3.20\n    command: [sleep, "100000"]\n'
 VOLUMES = """services:
   app:
     image: alpine:3.20
@@ -123,7 +124,7 @@ def repositories(tmp_path_factory):
 def lab(repositories):
     docker("pull", "-q", "alpine:3.20")
     prefix = f"si1337e2e{uuid.uuid4().hex[:6]}"
-    stacks = [f"{prefix}{which}" for which in ("ref", "moved", "private", "text")]
+    stacks = [f"{prefix}{which}" for which in ("ref", "moved", "private", "text", "job")]
     with running_portainer(prefix, stacks) as (url, token, endpoint):
         yield {name[len(prefix):]: portainer.PortainerTarget(url=url, token=token, endpoint_id=endpoint, stack_name=name)
                for name in stacks}
@@ -153,12 +154,29 @@ def test_a_changed_ref_is_what_an_existing_stack_runs_and_what_the_message_names
 def test_a_ref_that_does_not_exist_is_refused_with_portainers_reason_and_nothing_is_touched(lab, repositories) -> None:
     # arrange
     target = lab["ref"]
-    before = portainer._running_ids(target)
+    before = portainer._container_ids(target)
 
     # act / assert
     with pytest.raises(portainer.Refused, match="reference not found"):
         portainer.deploy_from_repository(target, Repository(f"{repositories}/app.git", ref="nowhere"))
     assert before and portainer._untouched(target, before)
+
+
+def test_a_job_that_ends_and_a_restart_change_nothing_and_a_container_that_is_gone_does(lab) -> None:
+    # arrange
+    target = lab["job"]
+    portainer.deploy(target, JOB, {})
+    portainer._settled(target, portainer.find_stack(target), "sent")
+    before = portainer._container_ids(target)
+
+    # act
+    docker("stop", "-t", "0", f"{target.stack_name}-job-1")
+    docker("restart", "-t", "0", f"{target.stack_name}-app-1")
+
+    # assert
+    assert before and len(before) == 2 and portainer._untouched(target, before)
+    docker("rm", f"{target.stack_name}-job-1")
+    assert not portainer._untouched(target, before)
 
 
 @pytest.mark.parametrize("way", ["repository", "text"])
@@ -167,7 +185,7 @@ def test_a_file_that_does_not_parse_is_accepted_and_fails_with_the_same_containe
     # arrange
     target, ended = lab["ref"], []  # type: ignore[var-annotated]
     portainer.deploy_from_repository(target, Repository(f"{repositories}/app.git"))
-    before = portainer._running_ids(target)
+    before = portainer._container_ids(target)
 
     # act
     with pytest.raises(portainer.PortainerError, match="could not bring it up.*failed to parse") as red:
@@ -179,7 +197,7 @@ def test_a_file_that_does_not_parse_is_accepted_and_fails_with_the_same_containe
 
     # assert
     assert not isinstance(red.value, portainer.Refused) and ended == [portainer.STATUS_FAILED]
-    assert before and portainer._running_ids(target) == before
+    assert before and portainer._container_ids(target) == before
 
 
 def test_a_changed_url_and_compose_file_reach_an_existing_stack(lab, repositories) -> None:
