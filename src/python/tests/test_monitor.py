@@ -31,7 +31,7 @@ class _Backend:
 @pytest.fixture
 def running(tmp_path, monkeypatch):
     class _Context:
-        name, root, manifest_path = "demo", tmp_path, tmp_path / "demo.yaml"
+        name, root, work, manifest_path = "demo", tmp_path, tmp_path, tmp_path / "demo.yaml"
 
     monkeypatch.setattr(context, "current", lambda: _Context())
     env = environments.parse_data({"cd": {"environments": {"dev": {"backend": "own"}}, "default": "dev"}}

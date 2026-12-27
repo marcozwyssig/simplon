@@ -1,0 +1,131 @@
+"""An environment whose compose file the kernel sends itself, instead of naming a repository (si#1149). AAA."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from simplon.adapters import portainer
+from simplon.manifest import context, deployment, environments
+
+COMPOSE = 'services:\n  app:\n    image: "registry.example.org/shop:${SIMPLON_VERSION:?}"\n'
+
+
+def _document(**environment) -> dict:
+    return {"product": "shop", "carriers": {"box": {"portainer": {"url_from": "BOX"}}},
+            "cd": {"default": "prod", "environments": {"prod": {
+                "backend": "portainer", "carrier": "box", "stack": "shop", "compose": "deploy/compose.yml", **environment}}}}
+
+
+@pytest.fixture
+def product(tmp_path, monkeypatch):
+    """A product registered below tmp_path; the returned function writes its manifest and compose file."""
+    def write(document: dict, text: str = COMPOSE):
+        (tmp_path / "shop.yaml").write_text(json.dumps(document))
+        (tmp_path / "deploy").mkdir(exist_ok=True)
+        (tmp_path / "deploy/compose.yml").write_text(text)
+        monkeypatch.setattr(context, "_current", None)
+        context.bootstrap("shop", tmp_path)
+        return environments.parse_data(document).environments["prod"]
+
+    monkeypatch.setenv("BOX_URL", "http://portainer.invalid")
+    monkeypatch.setenv("BOX_TOKEN", "a-token-for-the-test")
+    return write
+
+
+@pytest.fixture
+def calls(monkeypatch):
+    """Every request Portainer is sent; it holds the stacks in `held`."""
+    held: list[dict] = []
+    sent: list[tuple[str, str, dict | None]] = []
+    state = {"created": portainer.STATUS_UP}
+
+    def request(target, method, path, body=None):
+        sent.append((method, path, body))
+        if method == "POST" and not held:
+            held.append({"Id": 7, "Name": "shop", "Status": state["created"]})
+        return held if (method, path) == ("GET", "/stacks") else {}
+
+    monkeypatch.setattr(portainer, "_request", request)
+    monkeypatch.setattr(portainer, "find_stack", lambda target: next(iter(held), None))
+    return held, sent, state
+
+
+VERSION = deployment.Version("v1.4.0", "v1.4.0", False)
+
+
+def test_a_new_stack_is_created_from_the_text(product, calls):
+    # arrange
+    env = product(_document())
+    # act
+    rc = portainer.PortainerBackend().deploy(env, VERSION)
+    # assert
+    method, path, body = next(call for call in calls[1] if call[0] == "POST")
+    assert rc == 0 and "/create/standalone/string" in path and body["stackFileContent"] == COMPOSE
+    assert {"name": "SIMPLON_VERSION", "value": "v1.4.0"} in body["env"]
+
+
+def test_a_stack_portainer_could_not_bring_up_is_red(product, calls):
+    # arrange: Portainer answers 200 for accepting the stack, and fails afterwards
+    env = product(_document())
+    calls[2]["created"] = portainer.STATUS_FAILED
+    # act
+    with pytest.raises(portainer.PortainerError) as refused:
+        portainer.PortainerBackend().deploy(env, VERSION)
+    # assert
+    assert "could not bring it up" in str(refused.value)
+
+
+def test_a_stack_portainer_cloned_is_not_overwritten_with_the_text(product, calls):
+    # arrange: Portainer would keep its record of the repository beside another document
+    env = product(_document())
+    calls[0].append({"Id": 7, "Name": "shop", "GitConfig": {"URL": "https://git.example.org/shop"}})
+    # act
+    with pytest.raises(portainer.PortainerError) as refused:
+        portainer.PortainerBackend().deploy(env, VERSION)
+    # assert
+    assert "git.example.org/shop" in str(refused.value) and "deploy:down" in str(refused.value)
+    assert not [call for call in calls[1] if call[0] in ("PUT", "POST")]
+
+
+@pytest.mark.parametrize("text, said", [
+    ("services: {app: {image: x, env_file: app.env}}", "env_file"),
+    ("services: {app: {build: .}}", "build"),
+    ("services: {app: {image: x, extends: {file: base.yml, service: app}}}", "extends"),
+    ("services: {app: {image: x, volumes: ['./data:/data']}}", "./data"),
+    ("services: {app: {image: x, volumes: [{type: bind, source: ../data, target: /data}]}}", "../data"),
+    ("services: {app: {image: x}}\nconfigs: {routes: {file: routes.yml}}", "configs"),
+    ("services: {app: {image: x}}\ninclude: [other.yml]", "include")])
+def test_a_document_that_needs_a_file_beside_it_is_refused_by_name(product, calls, text, said):
+    # arrange: only the document is sent
+    env = product(_document(), text)
+    # act
+    with pytest.raises(portainer.PortainerError) as refused:
+        portainer.PortainerBackend().deploy(env, VERSION)
+    # assert
+    assert said in str(refused.value) and calls[1] == []
+
+
+def test_a_missing_file_is_refused_with_its_path(product, calls, tmp_path):
+    # arrange
+    env = product(_document())
+    (tmp_path / "deploy/compose.yml").unlink()
+    # act
+    with pytest.raises(portainer.PortainerError) as refused:
+        portainer.PortainerBackend().deploy(env, VERSION)
+    # assert
+    assert "deploy/compose.yml" in str(refused.value) and calls[1] == []
+
+
+@pytest.mark.parametrize("change, said", [
+    ({"repository": {"url": "github.com/example/shop"}}, "both"),
+    ({"backend": "devcontainer"}, "devcontainer"),
+    ({"stack": ""}, "stack"),
+    ({"compose": "/etc/compose.yml"}, "relative"),
+    ({"compose": 3}, "path")])
+def test_a_compose_nothing_would_send_is_refused_when_the_manifest_loads(change, said):
+    # act
+    with pytest.raises(ValueError) as refused:
+        environments.parse_data(_document(**change))
+    # assert
+    assert said in str(refused.value)

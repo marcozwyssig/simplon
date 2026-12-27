@@ -110,7 +110,7 @@ def test_every_derived_key_is_taken(key):
     # arrange: a value each reader takes; `proxy` alone needs another key beside it, the carrier that has one (si#1338)
     values = {"backend": "x", "description": "d", "carrier": "", "stack": "", "repository": None,
               "required": [], "optional": [], "secret": [], "deploys": "latest", "directories": None,
-              "container": None, "estate": "a", "servers": {"web": {"argv": ["x"]}},
+              "container": None, "compose": "deploy/compose.yml", "estate": "a", "servers": {"web": {"argv": ["x"]}},
               "proxy": {"host": "app.lan", "port": 8081}}
     beside = {"carrier": "haus"} if key == "proxy" else {}
     document = {"carriers": {"haus": {"portainer": {"url_from": "HAUS"}, "proxy": {}}},

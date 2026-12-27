@@ -161,6 +161,13 @@ def _serves(source: deployment.Source, tag: str) -> bool:
 def up(version: str = "") -> int:
     """Deploy `version` - `1.4.0`, `latest`, or `local` for the current code base."""
     source = deployment.declared()
+    if source.application == deployment.SERVER:
+        # si#877: a missing `required:` value is refused here, by name, before ANY backend runs - a product's
+        # own included, which the kernel cannot otherwise make ask. `stack_values` is the one reading of the
+        # declared values; it lives beside Portainer because that was their first reader. Before the registry is
+        # asked (si#1149): a missing value is this machine's, and needs nobody else to answer.
+        env = _environment()
+        portainer.stack_values(env)
     resolved = deployment.resolve(version, source, newest=_newest, serves=_serves)
     if source.application == deployment.CLIENT:
         _refuse_a_local_client(resolved)
@@ -169,11 +176,6 @@ def up(version: str = "") -> int:
         githubpackages.fetch_directory(f"{source.reference}:{resolved.tag}", target)
         log.ok(f"{resolved.tag} is installed in {target}")
         return 0
-    env = _environment()
-    # si#877: a missing `required:` value is refused here, by name, before ANY backend runs - a product's
-    # own included, which the kernel cannot otherwise make ask. `stack_values` is the one reading of the
-    # declared values; it lives beside Portainer because that was their first reader.
-    portainer.stack_values(env)
     # si#883: on a manifest that declares `cd: estates:`, no deployment without a named one - refused here,
     # before any backend runs. The file is already exported for the backend (`estates.ESTATE_FILE_ENV`).
     estate = _estate()

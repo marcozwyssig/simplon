@@ -13,6 +13,7 @@ import os
 import re
 from typing import Iterable, Mapping, NamedTuple, TypeVar
 
+from simplon.manifest.layout import validate_relative_dir
 from simplon.model import carrierspec
 
 _B = TypeVar("_B")
@@ -180,6 +181,9 @@ class Environment(NamedTuple):
     servers: object = None
     #: THE NAME THIS ENVIRONMENT IS REACHED UNDER on a carrier with a shared proxy (si#1338), or None.
     proxy: "Proxy | None" = None
+    #: THE COMPOSE FILE THE KERNEL SENDS ITSELF (si#1149), below the product root: the alternative to `repository:`,
+    #: which Portainer clones. "" when the environment names none.
+    compose: str = ""
 
 
 class Registry(NamedTuple):
@@ -217,6 +221,16 @@ def _repository(raw: object, where: str) -> "Repository | None":
         compose=str(raw.get("compose", "") or DEFAULT_COMPOSE).strip(),
         credential_from=str(raw.get("credential_from", "")).strip(),
     )
+
+
+def _compose(raw: object, where: str) -> str:
+    """The `compose:` of one environment (si#1149), or "" when it declares none."""
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise ValueError(f"{where}: `compose:` is {raw!r}; it is the path of the compose file below the product root")
+    return validate_relative_dir(raw, f"{where}: `compose:`", "give the path of the compose file below the product root",
+                                 inside="the product root")
 
 
 #: The one variable name the KERNEL owns in a deployment's environment. A manifest may not also claim it:
@@ -661,6 +675,17 @@ def parse_data(data: Mapping[str, object],
             raise ValueError(
                 f"environment '{name}': declares a `repository:` and no `stack:`, so nothing says what "
                 f"the compose document pulled from it would be deployed as")
+        compose = _compose(spec.get("compose"), f"environment '{name}'")
+        if compose and repository:
+            raise ValueError(
+                f"environment '{name}': declares both `compose:` and `repository:`. With `compose:` the kernel sends "
+                f"{compose} itself, with `repository:` Portainer clones the document; strike one of them")
+        if compose and backend in KERNEL_BACKENDS and (backend != PORTAINER or not stack):
+            raise ValueError(
+                f"environment '{name}': declares `compose: {compose}` and "
+                + (f"backend `{backend}`, and only the kernel's `{PORTAINER}` backend sends a compose file, so nothing "
+                   f"would read it. Strike `compose:`" if backend != PORTAINER else
+                   "no `stack:`, so nothing says what it would be deployed as"))
         required = _names(spec.get("required"), "required", f"environment '{name}'")
         optional = _names(spec.get("optional"), "optional", f"environment '{name}'")
         both = sorted(set(required) & set(optional))
@@ -722,7 +747,8 @@ def parse_data(data: Mapping[str, object],
                                       estate=str(spec.get("estate") or "").strip(),
                                       directories=directories, secret=secret,
                                       container=_container(spec.get("container"), f"environment '{name}'"),
-                                      servers=servers, proxy=_proxy(spec, f"environment '{name}'"))
+                                      servers=servers, proxy=_proxy(spec, f"environment '{name}'"),
+                                      compose=compose)
         _check_proxied(str(name), envs[str(name)], carriers.get(carrier),
                        [other for key, other in envs.items() if key != str(name)])
     if not envs:

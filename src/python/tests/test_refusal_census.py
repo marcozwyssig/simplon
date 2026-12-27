@@ -616,6 +616,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # value to keep out of the output - the declaration is inert, the typo it most likely is goes unseen.
     # Diagnosis. `secret:` itself goes through `_names`, so its shape refusals are the four above.
     ("environments", "parse_data", "in neither `required:` nor `optional:`"): DIAGNOSIS,
+    # si#1149, three diagnoses around `compose:`: no path at all, two sources for one deployment, and a document on a
+    # backend the kernel ships that sends none (or a stack without a name).
+    ("environments", "_compose", "it is the path of the compose file below the product root"): DIAGNOSIS,
+    ("environments", "parse_data", "strike one of them"): DIAGNOSIS,
+    ("environments", "parse_data", "backend sends a compose file"): DIAGNOSIS,
     # si#881: the kernel's `dev-servers` backend runs the environment's `servers:` and nothing else, so one
     # without them has nothing to start; and on another backend the kernel ships nothing reads them - inert,
     # as `required:` without a stack is above. Both diagnoses. Measured 2026-12-08 over the ten reachable

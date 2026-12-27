@@ -456,9 +456,52 @@ def _compose_text(repository: "Repository") -> "str | None":
         return None
 
 
-def check_registry_access(target: PortainerTarget, repository: "Repository",
-                          values: "Mapping[str, str]") -> None:
-    """Refuse a stack naming a private ghcr.io image Portainer holds no registry entry for (si#785).
+#: What a service, or the document, takes from a file beside it (si#1149).
+_BESIDE_SERVICE = ("build", "env_file", "extends")
+_BESIDE_TOP = ("configs", "secrets")
+
+
+def sent_document(env: "Environment") -> str:
+    """The compose document `compose:` names, read below the product root to be sent as text (si#1149).
+
+    ONLY THE DOCUMENT IS SENT, so one that takes something from a file beside it is refused by name: Portainer would
+    look for it in a directory of its own and fail there, or start with an empty directory in its place."""
+    path = context.current().root / env.compose
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise PortainerError(f"environment '{env.name}': its `compose: {env.compose}` could not be read, so nothing "
+                             f"was deployed: {error}") from error
+    try:
+        document = yaml.safe_load(text)
+    except yaml.YAMLError as error:
+        raise PortainerError(f"{env.compose} is no YAML, so nothing was deployed: {error}") from error
+    services = document.get("services") if isinstance(document, dict) else None
+    if not isinstance(services, dict):
+        raise PortainerError(f"{env.compose} has no `services:`, so nothing was deployed")
+    found = ["`include:`"] if document.get("include") else []
+    for name, spec in services.items():
+        spec = spec if isinstance(spec, dict) else {}
+        found += [f"`{key}:` of service {name}" for key in _BESIDE_SERVICE if spec.get(key)]
+        for volume in spec.get("volumes") or []:
+            source = str(volume.get("source") or "") if isinstance(volume, dict) else str(volume).split(":")[0]
+            if source.startswith("."):
+                found.append(f"the volume {source} of service {name}")
+    for key in _BESIDE_TOP:
+        entries = document.get(key)
+        found += [f"`{key}: {name}: file:`" for name, spec in (entries.items() if isinstance(entries, dict) else ())
+                  if isinstance(spec, dict) and spec.get("file")]
+    if found:
+        raise PortainerError(f"{env.compose} takes {', '.join(found)} from beside it, and only the document itself is "
+                             f"sent to Portainer, so nothing was deployed. Name an image, write a config's text under "
+                             f"`content:`, and give a volume's source as an absolute path")
+    return text
+
+
+def check_registry_access(target: PortainerTarget, repository: "Repository | None",
+                          values: "Mapping[str, str]", document: "str | None" = None) -> None:
+    """Refuse a stack naming a private ghcr.io image Portainer holds no registry entry for (si#785). `document` is the
+    text the kernel sends (si#1149); without it the one in `repository` is read.
 
     WHY BEFORE AND NOT AFTER. Without the entry the stack is accepted, Portainer pulls, and the container
     fails at START with "unauthorized" - on the far side of the seam, after the stack exists. The facts
@@ -478,8 +521,9 @@ def check_registry_access(target: PortainerTarget, repository: "Repository",
     """
     from simplon.kernel import log
 
-    compose = _compose_text(repository)
+    compose = document if repository is None else _compose_text(repository)
     if compose is None:
+        assert repository is not None
         log.warn(f"registry check did not run: {repository.compose} is not in this checkout, so the "
                  f"images Portainer will pull from {_shown(repository.url)} could not be read here")
         return
@@ -715,6 +759,17 @@ def _described(target: PortainerTarget, stack: dict, repository: "Repository") -
             f"stack {target.stack_name} exists with {still}, and this Portainer does not change that on an "
             f"existing stack (2.45.0 does, 2.33.0 does not). Nothing was deployed. Update Portainer, or remove "
             f"the stack (the command bound to `deploy:down`) and deploy it again")
+
+
+def _refuse_a_cloned_stack(target: PortainerTarget) -> None:
+    """A stack Portainer cloned keeps its record of the repository when a text is put over it (si#1149), and would then
+    name a source it does not run."""
+    held = (find_stack(target) or {}).get("GitConfig")
+    if held:
+        raise PortainerError(
+            f"stack {target.stack_name} was created from {_shown(str(held.get('URL') or 'a repository'))}, and this "
+            f"environment sends its compose file itself now. Run `deploy:down` once and `deploy:up` again: that removes "
+            f"the containers; named volumes and the directories on the host stay")
 
 
 def _deployed(target: PortainerTarget, repository: "Repository", verb: str) -> str:
@@ -1286,18 +1341,26 @@ class PortainerBackend:
         target, repository = _target_for(env)
         if version.builds:
             raise ValueError(
-                f"environment '{env.name}' is deployed by Portainer, which clones {_shown(repository.url)} "
-                f"itself - so there is nothing on this machine for it to deploy. Publish the version and "
+                f"environment '{env.name}' is deployed by Portainer, which "
+                + (f"clones {_shown(repository.url)} itself" if repository else "pulls its images itself")
+                + f" - so there is nothing on this machine for it to deploy. Publish the version and "
                 f"deploy that")
         values = {**stack_values(env), **instancerecord.current(env, version).variables()}
-        credential = _clone_credential(repository, env)
+        document = "" if repository else sent_document(env)
+        credential = _clone_credential(repository, env) if repository else None
 
         def directories() -> None:
             check_directories(target, env, create=not _built_by_kernel(env), values=values)
 
         def stack() -> None:
-            log.info(f"{env.stack} <- {_shown(repository.url)} ({repository.ref}), {repository.compose}")
-            message = deploy_from_repository(target, repository, credential, env_vars=values)
+            if repository:
+                log.info(f"{env.stack} <- {_shown(repository.url)} ({repository.ref}), {repository.compose}")
+                message = deploy_from_repository(target, repository, credential, env_vars=values)
+            else:
+                log.info(f"{env.stack} <- {env.compose}, sent as text")
+                _refuse_a_cloned_stack(target)
+                message = deploy(target, document, values)
+                _settled(target, find_stack(target), "sent")
             log.ok(f"{message}, {len(values)} value(s) incl. {VERSION_VAR}={version.tag}")
             check_stack_access(target, env)
 
@@ -1326,9 +1389,9 @@ class PortainerBackend:
                   ] if env.directories else []
         return run_phases("deploy:up", [
             *before, *phases,
-            Phase("registry", lambda: check_registry_access(target, repository, values),
+            Phase("registry", lambda: check_registry_access(target, repository, values, document),
                   "Portainer may pull the stack's images"),
-            Phase("stack", stack, f"Portainer brings {env.stack} up from its repository"), *after])
+            Phase("stack", stack, f"Portainer brings {env.stack} up from {'its repository' if repository else env.compose}"), *after])
 
     def destroy(self, env: "Environment") -> int:
         from simplon.adapters import carrierproxy
@@ -1458,7 +1521,7 @@ def stack_values(env: "Environment", environ: "Mapping[str, str] | None" = None)
 
     missing = [name for name in env.required if not value(name)]
     if missing:
-        raise ValueError(
+        raise context.TaskRefused(
             f"environment '{env.name}' requires {len(env.required)} value(s) and "
             f"{len(missing)} of them {'is' if len(missing) == 1 else 'are'} not set: "
             f"{', '.join(missing)}. They are exported where the deploy command runs; a value that is "
@@ -1518,8 +1581,9 @@ def variable_roles(env: "Environment", carriers: "Mapping[str, Carrier]", *,
     return roles
 
 
-def _target_for(env: "Environment") -> "tuple[PortainerTarget, Repository]":
-    """The carrier and the repository this environment names, resolved against the manifest.
+def _target_for(env: "Environment") -> "tuple[PortainerTarget, Repository | None]":
+    """The carrier and the repository this environment names, resolved against the manifest; no repository for one that
+    names a `compose:` the kernel sends itself (si#1149).
 
     Each of the three refusals names the key that is missing, because an environment is half a chain until
     all three are there and "portainer backend failed" would send the reader through the whole file.
@@ -1535,10 +1599,11 @@ def _target_for(env: "Environment") -> "tuple[PortainerTarget, Repository]":
         raise ValueError(
             f"environment '{env.name}' names a carrier and no `stack:`, so nothing says what the "
             f"deployment is called on it")
-    if env.repository is None:
+    if env.repository is None and not env.compose:
         raise ValueError(
-            f"environment '{env.name}' names no `repository:`, and this backend deploys by handing "
-            f"Portainer one to clone. It takes a `url:`, and a `compose:` when the document is not at "
+            f"environment '{env.name}' names no `repository:` and no `compose:`, so nothing says what is deployed. "
+            f"`compose:` is the compose file below the product root, which the kernel sends to Portainer; "
+            f"`repository:` is one Portainer clones, with a `url:`, and a `compose:` when the document is not at "
             f"the repository root")
     from simplon.adapters import carrierproxy
 

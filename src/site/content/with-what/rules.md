@@ -71,9 +71,12 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 676 | nothing - the declaration had no working meaning |
+| diagnosis | 679 | nothing - the declaration had no working meaning |
 | expression rule | 93 | something it could otherwise have said |
-| **all load-time refusals** | **769** | |
+| **all load-time refusals** | **772** | |
+
+si#1149 added three diagnoses around `compose:`, the file the kernel sends to Portainer itself: a value that is no path,
+one beside a `repository:`, and one on a backend of the kernel that sends none or without a `stack:`.
 
 si#1389 added one diagnosis: a workflow file over 500 KB, of which GitHub starts no job.
 

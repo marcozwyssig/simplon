@@ -132,3 +132,17 @@ def test_a_present_value_reaches_the_backend_and_is_registered_secret(product, m
     with pytest.raises(ValueError):
         secrets.check_argv(["docker", "run", "-e", "SECRET_KEY=k-877-canary"])
     secrets.reset()
+
+
+def test_a_missing_value_is_refused_before_the_registry_is_asked(product, monkeypatch):
+    # arrange: a registry that must not be reached (si#1149)
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+    asked: list[str] = []
+    monkeypatch.setattr(deployment, "resolve", lambda *args, **kwargs: asked.append("registry"))
+
+    # act: a refusal of its own kind, which the CLI prints without a traceback
+    with pytest.raises(context.TaskRefused) as refused:
+        deploy.up("1.0.0")
+
+    # assert
+    assert "SECRET_KEY" in str(refused.value) and asked == []

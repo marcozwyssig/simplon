@@ -25,7 +25,7 @@ BIN_DIR = "build/tools/bin"
 
 def bin_dir() -> Path:
     """The product-owned tool directory a bootstrap installs into (wiped by `clean` with build/)."""
-    return context.current().root / BIN_DIR
+    return context.current().work / BIN_DIR
 
 
 def prepend_to_path(directory: Path | str) -> None:
