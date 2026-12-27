@@ -1144,9 +1144,10 @@ def main(*, app: typer.Typer, context: ProductContext,
     # launcher's own PYTHONPATH already exported. The product IS driven through its launcher, so that is
     # the name; it comes off `simplon.manifest.context.launcher`, the same spelling the generated workflows call
     # and the generated completion registers on.
+    from simplon.adapters import nexusclient  # si#1054: and with what it loaded past the package server
     from simplon.tasks import runreport  # si#1368: a run that executed tests ends with one report over them
 
-    with runreport.of_run(sys.argv[1:]):
+    with nexusclient.said_again(), runreport.of_run(sys.argv[1:]):
         run_app(app, prog_name=launcher(context.name))
 
 
