@@ -61,7 +61,8 @@ they had. Three do something:
   `repository:` is built under that name alone; a `release:image` of such an entry is refused when the manifest is loaded. A product that has
   `local:` beside its registry keys gets one more tag in its daemon.
 
-**Also in this release:** the kernel pins its own 0.92.0 image (#1406). The product netctl is called suone in the kernel's list of its products.
+**Also in this release:** the kernel pins its own 0.92.0 image (#1406). The product netctl is called suone in the kernel's list of its products. The batch was
+built on the changes of 0.92.0 (si#1338, si#1387, si#1389).
 
 ## 0.92.0
 
