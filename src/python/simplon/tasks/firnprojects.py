@@ -3,7 +3,12 @@
 firn orders the projects by their dependencies, runs independent ones at once, skips what depends on a project that did
 not pass, and prints one verdict per project with the end of a red one's log. Its rc is the run's: 0 only when every
 project passed, 8 when one did not, 3 when nothing could run - no `firn-workspace.toml`, or one that lists no project,
-is not green. So the kernel relays the text and names the rc, and counts nothing a second time.
+is not green. So the kernel relays the text and names the rc.
+
+A GREEN RUN'S LOGS ARE READ. firn passes a project it only warned about, and the warning stands in the step's log alone:
+a `templates` entry that names no template (W105), and a file or a protected region it kept (W301, W300). `build:model` is
+red for these, and for a run that wrote nothing, so the same rules hold here (`firngen.log_fault`). The logs of an earlier
+run are removed first, and one that is not there afterwards is red: a rule nobody could apply is not a rule that held.
 
 TWO COORDINATES, ONE BODY. `build:model-projects` may write; `test:model-projects` is a verdict on the committed tree, so
 it refuses `gen`, after which `verify` and `fmt` would find in order whatever was committed.
@@ -15,6 +20,7 @@ applicable" for a project without a build script, so a run where that holds for 
 from __future__ import annotations
 
 import posixpath
+from pathlib import Path
 
 import typer
 
@@ -29,6 +35,9 @@ TEST_TASK = "test:model-projects"
 STEPS = ("binary", "validate", "verify", "gen", "fmt")
 #: The one that writes the generated files.
 WRITES = "gen"
+
+#: Where firn writes a step's log, below the project's folder (firn docs/05 section 7).
+_LOGS = "build/firn/projects"
 
 #: firn's rcs of `projects run` where `FIRN_CODES` speaks of one project (measured on v0.28.1).
 _CODES = {
@@ -69,17 +78,19 @@ def _run(where: str, image: str, steps: list[str] | None, takes: tuple[str, ...]
     if firngen.no_limit(where, timeout):
         return 1
     root = context.current().root
-    if "binary" in steps:
-        try:
-            folders, _ = firneditor.listed(root, [])
-        except ValueError as e:
-            log.error(f"{where}: {e} (simplon's verdict, rc 1)")
-            return 1
-        if folders and not any((root / folder / script).is_file() for folder in folders
-                               for script in firnaggregate.BUILD_SCRIPTS):
-            log.error(f"{where}: `binary` would build nothing: no project {firneditor.WORKSPACE_TOML} lists has a "
-                      f"{firnaggregate.BUILD_SCRIPTS[0]}; leave the step out (simplon's verdict, rc 1)")
-            return 1
+    try:
+        folders, _ = firneditor.listed(root, [])
+        for folder in folders:
+            for step in steps:
+                (root / folder / _LOGS / f"{step}.log").unlink(missing_ok=True)
+    except (ValueError, OSError) as e:
+        log.error(f"{where}: {e} (simplon's verdict, rc 1)")
+        return 1
+    if "binary" in steps and folders and not any((root / folder / script).is_file() for folder in folders
+                                                 for script in firnaggregate.BUILD_SCRIPTS):
+        log.error(f"{where}: `binary` would build nothing: no project {firneditor.WORKSPACE_TOML} lists has a "
+                  f"{firnaggregate.BUILD_SCRIPTS[0]}; leave the step out (simplon's verdict, rc 1)")
+        return 1
     # At its own path, as build:model-binary: `binary` writes `lsp.args` with absolute paths.
     # firn's image starts firn; firn-builder names no entrypoint and has firn on its PATH.
     got = toolchain.invocation(where, image=image,
@@ -92,7 +103,23 @@ def _run(where: str, image: str, steps: list[str] | None, takes: tuple[str, ...]
     if firngen.past_limit(where, "firn projects run", result, timeout):
         return 1
     firngen.name_rc(result.rc, who=where, meanings=_CODES)
-    return result.rc
+    return result.rc or _ruled(where, root, folders, steps)
+
+
+def _ruled(where: str, root: Path, folders: list[str], steps: list[str]) -> int:
+    """The verdict on what firn passed, read from each project's logs. `binary` is Gradle's, and has none of firn's."""
+    worst = 0
+    for folder in folders:
+        for step in dict.fromkeys(step for step in steps if step != "binary"):
+            at = posixpath.join(folder, _LOGS, f"{step}.log")
+            try:
+                rc, why = firngen.log_fault((root / at).read_text(encoding="utf-8", errors="replace"), gen=step == WRITES)
+            except OSError as e:
+                rc, why = 1, f"its log cannot be read, so what firn only warned about is not known ({e})"
+            if rc:
+                log.error(f"{where}: {folder}: {step}: {why}; see {at} (simplon's verdict, rc {rc}: firn said 0)")
+                worst = max(worst, rc)
+    return worst
 
 
 def _is_builder(image: str) -> bool:

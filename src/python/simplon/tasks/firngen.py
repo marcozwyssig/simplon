@@ -719,6 +719,28 @@ def _started(where: str, image: str, argv: list[str], cwd: str | None, network: 
     return result
 
 
+#: The count `firn gen` ends its text report with (measured on v0.28.1 and v0.30.0, which write it alike).
+_GENERATED = re.compile(r"^(\d+) output files?: .*?(\d+) kept; .*?(\d+) templates? run$", re.M)
+
+
+def log_fault(text: str, *, gen: bool) -> tuple[int, str]:
+    """`verdict`'s rules on a run firn ended 0, read from firn's TEXT report: `firn projects run` leaves no other (si#692).
+    (rc, why), or (0, ""). `gen`: the report of `firn gen`, whose count is ruled on too."""
+    refused = sorted({code for code in REFUSED if re.search(rf"^warning\[{code}\]", text, re.M)})
+    if refused:
+        return KEPT_RC, f"{', '.join(refused)} - firn left a protected region no template produces"
+    count = _GENERATED.search(text) if gen else None
+    if count and int(count[2]):
+        return KEPT_RC, f"firn kept {count[2]} file(s) no template produces any more, which hold a protected region"
+    if re.search(r"^warning\[W105\]", text, re.M):
+        return 1, "a templates entry in firn.toml names no template (W105), so what it was meant to generate is not generated"
+    if gen and not count:
+        return 1, "firn's count of the files it wrote cannot be read, so it cannot be told whether anything was generated"
+    if count and not int(count[1]) and int(count[3]):
+        return 1, "firn ran a template and generated nothing"
+    return 0, ""
+
+
 def verdict(rc: int, out: str, root: Path) -> int:
     """0 only when firn succeeded, reported at least one file (or ran no template at all, si#594), left nothing
     it only warns about, named no template that matches nothing (W105, si#713), and every file it reported is

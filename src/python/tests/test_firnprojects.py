@@ -5,9 +5,11 @@ from __future__ import annotations
 import types
 
 import pytest
+import typer
 
+from simplon import cli
 from simplon.kernel.run import Result
-from simplon.manifest import context
+from simplon.manifest import catalogue, context, load
 from simplon.manifest.context import ProductContext
 from simplon.tasks import firngen, firnprojects
 
@@ -16,18 +18,30 @@ FIRN, BUILDER = "ghcr.io/marcozwyssig/firn:v0.30.0", "ghcr.io/marcozwyssig/firn-
 BOTH = pytest.mark.parametrize("task", [firnprojects.build, firnprojects.check])
 
 
+#: firn's last line of `gen` (measured on v0.28.1 and v0.30.0); the other steps' logs are read for warnings only.
+CLEAN = ("1 output file: 1 written, 0 unchanged, 0 up to date; 0 deleted, 0 kept; 0 not overwritten, 0 not written, "
+         "0 not deleted; 1 template run\n")
+
+
 @pytest.fixture
 def ran(tmp_path, monkeypatch):
     monkeypatch.setattr(context, "_current", ProductContext("p", tmp_path, tmp_path / "p.yaml"))
     monkeypatch.setattr(firnprojects.hostpath, "translate", str)
     (tmp_path / "firn-workspace.toml").write_text('projects = ["a", "b"]\n')
     (tmp_path / "a").mkdir()
-    box = types.SimpleNamespace(root=tmp_path, calls=[], result=Result(0, "", ""))
+    (tmp_path / "b").mkdir()
+    box = types.SimpleNamespace(root=tmp_path, calls=[], result=Result(0, "", ""),
+                                logs=dict.fromkeys(("binary", "validate", "verify", "gen", "fmt"), CLEAN))
     monkeypatch.setattr(firnprojects.toolchain, "invocation",
                         lambda where, **kw: box.calls.append(kw) or (["docker", "run"], "name"))
 
     def run_container(argv, name, *, capture, timeout):
         box.calls[-1].update(capture=capture, timeout=timeout)
+        for step, text in box.logs.items():
+            for folder in ("a", "b"):
+                log = tmp_path / folder / f"build/firn/projects/{step}.log"
+                log.parent.mkdir(parents=True, exist_ok=True)
+                log.write_text(text if folder == "b" else CLEAN)
         return box.result
     monkeypatch.setattr(firnprojects.docker, "run_container", run_container)
     return box
@@ -92,3 +106,57 @@ def test_a_run_past_its_limit_has_no_verdict(ran, capsys):
     assert firnprojects.check(CTX, image=FIRN, steps=["validate"], timeout=7) == 1
     err = capsys.readouterr().err
     assert "did not finish within 7 s" in err and "firn exited" not in err
+
+
+# --- what firn passes and `build:model` does not ---------------------------------------------------------------------
+
+W105 = "warning[W105]: the templates entry 'Nope' of target 'out' matches no template; nothing runs for it\n  --> firn.toml:7:19\n"
+NOTHING = CLEAN.replace("1 output file: 1 written", "0 output files: 0 written")
+
+
+@pytest.mark.parametrize("log, rc, said", [
+    (W105 + CLEAN, 1, "names no template"),
+    (CLEAN.replace("0 kept", "1 kept") + "warning[W301]: no template produces 'out/one.py' any more\n", 4, "W301"),
+    (CLEAN.replace("0 kept", "1 kept"), 4, "kept 1 file"),
+    ("warning[W300]: a region at the end\n" + CLEAN, 4, "W300"),
+    (NOTHING, 1, "generated nothing"),
+    ("something else\n", 1, "cannot be read"),
+], ids=["W105", "W301", "kept-alone", "W300", "no-file", "no-count"])
+def test_a_gen_firn_passes_and_build_model_refuses_is_red_by_project(ran, capsys, log, rc, said):
+    ran.logs["gen"] = log
+    assert firnprojects.build(CTX, image=FIRN, steps=["gen"]) == rc
+    err = capsys.readouterr().err
+    assert said in err and "b: gen" in err and "a: gen" not in err, err
+
+
+def test_a_project_that_selects_no_template_is_green(ran):
+    ran.logs["gen"] = NOTHING.replace("1 template run", "0 templates run")
+    assert firnprojects.build(CTX, image=FIRN, steps=["gen"]) == 0
+
+
+@pytest.mark.parametrize("step", ["validate", "verify", "fmt"])
+def test_a_templates_entry_that_matches_nothing_is_red_in_a_check_too(ran, capsys, step):
+    ran.logs[step] = W105
+    assert firnprojects.check(CTX, image=FIRN, steps=[step]) == 1
+    assert f"b: {step}" in capsys.readouterr().err
+
+
+def test_a_log_that_is_not_there_is_red_and_an_earlier_runs_is_not_read(ran, capsys):
+    # arrange: a run before this one left the logs
+    assert firnprojects.check(CTX, image=FIRN, steps=["validate"]) == 0
+    ran.logs = {}
+
+    # act / assert
+    assert firnprojects.check(CTX, image=FIRN, steps=["validate"]) == 1
+    assert "cannot be read" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("task", ["test:model-projects", "build:model-projects"])
+def test_a_step_written_as_a_text_is_refused_before_a_command_runs_with_the_list_to_write(task):
+    # the kernel's one rule for a list (si#1347), held where every start puts the command line together
+    area = task.partition(":")[0]
+    text = (f'product: p\nci: {{ {area}: {{ commands: {{ every: {{ task: "{task}", '
+            'with: { image: "x:1", steps: verify } } } } }\n')
+    loaded = load.load(text, catalogue=catalogue.load())
+    with pytest.raises(ValueError, match=rf"{area} every.*takes a list there - write `steps: \[verify\]`"):
+        cli.assemble(typer.Typer(), loaded, product="p", step_context=lambda *a, **k: None)

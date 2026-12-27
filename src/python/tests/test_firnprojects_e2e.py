@@ -77,6 +77,31 @@ def test_one_red_project_is_red_by_name_and_what_depends_on_it_does_not_run(prod
     assert not (product / "a/out/out.md").exists()
 
 
+def test_a_templates_entry_that_matches_nothing_is_red_though_firn_passes_the_project(product, capfd):
+    toml = product / "c/firn.toml"
+    toml.write_text(toml.read_text().replace('templates = ["T_c"]', 'templates = ["T_c", "Nope"]'))
+    capfd.readouterr()
+    assert firnprojects.build(CTX, steps=["gen"], **PINS) == 1
+    got = capfd.readouterr()
+    assert "c: gen" in got.err and "names no template" in got.err and "a: gen" not in got.err
+
+
+def test_a_file_firn_kept_is_red_by_project(product, capfd):
+    # arrange: a protected region in c's one file, and a template that then writes another
+    template = product / "c/templates/t.firnt"
+    template.write_text(template.read_text().replace("      |${b.name}\n",
+                                                     '      |${b.name}\n      protected "body" {\n        |mine\n      }\n'))
+    assert firnprojects.build(CTX, steps=["gen"], **PINS) == 0
+    out = product / "c/out/out.md"
+    out.write_text(out.read_text().replace("mine", "written by hand"))
+    template.write_text(template.read_text().replace('file "out.md"', 'file "other.md"'))
+    capfd.readouterr()
+
+    # act / assert
+    assert firnprojects.build(CTX, steps=["gen"], **PINS) == 4
+    assert "c: gen" in capfd.readouterr().err
+
+
 @pytest.mark.parametrize("workspace", ["projects = []\n", None], ids=["no-project", "no-file"])
 def test_no_project_is_not_green(product, capfd, workspace):
     toml = product / "firn-workspace.toml"

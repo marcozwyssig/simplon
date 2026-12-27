@@ -302,6 +302,9 @@ ci:
 - It is `firn projects run`: dependencies first, independent projects at once (`jobs`), and one verdict per project with
   the end of a red one's log. What depends on a project that did not pass is skipped, and the run is red, rc 8.
 - No `firn-workspace.toml`, or one that lists no project, is red, rc 3.
+- firn passes a project it only warned about. The kernel reads each project's log and is red, with the project's name, for
+  what `build:model` is red for: a `templates` entry that names no template (W105), a protected region or a file no
+  template produces any more (rc 4), and a `gen` that ran a template and wrote nothing.
 - The steps run in the order you give: `validate`, `verify`, `fmt` (which only checks), `gen` and `binary`.
   `test:model-projects` refuses `gen`, after which `verify` would find in order whatever was committed.
 - **A project with Java functions** needs its own binary. Put `binary` first and pin `firn-builder`, which has Gradle:
