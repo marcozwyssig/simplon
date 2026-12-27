@@ -131,7 +131,8 @@ print("helper " + helper if helper else "auth " + auth if auth else "")' "$REGIS
         "auth "*) DELIVERY_LIBRARY_LOGIN="${LOGIN#auth }" ;;
         "helper "*)
             HELPER="docker-credential-${LOGIN#helper }"     # it prints a login as JSON, and what went wrong on stdout too
-            if SAID="$(printf '%s' "$REGISTRY" | "$HELPER" get 2>/dev/null)"; then
+            # the helper's own verdict: under pipefail one that ends without reading its input counted as failed
+            if SAID="$(set +o pipefail; printf '%s' "$REGISTRY" | "$HELPER" get 2>/dev/null)"; then
                 case "$SAID" in
                     "{"*) DELIVERY_LIBRARY_LOGIN="$SAID" ;;
                     *) printf '%s\n' "$PRODUCT: $HELPER answered with no login, so $REGISTRY is asked without one" >&2 ;;
