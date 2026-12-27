@@ -127,7 +127,9 @@ RUN --mount=type=secret,id=DEMO_LIBRARY_TOKEN wget -q -O /library --header "Auth
     # assert: and the value is in no layer, no history entry, no output and no file the kernel wrote
     assert TOKEN.encode() not in inside
     assert TOKEN not in _docker("image", "history", "--no-trunc", ref) + _docker("image", "inspect", ref)
-    assert TOKEN not in out + err
+    # In a GitHub job the kernel first asks the runner to hide the value; that one line names it, and nothing else may.
+    said = [line for line in (out + err).splitlines() if line != f"::add-mask::{TOKEN}"]
+    assert TOKEN not in "\n".join(said)
     written = [path for path in (product / "build").rglob("*") if path.is_file()]
     assert written and all(TOKEN.encode() not in path.read_bytes() for path in written)
 
