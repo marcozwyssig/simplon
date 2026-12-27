@@ -262,6 +262,40 @@ def test_two_modules_trx_of_one_test_name_their_module(product):
     assert "Demo.Adds [tests/A.Tests]" in texts and "Demo.Adds [tests/B.Tests]" in texts
 
 
+# --- the same test twice in one place -------------------------------------------------------------------
+
+_ONE_TRX = ('<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results>'
+            '<UnitTestResult testName="Demo.Adds" outcome="{0}"/></Results></TestRun>')
+
+
+def test_two_trx_files_of_one_directory_with_the_same_test_are_numbered(product):
+    root, rendered = product
+    _typed(["test", "unit"], lambda: [_write(root / f"out/{name}.trx", _ONE_TRX.format(outcome))
+                                      for name, outcome in (("a", "Failed"), ("b", "Passed"))], rc=1)
+    texts = "".join(text for name, text in rendered[0].items() if name.endswith(".trx"))
+    assert 'testName="Demo.Adds"' in texts and 'testName="Demo.Adds [2]"' in texts
+
+
+@pytest.mark.parametrize("rc, names, ids", [(1, ["adds", "adds [2]"], 2), (0, ["adds", "adds"], 1)],
+                         ids=["red-level", "green-level"])
+def test_one_history_id_twice_is_a_retry_only_where_the_level_is_green(product, rc, names, ids):
+    # arrange: allure shows the last result of a history id. A runner that retried says green; a red level has a red
+    # test somewhere, which must not be the hidden one
+    root, rendered = product
+    (root / "demo.yaml").write_text(MANIFEST.replace("  gates:", "  report: { merge: [mine] }\n  gates:"))
+    context._current = ProductContext("demo", root, root / "demo.yaml")
+
+    # act
+    _typed(["test", "unit"], lambda: [_write(root / f"mine/{at}-result.json", json.dumps(
+        {"uuid": at, "name": "adds", "status": status, "historyId": "h", "labels": []}))
+        for at, status in (("1", "failed"), ("2", "passed"))], rc=rc)
+
+    # assert
+    found = [json.loads(text) for name, text in rendered[0].items() if name.endswith("-result.json") and '"adds' in text]
+    assert sorted(each["name"] for each in found) == names
+    assert len({each["historyId"] for each in found}) == ids
+
+
 # --- test:unit --------------------------------------------------------------------------------------------
 
 

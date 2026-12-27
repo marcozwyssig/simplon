@@ -418,10 +418,20 @@ def _in_several(directory: Path, modules: Mapping[str, str]) -> frozenset[tuple[
                      if first.setdefault(test, module) != module)
 
 
+def _numbered(heading: str, owner: str, said: str, seen: set[tuple[str, str, str]]) -> tuple[str, str, str]:
+    """The key of a test an earlier file may have too, its name numbered until it is new: allure would hide one of them."""
+    key, n = (heading, owner, said), 1
+    while key in seen:
+        n += 1
+        key = (heading, owner, f"{said} [{n}]")
+    return key
+
+
 def _grouped(path: Path, dst: Path, heading: str, parent: str, seen: set[tuple[str, str, str]],
-             module: str = "", several: frozenset[tuple[str, str]] = frozenset()) -> None:
+             module: str = "", several: frozenset[tuple[str, str]] = frozenset(), retries: bool = False) -> None:
     """Copy one result file into the report, under `heading` where its format can say so. A test in `several` gets the
-    file's `module` behind its name."""
+    file's `module` behind its name, and one an earlier file has too a number. `retries`: a history id that raw Allure
+    results repeat is one test run again, which allure shows as such."""
     target = dst / f"{uuid.uuid4().hex[:8]}-{path.name}"
     if path.name.endswith("-result.json"):
         try:
@@ -441,6 +451,12 @@ def _grouped(path: Path, dst: Path, heading: str, parent: str, seen: set[tuple[s
             if ("", str(result.get("historyId"))) in several:
                 result = {**result, "name": f"{result.get('name')} [{module}]",
                           "historyId": f"{module}:{result['historyId']}"}
+            if result.get("historyId") and not retries:
+                key = _numbered(heading, "history id", str(result["historyId"]), seen)
+                if key[2] != result["historyId"]:
+                    number = key[2].removeprefix(str(result["historyId"]))
+                    result = {**result, "name": f"{result.get('name')}{number}", "historyId": key[2]}
+                seen.add(key)
             if result.get("historyId"):
                 result["historyId"] = hashlib.md5(f"{heading}:{result['historyId']}".encode()).hexdigest()
         elif not any(label.get("name") == "parentSuite" for label in labels) and parent:
@@ -453,11 +469,16 @@ def _grouped(path: Path, dst: Path, heading: str, parent: str, seen: set[tuple[s
             if tree.getroot().tag.startswith("{"):  # a TRX: allure reads no result from one written with a prefix
                 ElementTree.register_namespace("", tree.getroot().tag[1:].split("}")[0])
             if allure._tag(tree.getroot()) == "TestRun":  # its result already names the class before the test
+                ran: set[tuple[str, str, str]] = set()
                 for element in tree.getroot().iter():
                     if allure._tag(element) == "TestMethod":
                         element.set("className", heading)
-                    elif allure._tag(element) == "UnitTestResult" and ("", element.get("testName", "")) in several:
-                        element.set("testName", f"{element.get('testName')} [{module}]")
+                    elif allure._tag(element) == "UnitTestResult":
+                        said = element.get("testName", "")
+                        key = _numbered(heading, "trx", f"{said} [{module}]" if ("", said) in several else said, seen)
+                        ran.add(key)
+                        element.set("testName", key[2])
+                seen |= ran
                 tree.write(target, encoding="utf-8", xml_declaration=True)
                 return
             if allure.COUNTABLE.get(allure._tag(tree.getroot())) == "testcase":
@@ -469,10 +490,7 @@ def _grouped(path: Path, dst: Path, heading: str, parent: str, seen: set[tuple[s
                         owner, said = element.get("classname", ""), _junit_name(element)
                         if (owner, said) in several:
                             said = f"{said} [{module}]"
-                        key, n = (heading, owner, said), 1
-                        while key in seen:  # the same class and test in two files: allure would hide one of them
-                            n += 1
-                            key = (heading, owner, f"{said} [{n}]")
+                        key = _numbered(heading, owner, said, seen)
                         here.add(key)
                         element.set("name", key[2])
                 seen |= here
@@ -509,7 +527,9 @@ def _place(directory: Path, record: Mapping[str, object], dst: Path, heading: st
     for path in _files(directory):
         if path.name != RECORD:
             module = modules.get(path.name, "")
-            _grouped(path, dst, heading, str(record.get("parent") or ""), seen, module, several if module else frozenset())
+            # A green level had its red result run again: its runner says so. In a red one the hidden result may be the red.
+            _grouped(path, dst, heading, str(record.get("parent") or ""), seen, module, several if module else frozenset(),
+                     retries=state == PASSED)
     if not heading:  # `merge:` files of a command that is no level: they come under their own names
         return Line("", state, line)
     if not (record.get("cases") or record.get("uncounted")):

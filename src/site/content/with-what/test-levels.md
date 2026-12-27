@@ -752,7 +752,8 @@ terminal and on the workflow run's page:
 `demo.CalcTest.adds() [app]`. The module is the directory the build tool wrote its results under (`core/build/test-results`,
 `core/target/surefire-reports`, `tests/Core.Tests/TestResults`, `core/build/allure-results`), and the product's own is
 `[the product root]`. A test that only one module has keeps its name, and so does everything in a product with one module.
-Two results of one test from any other place are numbered, `[2]`.
+Two result files with one test from any other place are numbered, `[2]`. Raw Allure results are the exception where the
+level is green: two of one history id are then one test run again, and allure shows the first as its retry.
 
 **Only this run's results are in it.** A run is one start of the launcher with every step of its plan. `test report`
 typed on its own has no run behind it: it takes what each level left last and gives the time of each. A command
