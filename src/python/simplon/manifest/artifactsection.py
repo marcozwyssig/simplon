@@ -29,7 +29,7 @@ are HANDED and give `entry` the SECTION; the census walks them from that hand-of
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple, TypeVar
 from urllib.parse import unquote
@@ -357,7 +357,7 @@ def read_tag(spec: TagFrom, root: Path) -> str:
 
 
 def entry(section: Mapping[str, object], name: str, wanted: type[Entry], source: str, coordinate: str,
-          *, param: str = "name", port: str = "") -> Entry:
+          *, param: str = "name", port: str = "", spared: Sequence[str] = ()) -> Entry:
     """The entry `name`, validated as the generated model of its kind - `wanted`'s kind or one that refines
     it - and holding every key `coordinate` needs (`NEEDS`, in the model). A ValueError says which kind it is
     and which the task reads, or which key is missing and every key the coordinate reads.
@@ -366,7 +366,8 @@ def entry(section: Mapping[str, object], name: str, wanted: type[Entry], source:
     a coordinate with two artifact ports (`build:homebrew-formula`'s `wheel` and `formula`) names its port
     by its parameter, and that port's kind and needs are read off `PORTS` (si#536). `port` names the port
     instead, for a port whose parameter is "" (`release:github-attach`'s `files`): the first port with that
-    parameter would be the right one only by declaration order (si#553)."""
+    parameter would be the right one only by declaration order (si#553). `spared` are the needs this one entry has no
+    use for: the registry keys of an image that has only a `local:` name (si#1056)."""
     if param == "name" and not port:
         reads, needs = READERS.get(coordinate), NEEDS.get(coordinate, ())
     else:
@@ -396,6 +397,7 @@ def entry(section: Mapping[str, object], name: str, wanted: type[Entry], source:
         # test_a_kind_that_refines_another_is_its_subclass holds at zero.
         raise TypeError(f"artifactschema.{type(validated).__name__} does not subclass {wanted.__name__} although "
                         f"REFINES says '{kind}' refines '{wanted.KIND}' - run `./simplon.sh build model`")
+    needs = tuple(key for key in needs if key not in spared)
     for key in needs:
         if getattr(validated, key) is None:
             raise ValueError(f"{where} declares no `{key}:`, which {coordinate} needs - it reads "

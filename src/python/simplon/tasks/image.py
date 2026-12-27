@@ -188,7 +188,18 @@ class Image:
     #: si#1127. `private` or `public`: what `release:image` holds the ghcr.io package's visibility to after the
     #: push. Empty: reported, not judged.
     visibility: str = ""
+    #: si#1056. A further name `build:image` tags the image with on this machine, never pushed. With no registry and
+    #: no repository beside it the image's only name (`local_only`).
+    local: str = ""
 
+    @property
+    def local_only(self) -> bool:
+        """Built and run under `local:` alone, with nowhere to push it (si#1056)."""
+        return bool(self.local) and not self.registry
+
+
+#: si#1056: the tasks an image with only a `local:` name is for. `release:image` has nowhere to push it.
+LOCAL_READERS = ("build:image", "test:image")
 
 #: si#1127: the one registry whose packages have a linked repository and a visibility to ask about.
 GHCR = "ghcr.io"
@@ -353,10 +364,11 @@ def declared(data: Mapping[str, object], name: str, source: str = "manifest",
     The four required keys are required to BE declared rather than defaulted, for the reason every
     catalogue task states: each is a statement about a product's own tree or its own publishing target,
     and a kernel that assumed `Dockerfile` at the root would build the wrong thing - or nothing - for the
-    next product. `registry` is required even for a purely local build, deliberately: the reference a
+    next product. `registry` is required of every image a release may push, deliberately: the reference a
     build tags is the reference a release pushes, and an unqualified one is what docker resolves against
     Docker Hub (`simplon.adapters.imagenames.require_registry` records that failure in full). Building under one name
-    and publishing under another is how an image gets pushed somewhere nobody meant.
+    and publishing under another is how an image gets pushed somewhere nobody meant. An image that never leaves the
+    machine says so with `local:` and neither registry key (si#1056), and `release:image` refuses it.
 
     `coordinate` is the catalogue task asking - its NEEDS apply; a product's own call keeps `build:image`'s,
     the four keys it was always held to.
@@ -382,7 +394,13 @@ def declared_image(section: Mapping, name: str, source: str, chain: tuple[str, .
     (si#344 B2); what is left here is what only a BUILD can judge: two paths that stay under the product root,
     platforms buildx can name, contexts that form no cycle. `or ""` is for the type checker - the needs are
     there."""
-    entry = artifactsection.entry(section, name, ENTRY, source, coordinate)
+    # si#1056: an entry with `local:` and neither registry key never leaves the machine, so building and running it
+    # needs neither, nor does an image built from it (`chain`), whatever is done with that one.
+    body = section[name]
+    local = (isinstance(body, Mapping) and bool(body.get("local")) and "registry" not in body
+             and "repository" not in body and (coordinate in LOCAL_READERS or bool(chain)))
+    entry = artifactsection.entry(section, name, ENTRY, source, coordinate,
+                                  spared=("registry", "repository") if local else ())
     where = f"{source}: '{SECTION}.{name}'"
     platforms = _platforms(entry.platforms or (), where)
     if platforms:
@@ -400,6 +418,7 @@ def declared_image(section: Mapping, name: str, source: str, chain: tuple[str, .
         files=_file_contexts(section, entry.contexts or (), where),
         directories=_directory_contexts(entry.build_contexts or {}, entry.contexts or (), where),
         visibility=_visibility(entry.visibility or "", entry.registry or "", where),
+        local=entry.local or "",
     )
 
 
@@ -562,6 +581,8 @@ def resolve_tag(cfg: Image, tag: str, derived: str = "") -> str:
     stating `build_args: { VERSION: ... }` moves the tag with it, which is the property that keeps one
     number in one place whichever place that turns out to be.
     """
+    if cfg.local_only:
+        return tag or cfg.tag or derived    # `local:` is the whole name; this is what `{tag}` in an `expect:` reads
     # si#1286: `tag_from:` stands where `tag:` does, before the derived VERSION, and is red rather than falling to it.
     read = (artifactsection.read_tag(cfg.tag_from, context.current().root)
             if cfg.tag_from is not None and not tag else "")
@@ -686,8 +707,8 @@ def build_arguments(cfg: Image, root: Path, tag: str = "") -> dict[str, str]:
 def reference(cfg: Image, tag: str) -> str:
     """`ghcr.io/owner/repo:tag` - the same joining `release:artifact` publishes under, from
     `githubpackages.reference`, so an image and an artifact of one product cannot end up spelled
-    differently."""
-    return githubpackages.reference(cfg.registry, cfg.repository, tag)
+    differently. An image with only a `local:` name is that name, whatever the tag (si#1056)."""
+    return cfg.local if cfg.local_only else githubpackages.reference(cfg.registry, cfg.repository, tag)
 
 
 # --- si#964: the build context leaves out what the manifest already says is output ---------------------
@@ -918,6 +939,8 @@ def build_image(cfg: Image, tag: str, root: Path, args: dict[str, str], dockerfi
     """
     ref = reference(cfg, tag)
     argv = ["docker", "build", "--file", str(dockerfile), "--tag", ref]
+    if cfg.local and not cfg.local_only:
+        argv += ["--tag", cfg.local]
     for key in sorted(args):
         argv += ["--build-arg", f"{key}={args[key]}"]
     for name, directory in {**file_contexts(cfg, root), **directory_contexts(cfg, root)}.items():
@@ -1106,6 +1129,9 @@ def build(name: str = "", tag: str = "", platform: str = "", archive: str = "") 
         log.error(f"image '{name}' would hold a file that is not current:\n  " + "\n  ".join(outdated))
         return 1
     docker.ensure_docker()
+    if cfg.local_only and tag:
+        log.info(f"image '{name}' is only ever {cfg.local}: {tag} does not name it, and is only its VERSION if it is a "
+                 f"release version")
     if cfg.platforms:
         if not _runnable_where_it_is_run(cfg, name, (platform,) if platform else cfg.platforms):
             return 1
@@ -2644,11 +2670,15 @@ def _build_platforms(cfg: Image, name: str, tag: str, root: Path, platform: str 
     if native in loaded:
         if not run(["docker", "tag", loaded[native], ref]).ok:
             log.warn(f"{loaded[native]} was built but could not be tagged {ref}")
+        # si#1056: red, unlike the line above: whoever names the image by its `local:` name would get yesterday's.
+        if cfg.local and not run(["docker", "tag", loaded[native], cfg.local]).ok:
+            log.error(f"{loaded[native]} was built but could not be tagged {cfg.local}, its `local:` name")
+            return 1
     else:
         why = ("is not among the platforms built here" if native in cfg.platforms
                else "is not among the declared platforms")
         log.info(f"this host ({native or 'platform not readable'}) {why} ({', '.join(chosen)}), "
-                 f"so nothing is tagged {ref} here; each platform is under its own reference")
+                 f"so nothing is tagged {ref}{f' or {cfg.local}' if cfg.local and not cfg.local_only else ''} here; each platform is under its own reference")
     try:
         reported = metadata.read_text(encoding="utf-8")
     except OSError:

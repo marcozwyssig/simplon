@@ -1109,11 +1109,23 @@ artifacts:
       PYTHON_VERSION: "3.12"
 ```
 
-The first four are required, `registry` included even if you only ever build locally: the reference the
-build tags is the reference the release pushes, and an unqualified name is one docker resolves against
-Docker Hub. `dockerfile` and `context` must stay under the product root - `context: /` would stream your
-whole filesystem to the daemon as a build context. A `local:` image -
-one only your own code builds - needs none of them, and no kernel task builds or publishes it.
+The first four are required of every image you publish: the reference the build tags is the reference the
+release pushes, and an unqualified name is one docker resolves against Docker Hub. `dockerfile` and `context` must stay under the product root - `context: /` would stream your
+whole filesystem to the daemon as a build context.
+
+**`local:` is a further name on this machine (si#1056).** `build:image` tags the image with it beside the
+registry reference, so what names it locally, a lab topology or a compose file, finds the image just
+built. An entry with `local:` and neither `registry:` nor `repository:` never leaves the machine: it is
+built and tested under that name alone, a `--tag` does not rename it, and `release:image` refuses it. One of
+the two registry keys alone is refused as a mistake. With `platforms:`, the platform of the docker daemon
+gets the local name. An entry with `local:` and nothing to build from is an image your own code builds, and
+no kernel task touches it.
+
+```yaml
+artifacts:
+  router:  { kind: image, registry: ghcr.io/example, repository: router, dockerfile: router/Dockerfile, context: router, local: "router:local" }
+  sidecar: { kind: image, dockerfile: sidecar/Dockerfile, context: sidecar, local: "sidecar:local" }
+```
 
 **`VERSION` and `REVISION` are passed on every build, and you do not declare them.** The kernel derives
 them from *your* checkout - `git describe --tags --always --dirty` and `git rev-parse HEAD` - so the

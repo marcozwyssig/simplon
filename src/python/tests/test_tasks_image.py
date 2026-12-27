@@ -4274,8 +4274,8 @@ def test_a_local_image_declares_nothing_a_build_needs_and_says_which_key_first()
         image.declared(data, "web")
 
     # assert
-    assert str(caught.value) == ("manifest: 'artifacts.web' declares no `registry:`, which build:image needs - "
-                                 "it reads registry, repository, dockerfile, context")
+    assert str(caught.value) == ("manifest: 'artifacts.web' declares no `dockerfile:`, which build:image needs - "
+                                 "it reads dockerfile, context")
 
 
 def test_a_number_tag_builds_under_its_string(tmp_path):
