@@ -27,14 +27,15 @@ it is the one section held only to existing.
 
 This is M4.1 (the gaps the products work around).
 
-**What a product has to do:** a product whose manifest has `submodules: {}` under `support git` deletes that line, or the
-load refuses it by name. A product that uses `support git submodules` places it: `support: groups: git: commands:
-submodules: { task: "vcs:submodules" }`. One that hid the command that way may delete the line; it loads either way.
+**What a product has to do:** a product whose manifest has a `submodules:` entry without `task:` under `support git` deletes
+that entry, or the load refuses it by name: `{}`, and also one that only wrote `hidden: true`, `help:` or `ci:`. A product that uses `support git submodules` places it: `support: groups: git: commands:
+submodules: { task: "vcs:submodules" }`. An entry that names the task and
+`hidden: true` loads as before, and can go.
 
 **What changed in every release:**
 
 - **`support git submodules` is no longer in every product** (si#1387): most have no submodule. The task stays,
-  initialises everything `.gitmodules` lists instead of `lib/platform` alone, and is red when there is no such file.
+  initialises everything `.gitmodules` lists instead of `lib/platform` alone, and is red when there is no submodule.
 - **`executable: true` on a `kind: file` entry** (si#1371): `build:fetch` leaves the file executable
   ([how](../../how/manifest/#a-file-from-outside-fetched-once-and-handed-to-the-build)). Without the key nothing changes.
 - **`build:editor-binary` hands on its binary as a file** (si#1128): bind it with `produces: { file: <entry> }` and name

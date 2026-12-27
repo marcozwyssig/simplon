@@ -1427,7 +1427,8 @@ ci:
   holds for this token too, except that a `ci: prepare:` command gets it (si#1370).
 - **`executable: true`** is optional (si#1371): `build:fetch` leaves the file executable for everybody who may read it,
   for a tool a later step runs. It holds after a download, out of the download cache and for a file already in place.
-  Without the key the file keeps the mode a plain write gives, because an image build's layer cache counts the mode; so
+  Without the key a file is written with the mode a plain write gives, because an image build's layer cache counts the
+  mode. Taking the key out again does not change a file already in place: delete it, and the next fetch writes it so. So
   adding the key rebuilds, once, the layers of an image that takes the file. On Windows the file's suffix decides whether
   it runs, and the key changes nothing. An entry without `url:` is refused with it, since nothing would read it.
 - **The sha256 belongs to one file.** When the version moves, the download arrives with another
@@ -1480,9 +1481,10 @@ ci:
         editor-binary: { task: "build:editor-binary", with: { image: ... }, produces: { file: editor } }
   ```
 
-  `build:image` then refuses a binary that is not current, before docker starts, and names the projects that changed and
+  `build:image` then refuses a binary that is not current, before docker starts, and names the files that changed, by project, and
   the command that builds it. Current means by content: the files git tracks or would track in `editor/` and in every
-  project it depends on, directly or not, are those the build read. A commit that touches none of them leaves the binary
+  project it depends on, directly or not, are those the build read; what firn and Gradle write there (`build/`, `.gradle/`,
+  `.firn-cache/`) counts only where git tracks it. A commit that touches none of them leaves the binary
   current, and an edit you have not committed does not. In a workflow, a binary that another job of the run handed over
   comes without the record of its sources: it is taken as it is, and a warning says `freshness NOT CHECKED`. A new builder image version alone does not make it stale.
 - **A file context needs BuildKit** (`--build-context`), the builder that `docker build` uses since
