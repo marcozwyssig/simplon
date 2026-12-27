@@ -63,7 +63,7 @@ they had. Three do something:
 **Also in this release:** the kernel pins its own 0.93.0 image (TODO-PIN-PR: the number of the pin pull request that
 follows v0.93.0).
 
-## 0.93.0
+## 0.92.0
 
 This is M4.1 (the gaps the products work around).
 
@@ -107,8 +107,8 @@ commits the result.
   elsewhere inside `src/adoc`. It refuses nothing, and a tree without `src/adoc` sees no change
   ([the parts, what docToolchain needs, and how to move](../../how/manifest/#an-asciidoc-document)).
 
-**Also in this release:** the kernel pins its own 0.92.0 image (TODO-PIN-PR: the number of the pin pull request that
-follows v0.92.0).
+**Also in this release:** the kernel pins its own 0.91.0 image (TODO-PIN-PR: the number of the pin pull request that
+follows v0.91.0).
 
 ## 0.91.0
 
@@ -127,8 +127,7 @@ whose `firn.pin` names a version keeps that version.
 - **The kernel starts firn v0.30.0** (si#1363) where a product names no version of its own; it was v0.27.1. The machine
   pulls the new image once.
 
-**Also in this release:** the kernel pins its own image of the release before (TODO-PIN-PR: the number of that pin pull
-request).
+**Also in this release:** the kernel pins its own 0.90.0 image (#1397).
 
 ## 0.90.0
 
