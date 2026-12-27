@@ -67,12 +67,19 @@ digest() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum 
 """
 
 #: zstd for the cache action's own tar, which looks for these three names on PATH: there for the rest of this job, out of
-#: a container that sees nothing but the archive on its stdin.
+#: a container that sees nothing but the archive on its stdin. Not on Windows, where a program is found by its ending.
+#: DOCKER ON THE RUNNER'S OWN PATH IS REQUIRED: a consuming job looks its file up before its first launcher start, which
+#: is what fetches a client under `DELIVERY_DOCKER_BOOTSTRAP`. The look-up does not move behind that start, because the
+#: steps after a red look-up must not run, and in a derived job they wait for the preparation steps alone. A client an
+#: earlier step of the same job did fetch is used.
 _ZSTD = r"""if ! zstd --version >/dev/null 2>&1; then
+  if [ "${RUNNER_OS:-}" = Windows ]; then
+    red "needs zstd on this Windows machine, or no other job would find it. Install zstd there, on the PATH of the runner"
+  fi
   client="$(command -v docker || true)"
   if [ -z "$client" ] && [ -x "$ws/@BIN_DIR@/docker" ]; then client="$ws/@BIN_DIR@/docker"; fi
   if [ -z "$client" ]; then
-    red "needs zstd, or it would not be found again: this machine has none, and no docker to run it with"
+    red "needs zstd, or it would not be found again: this machine has none, and no docker to run it with. Put docker on the runner's own PATH, or zstd; the client that DELIVERY_DOCKER_BOOTSTRAP fetches comes too late for this step"
   fi
   "$client" image inspect "$ZSTD_IMAGE" >/dev/null 2>&1 || "$client" pull --quiet "$ZSTD_IMAGE" \
     || red "needs zstd, and docker could not pull $ZSTD_IMAGE; it says why above"
@@ -132,17 +139,25 @@ if [ -n "$INTO" ]; then mkdir -p -- "$INTO" && cd -- "$INTO"; fi
 """
 
 CLEANUP_JOB = "handoff-cleanup"
-CLEANUP_NOTE = """si#1389: the run is green, so nothing takes its hand-offs again, and they are removed from the Actions cache, whose
-10 GB they share with every other cache of the repository. After a red run they stay for a re-run of the failed jobs,
-until GitHub removes what nobody read for 7 days. Removing them is no verdict: what could not be removed is a warning."""
-CLEANUP_SCRIPT = r"""if ! ids="$(gh api --paginate -X GET "repos/$GITHUB_REPOSITORY/actions/caches" -f key="simplon-handoff/${GITHUB_RUN_ID:?}/${WORKFLOW:?}/" -f per_page=100 --jq '.actions_caches[].id')"; then
-  echo "::warning::the hand-offs of this run stay in the Actions cache until GitHub removes them: they could not be listed, see above"
+#: Every job's own result, because one that ends `cancelled` by itself (its time limit, a displaced concurrency group) sets
+#: neither `failure()` nor `cancelled()`, and "Re-run failed jobs" runs it again.
+CLEANUP_IF = ("${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}")
+CLEANUP_NOTE = """si#1389: no job of this run failed or was cancelled, so nothing takes its hand-offs again, and they are removed from the
+Actions cache, whose 10 GB they share with every other cache of the repository. Otherwise they stay for a re-run of the
+failed jobs, until GitHub removes what nobody read for 7 days. Removing them is no verdict: what could not be removed is
+a warning, each question to GitHub ends after a minute, and this job's own red does not turn the run red."""
+CLEANUP_SCRIPT = r"""if ! ids="$(timeout 60 gh api --paginate -X GET "repos/$GITHUB_REPOSITORY/actions/caches" -f key="simplon-handoff/${GITHUB_RUN_ID:?}/${WORKFLOW:?}/" -f per_page=100 --jq '.actions_caches[].id')"; then
+  echo "::warning::the hand-offs of this run stay in the Actions cache until GitHub removes them: they could not be listed within a minute, or gh says why above"
   exit 0
 fi
 removed=0
 for id in $ids; do
-  if gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" >/dev/null; then removed=$((removed + 1))
-  else echo "::warning::the hand-off with the cache id $id stays until GitHub removes it, see above"; fi
+  if [ "$SECONDS" -gt 300 ]; then
+    echo "::warning::the other hand-offs of this run stay in the Actions cache until GitHub removes them: 5 minutes are up"
+    break
+  fi
+  if timeout 60 gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" >/dev/null; then removed=$((removed + 1))
+  else echo "::warning::the hand-off with the cache id $id stays until GitHub removes it: no answer within a minute, or gh says why above"; fi
 done
 echo "removed $removed hand-offs of this run from the Actions cache"
 """

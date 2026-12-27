@@ -463,8 +463,12 @@ Like the two steps above it runs no program from the workspace. What the last jo
 (images, caches, the runner's home) is not looked at."""
 
 #: si#1384: the note's first words in a job that publishes nothing itself and hands files to one that does.
-EMPTY_FEEDS = """si#1384: a job that can publish takes files from this one, and on a machine that outlives
+EMPTY_FEEDS = """si#1384: a job that can publish takes files or its commit from this one, and on a machine that outlives
 the job the workspace still holds what"""
+
+#: si#1384: above the reclaim of a job that starts no container, which has it only to be emptied.
+RECLAIM_ALONE_NOTE = """si#991: files another user left in the workspace are given back to the runner's user first, or the
+step after this one could not remove them."""
 
 EMPTY_SCRIPT = """@TRUSTED_PATH@
 if [ ! -e "$ws" ]; then
@@ -547,12 +551,14 @@ def _reclaim_step() -> Step:
                 note=RECLAIM_NOTE)
 
 
-def _empty_step(feeds: bool = False) -> Step:
+def _empty_step(feeds: bool = False, reaped: bool = True) -> Step:
     """The step after the reclaim in a job that can publish (si#1311), or that `feeds` one (si#1384): empties the
-    workspace, `.git` included."""
+    workspace, `.git` included. `reaped`: the reap step stands above the reclaim."""
     note = EMPTY_NOTE
     if feeds:
         note = EMPTY_FEEDS + note[note.index("\nthe last job left"):]
+    if not reaped:
+        note = note.replace("Like the two steps above it", "Like the step above it")
     return Step(verbatim={"name": EMPTY_NAME, "if": REAP_CONDITION, "timeout-minutes": RECLAIM_TIMEOUT_MINUTES,
                           "shell": "bash", "run": EMPTY_SCRIPT.replace("@TRUSTED_PATH@", TRUSTED_PATH) + "\n"},
                 note=note)
@@ -2624,20 +2630,26 @@ def _cleanup_job(jobs: Sequence[Job], workflow: str) -> Job:
     if cachehandoff.CLEANUP_JOB in {job.name for job in jobs}:
         raise ValueError(f"workflow '{workflow}' has a job '{cachehandoff.CLEANUP_JOB}', the name of the job "
                          f"`handoffs: cache` adds to remove the run's hand-offs from the Actions cache - rename yours")
-    plain = [job for job in jobs if not job.calls and "strategy" not in job.extras and host_cell(job.runner) is None]
+    plain = [job for job in jobs if not job.calls and "strategy" not in job.extras and host_cell(job.runner) is None
+             and not str(job.runs_on).startswith(("macos-", "windows-"))]
     hosted = [job for job in plain if str(job.runs_on).startswith("ubuntu-")]
     machine = (hosted or plain or [Job(name="", runs_on="ubuntu-latest", steps=())])[0].runs_on
     return Job(name=cachehandoff.CLEANUP_JOB, runs_on=machine, steps=(), checkout=False, reap=False, prepared=True,
                note=cachehandoff.CLEANUP_NOTE,
-               extras={"needs": [job.name for job in jobs], "if": "${{ !cancelled() && !failure() }}",
+               extras={"needs": [job.name for job in jobs], "if": cachehandoff.CLEANUP_IF, "continue-on-error": True,
                        "permissions": {"actions": "write"}, "timeout-minutes": CLEANUP_TIMEOUT_MINUTES})
+
+
+#: An expression that reads the commit another job fixed (`releasepipeline.COMMIT_OUTPUT`).
+_COMMIT_OF = re.compile(r"\bneeds\.([\w-]+)\.outputs\.commit\b")
 
 
 def _feeding(jobs: Sequence[Job], expanded: Mapping[str, Sequence[Step]], handoffs: "Mapping[str, handoff.Handoff]",
              manifest: Manifest, workflow: Workflow) -> set[str]:
-    """si#1384: the jobs whose files a job that can publish takes, directly or through a job between them, and the one
-    that uploads a GitHub Pages site for the job that deploys it. What such a job builds is published, so it starts
-    from an empty workspace as the publishing job does."""
+    """si#1384: the jobs whose files or whose commit a job that can publish takes, directly or through a job between them,
+    and the one that uploads a GitHub Pages site for the job that deploys it. Each starts from an empty workspace as
+    the publishing job does."""
+    named = {job.name: job for job in jobs}
     makers = _makers(handoffs)
     reached = {job.name for job in jobs if not job.calls and _can_publish(
         job, workflow.extras, expanded[job.name],
@@ -2648,10 +2660,12 @@ def _feeding(jobs: Sequence[Job], expanded: Mapping[str, Sequence[Step]], handof
              if any(str((step.verbatim or {}).get("uses", "")).partition("@")[0] == pages for step in expanded[job.name])}
     todo = [*reached, *found]
     while todo:
-        for names in handoffs[todo.pop()].downloads.values():
-            for source in {makers[artifact] for artifact in names} - found:
-                found.add(source)
-                todo.append(source)
+        name = todo.pop()
+        sources = {makers[artifact] for names in handoffs[name].downloads.values() for artifact in names}
+        said = " ".join((named[name].checkout_ref, *(str(step.verbatim) for step in expanded[name] if step.verbatim)))
+        sources |= {source for source in _COMMIT_OF.findall(said) if source in named}
+        todo += sources - found
+        found |= sources
     return found
 
 
@@ -2848,11 +2862,16 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         reclaim = _reclaim_step()
         lines += _comment(reclaim.note, "      ", manifest)
         lines += _dumped_step(reclaim.verbatim or {}, "      ")
-        if publishing or feeds:
-            # si#1311: after the reclaim, which gives back the files another user left, so they can be removed.
-            empty = _empty_step(feeds=not publishing)
-            lines += _comment(empty.note, "      ", manifest)
-            lines += _dumped_step(empty.verbatim or {}, "      ")
+    empties = (publishing or feeds) and (job.reap or job.checkout)
+    if empties and not job.reap:
+        # si#1384: no container to look for, but a checkout: the reclaim stands here for the step after it.
+        lines += _comment(RECLAIM_ALONE_NOTE, "      ", manifest)
+        lines += _dumped_step(_reclaim_step().verbatim or {}, "      ")
+    if empties:
+        # si#1311: after the reclaim, which gives back the files another user left, so they can be removed.
+        empty = _empty_step(feeds=not publishing, reaped=job.reap)
+        lines += _comment(empty.note, "      ", manifest)
+        lines += _dumped_step(empty.verbatim or {}, "      ")
     # si#1139: after the two above, which run only the kernel's own script, and before anything of the pull
     # request's: the checkout, or a job's own that declines it.
     windows_host = (cell := host_cell(job.runner)) is not None and cell.windows

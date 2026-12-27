@@ -826,7 +826,7 @@ jobs:
           fi
           echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
           exit 1
-      # si#1384: a job that can publish takes files from this one, and on a machine that outlives
+      # si#1384: a job that can publish takes files or its commit from this one, and on a machine that outlives
       # the job the workspace still holds what
       # the last job left. actions/checkout cleans the files and keeps `.git`, its hooks and its configuration
       # included. So the workspace is emptied here, `.git` too, and the checkout after this fetches all of it again.
@@ -3278,7 +3278,7 @@ jobs:
           fi
           echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
           exit 1
-      # si#1384: a job that can publish takes files from this one, and on a machine that outlives
+      # si#1384: a job that can publish takes files or its commit from this one, and on a machine that outlives
       # the job the workspace still holds what
       # the last job left. actions/checkout cleans the files and keeps `.git`, its hooks and its configuration
       # included. So the workspace is emptied here, `.git` too, and the checkout after this fetches all of it again.

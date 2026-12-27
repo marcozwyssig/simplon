@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import textwrap
+import time
 
 import pytest
 import yaml
@@ -261,7 +262,7 @@ def _tools(tmp_path, *more):
     """A PATH with what the scripts call and neither zstd nor docker."""
     where = tmp_path / "tools"
     where.mkdir()
-    for name in ("bash", "sh", "tr", "cut", "sha256sum", "rm", "mkdir", "tar", "wc", "chmod", "cat", *more):
+    for name in ("bash", "sh", "tr", "cut", "sha256sum", "timeout", "rm", "mkdir", "tar", "wc", "chmod", "cat", *more):
         (where / name).symlink_to(shutil.which(name))
     return where
 
@@ -300,6 +301,50 @@ def test_a_machine_without_zstd_runs_it_through_docker_for_the_rest_of_the_job(t
         f"run --rm -i --network none {image} zstd -T0 a b", f"run --rm -i --network none {image} zstd -d"]
 
 
+def _consumer_without_zstd(tmp_path, cache, *, docker):
+    _, needs = _sent(tmp_path, cache)
+    tools = _tools(tmp_path, "mktemp", "find", "readlink", "dirname", "mv", "rmdir")
+    if docker:
+        (tools / "docker").write_text("#!/bin/sh\nexit 0\n")
+        (tools / "docker").chmod(0o755)
+    job = Runner(tmp_path, "consumer", cache, needs)
+    job.path = str(tools)
+    return job
+
+
+def test_a_consuming_job_without_zstd_needs_docker_on_the_runners_own_path(tmp_path, cache, zstd):
+    """The look-up stands before the launcher has fetched anything, a docker client included."""
+    # arrange
+    job = _consumer_without_zstd(tmp_path, cache, docker=False)
+
+    # act / assert
+    assert job.all(_parts()[2]) == (1, False)
+    assert "::error::the hand-off app-checked needs zstd" in job.said
+    assert "docker on the runner's own PATH" in job.said and "DELIVERY_DOCKER_BOOTSTRAP" in job.said
+
+
+def test_a_consuming_job_without_zstd_takes_the_file_with_docker(tmp_path, cache, zstd):
+    # arrange
+    job = _consumer_without_zstd(tmp_path, cache, docker=True)
+
+    # act / assert
+    assert job.all(_parts()[2]) == (3, True), job.said
+    assert (job.ws / "build" / "test" / "app.json").is_file() and "simplon-zstd" in job.path
+
+
+@pytest.mark.parametrize("side", ["producer", "consumer"])
+def test_windows_without_zstd_is_red_at_once_and_says_so(tmp_path, cache, zstd, side):
+    """The action looks a program up there by its Windows ending, so the wrappers would not be found."""
+    # arrange: docker is there and does not help
+    job = _consumer_without_zstd(tmp_path, cache, docker=True)
+    step = _parts()[1 if side == "producer" else 2][0]
+    step["env"]["RUNNER_OS"] = "Windows"
+
+    # act / assert
+    assert job.run(step) != 0
+    assert "::error::the hand-off app-checked needs zstd on this Windows machine" in job.said
+
+
 def test_an_image_that_cannot_be_pulled_is_red_and_names_zstd(tmp_path, cache):
     # arrange
     tools = _tools(tmp_path)
@@ -320,8 +365,44 @@ def test_the_last_job_removes_the_entries_of_a_green_run_only():
     # assert: it waits for every other job, holds one scope, and checks nothing out
     last = jobs[cachehandoff.CLEANUP_JOB]
     assert list(jobs)[-1] == cachehandoff.CLEANUP_JOB and last["needs"] == ["test", "release"]
-    assert last["if"] == "${{ !cancelled() && !failure() }}" and last["permissions"] == {"actions": "write"}
+    assert last["permissions"] == {"actions": "write"}
     assert last["runs-on"] == "ubuntu-latest" and len(last["steps"]) == 1
+
+
+def test_the_entries_stay_when_a_job_ended_cancelled_in_a_run_that_was_not():
+    """A job's own `timeout-minutes:` or a displaced concurrency group ends it `cancelled` while the run goes on:
+    `failure()` and `cancelled()` are both false then, and a re-run of that job still needs the entries."""
+    # act
+    last = yaml.safe_load(_text())["jobs"][cachehandoff.CLEANUP_JOB]
+
+    # assert: asked of every job's own result
+    assert last["if"] == ("${{ !cancelled() && !contains(needs.*.result, 'failure') "
+                          "&& !contains(needs.*.result, 'cancelled') }}")
+
+
+def test_the_last_job_is_never_the_runs_verdict_however_it_ends():
+    # act / assert: a machine that is lost, or a limit that is reached, says nothing about the run
+    assert yaml.safe_load(_text())["jobs"][cachehandoff.CLEANUP_JOB]["continue-on-error"] is True
+
+
+@pytest.mark.parametrize("hangs, said", [("actions/caches -f", "::warning::the hand-offs of this run stay"),
+                                         ("DELETE", "::warning::the hand-off with the cache id 11 stays")])
+def test_a_question_to_github_that_hangs_ends_in_the_warning(tmp_path, cache, hangs, said):
+    # arrange: a gh that never answers one of the two, and the limit of a minute made short
+    tools = _tools(tmp_path, "sleep")
+    (tools / "gh").write_text(f'#!/bin/sh\ncase "$*" in *"{hangs}"*) exec sleep 20;; esac\necho 11\n')
+    (tools / "gh").chmod(0o755)
+    job = Runner(tmp_path, "last", cache)
+    job.path = str(tools)
+    step = yaml.safe_load(_text())["jobs"][cachehandoff.CLEANUP_JOB]["steps"][0]
+    step["run"] = step["run"].replace("timeout 60 ", "timeout 1 ")
+
+    # act
+    begun = time.monotonic()
+    rc = job.run(step)
+
+    # assert
+    assert rc == 0 and said in job.said and time.monotonic() - begun < 15
 
 
 @pytest.mark.parametrize("list_rc, delete_rc, said", [
@@ -537,6 +618,33 @@ def _emptied(text):
             if workflowgen.EMPTY_NAME in [step.get("name") for step in body["steps"]]}
 
 
+def test_the_job_that_fixes_the_releases_commit_starts_empty(tmp_path):
+    """Every job of the release checks out the commit this one names."""
+    # act
+    jobs = _files(_ACROSS, tmp_path)["release.yml"]["jobs"]
+    names = [step.get("name") or step.get("uses") for step in jobs["commit"]["steps"]]
+
+    # assert: what another user left is given back first, or it could not be removed; and no container is looked for
+    assert names[:3] == [workflowgen.RECLAIM_NAME, workflowgen.EMPTY_NAME, workflowgen.CHECKOUT_ACTION]
+    assert "Ask whether a GitHub App cuts the tag" in names[3:]
+
+
+def test_a_job_that_mints_an_app_token_and_starts_no_container_starts_empty_when_it_checks_out():
+    # arrange
+    minted = workflowgen.Step(verbatim={"uses": workflowgen.APP_TOKEN_ACTION})
+    job = workflowgen.Job(name="one", runs_on="ghr-1", steps=(minted,), reap=False, prepared=True,
+                          extras={"permissions": {"contents": "read"}})
+
+    def names(each):
+        workflow = workflowgen.Workflow(key="ci", path=".github/workflows/ci.yml", name="ci", on=["push"], jobs=(each,))
+        text = workflowgen.render(workflow, manifest=LOADED, product="demo", source="demo.yaml", artifacts=ARTIFACTS)
+        return [step.get("name") or step.get("uses") for step in yaml.safe_load(text)["jobs"]["one"]["steps"]]
+
+    # act / assert: and one that checks nothing out has no workspace to empty
+    assert names(job)[:3] == [workflowgen.RECLAIM_NAME, workflowgen.EMPTY_NAME, workflowgen.CHECKOUT_ACTION]
+    assert names(dataclasses.replace(job, checkout=False)) == [workflowgen.APP_TOKEN_ACTION]
+
+
 @pytest.mark.parametrize("cached", [False, True])
 def test_a_job_that_builds_what_a_publishing_job_takes_starts_empty(cached):
     # act: no token here may write, and `release push-image` publishes with a credential of its own
@@ -544,7 +652,7 @@ def test_a_job_that_builds_what_a_publishing_job_takes_starts_empty(cached):
 
     # assert: and the file says which of the two reasons it is
     assert _emptied(text) == {"test", "release"}
-    assert text.count("a job that can publish takes files from this one") == 1
+    assert text.count("a job that can publish takes files or its commit from this one") == 1
 
 
 def test_a_job_nobody_publishes_from_keeps_its_workspace():

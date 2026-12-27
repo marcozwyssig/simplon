@@ -41,8 +41,11 @@ diagnosis). simplon does not set it: artifact storage is free for a public repos
 **The producer's sha256 travels as a job output and not through the cache**, so the two are compared from two places.
 
 **Removing entries.** The job `handoff-cleanup` comes last, waits for every other job, and removes the entries of its own
-file in this run once the run is green. After a red run they stay for a re-run. It holds `actions: write` and nothing
-else, checks nothing out, and what it cannot remove is a warning. A nightly that a release calls has the caller's run id,
+file in this run when no job failed or ended `cancelled`. It asks every job's own result: a job that runs into its own
+time limit ends `cancelled` without the run being cancelled, and `failure()` is false then. Otherwise the entries stay for a
+re-run. It holds `actions: write` and nothing
+else, checks nothing out, and what it cannot remove is a warning. Each question to GitHub ends after a minute, and the job's
+own red is not the run's (`continue-on-error`). A nightly that a release calls has the caller's run id,
 so the key carries the workflow's name, and the release grants the called file `actions: write`.
 
 **The renderer adds this job, not the firn workflow model.** Whether anything crosses is known only when the declared
@@ -65,6 +68,16 @@ Without `zstd` on PATH the action packs with gzip, and an entry of one kind is n
 GitHub-hosted machine has zstd, a plain self-hosted one does not. So a job without it gets three small programs (`zstd`,
 `zstdmt`, `unzstd`) in the runner's temp directory for the rest of the job, each a `docker run --rm -i --network none`
 of a pinned image. No docker, or an image that cannot be pulled, is red and names zstd.
+
+**Docker has to be on the runner's own PATH.** The consuming job looks its files up before its first launcher start, and
+that start is what fetches a docker client under `DELIVERY_DOCKER_BOOTSTRAP`. Moving the look-up behind it is rejected: in a
+derived job the later steps wait for the preparation steps alone, so after a red look-up they would run without their
+files. Starting the launcher once more ahead of it is rejected too: with a firn model that start itself needs docker and
+the image, whose pull has its place in the job. Reopens when a product with hand-offs has a runner whose docker comes
+only that way.
+
+**On Windows zstd has to be installed.** The action finds a program there by its ending, so the small programs would not
+be seen. A Windows machine without zstd is red at once, on both sides.
 
 Measured on 2026-12-27, 8 cores, a 1.3 GB file of random bytes, two rounds:
 
@@ -95,8 +108,9 @@ placed by hand before the hand-off, or zstd on the runner, avoid it.
 ## si#1384: where the workspace is emptied
 
 A job that can publish starts from an empty workspace (si#1311). The job that builds what it publishes did not. Now
-every job whose files a publishing job takes does too, also through a job in between, and so does the job that uploads
-the Pages site. It is computed from the hand-offs, for every product, with or without `handoffs: cache`. The cost is a
+every job whose files or commit a publishing job takes does too, also through a job in between, and so does the job that
+uploads the Pages site. The release's `commit` job starts no container and so had neither of the steps before the checkout;
+it gets the one that gives files back to the runner's user and the one that empties. It is computed from the hand-offs, for every product, with or without `handoffs: cache`. The cost is a
 full fetch in those jobs on a self-hosted machine.
 
 ## What only a real run on GitHub shows
