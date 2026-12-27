@@ -32,8 +32,9 @@ they had. Three do something:
 
 - A product whose release aggregate runs `test:report`, and a test level of it on another host, runs
   `support github workflows` and commits the result. The report then names the job that ran the level, where it said "NOT RUN".
-- So does a product with a command that is built again on the tag, after the `release` job, and has secrets under
-  `env: pass:`. The `release` job now checks before the tag that they are set. Until now only the job after the tag did.
+- So does a product with a command that is built again on the tag, after the `release` job, and reads secrets:
+  under `env: pass:`, or through the `token_from:` of a file that `build:fetch` fetches again there. The `release` job now
+  checks before the tag that they are set. Until now only the job after the tag did.
 - A product that commits the page of `docs:reference` runs that command again: the `platform:` of the image commands has a new
   text, and `build:image` a new option.
 

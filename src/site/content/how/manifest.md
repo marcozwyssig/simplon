@@ -2565,10 +2565,10 @@ What the kernel writes:
     against its own record, puts them together into one index, holds every platform against its test, pushes, and reads
     the index back, in the `release` job as in a promotion's. A platform that is missing, or that was built twice, is red
     before the push, in a dry run too. Where the aggregate itself pushes, that is before anything else is out as well: in
-    every release, `release` runs the push with `--dry-run` as soon as the parts are there, ahead of the first command that
-    publishes: the tag, or another package. What `depends_on:` lists before the build of the image, a tag or a package, is
-    out before the parts can be joined, so list what publishes after the build and its tests. Where a promotion job pushes, `artifacts` builds on the tag, so the tag is
-    already out. The image has to cross as an archive: `archive:` on the build and on the push.
+    every release, `release` runs the push with `--dry-run` as soon as the parts are there: right after its
+    own build and tests of the image, ahead of every command listed after them. What `depends_on:` lists before those, a tag
+    or a package, is out before the parts can be joined, so list what publishes after the build and its tests. Where a
+    promotion job pushes, `artifacts` builds on the tag, so the tag is already out. The image has to cross as an archive: `archive:` on the build and on the push.
   - **A `test:report` in the aggregate** holds the results of its own job. A test level that ran in the native job, or in the
     job of another host, stands there as "ran in" with that job's name: it was green, or the release job would not have
     started, and its output is in that job's log. An `advisory: true` one may have been red there, and the report says so. A level that ran nowhere is still "NOT RUN".

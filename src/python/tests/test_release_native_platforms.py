@@ -501,6 +501,31 @@ def test_the_parts_are_joined_before_another_package_is_pushed():
     assert lines.index(JOIN) < next(at for at, line in enumerate(lines) if "release package" in line)
 
 
+def test_the_parts_are_joined_before_a_command_of_the_products_own_that_says_nothing_about_publishing():
+    """The kernel cannot know that it publishes, so the join waits for its inputs and for nothing else."""
+    text = PLANNED.replace("      probe-amd64:", "      own: { task: probe, ci: { skip: \"the release\" } }\n      probe-amd64:", 1).replace(
+        "test runs-arm64, test probe-amd64,", "test runs-arm64, test own, test probe-amd64,", 1).replace(
+        # Listed before the build, the draft would hold the join back to its inputs by itself.
+        "notes, draft, build fixture", "notes, build fixture", 1).replace("attach, tag,", "draft, attach, tag,", 1)
+    lines = [str(step.get("run", "")) for step in _jobs(text)["release"]["steps"]]
+    made = next(at for at, line in enumerate(lines) if "test runs-amd64" in line)
+    assert made < lines.index(JOIN) < next(at for at, line in enumerate(lines) if "test own" in line)
+
+
+def test_parts_that_all_come_from_another_machine_are_joined_before_any_command_of_the_plan():
+    """The image is for the native platform alone, so this job makes none of the push's inputs."""
+    text = PLANNED.replace("platforms: [linux/amd64, linux/arm64]", "platforms: [linux/arm64]")
+    for gone in ("test runs-amd64, ", "test probe-amd64, ", "build bin-amd64, ", "test bin-amd64, "):
+        text = text.replace(gone, "", 1)
+    text = "".join(line for line in text.splitlines(True) if not line.startswith(("      runs-amd64:", "      bin-amd64:")))
+    text = text.replace("evidence: [runs-amd64, runs-arm64]", "evidence: [runs-arm64]").replace(
+        "files: [bin-amd64, bin-arm64], evidence: [bin-amd64-check, bin-arm64-check]", "files: [bin-arm64], evidence: [bin-arm64-check]")
+    steps = _jobs(text)["release"]["steps"]
+    lines = [str(step.get("run", "")) for step in steps]
+    stamped = next(at for at, step in enumerate(steps) if step.get("name") == "The build will be stamped with the version")
+    assert stamped < lines.index(JOIN) < next(at for at, line in enumerate(lines) if "release notes" in line)
+
+
 def test_a_release_that_tags_before_it_builds_joins_the_parts_as_soon_as_they_are_there():
     """The tag is out before the build with or without `native:`; the join still stands before the push."""
     text = PLANNED.replace("attach, tag, release push", "attach, release push").replace("draft, build fixture", "tag, draft, build fixture")

@@ -1358,7 +1358,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
             produced = leaf.produces.get("release-notes", ())
             notes = artifacts[produced[0]].path if produced and produced[0] in artifacts else ""
     if natives:
-        steps = _joined_before_anything_is_out(steps, natives)
+        steps = _joined_before_anything_is_out(steps, natives, lifted)
     steps[lifted:lifted] = [workflowschema.Step(kernel_step=RELEASE_CUT), workflowschema.Step(kernel_step=RELEASE_STAMP)]
     # si#1170: the commit is fixed and checked out before the launcher is provisioned, so nothing in the job runs on
     # another commit than the release's.
@@ -1981,11 +1981,12 @@ def _levels_elsewhere(manifest: Manifest, data: Mapping[str, object], early: Seq
 
 def _joined_before_anything_is_out(steps: Sequence[workflowschema.Step],
                                     natives: Mapping[str, Sequence[tuple[cipipeline.Leaf, tuple[
-                                        workflowschema.StepParam, ...]]]]) -> list[workflowschema.Step]:
+                                        workflowschema.StepParam, ...]]]], lifted: int) -> list[workflowschema.Step]:
     """si#1321: `steps` with the `--dry-run` of each `release:image` whose image a job of `natives` builds a part of, on
-    a real run and on a rehearsal, before the first step that publishes - the tag, or another package. It joins the parts and
-    holds them against their records, and a missing one is red while nothing is out. No token: it asks no registry. It
-    needs what this job makes of the push's inputs, so what the aggregate publishes before it builds them is out by then, as
+    a real run and on a rehearsal, right after the last step that makes one of its inputs here, or after the `lifted` steps
+    where this job makes none. It joins the parts and holds them against their records, and a missing one is red before the
+    tag or another package is out. Not "before the first step that publishes": a product's own command may publish and not
+    say so. No token: it asks no registry. What the aggregate publishes before it builds the inputs is out by then, as
     without the key; that is not refused, since such a release works. There is none where `with:` pins `dry_run`."""
     parted = {name for on in natives.values() for leaf, _ in on if leaf.spec.task == "build:image"
               for name in leaf.spec.produces.get("image", ())}
@@ -1998,8 +1999,7 @@ def _joined_before_anything_is_out(steps: Sequence[workflowschema.Step],
         inputs = {name for names in leaf.consumes.values() for name in names}
         made = [at + 1 for at, step in enumerate(found) if isinstance(step.command, TaskCommand)
                 and inputs & {name for names in step.command.produces.values() for name in names}]
-        first = next(at for at, step in enumerate(found) if isinstance(step.command, TaskCommand) and step.command.publishes)
-        found.insert(max([first, *made]), replace(
+        found.insert(max([lifted, *made]), replace(
             push, condition="", env=tuple(each for each in push.env
                                           if not _is_passed_secret(each) and each.env_name != _GITHUB_TOKEN),
             params=(*push.params, workflowschema.StepParam(param_name=DRY_RUN_PARAM, param_value="true"))))

@@ -81,8 +81,9 @@ commit ─┬─ release-linux-arm64   the plan's leaves for linux/arm64: build,
   `release`, emulated, so the copy that is attached is the copy that was tested. After the tag the file crosses from
   `artifacts` and the native machine tests it. `ci: prepare:` is offered as a way out only for what is neither published nor
   a test record (`handoff.published`).
-- The parts are joined before anything is out: `release` runs the push with `--dry-run` ahead of the first step that
-  publishes, on a real run too, once this job has made its inputs. What the plan publishes before the build is out by then;
+- The parts are joined before anything is out: `release` runs the push with `--dry-run` right after the last
+  step that makes one of its inputs there, on a real run too. No step is asked whether it publishes, because a product's own
+  command may do so and not say it. What the plan publishes before the build is out by then;
   not refused, because such a release works, and does the same without the key.
   `test_release_native_e2e.py` plays every rendered step of such a release, on both hand-off routes.
 - What cannot move is refused when the workflows are generated, by name and with the way out: a push without `archive:` (it
