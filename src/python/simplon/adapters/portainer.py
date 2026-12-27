@@ -122,6 +122,11 @@ class PortainerError(RuntimeError):
     """A failure the caller can print as a sentence, not as a traceback."""
 
 
+class Refused(PortainerError):
+    """A request to change something that did not begin: Portainer itself answered it with an error, or the kernel did not send it. An
+    answer that did not come, or came from a gateway in between, is none: Portainer may still begin."""
+
+
 @dataclass(frozen=True)
 class PortainerTarget:
     """Where the delivery goes. All of it is environment, none of it is code."""
@@ -248,8 +253,9 @@ def _request(target: PortainerTarget, method: str, path: str, body: dict | None 
                 request, timeout=_TIMEOUT_S, context=_context(target)) as response:
             payload = response.read()
     except urllib.error.HTTPError as error:
-        detail = _shown(error.read().decode(errors="replace"))[:400]
-        raise PortainerError(f"Portainer answered {error.code} to {method} {path}: {detail}")
+        answer = error.read().decode(errors="replace")
+        said = f"Portainer answered {error.code} to {method} {path}: {_shown(answer)[:400]}"
+        raise Refused(said) if method != "GET" and _portainers_own(answer) else PortainerError(said)
     except (OSError, http.client.HTTPException, ValueError) as error:    # ValueError: the address has no scheme
         raise PortainerError(f"Portainer unreachable at {target.url}: {error}") from error
     try:
@@ -257,6 +263,15 @@ def _request(target: PortainerTarget, method: str, path: str, body: dict | None 
     except ValueError as error:
         raise PortainerError(f"{target.url} answered {method} {path} with something that is not Portainer's, so another "
                              f"service may stand at that address") from error
+
+
+def _portainers_own(answer: str) -> bool:
+    """Whether an error is Portainer's, by its two keys (measured on 2.45.0). A gateway that gave up waiting says something else."""
+    try:
+        said = json.loads(answer)
+    except ValueError:
+        return False
+    return isinstance(said, dict) and {"message", "details"} <= said.keys()
 
 
 def find_stack(target: PortainerTarget) -> dict | None:
@@ -705,7 +720,7 @@ def _authentication(credential: "tuple[str, str] | None") -> dict:
 
 def deploy_from_repository(target: PortainerTarget, repository: "Repository",
                            credential: "tuple[str, str] | None" = None,
-                           env_vars: "dict[str, str] | None" = None, *, ended: "Callable[[], None] | None" = None) -> str:
+                           env_vars: "dict[str, str] | None" = None, *, ended: "Callable[[object], None] | None" = None) -> str:
     """Create the stack from its repository, or redeploy the one that is there. Returns what happened.
 
     THE TWO CALLS ARE NOT THE SAME CALL with a different verb, which is why this is not `deploy`'s shape
@@ -816,7 +831,7 @@ def _described(target: PortainerTarget, stack: dict, repository: "Repository") -
     )
     still = _held_elsewhere(find_stack(target) or {}, repository)
     if still:
-        raise PortainerError(
+        raise Refused(
             f"stack {target.stack_name} exists with {still}, and this Portainer does not change that on an "
             f"existing stack (2.45.0 does, 2.33.0 does not). Nothing was deployed. Update Portainer, or remove "
             f"the stack (the command bound to `deploy:down`) and deploy it again")
@@ -854,7 +869,7 @@ def _say_what_ended(target: PortainerTarget, environment: str) -> None:
                  + (f"`{logs}` writes their logs" if logs else "Portainer shows their logs"))
 
 
-def _deployed(target: PortainerTarget, repository: "Repository", verb: str, ended: "Callable[[], None] | None") -> str:
+def _deployed(target: PortainerTarget, repository: "Repository", verb: str, ended: "Callable[[object], None] | None") -> str:
     """What Portainer reports it deployed, once the stack has settled; red where that is not the manifest's."""
     stack = _settled(target, find_stack(target), verb, ended=ended)
     used = stack.get("GitConfig") or {}
@@ -883,9 +898,9 @@ def _message(stack: dict) -> str:
 
 def _settled(target: PortainerTarget, stack: "dict | None", what: str,
              timeout: float = SETTLE_TIMEOUT_S, now: "Callable[[], float]" = time.monotonic,
-             sleep: "Callable[[float], None]" = time.sleep, *, ended: "Callable[[], None] | None" = None) -> dict:
-    """Wait until the stack has stopped deploying, and refuse if it failed. `ended` is called only when Portainer says up or failed: a
-    status that is missing or unknown is no proof that nothing comes after it.
+             sleep: "Callable[[float], None]" = time.sleep, *, ended: "Callable[[object], None] | None" = None) -> dict:
+    """Wait until the stack has stopped deploying, and refuse if it failed. `ended` is given the
+    status it stopped with. One that is neither up nor failed is no proof that nothing comes after it, and is not refused here.
 
     WHY THIS EXISTS AT ALL, since the create call already answered 200. It answered 200 for accepting the
     stack. Against the real carrier a stack whose compose file did not exist was accepted with a 200 and
@@ -910,8 +925,8 @@ def _settled(target: PortainerTarget, stack: "dict | None", what: str,
         raise PortainerError(
             f"stack {target.stack_name} was {what} and is not there any more, so nothing of this "
             f"deployment survived to be reported on")
-    if ended is not None and stack.get("Status") in (STATUS_UP, STATUS_FAILED):
-        ended()
+    if ended is not None:
+        ended(stack.get("Status"))
     if stack.get("Status") == STATUS_FAILED:
         raise PortainerError(
             f"stack {target.stack_name} was {what}, and Portainer could not bring it up: "
@@ -1082,8 +1097,8 @@ def _docker_json(target: PortainerTarget, method: str, path: str, body: "dict | 
                              f"{_said(error)}") from error
 
 
-def running_services(target: PortainerTarget) -> set[str]:
-    """The services of the stack that have a running container now (one-offs of `compose run` excluded).
+def _running(target: PortainerTarget) -> "list[dict]":
+    """The running containers of the stack (one-offs of `compose run` excluded).
 
     An answer that could not be had RAISES: "could not tell" read as "nothing runs" would let a restore
     replace a database under a running service.
@@ -1093,8 +1108,40 @@ def running_services(target: PortainerTarget) -> set[str]:
     if not isinstance(listed, list):
         raise PortainerError(f"Docker on endpoint {target.endpoint_id} did not list the containers of "
                              f"stack {target.stack_name}, so whether a service runs cannot be told")
-    return {str(labels[_SERVICE_LABEL]) for labels in (c.get("Labels") or {} for c in listed)
-            if labels.get(_SERVICE_LABEL) and labels.get(_ONEOFF_LABEL, "False") != "True"}
+    return [one for one in listed if (one.get("Labels") or {}).get(_ONEOFF_LABEL, "False") != "True"]
+
+
+def running_services(target: PortainerTarget) -> set[str]:
+    """The services of the stack that have a running container now."""
+    return {str(labels[_SERVICE_LABEL]) for labels in (one.get("Labels") or {} for one in _running(target))
+            if labels.get(_SERVICE_LABEL)}
+
+
+def _running_ids(target: PortainerTarget) -> "frozenset[str] | None":
+    """The ids of the running containers of the stack, or None when they could not be read."""
+    try:
+        return frozenset(str(one["Id"]) for one in _running(target))
+    except PortainerError:
+        return None
+
+
+def _untouched(target: PortainerTarget, before: "frozenset[str] | None") -> bool:
+    """Whether a request that Portainer refused left the stack as it was: it says what the stack is and not that it deploys, and the
+    containers of `before` run. What could not be read is no proof."""
+    try:
+        status = (find_stack(target) or {}).get("Status")
+    except PortainerError:
+        return False
+    return status in (STATUS_UP, STATUS_FAILED) and before is not None and _running_ids(target) == before
+
+
+def _server_version(target: PortainerTarget) -> str:
+    """Portainer and its version, for a message."""
+    try:
+        said = _request(target, "GET", "/system/status")
+    except PortainerError:
+        said = None
+    return f"Portainer {said['Version']}" if isinstance(said, dict) and said.get("Version") else "Portainer (its version could not be read)"
 
 
 def stack_services(content: object) -> "set[str]":
@@ -1515,21 +1562,37 @@ class PortainerBackend:
             check_directories(target, env, create=not _built_by_kernel(env), values=values)
 
         touched = ended = False
+        stopped_with: object = None
 
-        def end() -> None:
-            nonlocal ended
-            ended = True
+        def end(status: object) -> None:
+            nonlocal ended, stopped_with
+            ended, stopped_with = status in (STATUS_UP, STATUS_FAILED), status
 
-        def stack() -> None:
-            nonlocal touched
-            touched = True
+        def sent() -> str:
             if repository:
                 log.info(f"{env.stack} <- {_shown(repository.url)} ({repository.ref}), {repository.compose}")
-                message = deploy_from_repository(target, repository, credential, env_vars=values, ended=end)
-            else:
-                log.info(f"{env.stack} <- {env.compose}, sent as text")
-                message = deploy(target, document, values)
-                _names_no_repository(target, _settled(target, find_stack(target), "sent", ended=end))
+                return deploy_from_repository(target, repository, credential, env_vars=values, ended=end)
+            log.info(f"{env.stack} <- {env.compose}, sent as text")
+            message = deploy(target, document, values)
+            _names_no_repository(target, _settled(target, find_stack(target), "sent", ended=end))
+            return message
+
+        def stack() -> None:
+            nonlocal touched, ended
+            login = route.login if route is not None else None
+            before = _running_ids(target) if login is not None else None
+            touched = True
+            try:
+                message = sent()
+            except Refused:
+                ended = login is not None and _untouched(target, before)
+                raise
+            if login is not None and not ended:
+                unproven = (f"{_server_version(target)} reports status {stopped_with!r} for stack {env.stack}, which is neither up "
+                            f"({STATUS_UP}) nor failed ({STATUS_FAILED}), so this run cannot say that the version before is gone")
+                if not login.may_be_off:
+                    raise PortainerError(f"{unproven}, and {route.host if route else ''} needs that for its `login:`")
+                log.warn(unproven)
             log.ok(f"{message}, {len(values)} value(s) incl. {VERSION_VAR}={version.tag}")
             _say_what_ended(target, env.name)
             check_stack_access(target, env)

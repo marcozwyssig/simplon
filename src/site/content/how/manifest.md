@@ -4974,8 +4974,12 @@ The proxy can ask the product before each request whether it may pass (si#1408).
   touched. Another `port:` or other `paths:` on a name with a login count as a changed one. When the deployment ends red, that stays, and the message says what the name does. The next green one opens it.
 - **A name that is open with the same login stays open while the stack is deployed**, since every deployment would be an outage otherwise. The login is
   asked at the end, also when the deployment ends red, and the name is shut unless it refuses. When the run did not see Portainer end the deployment (it is still deploying, the request timed out, the stack is not there or has no known status), the login
-  that answers may be that of the version before, so the name is shut without asking it. Until then a new version whose login says yes to everybody
+  that answers may be that of the version before, so the name is shut without asking it. A deployment that Portainer refused, for example because the branch
+  does not exist, takes no working product away: when the same containers run as before, the login is asked. Until then a new version whose login says yes to everybody
   lets everybody in. A run that is killed in between, or a CI job that is cancelled, can leave it so until the next one; `monitor status` shows it.
+- **A login needs a Portainer that says how a deployment ended.** Measured with 2.45.0, the version `deploy carrier` installs. When the status of the stack is
+  neither up nor failed at the end, the run is red, the message names the status and the version, and the name is shut (`may_be_off: true`: a warning).
+  Deployments without a login do not ask for that.
 - **Do not deploy one environment twice at the same time.** The run that ends later can open a name for a moment that the other one shut.
 - **`headers:` are taken from the answer of the login only.** What a caller sends under such a name reaches the product on no path, the open ones
   included, and neither does the same name with `_` in place of `-`. A header the product relies on and that does not stand here comes from the caller. `Authorization` and `Cookie` may stand here: the login

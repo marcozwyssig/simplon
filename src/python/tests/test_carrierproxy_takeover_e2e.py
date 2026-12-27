@@ -121,7 +121,9 @@ def lab(tmp_path_factory):
         patched.setenv("HAUS_TOKEN", token)
         carrierproxy.install(portainer.PortainerTarget(url=url, token=token, endpoint_id=endpoint, stack_name=shared))
 
-        def up(proxy: dict, compose: str) -> int:
+        from_repository = portainer.deploy_from_repository
+
+        def up(proxy: dict, compose: "str | None") -> int:
             document = {"carriers": {"haus": {"portainer": {"url_from": "HAUS", "endpoint": endpoint}, "proxy": {}}},
                         "cd": {"default": "prod", "environments": {"prod": {
                             "backend": "portainer", "carrier": "haus", "stack": app, "repository": {"url": "github.com/acme/app"},
@@ -132,7 +134,7 @@ def lab(tmp_path_factory):
                 said = portainer.deploy(target, compose, env_vars, pull=False)
                 portainer._settled(target, portainer.find_stack(target), "created", timeout=180, ended=ended)
                 return said
-            patched.setattr(portainer, "deploy_from_repository", brought_up)
+            patched.setattr(portainer, "deploy_from_repository", brought_up if compose is not None else from_repository)
             env = environments.parse_data(document).environments["prod"]
             return portainer.PortainerBackend().deploy(env, deployment.Version(selector="1", tag="1", builds=False))
 
@@ -203,6 +205,21 @@ def test_the_move_from_the_own_proxy_is_closed_from_its_first_moment_to_its_last
     assert rc == 0 and {403} <= {status for status, _ in somebody.got} <= {401, 403}, somebody.got
     assert _ask()[0] == 401 and _ask(cookie="session=good") == (200, "front for somebody")
     assert _ask("/api/x", "session=good") == (200, "back for somebody")
+
+
+@pytest.mark.parametrize(("compose", "said"), [
+    (None, "Portainer answered 4"), ("services:\n  front: [this is: not\n", "failed to parse")], ids=["refused", "does not parse"])
+def test_a_deployment_that_changed_nothing_takes_no_working_product_away(lab, compose, said) -> None:
+    # arrange: None asks Portainer to clone for a stack that has no repository, which it refuses
+    up, ports = lab
+
+    # act
+    with Watched() as somebody, pytest.raises(portainer.PortainerError, match=said) as red:
+        up(_moved(ports), compose)
+
+    # assert
+    assert isinstance(red.value, portainer.Refused) is (compose is None)
+    assert {status for status, _ in somebody.got} == {401} and _ask(cookie="session=good") == (200, "front for somebody")
 
 
 @pytest.mark.parametrize("login", ["refuses", "says yes"])
