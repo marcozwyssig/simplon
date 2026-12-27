@@ -1,0 +1,443 @@
+# One Nexus for the network (si#1393), and what the rest of M4.3 needs from it
+
+Design. Nothing here is built. Sources were read on 2026-12-27 and are listed at the end as [S1] and so on. "Measured"
+means measured on that day with the real image, before its licence was accepted.
+
+## Decided before this document
+
+- There is no Nexus server in the network. simplon deploys it, as it deploys a Portainer carrier or a stack.
+- Checksums stay in the manifest, whatever serves the bytes.
+- Addresses and names come from the estate repository and are never defaults.
+- What is missing is absent and said, never faked.
+- New things are modelled in firn.
+- The maintainer accepts the licence in person. simplon never does it.
+
+## Recommendation
+
+- **What:** Nexus Repository Community Edition 3.99.2, pinned by digest, with a PostgreSQL beside it.
+- **Where:** the stack `simplon-nexus` on a machine of its own on Proxmox, made by `deploy:carrier`. The machine's disk is
+  the size limit.
+- **What it holds:** copies of public packages only. Nothing is published to it, so it needs no backup.
+- **How it is found:** one variable per machine, `DELIVERY_NEXUS_URL`. A product writes nothing.
+- **When it is down:** a build says so once and loads from the internet.
+
+## Decisions for the maintainer
+
+| # | Question | Options | Recommendation |
+|---|---|---|---|
+| 1 | Are the licence terms acceptable? | (a) accept; (b) take another server, see "Alternatives" | (a), after reading the five points below |
+| 2 | Nexus is unreachable: what does a build do? | (a) say so and use the internet; (b) stop; (c) (a), and a machine can demand (b) | (a) |
+| 3 | How are old packages removed? | (a) the public task API; (b) cleanup policies through an internal API, as `support:nexus cleanup` does today; (c) policies made by hand in the web page | (a) |
+| 4 | Where does it run? | (a) a machine of its own; (b) a stack on an existing Portainer | (a) |
+| 5 | Which repository declares it? | (a) the estate repository; (b) one product; (c) simplon | (a) |
+| 6 | HTTP or HTTPS inside the network? | (a) HTTP, for reading public packages only; (b) HTTPS with a certificate every machine trusts | (a) first; (b) before any login is used over the network |
+| 7 | Does a product declare that it uses Nexus? | (a) no, the machine decides; (b) yes, a switch in each model | (a) |
+| 8 | Which database? | (a) PostgreSQL; (b) the built-in H2 | (a) |
+
+The reasons stand in the sections below.
+
+### The licence, for decision 1
+
+This is what the text says [S1], not legal advice. The person who accepts should read these points first:
+
+1. Use is for "internal business purposes". Caching "to provide any third parties with access" is excluded.
+2. "Non-public APIs" may not be used. The kernel's `support:nexus cleanup` uses one today (decision 3).
+3. The product sends usage data to Sonatype, which may include the IP address. Restricting that is not allowed, and
+   Community Edition has no exemption [S2].
+4. Access for benchmarking is excluded. si#1392 wants to compare minutes and GB with and without Nexus: whether that is
+   meant should be asked before the numbers are published.
+5. Sonatype gives no support for this edition.
+
+There are **two** acts for the person, not one: the licence, and since 3.97 an acknowledgement of the telemetry [S2].
+
+## Nexus today
+
+| Question | Answer |
+|---|---|
+| Versions | 3.99.2 of 2026-12-10. Older lines still get fixes: 3.98.6 is dated 2026-12-11 [S3, S4] |
+| Image | `sonatype/nexus3:<version>` (Alpine), `-ubi` as a variant, amd64 and arm64, about 0.5 GB to download [S4] |
+| Limits | 40,000 components in total and 100,000 requests a day [S5] |
+| Above a limit | nothing new can be added until both are below again; what is stored stays retrievable [S5, S6]. A grace period comes first [S7]; its length for the current limits was not found |
+| Licence | every download and upload is refused until an administrator agrees, in the web page or by a POST to `/service/rest/v1/system/eula` that repeats the text [S8]. The acceptance is kept in the instance |
+| Telemetry | reports go to `nxrm.telemetry.sonatype.com`. After 30 days with failed reports (10 before 3.98) the server becomes read-only until one succeeds [S2] |
+| Database | H2 is built in, "container-based deployments are not supported" with it. PostgreSQL with `pg_trgm` is recommended [S9] |
+| Machine | the smallest documented profile is 4 CPUs and 16 GiB for 100 requests a second. Below 4 GB of free disk the database becomes read-only [S9] |
+| Upgrade | from 3.71 on H2 or PostgreSQL directly to the latest; the release notes have to be read each time. A backup of the database is mandatory before it; going back is not supported [S10] |
+| Backup | database and blobs at the same time; H2 has a task for it, PostgreSQL uses its own tools [S11] |
+| Cleanup | the documentation page names only the paid editions for cleanup policies [S12]. Keeping the last N versions needs a paid licence [S13]. Measured: Community Edition 3.99.2 stores such policies |
+
+**Is the limit a problem for us?** The largest npm lock file in the maintainer's repositories names 1,493 packages, and
+those repositories had 1,743 workflow runs in the last 14 days, about 125 a day (GitHub API, 2026-12-27; skipped runs
+included). If every one of those runs installed that largest file afresh, it would be about 190,000 requests, above the
+limit. At a tenth of that it is far below. So the limit is reachable with a fresh machine per job (si#1392), and `status`
+has to show the number. How many requests a real job makes, and whether each layer of an image counts, is not known yet.
+
+### What it serves for us
+
+| Format | Upstream | In Nexus | Note |
+|---|---|---|---|
+| Docker | Docker Hub, ghcr.io | proxy, with an optional login for each upstream [S14] | Docker Hub allows 100 pulls in 6 hours without a login and 200 with a free account [S15] |
+| npm | registry.npmjs.org | proxy | |
+| PyPI | pypi.org | proxy; pip and uv are named as supported [S16] | |
+| Maven | Maven Central, Gradle plugins | proxy | |
+| NuGet | nuget.org | proxy, V3 [S17] | |
+| apt | a distribution's archive | proxy; without a signing key the upstream's signatures are passed on [S18] | |
+| Files | GitHub releases, nodejs.org | raw proxy per host [S19] | |
+
+Proxies for all of these except Gradle plugins and nodejs.org were created on the real server. None could be used for a
+download, because that needs the licence.
+
+### Alternatives
+
+| Alternative | What is missing | Reopened by |
+|---|---|---|
+| Pulp | pull-through for images and npm is a "tech preview"; none was found for PyPI, deb and NuGet [S20] | the licence is refused, and a trial shows our formats work |
+| Artifactory OSS, JFrog Container Registry | one has Maven, Gradle and generic files, the other Docker, Helm and generic files; neither has npm, PyPI or NuGet [S21] | JFrog puts them into one free edition |
+| `registry` + devpi + verdaccio | three servers, three ways of configuration; one `registry` mirrors one upstream [S22]; Maven and NuGet stay open | a limit of Nexus stops us and images are most of the traffic |
+| A caching HTTP proxy | it has to open every HTTPS connection, so every machine and container must trust its certificate | nothing seen; it would be the way for a tool that knows no mirror |
+
+If only one thing is to be cached, `registry` for Docker Hub is the smallest answer: firn measured that nearly all of
+the 1.33 GB of an empty machine are images (si#1392).
+
+## What the kernel has already
+
+- `support:nexus` (`adapters/nexusproxy.py`): `up`, `down`, `status`, `repos`, `cleanup`. It starts a compose file **of the
+  product** on the **local** docker and runs a script **of the product** to create repositories. One reachable manifest
+  declares it.
+- `status` is right in its main point: a listing proves nothing, only a real download does. This stays.
+- `adapters/carrierproxy.py` (si#1338) is the pattern to follow: a block at the carrier, a kernel-owned compose document,
+  a stack with a fixed name, a phase of `deploy:carrier`, and everything through Portainer's API.
+- `build:fetch` has checksums, a cache on the machine and `mirrors:`. It refuses `http`.
+- `build:image` already writes a `buildkitd.toml` for its builder (si#518).
+- Both launchers hand every `DELIVERY_*` variable into the kernel's container.
+
+**Wrong in the kernel today, measured against 3.99.2:**
+
+- `cleanup` says attaching a policy is enough. It is not. Policies only mark; a "compact blob store" task frees the disk
+  [S12], and a new server has none. **The disk never shrinks today.**
+- `repos` says every creation answers 403 without the licence. All eight creations answered 201.
+- `cleanup` writes to `/service/rest/internal/cleanup-policies`. The public API description has no way to write one.
+
+These three are findings of their own and are fixed with step 4 below.
+
+## Measured on the real server
+
+3.99.2 with PostgreSQL 18, 4 GB limit and a 1.5 GB heap, on a busy host. One start. Neither the licence nor the telemetry
+was accepted. Container, volumes and image are removed.
+
+| Question | Answer |
+|---|---|
+| Time until it takes writes | 30 s |
+| Memory after a few requests | 1.6 GiB, and 0.26 GiB for PostgreSQL |
+| First password | in `/nexus-data/admin.password`; gone once it is changed through the API |
+| Anonymous reading | off |
+| Works before the licence | password, blob store, repositories, roles, users, realms, tasks, policies |
+| Downloads before the licence | 403 with the licence text, for the administrator too |
+| **Package lists before the licence** | **npm, PyPI and NuGet answer 200.** The npm package file behind the list is 403 |
+| Creating a repository twice | 400, name in use. A PUT of the same content is 204, and it reads back exactly as sent |
+| Creating a task twice | 409, name in use |
+| Upstream password | never returned; a PUT without it is refused |
+| Anonymous role as shipped | reads **every** repository. A role with single repositories works: listed 200, others 401 |
+| An upstream with a private address | refused by default |
+| Size limit of a blob store | only a warning. The API takes **bytes**; the documentation says MB [S23] |
+| Package addresses in npm lists | rewritten to the server's own address |
+
+What clients do when the server is missing or refuses:
+
+| Client | Answer |
+|---|---|
+| pip, port closed | red after 8 s |
+| pip, address silent | red after 98 s |
+| BuildKit 0.33.1, mirror answers 404 or 403, or its name is unknown | loads from the original by itself |
+| dockerd 29.10.2, mirror answers 404, or its name is unknown | loads from the original by itself |
+
+How images can be redirected:
+
+| Client | Docker Hub | ghcr.io |
+|---|---|---|
+| BuildKit, `mirrors` with a path | works, asks `/v2/<path>/...` | works |
+| dockerd, `registry-mirrors` with a path | works, asks `/<path>/v2/...` | no: the setting covers Docker Hub only, and a `hosts.toml` under `/etc/containerd/certs.d` was ignored |
+
+Nexus documents both forms: `/v2/<repository>/...` (path-based routing) and `/repository/<repository>/v2/...` [S14]. So no
+extra port per repository is needed. That Nexus answers these two clients correctly is **not** measured.
+
+## What a person writes and types
+
+In the estate repository, once:
+
+```
+carriers s_carriers typeOf Carriers {
+  entry packages typeOf Carrier {
+    proxmox ... { }                  // as today: node, template, storage, cores, memory, disk
+    portainer ... { url_from = "PACKAGES_PORTAINER" }
+    nexus server typeOf CarrierNexus {
+      keep_days = 30                 // required: how long an unused package stays
+      port = 8081                    // required
+    }
+  }
+}
+```
+
+`CarrierNexus` is new in the M2 (`manifest.firn`), beside `CarrierProxy`. The repositories are the kernel's (next
+section). An additional one is an entry with a name, a format and an upstream.
+
+Then:
+
+1. `./estate.sh network deploy carrier`: makes the machine, Portainer and Nexus, and sets up everything that works
+   without the licence. It ends red, "waits for a person", with the address, the two texts to accept and the next step.
+2. The person opens the web page, signs in and accepts, or does not.
+3. The same command again: opens anonymous reading, downloads one small file per format and is green. A third run changes
+   nothing and says so.
+4. On each machine that shall use it: `DELIVERY_NEXUS_URL=http://<name>:8081`.
+5. `./<product>.sh build all` on such a machine loads through Nexus.
+
+In step 1 the machine exists although the run is red. The message has to say which phases are done.
+
+## Where it runs (decision 4)
+
+A machine of its own. Nexus never stops writing by itself: its size limit only warns (measured). On a shared disk it
+would take the space of every other stack. On its own disk the worst case is a Nexus that becomes read-only below 4 GB,
+and builds go on through the internet.
+
+The block works on any carrier with a Portainer, so option (b) costs nothing extra. `deploy:carrier` then warns that the
+disk is shared.
+
+The compose document is the kernel's: Nexus and PostgreSQL pinned by digest, 120 s to stop, a health check, volumes with
+fixed names. PostgreSQL has no port outside the stack. A machine with 4 CPUs, 6 GB and 200 GB is a reasonable start;
+these are values of the estate, not defaults.
+
+Only `deploy:carrier` of the declaring repository touches the server. A product's `deploy:up` never does, or products
+with different kernel versions would replace each other's server (the same rule as si#1338).
+
+## Repositories: created and changed without clicking
+
+Fixed names, because every consumer derives its address from them:
+
+`docker-hub`, `ghcr`, `npm`, `pypi`, `maven-central`, `gradle-plugins`, `nuget`, `files-github`, `files-nodejs`
+
+apt is left out at first: it would need a change in every Dockerfile. Reopened by the first measured job in which apt
+packages are a large part.
+
+For each thing the kernel reads what is there, compares it, and writes only a difference: blob store, realms, roles,
+repositories, tasks. The answer per item is "created", "changed", "as declared" or "failed". Special cases:
+
+- **An upstream password cannot be compared.** It is written on every run and reported as "written", not "changed".
+- **A repository nobody declares** is named, not deleted. The seven that Nexus ships are deleted on the first setup only.
+- **Versions do not change under a name**, so files are kept without asking upstream again; lists are refreshed daily. "Not
+  found" is remembered for 5 minutes and not for a day, because an upstream under rate limiting answers wrongly.
+
+## Who may do what
+
+| Who | May | Signs in |
+|---|---|---|
+| Everyone in the network | read the listed public repositories | no |
+| Kernel, from the declaring repository | everything | administrator password from `<PREFIX>_PASSWORD`, sent only inside the server's machine |
+| Nexus towards Docker Hub | pull | optional account from the estate |
+
+- The administrator password does not cross the network in clear text: the call is made from a container beside Nexus,
+  through Portainer's HTTPS API. `support:nexus` already works this way with the local docker.
+- Anonymous reading gets a role that lists the repositories one by one, never the shipped one.
+- **Private packages do not go through Nexus.** A repository with an upstream login shows everything that login can see to
+  everyone who may read it. A private ghcr.io image is loaded directly, with the job's own token. An account for Docker
+  Hub must therefore be one without private images; the kernel cannot check that and says it.
+- Nobody writes packages. The first repository of our own needs a login per writer, HTTPS (decision 6) and a backup.
+
+**HTTP (decision 6).** Images pinned by digest, npm lock files and `build:fetch` check the bytes themselves. pip without
+hashes and Maven without verification do not: over HTTP, they trust the local network. Docker and pip each need the
+address named as trusted. With HTTPS that goes away, but somebody has to own a certificate and its renewal, which
+si#1338 left out on purpose.
+
+## How products and CI find it (decision 7)
+
+`DELIVERY_NEXUS_URL` on the machine. Not set: everything as today, nothing is said, because nothing was promised.
+
+- The address never stands in a product's repository, an image, a lock file or a workflow.
+- A GitHub-hosted runner cannot reach the network, has no variable and works as today.
+- `deploy:carrier` with `runner:` writes it into the runner's environment, and si#1392 into each fresh machine.
+- For dockerd the same step writes `registry-mirrors` and `insecure-registries`. On a developer's machine that is a
+  person's step; the kernel does not change a daemon it did not set up.
+
+A switch per product (option b) would be a line in every product that changes nothing on a machine without the variable.
+
+| Tool | How it gets the address |
+|---|---|
+| pip | `PIP_INDEX_URL`, `PIP_TRUSTED_HOST` |
+| npm | `NPM_CONFIG_REGISTRY` |
+| Maven, Gradle | a generated settings file and init script, mounted read-only |
+| NuGet | a generated `nuget.config` |
+| BuildKit | `mirrors` in the builder's `buildkitd.toml` |
+| `build:fetch` | asks Nexus after its own cache and before `url:`; the sha256 decides. An entry with `token_from:` never asks |
+
+An explicit setting by the person (`PIP_INDEX_URL` already set) wins.
+
+**Three traps, each with a rule:**
+
+- *Lock files.* A lock file written through Nexus can carry its address (npm lists are rewritten, measured). `npm ci` turns
+  only `registry.npmjs.org` into the configured registry [S24]. Rule: when a run through Nexus leaves its address in a tracked
+  file, the run is red and names the file. How uv reacts to another index with a locked file has to be measured first.
+- *Images.* A build argument stays visible in an image's history. Rule: inside a build, addresses are handed over as a
+  secret mount (si#1360), never as an argument.
+- *Other bytes.* A file from Nexus with another sha256 is red, as for `mirrors:` today. It is not an outage.
+
+## When Nexus is unreachable (decision 2)
+
+The kernel asks once per run, before the first tool, with a limit of 3 seconds, from where the tool will run (host or
+container). It asks for **one small file**, not for a list: without the licence the lists answer 200 and the files 403, so
+a check of the list, or "any answer counts", would send pip into a red run.
+
+| Option | For | Against |
+|---|---|---|
+| (a) one warning, then the internet | a cache never stops a build; netctl does this today; BuildKit and dockerd do it by themselves (measured), so (b) would not even hold for images | rate limits come back unseen if nobody reads the warning |
+| (b) red, naming the address (si#673) | nobody works past a broken server | one server stops every product, also for a cache nobody needed |
+| (c) (a), and `DELIVERY_NEXUS_REQUIRED=1` on a machine means (b) | useful for si#1392 to prove that nothing loads around Nexus | one more switch, and it does not hold for images |
+
+Recommended: (a). The warning says which of three cases it is: no answer, licence not accepted, or file not served. The
+end of the run repeats it. (c) is reopened when a fresh machine is found loading from the internet unnoticed.
+
+Not covered: a server that dies in the middle of a run. pip is then red after up to 98 s, and the next run falls back.
+
+## Growth and cleanup (decision 3)
+
+- **Unused packages:** one task per repository, "delete unused components", with `keep_days`. It is in the public task list,
+  works on "not requested for N days" and is made for proxies. Sonatype calls it replaced by cleanup policies [S25], so it may
+  disappear in a later version; the test below would show that before an upgrade.
+- **Freeing the disk:** one compact task per blob store, daily, after the cleanup. Without it nothing gets smaller.
+- **Images:** layers without a tag are removed by a task of their own, which also takes images loaded by digest [S12]. The
+  kernel pins by digest. For a cache that costs one more download; for images of our own it would be a loss.
+- **Warnings:** a soft limit at 80 % of the disk. `status` shows disk, components and requests of the last day, each against
+  its limit, and is red above it. A number that cannot be read is "not known", never 0.
+- **When full:** a shorter `keep_days` and a run of the tasks, or a bigger disk. Nexus cannot delete "the oldest until it
+  fits".
+
+## Upgrade and backup
+
+- The version is pinned in the kernel. A new kernel in the estate repository and `deploy carrier` move it. Nothing moves
+  by itself.
+- Before the version changes, Nexus stops and the kernel writes a dump of the database beside it. If that fails, nothing is
+  changed. One dump is kept.
+- An older version than the one running is refused.
+- **No regular backup.** Everything in it is declared in the model or can be downloaded again. After a loss: `deploy
+  carrier`, and the person accepts the licence again. Reopened by the first repository of our own.
+
+## The test with the real image
+
+An e2e file, run when the Nexus code or its pin changes. No test accepts the licence, so it ends where this
+measurement ended:
+
+1. The stack comes up and takes writes within a limit.
+2. Setup creates everything. A second run reports "as declared" for every item and sends no write except passwords.
+3. One repository is changed by hand: the next run names and repairs exactly that one.
+4. Anonymous reading reaches a listed repository and not an unlisted one.
+5. The check says "licence not accepted" and not "reachable", though the npm list answers 200.
+6. After a restart everything is still there.
+7. The code contains no call that writes to the licence or telemetry address (a census in the unit tests).
+
+With the licence, by hand on the maintainer's server, once and after each upgrade, recorded in si#1393: load an image, a
+Maven, an npm and a PyPI package from another machine; cut the internet; load them again; let the cleanup run with a
+short time and see the disk get smaller. Cutting the internet for days makes the server read-only (telemetry), so it is
+cut for the test only.
+
+## Steps
+
+| # | Step | Verified by |
+|---|---|---|
+| 1 | M2 and reader for `CarrierNexus`; refusals for a missing `keep_days` or `port`, a carrier without Portainer | unit tests seen red; the refusal census |
+| 2 | Compose document, stack `simplon-nexus`, phase of `deploy:carrier` | e2e 1 and 6 |
+| 3 | Setup by comparison: password, roles, repositories; the stop for the person | e2e 2, 3, 4, 7 |
+| 4 | Cleanup and compact tasks; `status` with limits; the three wrong statements above removed | e2e 2; the disk on the real server |
+| 5 | `DELIVERY_NEXUS_URL`, the check, the fixed names, in one module every consumer uses | unit tests for the three cases; e2e 5 |
+| 6 | Deployed in the network; the person accepts | the list "with the licence" |
+| 7 | `build:fetch` and the builder's mirrors | the first run fills Nexus, a second machine loads from it |
+| 8 | Old `nexus:` section retired, once netctl uses the shared server | netctl's branch is green without it |
+
+Steps 1 to 5 need no server. Step 6 needs decisions 1, 4, 5 and 6.
+
+## The other tickets of M4.3
+
+Order: **si#1393 steps 1 to 5**, beside it one change of the launchers for **si#1399 (part), si#974 and si#1053**, then
+**si#1054**, then **si#672**. Each launcher change makes every product render its launchers again, so the three go
+into one release.
+
+**si#1399, actions and `get-pip.py` pinned. First, needs nothing from Nexus.** The text is right about the actions: those in
+`workflowgen` and `releasepipeline` are named by tag or branch, three are pinned by commit. Half the `get-pip.py` part
+exists: `adapters/pyvenv.py` pins address and sha256 since si#668, only the shell launcher still pipes the moving address
+into Python. Render the same constants there. Images: the emulation image and most images the kernel starts are pinned
+by tag, only a few by digest. The check for newer versions is a command that proposes, not a gate.
+
+**si#974, the `.cmd` launcher rewrites itself. Second, needs nothing from Nexus.** Still true in the template: three
+places end with a separate `exit /b %ERRORLEVEL%` line. It cannot be measured on Linux. A GitHub-hosted Windows runner is a
+real Windows host and the kernel already runs jobs there, so most points can be measured without a machine of our own;
+the Python of the Microsoft Store probably not. Measure first, then change.
+
+**si#1053, additions to the launcher. Third, needs step 5: the variable, the check and the name `pypi`, not a running
+server.** The extension point asked for is no longer needed for the package index: both launchers read
+`DELIVERY_NEXUS_URL` before the first pip. What remains is a list of further source directories for `PYTHONPATH`, on both
+routes. Outdated in the text: the index "from the `nexus:` section", and netctl's check, which accepts any HTTP answer. That
+check would choose a server without a licence, and pip would be red. The check runs with the `python3` this route has
+anyway, so it needs no curl.
+
+**si#1054, tools through Nexus. Fourth, needs step 5 to build and step 6 to finish.** `toolchain:run` hands over the
+settings of the table above; `build:image` gets the builder's mirrors and the secret mount. With `network: none` nothing is
+handed over. Outdated: the `nexus:` section as the source. Its open contradiction with si#673 is decision 2. The
+builder is compared by its name servers only today, so a changed mirror would not be noticed; the comparison has to cover
+the whole file. Its remark on file ownership still holds, and `caches: { dir: }` (si#865) is the answer to it.
+
+**si#672, parameters of `toolchain:run`. Last, needs nothing from Nexus;** with si#1054 its `npm ci` loads from there. Much
+of the text is outdated:
+
+- si#448, named as a condition, is closed.
+- `produces:` exists: a declared output that is not written is red, but only in jobs that can publish. What remains is
+  the same everywhere.
+- "Local image": `local:` (si#1056, M4.2) gives an image a name on this machine only. What remains is the refusal
+  that names the build command.
+- "Image and network once per toolchain" is si#345 (M5.2). It should be struck here.
+- `requires` already has a meaning in `claude:`; the parameter needs its own name or the same meaning.
+- The `prepare:` comment of 2026-12-27 is about derived jobs and not about `toolchain:run`. It should be a ticket of its own.
+
+Left: `inputs:`, prepare when stale, a tool that must be in the image.
+
+**si#1392 (M4.4)** gets from here: the variable and the docker settings for a fresh machine, and the numbers of `status`.
+Nexus does not bring back built image layers; that needs a registry cache for buildx, which would be the first
+repository somebody writes to.
+
+## Not known
+
+- Everything behind the licence: real downloads per format, the bearer login of an anonymous docker client, the cleanup
+  and compact tasks on real content, behaviour above the limits.
+- Whether "delete unused components" works in Community Edition. It is offered; it was not run.
+- Whether PostgreSQL's `pg_trgm` is created by Nexus itself. It was created by hand before the start.
+- npm, Maven, Gradle, NuGet and uv against a missing server. Only pip, BuildKit and dockerd were measured.
+- Whether a runner's private network path to the server holds inside an unprivileged LXC. It needs the real carrier.
+
+## Sources (read 2026-12-27)
+
+- S1 Community Edition licence: https://www.sonatype.com/dnt/usage/community-edition-eula
+- S2 Telemetry: https://help.sonatype.com/en/nexus-repository-telemetry.html
+- S3 Release notes 3.99: https://help.sonatype.com/en/sonatype-nexus-repository-3-99-0-release-notes.html
+- S4 Image tags: https://hub.docker.com/r/sonatype/nexus3/tags and https://github.com/sonatype/docker-nexus3
+- S5 Usage Center: https://help.sonatype.com/en/usage-center.html
+- S6 "How to restore usage" (search excerpt only): https://www.sonatype.com/hubfs/How-to-restore-Nexus-Repository-usage.pdf
+- S7 Forum answer on the limits: https://community.sonatype.com/t/inquiry-regarding-the-applicability-of-usage-limits/16048
+- S8 Licence API: https://help.sonatype.com/en/eula-rest-api.html
+- S9 System requirements: https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html
+- S10 Upgrade: https://help.sonatype.com/en/upgrade-nexus-repository.html and
+  https://help.sonatype.com/en/nexus-repository-upgrade-paths.html
+- S11 Backup: https://help.sonatype.com/en/prepare-a-backup.html and
+  https://help.sonatype.com/en/configure-and-run-the-backup-task.html
+- S12 Cleanup: https://help.sonatype.com/en/cleanup-policies.html
+- S13 Release notes 3.95: https://help.sonatype.com/en/sonatype-nexus-repository-3-95-0-release-notes.html
+- S14 Docker: https://help.sonatype.com/en/docker-registry.html,
+  https://help.sonatype.com/en/proxy-repository-for-docker.html and
+  https://help.sonatype.com/en/docker-repository-reverse-proxy-strategies.html
+- S15 Docker Hub limits: https://docs.docker.com/docker-hub/usage/pulls/
+- S16 PyPI: https://help.sonatype.com/en/pypi-repositories.html
+- S17 NuGet: https://help.sonatype.com/en/nuget-repositories.html
+- S18 apt: https://help.sonatype.com/en/apt-repositories.html
+- S19 Raw: https://help.sonatype.com/en/raw-repositories.html
+- S20 Pulp (search excerpts only, the site refused the read): https://pulpproject.org/pulp_container/docs/admin/guides/pull-through-caching/
+  and https://pulpproject.org/pulp_npm/docs/user/guides/pull-through_cache/
+- S21 JFrog (search excerpts only): https://docs.jfrog.com/installation/docs/feature-comparison-matrix-for-self-mangaged-jpds
+- S22 Registry mirror: https://distribution.github.io/distribution/recipes/mirror/
+- S23 Blob stores: https://help.sonatype.com/en/blob-stores.html
+- S24 npm configuration, `replace-registry-host`: https://docs.npmjs.com/cli/v11/using-npm/config
+- S25 Tasks: https://help.sonatype.com/en/tasks.html
