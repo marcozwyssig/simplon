@@ -77,9 +77,9 @@ PORTAINER_KEYS = ("url_from", "endpoint", "insecure")
 RUNNER_KEYS = ("repository", "labels", "token_from")
 #: si#1338. The block is the switch and takes no key: the proxy listens on 80 and 443, or it is not shared.
 PROXY_KEYS: tuple[str, ...] = ()
-#: si#1393. `password_from:` and `docker_hub_from:` are PREFIXES: `PACKAGES` reads `PACKAGES_PASSWORD`, `HUB` reads
-#: `HUB_USER` and `HUB_PASSWORD`.
-NEXUS_KEYS = ("port", "keep_days", "password_from", "docker_hub_from", "repositories")
+#: si#1393. `password_from:` is a PREFIX: `PACKAGES` reads `PACKAGES_PASSWORD`. No key names a login for an upstream,
+#: because everybody in the network may read what the server copies.
+NEXUS_KEYS = ("port", "keep_days", "password_from", "repositories")
 NEXUS_REPOSITORY_KEYS = ("name", "format", "upstream")
 #: What `format:` may say: the formats the kernel knows how to create. apt is not among them, because an apt repository
 #: also needs a distribution, and every Dockerfile would have to be told about it.
@@ -199,7 +199,6 @@ class Nexus(NamedTuple):
     port: int
     keep_days: int
     password_from: str
-    docker_hub_from: str = ""
     repositories: tuple[NexusRepository, ...] = NEXUS_REPOSITORIES
 
 
@@ -397,7 +396,7 @@ def _nexus(block: Mapping, where: str) -> Nexus:
             raise ValueError(f"{at} `repositories:` names {one.name} twice; the kernel's own are "
                              f"{', '.join(known.name for known in NEXUS_REPOSITORIES)}")
         repositories = (*repositories, one)
-    return Nexus(port, keep, password_from, str(block.get("docker_hub_from") or "").strip(), repositories)
+    return Nexus(port, keep, password_from, repositories)
 
 
 def _nexus_repository(entry: Mapping, at: str) -> NexusRepository:

@@ -4846,7 +4846,6 @@ the disk is the one limit that holds. 4 CPUs, 6 GB of memory and 200 GB of disk 
 | `port` | where the server answers, over HTTP. Required |
 | `keep_days` | after how many days without a request a package is removed. Required |
 | `password_from` | a PREFIX: `PACKAGES_NEXUS` reads the administrator's password from `PACKAGES_NEXUS_PASSWORD`. Required |
-| `docker_hub_from` | a PREFIX for an account at Docker Hub, `_USER` and `_PASSWORD`. Everybody in the network reads what this account can read, so take one without private images; the kernel cannot check that |
 | `repositories` | further ones, each with `name`, `format` (docker, maven, npm, nuget, pypi, raw) and `upstream` |
 
 Every server has `docker-hub`, `ghcr`, `npm`, `pypi`, `maven-central`, `gradle-plugins`, `nuget`, `files-github` and
@@ -4857,8 +4856,7 @@ repositories, lets everybody read them and sets up the nightly cleanup. It then 
 Nexus gives out no file before somebody has accepted its licence and the notice that it sends usage data to Sonatype.
 simplon does neither. Sign in as the message says, decide, and run the command again. It is green when every repository
 of the kernel has given a file. A run after that writes only what differs from the model, and says so when nothing does. What
-somebody added by hand is named and stays. With `docker_hub_from` that repository is written each time, since Nexus does not show the
-password it has.
+somebody added by hand is named and stays.
 
 **On each machine that should use it**, set `DELIVERY_NEXUS_URL=http://<name>:8081`. Without it a machine loads from the
 internet, as before.
@@ -4869,7 +4867,12 @@ repository. It is red when one of them is not well. In a product it says what th
 
 What to know before using it:
 
-- **It holds copies of public packages only.** Private images and packages are loaded from where they are, with the job's own token.
+- **It holds copies of public packages only, and no upstream gets a login.** Everybody in the network may read the declared
+  repositories and see their upstream addresses, and Nexus cannot tell a public package from one that only an account may read. A login somebody sets
+  in the web page is taken out by the next `deploy carrier`. Private images and packages are loaded from where they are, with the job's own token.
+- **Docker Hub counts the whole network as one address**, 100 pulls in 6 hours without a login. A copy the server has does not count.
+- **The database has a password of its own**, made at the first run and kept as a value of the stack in Portainer. A run that finds the
+  database and no password says so and changes nothing.
 - **No backup is needed.** After a loss run `deploy carrier` again and accept the licence again. Before a newer Nexus starts,
   its database is dumped into the volume `simplon-nexus-dumps`; Nexus has no way back but that dump.
 - **It needs the internet, also for itself.** After 30 days in which it could not report its usage it stores nothing new.

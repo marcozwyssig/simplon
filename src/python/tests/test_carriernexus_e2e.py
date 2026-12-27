@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import re
 import socket
+import subprocess
 import uuid
 from contextlib import closing
 
@@ -92,6 +93,23 @@ def _writes_of(monkeypatch) -> list[str]:
     return seen
 
 
+def test_a_first_run_that_fails_can_be_repeated(lab) -> None:
+    # arrange: somebody else holds the port, which Docker says after the database was made
+    target, nexus, _ = lab
+    with closing(socket.socket()) as holder:
+        holder.bind(("0.0.0.0", nexus.port))
+        holder.listen()
+
+        # act
+        with pytest.raises(portainer.PortainerError) as refused:
+            carriernexus.bring_up(target, nexus)
+    given = carriernexus._database_password(target)
+
+    # assert: the password of the database that is there now is still known
+    assert "port" in str(refused.value)
+    assert given == portainer.stack_env(portainer.find_stack(target))[carriernexus.DATABASE_PASSWORD]
+
+
 def test_the_first_run_sets_everything_up_and_ends_waiting_for_a_person(lab, capfd) -> None:
     # act
     rc = carrier.up("network")
@@ -131,7 +149,7 @@ def test_exactly_what_somebody_changed_is_repaired(lab, monkeypatch) -> None:
     writes = _writes_of(monkeypatch)
 
     # act
-    done = carriernexus.set_up(target, nexus, PASSWORD, None)
+    done = carriernexus.set_up(target, nexus, PASSWORD)
 
     # assert
     assert [item.line() for item in done.items if item.wrote] == ["repository npm: changed"]
@@ -143,8 +161,8 @@ def test_other_days_change_the_tasks_and_nothing_else(lab) -> None:
     target, nexus, _ = lab
 
     # act
-    done = carriernexus.set_up(target, nexus._replace(keep_days=60), PASSWORD, None)
-    back = carriernexus.set_up(target, nexus, PASSWORD, None)
+    done = carriernexus.set_up(target, nexus._replace(keep_days=60), PASSWORD)
+    back = carriernexus.set_up(target, nexus, PASSWORD)
 
     # assert
     for run in (done, back):
@@ -152,18 +170,63 @@ def test_other_days_change_the_tasks_and_nothing_else(lab) -> None:
                                                                    for one in nexus.repositories]
 
 
-def test_a_login_for_docker_hub_is_written_every_time_and_said(lab) -> None:
-    # arrange
+def test_a_login_somebody_gives_an_upstream_is_taken_out(lab) -> None:
+    # arrange: Nexus itself takes it and gives everybody what that account may read
     target, nexus, _ = lab
+    ask = _ask(lab)
+    path = f"{nexusapi.V1}/repositories/docker/proxy/docker-hub"
+    there = nexusapi._found(ask, path)
+    there["httpClient"]["authentication"] = {"type": "username", "username": "somebody", "password": "x"}
+    assert nexusapi.asked(ask, "PUT", path, there).code == 204
 
     # act
-    first = carriernexus.set_up(target, nexus, PASSWORD, ("somebody", "secret"))
-    second = carriernexus.set_up(target, nexus, PASSWORD, ("somebody", "other"))
-    without = carriernexus.set_up(target, nexus, PASSWORD, None)
+    done = carriernexus.set_up(target, nexus, PASSWORD)
 
     # assert
-    said = [[item.outcome for item in run.items if item.what == "repository docker-hub"] for run in (first, second, without)]
-    assert said == [["changed"], ["written"], ["changed"]]
+    assert [item.line() for item in done.items if item.wrote] == ["repository docker-hub: changed"]
+    assert nexusapi._found(ask, path)["httpClient"]["authentication"] is None
+
+
+def _sql(lab, account: str, password: str, database: str = "nexus") -> "subprocess.CompletedProcess[str]":
+    """One question to the database from another container in the stack's own network."""
+    return subprocess.run(
+        ["docker", "run", "--rm", "--network", f"{lab[0].stack_name}_default", "-e", f"PGPASSWORD={password}",
+         carriernexus.DATABASE_IMAGE, "psql", "-w", "-h", carriernexus.DATABASE, "-U", account, "-d", database, "-tAc",
+         "select rolsuper or rolcreaterole or rolcreatedb from pg_roles where rolname = current_user"],
+        capture_output=True, text=True, timeout=60)
+
+
+def test_the_database_lets_nobody_in_without_its_password(lab) -> None:
+    # arrange
+    target, _, _ = lab
+    given = portainer.stack_env(portainer.find_stack(target))[carriernexus.DATABASE_PASSWORD]
+
+    # act
+    without = _sql(lab, "nexus", "")
+    guessed = _sql(lab, "nexus", "nexus")
+    superuser = _sql(lab, "postgres", given, "postgres")
+    nexus = _sql(lab, "nexus", given)
+
+    # assert: and what Nexus signs in as may neither rule the server nor make others
+    assert "no password supplied" in without.stderr and "authentication failed" in guessed.stderr
+    assert "authentication failed" in superuser.stderr
+    assert nexus.stdout.strip() == "f", nexus.stderr
+    assert _docker("ps", "--filter", f"label=com.docker.compose.project={target.stack_name}",
+                   "--filter", "label=com.docker.compose.service=database", "--format", "{{.Ports}}").strip() == "5432/tcp"
+
+
+def test_without_a_login_the_administration_says_nothing(lab) -> None:
+    # arrange
+    _, _, url = lab
+    closed = ["blobstores", "tasks", "security/users", "security/roles", "security/realms/active", "security/anonymous",
+              "repositorySettings", "repositories/docker/proxy/docker-hub", "status/check", "usage-history?metric=requests"
+              "&period=daily", "system/node", "support/supportzip"]
+
+    # act
+    answers = {path: nexusclient.fetched(f"{url}{nexusapi.V1}/{path}")[0] for path in closed}
+
+    # assert
+    assert not [path for path, code in answers.items() if code == 200], answers
 
 
 def test_everybody_reads_a_declared_repository_and_no_other(lab) -> None:
@@ -176,7 +239,7 @@ def test_everybody_reads_a_declared_repository_and_no_other(lab) -> None:
     # act
     declared, _ = nexusclient.fetched(f"{url}/repository/npm/is-number", 60)
     undeclared, _ = nexusclient.fetched(f"{url}/repository/by-hand/is-number")
-    again = carriernexus.set_up(target, nexus, PASSWORD, None)
+    again = carriernexus.set_up(target, nexus, PASSWORD)
 
     # assert
     assert (declared, undeclared) == (200, 401)
@@ -241,7 +304,7 @@ def test_the_database_is_dumped_with_the_server_stopped_and_everything_is_there_
     size = portainer.run_inside(target, carriernexus._running(target, carriernexus.DATABASE),
                                 ["sh", "-c", f"pg_restore -l {carriernexus.DUMP} | grep -c 'TABLE DATA'"])
     carriernexus.bring_up(target, nexus)
-    done = carriernexus.set_up(target, nexus, PASSWORD, None)
+    done = carriernexus.set_up(target, nexus, PASSWORD)
 
     # assert
     assert stopped is not None and stopped[1] == "exited"
@@ -255,4 +318,15 @@ def test_a_wrong_password_is_named_and_nothing_is_changed(lab) -> None:
 
     # act / assert
     with pytest.raises(carriernexus.NexusError, match="is not the administrator's"):
-        carriernexus.set_up(target, nexus, "another-password", None)
+        carriernexus.set_up(target, nexus, "another-password")
+
+
+def test_a_lost_database_password_is_said_and_nothing_is_changed(lab) -> None:
+    # arrange: the stack is gone from Portainer, its volumes stay
+    target, nexus, _ = lab
+    portainer.remove(target)
+
+    # act / assert
+    with pytest.raises(carriernexus.NexusError, match="password of Nexus' database is lost"):
+        carriernexus.bring_up(target, nexus)
+    assert portainer.find_stack(target) is None

@@ -16,13 +16,13 @@ dump before an upgrade included.
 from __future__ import annotations
 
 import json
-import os
 import re
 import time
 import urllib.error
 import urllib.parse
 import uuid
 from dataclasses import replace
+from secrets import token_urlsafe
 from typing import Callable, Mapping, NamedTuple
 
 import yaml
@@ -46,6 +46,16 @@ HEAP_MB = 1536
 SERVER_MEMORY = "4g"
 DATABASE_MEMORY = "512m"
 CONNECTIONS = 200
+
+#: The value of the stack that holds the generated password.
+DATABASE_PASSWORD = "NEXUS_DATABASE_PASSWORD"
+#: Run once by the database's image, on an empty volume. psql reads the password from the environment, so it stands on no
+#: command line; the image needs one for the superuser too, and it is taken away again here.
+_ROLE_SQL = r"""\getenv given POSTGRES_PASSWORD
+CREATE ROLE nexus LOGIN PASSWORD :'given';
+CREATE DATABASE nexus OWNER nexus;
+ALTER ROLE postgres PASSWORD NULL;
+"""
 
 BLOB_STORE = "simplon"
 ROLE = "simplon-read"
@@ -82,25 +92,30 @@ class Outcome(NamedTuple):
 def compose(nexus: Nexus) -> str:
     """The compose document of the stack.
 
-    THE DATABASE TAKES EVERY LOGIN, and only from this stack's own network, where nobody but the server is. A password
-    would stand in the document beside it and protect nothing."""
+    THE DATABASE TRUSTS NOBODY. Nexus signs in with the generated password, which stands here as a name only, as a role that
+    owns its database and is no superuser. The superuser has no password, so it gets in through the container's own socket
+    and not over a network. No port of the database is published."""
     java = (f"-Xms{HEAP_MB}m -Xmx{HEAP_MB}m -XX:MaxDirectMemorySize=1024m "
             f"-Djava.util.prefs.userRoot=/nexus-data/javaprefs")
+    handed = f"${{{DATABASE_PASSWORD}:?}}"
     return yaml.safe_dump({
+        "configs": {"role": {"content": _ROLE_SQL}},
         "services": {
             DATABASE: {
                 "image": DATABASE_IMAGE, "restart": "unless-stopped", "mem_limit": DATABASE_MEMORY,
                 "command": ["-c", f"max_connections={CONNECTIONS}"],
-                "environment": {"POSTGRES_USER": "nexus", "POSTGRES_DB": "nexus", "POSTGRES_HOST_AUTH_METHOD": "trust"},
+                "environment": {"POSTGRES_PASSWORD": handed,
+                                "POSTGRES_INITDB_ARGS": "--auth-local=peer --auth-host=scram-sha-256"},
+                "configs": [{"source": "role", "target": "/docker-entrypoint-initdb.d/role.sql"}],
                 "volumes": ["database:/var/lib/postgresql", "dumps:/dumps"],
-                "healthcheck": {"test": ["CMD", "pg_isready", "-U", "nexus", "-h", "127.0.0.1"], "interval": "5s",
+                "healthcheck": {"test": ["CMD", "pg_isready", "-h", "127.0.0.1"], "interval": "5s",
                                 "timeout": "5s", "retries": 24}},
             SERVER: {
                 "image": IMAGE, "restart": "unless-stopped", "mem_limit": SERVER_MEMORY,
                 "stop_grace_period": f"{STOP_S}s", "depends_on": {DATABASE: {"condition": "service_healthy"}},
                 "ports": [f"{nexus.port}:8081"], "volumes": ["data:/nexus-data"],
                 "environment": {"NEXUS_DATASTORE_NEXUS_JDBCURL": f"jdbc:postgresql://{DATABASE}:5432/nexus",
-                                "NEXUS_DATASTORE_NEXUS_USERNAME": "nexus", "NEXUS_DATASTORE_NEXUS_PASSWORD": "none",
+                                "NEXUS_DATASTORE_NEXUS_USERNAME": "nexus", "NEXUS_DATASTORE_NEXUS_PASSWORD": handed,
                                 "INSTALL4J_ADD_VM_PARAMS": java},
                 "healthcheck": {"test": ["CMD", "curl", "-sf", "-m", "5", "-o", "/dev/null",
                                          f"{_INSIDE}{nexusapi.V1}/status/writable"], "interval": "30s", "timeout": "10s",
@@ -110,10 +125,7 @@ def compose(nexus: Nexus) -> str:
 
 def variable_roles(nexus: Nexus) -> dict[str, str]:
     """The variables a set-up reads, each with whether it is secret."""
-    roles = {password_variable(nexus): secrets.SECRET}
-    if nexus.docker_hub_from:
-        roles.update(credentials.variable_roles(nexus.docker_hub_from))
-    return roles
+    return {password_variable(nexus): secrets.SECRET}
 
 
 def password_variable(nexus: Nexus) -> str:
@@ -130,16 +142,25 @@ def password(nexus: Nexus) -> str:
     return value
 
 
-def docker_hub(nexus: Nexus) -> "tuple[str, str] | None":
-    """The account the server pulls from Docker Hub with, or None when the model names none."""
-    if not nexus.docker_hub_from:
-        return None
-    secrets.register_present(credentials.variable_roles(nexus.docker_hub_from))
-    found = credentials.credential(nexus.docker_hub_from, os.environ)
-    if found is None:
-        raise NexusError(f"the model names an account for Docker Hub (`docker_hub_from: {nexus.docker_hub_from}`), and not "
-                         f"both of {' and '.join(credentials.variables(nexus.docker_hub_from))} are set")
-    return found
+def _database_password(target: portainer.PortainerTarget) -> str:
+    """The password Nexus reaches its database with, made at the first set-up and kept as a value of the stack in Portainer.
+
+    A LOST ONE IS SAID. A new one would not open the database that is there, and the server would fail much later."""
+    stack = portainer.find_stack(target)
+    kept = portainer.stack_env(stack).get(DATABASE_PASSWORD, "") if stack is not None else ""
+    if not kept:
+        volume = f"{STACK}-database"
+        listed = portainer._docker_json(target, "GET", "/volumes?filters=" + urllib.parse.quote(json.dumps({"name": [volume]})))
+        if not isinstance(listed, dict):
+            raise NexusError(f"Docker on endpoint {target.endpoint_id} did not list its volumes, so nothing was changed")
+        if any(one.get("Name") == volume for one in listed.get("Volumes") or []):
+            raise NexusError(f"the password of Nexus' database is lost: the volume {volume} is there, and Portainer holds no "
+                             f"{DATABASE_PASSWORD} for the stack {target.stack_name}. Nothing was changed. The server holds "
+                             f"copies only: remove the stack and the volumes {volume} and {STACK}-data in Portainer and run "
+                             f"this again, and a person accepts the licence once more")
+        kept = token_urlsafe(32)
+    secrets.register("the password of Nexus' database", kept)
+    return kept
 
 
 # --- the containers -------------------------------------------------------------------------------------
@@ -216,6 +237,7 @@ def bring_up(target: portainer.PortainerTarget, nexus: Nexus) -> str:
 
     Before another version starts, the server is stopped and its database dumped, because there is no way back but the
     dump. An older version than the one that runs is refused."""
+    handed = {DATABASE_PASSWORD: _database_password(target)}
     document, running = compose(nexus), _container(target, SERVER)
     beside = _container(target, DATABASE)
     if running is not None and beside is not None and running[1] == beside[1] == "running" \
@@ -224,7 +246,7 @@ def bring_up(target: portainer.PortainerTarget, nexus: Nexus) -> str:
     else:
         if running is not None and running[2] != IMAGE:
             _before_another_version(target, running[0], running[2])
-        message = portainer.deploy(target, document, {})
+        message = portainer.deploy(target, document, handed)
         portainer._settled(target, portainer.find_stack(target), "brought up", timeout=portainer.SETTLE_TIMEOUT_S)
 
     def writable() -> bool:
@@ -261,7 +283,7 @@ def dump(target: portainer.PortainerTarget, server: str) -> None:
     _stop(target, server)
     try:
         code, said = portainer.run_inside(target, database, [
-            "sh", "-c", f"pg_dump -U nexus -h 127.0.0.1 -Fc -f {DUMP}.new nexus && mv {DUMP}.new {DUMP}"])
+            "sh", "-c", f"gosu postgres pg_dump -Fc nexus > {DUMP}.new && mv {DUMP}.new {DUMP}"])
         if code != 0:
             raise NexusError(f"the database could not be dumped, so the version was not changed: {said.strip()[:300]}")
     except portainer.PortainerError:
@@ -306,8 +328,12 @@ def sign_in(target: portainer.PortainerTarget, container: str, secret: str) -> "
     return ours, nexusapi.Item("administrator's password", "changed", "from the one the server made")
 
 
-def configure(ask: nexusapi.Ask, nexus: Nexus, login: "tuple[str, str] | None") -> Outcome:
+def configure(ask: nexusapi.Ask, nexus: Nexus) -> Outcome:
     """Everything the model says, each item by comparison.
+
+    NO UPSTREAM GETS A LOGIN. Everybody in the network reads what the server copies, and nothing in Nexus tells a public
+    package from one that only the account may read: its rules know a path and a format. Without a login it copies only
+    what an upstream gives everybody. The price is Docker Hub's limit for that, 100 pulls in 6 hours for the network's address.
 
     The repositories Nexus brings go before our blob store exists, so on the first set-up only; what somebody adds later
     is named and stays."""
@@ -318,8 +344,7 @@ def configure(ask: nexusapi.Ask, nexus: Nexus, login: "tuple[str, str] | None") 
         items.append(nexusapi.blob_store(ask, BLOB_STORE))
     if not nexusapi.failures(items):
         items.append(nexusapi.realms(ask, [REALM]))
-        items += [nexusapi.repository(ask, one, BLOB_STORE, login if one.name == "docker-hub" else None)
-                  for one in nexus.repositories]
+        items += [nexusapi.repository(ask, one, BLOB_STORE) for one in nexus.repositories]
     if not nexusapi.failures(items):  # the role and the tasks name the repositories
         items.append(nexusapi.reader(ask, ROLE, nexus.repositories))
         items += nexusapi.cleanup(ask, [one.name for one in nexus.repositories], [BLOB_STORE], nexus.keep_days)
@@ -330,11 +355,11 @@ def configure(ask: nexusapi.Ask, nexus: Nexus, login: "tuple[str, str] | None") 
     return Outcome(items, nexusapi.waits_for(ask), notes)
 
 
-def set_up(target: portainer.PortainerTarget, nexus: Nexus, secret: str, login: "tuple[str, str] | None") -> Outcome:
+def set_up(target: portainer.PortainerTarget, nexus: Nexus, secret: str) -> Outcome:
     container = _running(target)
     try:
         ask, signed = sign_in(target, container, secret)
-        done = configure(ask, nexus, login)
+        done = configure(ask, nexus)
     except nexusapi.NexusError as error:
         raise NexusError(str(error)) from error
     return done._replace(items=[signed, *done.items])

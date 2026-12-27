@@ -65,7 +65,6 @@ RECORDS: dict[str, Record] = {
         Field("port", "port", "number", "firn.core.IntegerLiteral"),
         Field("keep_days", "keep_days", "number", "firn.core.IntegerLiteral"),
         Field("password_from", "password_from", "text", "firn.core.StringLiteral"),
-        Field("docker_hub_from", "docker_hub_from", "text", "firn.core.StringLiteral"),
         Field("repositories", "repositories", "list", "simplon.manifest.CarrierNexusRepository"),
     )),
     "simplon.manifest.CarrierNexusRepository": Record(False, "simplon.pipeline.Value", (

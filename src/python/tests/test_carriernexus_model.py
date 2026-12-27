@@ -19,12 +19,12 @@ def _declared(nexus: object, **more: object) -> carrierspec.Carrier:
 
 def test_a_carrier_with_the_block_has_the_kernels_repositories_and_the_added_one() -> None:
     # act
-    nexus = _declared({**_BLOCK, "docker_hub_from": "HUB", "repositories": [
+    nexus = _declared({**_BLOCK, "repositories": [
         {"name": "files-example", "format": "raw", "upstream": "https://example.org/"}]}).nexus
 
     # assert
     assert nexus is not None
-    assert (nexus.port, nexus.keep_days, nexus.password_from, nexus.docker_hub_from) == (8081, 30, "PACKAGES", "HUB")
+    assert (nexus.port, nexus.keep_days, nexus.password_from) == (8081, 30, "PACKAGES")
     assert nexus.repositories == (*carrierspec.NEXUS_REPOSITORIES,
                                   carrierspec.NexusRepository("files-example", "raw", "https://example.org/"))
 
@@ -87,9 +87,8 @@ def test_a_login_in_an_upstream_is_refused_without_being_repeated() -> None:
 
 def test_deploy_carrier_reads_the_passwords_the_block_names() -> None:
     # arrange
-    document = {"carriers": {"haus": {"portainer": {"url_from": "HAUS"}, "nexus": {**_BLOCK, "docker_hub_from": "HUB"}}},
+    document = {"carriers": {"haus": {"portainer": {"url_from": "HAUS"}, "nexus": _BLOCK}},
                 "cd": {"default": "prod", "environments": {"prod": {"backend": "local", "carrier": "haus"}}}}
 
     # act / assert
-    assert carrier.variable_roles(document) == {"HAUS_URL": "plain", "HAUS_TOKEN": "secret", "PACKAGES_PASSWORD": "secret",
-                                                "HUB_USER": "plain", "HUB_PASSWORD": "secret"}
+    assert carrier.variable_roles(document) == {"HAUS_URL": "plain", "HAUS_TOKEN": "secret", "PACKAGES_PASSWORD": "secret"}

@@ -1,7 +1,7 @@
 """The administration of a Nexus through its public REST API (si#1393): what it should be, and the difference to what it is.
 
 EVERY WRITE IS A COMPARISON FIRST. Each item is read, compared with what is declared and written only when it differs, so a
-second run writes nothing. The one exception is an upstream's password, which Nexus never gives back.
+second run writes nothing.
 
 TWO ADDRESSES ARE A PERSON'S. The licence and the telemetry notice are read here and never written: `asked` refuses
 anything but a GET there. Whoever runs the server agrees to them in its web page.
@@ -68,7 +68,7 @@ TEXT = "text/plain"
 
 
 class Item(NamedTuple):
-    """What became of one declared thing. `outcome` is created, changed, as declared, written or failed."""
+    """What became of one declared thing. `outcome` is created, changed, removed, as declared or failed."""
 
     what: str
     outcome: str
@@ -152,14 +152,13 @@ def realms(ask: Ask, wanted: Iterable[str]) -> Item:
 _PRIVILEGE = {"maven": "maven2"}
 
 
-def _repository(one: NexusRepository, store: str, login: "tuple[str, str] | None") -> dict[str, object]:
+def _repository(one: NexusRepository, store: str) -> dict[str, object]:
     body: dict[str, object] = {
         "name": one.name, "online": True,
         "storage": {"blobStoreName": store, "strictContentTypeValidation": one.format in ("npm", "nuget", "pypi")},
         "proxy": {"remoteUrl": one.upstream, "contentMaxAge": FOREVER, "metadataMaxAge": LIST_MINUTES},
         "negativeCache": {"enabled": True, "timeToLive": NOT_FOUND_MINUTES},
-        "httpClient": {"blocked": False, "autoBlock": True, "authentication": None if login is None else {
-            "type": "username", "username": login[0]}}}
+        "httpClient": {"blocked": False, "autoBlock": True, "authentication": None}}
     if one.format == "docker":
         hub = one.upstream.rstrip("/") == "https://registry-1.docker.io"
         body["docker"] = {"v1Enabled": False, "forceBasicAuth": False, "pathEnabled": True}
@@ -171,19 +170,11 @@ def _repository(one: NexusRepository, store: str, login: "tuple[str, str] | None
     return body
 
 
-def repository(ask: Ask, one: NexusRepository, store: str, login: "tuple[str, str] | None" = None) -> Item:
-    """One repository that copies from its upstream. With a login it is written every time, because nobody can see whether
-    the password there is still the same."""
-    what, path = f"repository {one.name}", f"{V1}/repositories/{one.format}/proxy"
-    there, wanted = _found(ask, f"{path}/{one.name}"), _repository(one, store, login)
-    if login is None:
-        return _settled(what, ask, f"{path}/{one.name}", wanted, create=path, there=there)
-    same = there is not None and _holds(there, wanted)
-    client = wanted["httpClient"]
-    assert isinstance(client, dict)
-    client["authentication"] = {**client["authentication"], "password": login[1]}
-    item = _settled(what, ask, f"{path}/{one.name}", wanted, create=path, there=there)
-    return Item(what, "written", "with its login, which Nexus does not show") if same and item.outcome == "changed" else item
+def repository(ask: Ask, one: NexusRepository, store: str) -> Item:
+    """One repository that copies from its upstream without a login; one somebody set is taken out."""
+    path = f"{V1}/repositories/{one.format}/proxy"
+    return _settled(f"repository {one.name}", ask, f"{path}/{one.name}", _repository(one, store), create=path,
+                    there=_found(ask, f"{path}/{one.name}"))
 
 
 def others(ask: Ask, declared: Iterable[NexusRepository]) -> list[str]:
@@ -215,7 +206,7 @@ def reader(ask: Ask, name: str, repositories: Iterable[NexusRepository]) -> Item
 def anonymous(ask: Ask, role: str) -> list[Item]:
     """Everybody may read what `role` may, without signing in.
 
-    THE ROLE FIRST: as shipped, the anonymous user reads every repository, also one added later with a login."""
+    THE ROLE FIRST: as shipped, the anonymous user reads every repository, also one somebody adds later."""
     found = _read(ask, f"{V1}/security/users?userId=anonymous")
     users = [one for one in found if isinstance(one, dict) and one.get("userId") == "anonymous"
              ] if isinstance(found, list) else []

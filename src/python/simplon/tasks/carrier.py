@@ -1286,8 +1286,7 @@ def up(environment: str = "") -> int:
     stacks = [_proxy_phase(carrier)] if carrier.proxy else []
     if carrier.nexus is not None:
         try:
-            stacks += _nexus_phases(carrier, carrier.nexus, carriernexus.password(carrier.nexus),
-                                    carriernexus.docker_hub(carrier.nexus))
+            stacks += _nexus_phases(carrier, carrier.nexus, carriernexus.password(carrier.nexus))
         except portainer.PortainerError as error:  # asked before anything is made
             log.die(f"carrier '{carrier.name}': {error}")
             return 1
@@ -1410,8 +1409,7 @@ def _proxy_phase(carrier: carrierspec.Carrier) -> steps.Phase:
     return steps.Phase("proxy", proxied, "The shared proxy answers on the carrier")
 
 
-def _nexus_phases(carrier: carrierspec.Carrier, nexus: carrierspec.Nexus, secret: str,
-                  login: "tuple[str, str] | None") -> "list[steps.Phase]":
+def _nexus_phases(carrier: carrierspec.Carrier, nexus: carrierspec.Nexus, secret: str) -> "list[steps.Phase]":
     """The network's package server as a stack in the carrier's Portainer (si#1393): up, as declared, and serving. The last
     one is red until a person has agreed to what only a person may agree to."""
     waiting: list[str] = []
@@ -1435,7 +1433,7 @@ def _nexus_phases(carrier: carrierspec.Carrier, nexus: carrierspec.Nexus, secret
 
     def declared(target: portainer.PortainerTarget) -> int:
         nonlocal waiting
-        done = carriernexus.set_up(target, nexus, secret, login)
+        done = carriernexus.set_up(target, nexus, secret)
         waiting = done.waiting
         for item in done.items:
             (log.error if item.failed else log.ok if item.wrote else log.info)(item.line())

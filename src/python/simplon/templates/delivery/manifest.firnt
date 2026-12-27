@@ -624,9 +624,6 @@ template Manifest {
     for v : x.password_from {
       |password_from: ${@quoted(v)}
     }
-    for v : x.docker_hub_from {
-      |docker_hub_from: ${@quoted(v)}
-    }
     if x.repositories {
       |repositories:
       for v : x.repositories {
@@ -639,11 +636,11 @@ template Manifest {
   }
 
   function pairCarrierNexus(k, x) {
-    if (x.entry union x.port union x.keep_days union x.password_from union x.docker_hub_from union x.repositories).count() > 0 {
+    if (x.entry union x.port union x.keep_days union x.password_from union x.repositories).count() > 0 {
       |${@label(k, x)}:
       |  ${@recordCarrierNexus(x)}
     }
-    if (x.entry union x.port union x.keep_days union x.password_from union x.docker_hub_from union x.repositories).count() == 0 {
+    if (x.entry union x.port union x.keep_days union x.password_from union x.repositories).count() == 0 {
       |${@label(k, x)}: {}
     }
   }

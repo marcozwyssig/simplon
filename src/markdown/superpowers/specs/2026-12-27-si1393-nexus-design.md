@@ -39,21 +39,32 @@ means measured on that day with the real image, before its licence was accepted.
 
 - **The person signs in through ssh.** Signing in at the web page is a login over HTTP, so the message gives an
   `ssh -L` line. Otherwise the licence itself would have broken decision 6.
-- `password_from` and `docker_hub_from` are keys of the block: nothing in the first draft said where the two are read.
+- `password_from` is a key of the block: nothing in the first draft said where the password is read.
+- **No upstream gets a login**, Docker Hub included. Everybody in the network reads what the server copies. Nexus has two ways to
+  limit that, content selectors and routing rules, and both know a path and a format only: a selector on anything else is refused with
+  "expected one of [format, path]" (measured on 3.99.2). A check at the set-up would hold for that day. A Docker Hub token can be limited to
+  public repositories, but no documented call says which permission a token has, so simplon could not tell the right one from the
+  wrong one. The price is Docker Hub's limit for everybody, 100 pulls in 6 hours for the network's address; a copy that is there does not
+  count. What reopens it: that limit reached, or a documented way to read a token's permission.
 - Everybody may read from the first run on, not from the second: before the licence nothing is given out anyway, and the
   role is the narrow one.
 - No soft limit on the blob store. It only warns inside Nexus, where nobody looks. `status` reads how full the disk is, and is red
   from 80 %.
 - PostgreSQL gets `max_connections=200`. Nexus opens up to 100, which is PostgreSQL's own limit, and then the dump before an
   upgrade is refused (measured).
-- PostgreSQL takes every login and is reachable from its stack's network only. A password would stand in the same document.
+- **PostgreSQL has a password** (scram-sha-256), made at the first set-up, kept as a value of the stack in Portainer and named in the document
+  only. Nexus signs in as a role that owns its database and is no superuser; the superuser has no password and gets in through the
+  container's own socket only. No port is published. A lost password is said and never replaced. The kernel had no place for a
+  generated secret before this one.
 - Nexus creates `pg_trgm` itself (measured).
 - The calls are made with the curl in Nexus' own image, so no container beside it is needed.
 - An upstream whose name does not resolve is refused when the repository is created (measured).
 - A list that Nexus has to fetch first can take longer than the 3 seconds of the check (measured). `deploy:carrier` therefore loads
   every file the check asks for once.
-- Nexus names itself "using the default encryption key" in its health list. The one secret it encrypts is the Docker Hub
-  password. Left as it is while decision 6 holds.
+- Nexus names itself "using the default encryption key" in its health list. It encrypts the logins of upstreams with it, and there are
+  none. Left as it is while that holds.
+- What somebody without a login gets (measured on 3.99.2, every GET address of the API without parameters): the declared repositories with their upstream
+  addresses, the search in them, whether the server is up, and a list of upload formats. Everything else answers 403.
 - Not built, because nothing loads through the server yet: the warning of a build and its repetition at the end of the run (si#1054),
   and the variable in a runner's environment (si#1392).
 
@@ -257,7 +268,6 @@ packages are a large part.
 For each thing the kernel reads what is there, compares it, and writes only a difference: blob store, realms, roles,
 repositories, tasks. The answer per item is "created", "changed", "as declared" or "failed". Special cases:
 
-- **An upstream password cannot be compared.** It is written on every run and reported as "written", not "changed".
 - **A repository nobody declares** is named, not deleted. The seven that Nexus ships are deleted on the first setup only.
 - **Versions do not change under a name**, so files are kept without asking upstream again; lists are refreshed daily. "Not
   found" is remembered for 5 minutes and not for a day, because an upstream under rate limiting answers wrongly.
@@ -268,7 +278,7 @@ repositories, tasks. The answer per item is "created", "changed", "as declared" 
 |---|---|---|
 | Everyone in the network | read the listed public repositories | no |
 | Kernel, from the declaring repository | everything | administrator password from `<PREFIX>_PASSWORD`, sent only inside the server's machine |
-| Nexus towards Docker Hub | pull | optional account from the estate |
+| Nexus towards Docker Hub | pull | none, see "Changed while building" |
 
 - The administrator password does not cross the network in clear text: the call is made from a container beside Nexus,
   through Portainer's HTTPS API. `support:nexus` already works this way with the local docker.

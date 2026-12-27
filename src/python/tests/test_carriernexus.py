@@ -33,7 +33,7 @@ def test_the_first_set_up_replaces_what_nexus_brings_and_creates_the_rest() -> N
     server = FakeNexus(BROUGHT)
 
     # act
-    done = carriernexus.configure(server, NEXUS, None)
+    done = carriernexus.configure(server, NEXUS)
 
     # assert
     assert not nexusapi.failures(done.items)
@@ -45,11 +45,11 @@ def test_the_first_set_up_replaces_what_nexus_brings_and_creates_the_rest() -> N
 def test_the_second_set_up_writes_nothing() -> None:
     # arrange
     server = FakeNexus(BROUGHT)
-    carriernexus.configure(server, NEXUS, None)
+    carriernexus.configure(server, NEXUS)
     server.writes.clear()
 
     # act
-    done = carriernexus.configure(server, NEXUS, None)
+    done = carriernexus.configure(server, NEXUS)
 
     # assert
     assert server.writes == []
@@ -59,11 +59,11 @@ def test_the_second_set_up_writes_nothing() -> None:
 def test_a_repository_added_by_hand_is_named_and_stays() -> None:
     # arrange
     server = FakeNexus(BROUGHT)
-    carriernexus.configure(server, NEXUS, None)
+    carriernexus.configure(server, NEXUS)
     server.repositories["by-hand"] = "npm"
 
     # act
-    done = carriernexus.configure(server, NEXUS, None)
+    done = carriernexus.configure(server, NEXUS)
 
     # assert
     assert done.notes == ["not declared and left alone: by-hand"]
@@ -75,7 +75,7 @@ def test_everybody_may_read_the_declared_repositories_and_nothing_more() -> None
     server = FakeNexus()
 
     # act
-    carriernexus.configure(server, NEXUS, None)
+    carriernexus.configure(server, NEXUS)
 
     # assert
     role = server.things[f"{V1}/security/roles/{carriernexus.ROLE}"]
@@ -94,7 +94,7 @@ def test_anonymous_reading_stays_off_when_the_role_could_not_be_given() -> None:
         else real(method, path, said)
 
     # act
-    done = carriernexus.configure(server, NEXUS, None)
+    done = carriernexus.configure(server, NEXUS)
 
     # assert
     assert [item.what for item in nexusapi.failures(done.items)] == ["the anonymous user's role"]
@@ -109,7 +109,7 @@ def test_a_repository_that_could_not_be_created_stops_what_needs_it_and_is_named
         if method == "POST" and said.get("name") == "npm" else real(method, path, said)
 
     # act
-    done = carriernexus.configure(server, NEXUS, None)
+    done = carriernexus.configure(server, NEXUS)
 
     # assert
     assert [item.line() for item in nexusapi.failures(done.items)] == [
@@ -117,19 +117,95 @@ def test_a_repository_that_could_not_be_created_stops_what_needs_it_and_is_named
     assert server.tasks == [] and server.anonymous["enabled"] is False
 
 
-def test_a_login_is_written_every_time_because_nobody_can_compare_it() -> None:
+def test_no_upstream_carries_a_login_and_one_set_by_hand_is_taken_out() -> None:
+    """Everybody in the network reads what the server copies, so it copies only what an upstream gives everybody."""
     # arrange
     server = FakeNexus()
+    carriernexus.configure(server, NEXUS)
+    path = f"{V1}/repositories/docker/proxy/docker-hub"
+    server.things[path]["httpClient"]["authentication"] = {"type": "username", "username": "me", "password": "x"}
 
     # act
-    outcomes = [next(item.outcome for item in carriernexus.configure(server, NEXUS, login).items
-                     if item.what == "repository docker-hub")
-                for login in (("me", "one"), ("me", "two"), ("you", "two"), None, None)]
+    done = carriernexus.configure(server, NEXUS)
 
     # assert
-    path = f"{V1}/repositories/docker/proxy/docker-hub"
-    assert outcomes == ["created", "written", "changed", "changed", "as declared"]
-    assert server.things[path]["httpClient"]["authentication"] is None
+    assert [item.line() for item in done.items if item.wrote] == ["repository docker-hub: changed"]
+    assert all(thing["httpClient"]["authentication"] is None for where, thing in server.things.items()
+               if "/repositories/" in where)
+
+
+# --- the password of the database ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def portal(monkeypatch):
+    """What Portainer and Docker hold: the stack, its values, the volumes; and what was deployed."""
+    held: dict = {"stack": None, "volumes": [], "deployed": []}
+
+    def deploy_(target, document, values):
+        held["deployed"].append((document, values))
+        held["stack"] = {"Id": 1, "Env": [{"name": name, "value": value} for name, value in values.items()]}
+        held["volumes"] = [f"{carriernexus.STACK}-database"]
+        return "stack created"
+
+    monkeypatch.setattr(portainer, "find_stack", lambda target: held["stack"])
+    monkeypatch.setattr(portainer, "_settled", lambda *_, **__: None)
+    monkeypatch.setattr(portainer, "deploy", deploy_)
+    monkeypatch.setattr(portainer, "_docker_json", lambda target, method, path, body=None: {
+        "Volumes": [{"Name": name} for name in held["volumes"]]} if path.startswith("/volumes?") else None)
+    monkeypatch.setattr(portainer, "run_inside", lambda *_: (0, ""))
+    monkeypatch.setattr(carriernexus, "_container",
+                        lambda target, service: ("c1", "running", carriernexus.IMAGE) if held["stack"] else None)
+    monkeypatch.setattr(portainer, "stack_text", lambda target: "another document")
+    return held
+
+
+def test_the_database_gets_a_password_of_its_own_and_keeps_it(portal, capsys) -> None:
+    # act
+    carriernexus.bring_up(TARGET, NEXUS)
+    carriernexus.bring_up(TARGET, NEXUS)
+
+    # assert: handed over as a value of the stack, in no document and in no output
+    first, second = (values[carriernexus.DATABASE_PASSWORD] for _, values in portal["deployed"])
+    assert first == second and len(first) >= 32
+    assert all(first not in document for document, _ in portal["deployed"])
+    assert first not in "".join(capsys.readouterr())
+
+
+def test_two_servers_do_not_share_a_password(portal) -> None:
+    # arrange
+    carriernexus.bring_up(TARGET, NEXUS)
+    portal.update(stack=None, volumes=[])
+
+    # act
+    carriernexus.bring_up(TARGET, NEXUS)
+
+    # assert
+    assert portal["deployed"][0][1] != portal["deployed"][1][1]
+
+
+@pytest.mark.parametrize("stack", [None, {"Id": 1, "Env": []}])
+def test_a_lost_password_is_said_and_never_replaced(portal, stack) -> None:
+    # arrange
+    portal.update(stack=stack, volumes=[f"{carriernexus.STACK}-database"])
+
+    # act / assert
+    with pytest.raises(carriernexus.NexusError, match="password of Nexus' database is lost"):
+        carriernexus.bring_up(TARGET, NEXUS)
+    assert portal["deployed"] == []
+
+
+def test_the_database_trusts_nobody_and_nexus_is_no_superuser() -> None:
+    # act
+    document = yaml.safe_load(carriernexus.compose(NEXUS))
+    database, server = (document["services"][name]["environment"] for name in ("database", "server"))
+
+    # assert
+    assert "trust" not in carriernexus.compose(NEXUS)
+    assert "scram-sha-256" in database["POSTGRES_INITDB_ARGS"] and "ports" not in document["services"]["database"]
+    assert "POSTGRES_USER" not in database, "that account would be the superuser"
+    assert server["NEXUS_DATASTORE_NEXUS_PASSWORD"] == f"${{{carriernexus.DATABASE_PASSWORD}:?}}"
+    assert "ALTER ROLE postgres PASSWORD NULL" in document["configs"]["role"]["content"]
 
 
 # --- what only a person does --------------------------------------------------------------------------------
