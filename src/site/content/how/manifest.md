@@ -4323,14 +4323,18 @@ shown the host's. Measured: 96 GB on a machine of 12 GB, and Java took a quarter
 kernel starts its containers with `--memory`, set to what docker's machine has (`docker info` says it). On a machine
 where both numbers are the same, a CI runner for example, nothing is set (si#1428).
 
-When memory runs out in such a container, Linux ends a process in it, and the run says so with the limit. A smaller heap
-often avoids it, because Java then collects instead. A product sets one per command, and there is no key of the kernel's for it:
+When memory runs out, Linux ends a process in such a container, and the run usually says so with the limit. Docker does not
+always record it: a container that ended with 137 is then named with memory as a possible reason. After a long run docker may know neither, and
+`deploy carrier` does not ask. A smaller heap often avoids it, because Java then collects instead. A product sets one per command, and there is no key of the kernel's for it:
 
 | the tool | what sets its heap |
 | --- | --- |
 | Java, Maven | `env: { JAVA_TOOL_OPTIONS: "-Xmx2g" }` on the `toolchain:run` command |
 | a tool that starts Java with an `-Xmx` of its own, as Gradle does | the tool's own setting; it wins over `JAVA_TOOL_OPTIONS`. For Gradle, `org.gradle.jvmargs` |
+| Node | `env: { NODE_OPTIONS: "--max-old-space-size=4096" }`. Node 20 and 26 take about 4 GB where they see 96 GB, and about 2 GB where they see 12 |
 | GraalVM's `native-image` | `-J-Xmx4g` among its arguments. It does not take `JAVA_TOOL_OPTIONS`; version 25 also takes `env: { NATIVE_IMAGE_OPTIONS: "-J-Xmx4g" }`, and version 21.0.2 does not |
+
+.NET needs nothing: it takes up to three quarters of the limit by itself (9 GB of 12, measured with 9.0).
 
 **An old Java does not see the limit** on a new Linux: with 4 GB allowed, 11.0.5 and GraalVM 21.0.2 still took a quarter of the host's
 memory, and Temurin 21.0.12 a quarter of the 4 GB. Give an old one its `-Xmx`, or take a newer image.

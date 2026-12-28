@@ -75,20 +75,12 @@ def _a_run_has_the_host_the_cli_registers():
 
 @pytest.fixture(autouse=True)
 def _a_unit_test_runs_on_a_machine_that_needs_no_limit(request, monkeypatch):
-    """On a machine that is itself a container every `docker run` line carries `--memory` (si#1428), and elsewhere none does. A unit test
-    sees the second everywhere. An e2e test starts real containers and keeps the real answer, as its machine has to survive them."""
-    if not request.module.__name__.endswith("_e2e") and "real_machine_memory" not in request.fixturenames:
-        from simplon.adapters import docker
-        monkeypatch.setattr(docker, "machine_memory", lambda: 0)
-
-
-@pytest.fixture
-def real_machine_memory():
-    """The function itself, asked afresh, for the test that is about it."""
+    """On a machine that is itself a container every `docker run` line carries `--memory` (si#1428), and elsewhere none does. Outside the
+    e2e files a test sees the second everywhere, so that a line it compares is the same on both. A few of those files start real
+    containers too; they are small, and run without the limit. An e2e file asks the machine afresh and keeps its answer."""
     from simplon.adapters import docker
-    docker.machine_memory.cache_clear()
-    yield
-    docker.machine_memory.cache_clear()
+    monkeypatch.setattr(docker, "_memory", None if request.module.__name__.endswith("_e2e") else 0)
+    monkeypatch.setattr(docker, "_memory_said", False)
 
 
 @pytest.fixture(autouse=True)

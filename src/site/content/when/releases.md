@@ -28,14 +28,15 @@ it is the one section held only to existing.
 This is M4.5.
 
 **What a product has to do:** nothing on an ordinary machine or a CI runner of GitHub's. On a machine that is itself a container (an LXC) a Java tool
-now gets a quarter of that machine's memory as its largest heap, and no longer a quarter of the host's (si#1428). A build that needs more says
-so itself: `env: { JAVA_TOOL_OPTIONS: "-Xmx6g" }` on its command ([how](../../how/manifest/#the-memory-of-a-tools-container), also
-for Gradle and `native-image`).
+now gets a quarter of that machine's memory as its largest heap, and no longer a quarter of the host's (si#1428), and Node's heap can halve, from
+about 4 GB to 2 GB on a machine of 12. A build that needs more says so itself on its command: `env: { JAVA_TOOL_OPTIONS: "-Xmx6g" }`, or
+`env: { NODE_OPTIONS: "--max-old-space-size=4096" }` ([how](../../how/manifest/#the-memory-of-a-tools-container), also for Gradle and
+`native-image`).
 
 **What a product can use now:**
 
 - **A tool's container may use what its machine has, and not what the host has** (si#1428). On an LXC of 12 GB it was shown 96 GB. When
-  memory runs out in it, the run says so and names the limit, instead of only ending with 137. A docker that cannot limit memory is named
+  memory runs out in it, the run usually says so and names the limit, instead of only ending with 137. A docker that cannot limit memory is named
   once, and the run goes on.
 
 ## 0.96.0

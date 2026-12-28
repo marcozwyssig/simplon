@@ -17,7 +17,6 @@ today, and the pair is measured rather than assumed (#51): netctl (`orchestrator
 """
 from __future__ import annotations
 
-import functools
 import json
 import os
 import platform
@@ -687,30 +686,54 @@ def container_name(product: str) -> str:
     return f"simplon-{safe}-{uuid.uuid4().hex[:12]}"
 
 
-@functools.cache
-def machine_memory() -> int:
-    """The bytes a kernel-started container may use, or 0 for no limit (si#1428). Asked once per process.
+#: What docker answered `machine_memory`, kept for the process; None while it has not.
+_memory: int | None = None
+_memory_lock = threading.Lock()
+#: Whether this process has said that docker gave no answer in time.
+_memory_said = False
 
-    A machine that is itself a container (LXC) has less memory than its host, and a docker container on it is shown the host's: 96 GB on
-    a machine of 12. Java then takes a quarter of that for its heap.
+
+def _aside(said: str) -> None:
+    """A word about the run on STDERR: a container may be started before a command prints, and `manifest show`'s stdout is the YAML."""
+    print(f"simplon: {said}", file=sys.stderr, flush=True)
+
+
+def machine_memory() -> int:
+    """The bytes a kernel-started container may use, or 0 for no limit (si#1428).
+
+    Docker's machine may itself be a container (LXC). It then has less memory than its host, and a docker container on it is shown the
+    host's: 96 GB on a machine of 12. Java then takes a quarter of that for its heap.
 
     DOCKER'S OWN `MemTotal` IS THE NUMBER: it is what the machine the daemon runs on has, so it stays right for a kernel in a container on
     the daemon's socket, where `/proc/meminfo` shows the host's too. The cgroup does not say it (`memory.max` is `max` there).
 
     `sysconf` asks Linux itself, past the file LXC puts in place of `/proc/meminfo`. When it knows of more memory than docker's machine
     has, a container would be shown more; when both are equal (an ordinary machine, a CI runner), nothing is set. The comparison means
-    something only on one and the same Linux, so a docker on another one (Docker Desktop's VM, a remote docker) gets no limit."""
+    something only on one and the same Linux, so a docker on another one (Docker Desktop's VM, a remote docker) gets no limit.
+
+    Docker is asked once per process, by one thread. ONLY AN ANSWER IS KEPT: a question that failed is no "nothing to limit", so the next
+    container asks again. A docker that is not there is the run's own to name; one that is too slow is said here, once."""
+    global _memory, _memory_said
     if sys.platform != "linux":
         return 0
-    asked = run(["docker", "info", "--format", "{{.MemTotal}} {{.MemoryLimit}} {{.KernelVersion}}"], timeout=_LOCAL_LIMIT)
-    has, can, kernel = (*asked.out.split(), "", "", "")[:3] if asked.ok else ("", "", "")
-    if not has.isdecimal() or not 0 < int(has) < os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") or kernel != platform.release():
-        return 0
-    if can != "true":
-        log.warn(f"docker cannot limit a container's memory here, so a container sees more than the {int(has) // 2**20} MiB this machine "
-                 f"has; give a Java tool its own `-Xmx`")
-        return 0
-    return int(has)
+    with _memory_lock:
+        if _memory is not None:
+            return _memory
+        asked = run(["docker", "info", "--format", "{{.MemTotal}} {{.MemoryLimit}} {{.KernelVersion}}"], timeout=_LOCAL_LIMIT)
+        if asked.timed_out and not _memory_said:
+            _memory_said = True
+            _aside(f"docker did not say within {_LOCAL_LIMIT:g} s how much memory its machine has, so a container was started without a "
+                   f"memory limit; the next one asks again")
+        if not asked.ok:
+            return 0
+        has, can, kernel = (*asked.out.split(), "", "", "")[:3]
+        sees = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+        _memory = int(has) if has.isdecimal() and int(has) < sees and kernel == platform.release() else 0
+        if _memory and can != "true":
+            _aside(f"docker cannot limit a container's memory here, so a container sees more than the {_memory // 2**20} MiB docker's "
+                   f"machine has; give a Java tool its own `-Xmx`")
+            _memory = 0
+        return _memory
 
 
 def lifecycle_args(name: str, product: str, instance: str = "") -> list[str]:
@@ -730,12 +753,12 @@ def lifecycle_args(name: str, product: str, instance: str = "") -> list[str]:
     the caller resolved one - `toolchain:run` resolves it only for a cache volume (si#105), and inventing
     it here would refuse every fresh product on an `instance:` section it does not have.
 
-    `--memory` is `machine_memory`'s, where it has one (si#1428). Alone, so a container may swap as much again: without a limit it could
-    swap as well, and a run that needs it stays green.
+    `--memory` is `machine_memory`'s, where it has one (si#1428). `--memory-swap -1` leaves swap as it is without a limit: alone,
+    `--memory` limits it too, and a docker that cannot count swap warns at every start.
     """
     memory = machine_memory()
     return ["--init",
-            *(["--memory", str(memory)] if memory else []),
+            *(["--memory", str(memory), "--memory-swap", "-1"] if memory else []),
             *(["--name", name] if name else []),
             "--label", f"{RUN_LABEL}={product}",
             *(["--label", f"{INSTANCE_LABEL}={instance}"] if instance else [])]
@@ -930,16 +953,27 @@ def _say_out_of_memory(name: str, started: float) -> None:
     """Say that a process in the container `name` was ended because memory ran out (si#1428), where the kernel set a limit.
 
     ASKED OF DOCKER'S EVENTS and not read off the exit code: 137 is every SIGKILL, and a tool whose child was ended exits with a code of
-    its own. The container is gone by now (`--rm`), and the event stays. Linux counts the machine's own memory running out the same way,
-    so the sentence names the limit and claims no more. A docker that does not answer leaves it unsaid."""
-    limit = machine_memory()
+    its own. The container is gone by now (`--rm`), and the events stay. Linux counts the machine's own memory running out the same way,
+    so the sentence names the limit and claims no more.
+
+    DOCKER MISSES ITS OWN `oom` when the container ends with the victim: 7 of 40 runs, measured, and asking later finds none either. Its
+    `die` with a 137 is there, so that one is named with memory as a possible reason and not as the reason. It can still stay unsaid: docker keeps
+    its last 256 events only, and may not answer."""
+    limit = _memory
     if not limit:
         return
     asked = run(["docker", "events", "--since", f"{started:.3f}", "--until", f"{time.time():.3f}", "--filter", f"container={name}",
-                 "--filter", "event=oom", "--format", "{{.Action}}"], timeout=_LOCAL_LIMIT)
-    if asked.ok and "oom" in asked.out:
-        log.warn(f"memory ran out in the container {name}, and Linux ended a process in it. The container may use {limit // 2**20} MiB, "
-                 f"what this machine has. Give the tool less (Java: `-Xmx`), run less beside it, or give the machine more")
+                 "--filter", "event=oom", "--filter", "event=die", "--format", '{{.Action}} {{index .Actor.Attributes "exitCode"}}'],
+                timeout=_LOCAL_LIMIT)
+    events = [line.split() for line in asked.out.splitlines()] if asked.ok else []
+    if ["oom"] in events:
+        what = f"Linux ended a process in the container {name} because memory ran out."
+    elif ["die", "137"] in events:
+        what = f"the container {name} ended with 137, a SIGKILL, and docker gives no reason. Memory may have run out."
+    else:
+        return
+    _aside(f"{what} The container may use {limit // 2**20} MiB, what docker's machine has. Give the tool less "
+           f"(Java: `-Xmx`), run less beside it, or give the machine more")
 
 
 @contextmanager
