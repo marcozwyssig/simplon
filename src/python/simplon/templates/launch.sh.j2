@@ -78,7 +78,7 @@ _install_due() {
 
 # WITH A LOCK AN INSTALL STARTS FROM NOTHING (si#1403), so that what stands in $1 is what the lock names. The rest of the
 # arguments is the command that asks first: {{ hashed }} means that this very lock was installed there (.deps-hashed holds a copy of it),
-# only the files are newer, and the stamp has its new time; 0 means make room; all else said why nothing is touched.
+# only the files are newer, so $1 stays; 0 means make room; all else said why nothing is touched.
 _make_room() {
     local place="$1" rc=0
     shift
@@ -459,7 +459,6 @@ if [ "$DELIVERY_ROUTE" = container ]; then
             "$ORCH_IN_SRC/requirements.txt" "$ORCH_IN_SRC/{{ lock }}" "$WRITES_LOCK" /src/build/container/python
     fi
     if _install_due "$CDEPS"; then
-        rm -f "$CDEPS/.deps-stamp" "$CDEPS/.deps-hashed"
         mkdir -p "$CDEPS"
         # IN THE BACKGROUND, WITH A TRAP THAT HANDS THE SIGNAL ON (si#416). In the foreground, measured: a
         # SIGTERM to this shell killed the shell alone and left the install's client and container running
@@ -645,7 +644,6 @@ fi
 # Reinstall only when requirements.txt or its lock is newer than the last successful
 # install. Without the stamp every invocation pays a pip resolve.
 if _install_due "$VENV"; then
-    rm -f "$VENV/.deps-stamp" "$VENV/.deps-hashed"
     # THE NETWORK'S PACKAGE SERVER FIRST (si#1053), when this machine names one in DELIVERY_NEXUS_URL: the
     # wrapper loads one file from it as pip would, and starts pip with that index, or says why not and starts
     # it as it is. A PIP_INDEX_URL of the caller's own wins and is not asked about.

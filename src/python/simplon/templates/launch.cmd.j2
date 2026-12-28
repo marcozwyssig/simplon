@@ -216,17 +216,15 @@ rem pass for an install that is not due.
 python -c "{{ deps_due }}" "%CDEPS%" "%REQ%" "%LOCK%" 2>nul || (
     rem si#1403: with a lock into an empty directory, so that what stands there is what the lock names; what the image itself
     rem brings is there either way. Asked first: {{ hashed }} means that this very lock was installed there and only the files are
-    rem newer, so nothing is to do; 0 means make room; all else said why nothing is touched.
-    set "LAUNCH_ROOM=1"
+    rem newer, so it stays; 0 means make room; all else said why nothing is touched.
     if exist "%LOCK%" if exist "%CDEPS%" (
+        set "LAUNCH_ROOM=1"
         docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "{{ locked }}" "" "{{ product }}" "%ORCH_IN_SRC%/requirements.txt" "%ORCH_IN_SRC%/{{ lock }}" "%WRITES_LOCK%" /src/build/container/python || (
             if errorlevel {{ hashed_and_one }} exit /b 1
             if not errorlevel {{ hashed }} exit /b 1
             set "LAUNCH_ROOM="
         )
-    )
-    if defined LAUNCH_ROOM (
-        if exist "%LOCK%" (
+        if defined LAUNCH_ROOM (
             del /q "%CDEPS%\.deps-hashed" 2>nul
             if exist "%CDEPS%" rmdir /s /q "%CDEPS%"
             if exist "%CDEPS%" (
@@ -234,18 +232,19 @@ python -c "{{ deps_due }}" "%CDEPS%" "%REQ%" "%LOCK%" 2>nul || (
                 exit /b 1
             )
         )
-        del /q "%CDEPS%\.deps-stamp" "%CDEPS%\.deps-hashed" 2>nul
-        set "LAUNCH_HOW=.deps-stamp"
-        if not exist "%CDEPS%" mkdir "%CDEPS%"
-        docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "{{ locked }}" "{{ pip_index }}" "{{ product }}" "%ORCH_IN_SRC%/requirements.txt" "%ORCH_IN_SRC%/{{ lock }}" "%WRITES_LOCK%" /src/build/container/python pip install --user -q --disable-pip-version-check --root-user-action=ignore --no-warn-script-location || (
-            if errorlevel {{ hashed_and_one }} exit /b 1
-            if not errorlevel {{ hashed }} exit /b 1
-            set "LAUNCH_HOW=.deps-hashed"
-        )
-        rem si#366: a simplon the install put over the image's own would run instead of it, silently.
-        docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "{{ userbase_check }}" /src/build/container/python "{{ orch_dir_win }}\requirements.txt" "deploy\image\image.pin" "{{ product }}" || exit /b 2
-        docker run %DOCKER_ARGS% %DOCKER_ENV% -e LAUNCH_HOW "%KERNEL_IMAGE%" python -c "{{ stamp }}" /src/build/container/python || exit /b 1
     )
+)
+python -c "{{ deps_due }}" "%CDEPS%" "%REQ%" "%LOCK%" 2>nul || (
+    set "LAUNCH_HOW=.deps-stamp"
+    if not exist "%CDEPS%" mkdir "%CDEPS%"
+    docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "{{ locked }}" "{{ pip_index }}" "{{ product }}" "%ORCH_IN_SRC%/requirements.txt" "%ORCH_IN_SRC%/{{ lock }}" "%WRITES_LOCK%" /src/build/container/python pip install --user -q --disable-pip-version-check --root-user-action=ignore --no-warn-script-location || (
+        if errorlevel {{ hashed_and_one }} exit /b 1
+        if not errorlevel {{ hashed }} exit /b 1
+        set "LAUNCH_HOW=.deps-hashed"
+    )
+    rem si#366: a simplon the install put over the image's own would run instead of it, silently.
+    docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "{{ userbase_check }}" /src/build/container/python "{{ orch_dir_win }}\requirements.txt" "deploy\image\image.pin" "{{ product }}" || exit /b 2
+    docker run %DOCKER_ARGS% %DOCKER_ENV% -e LAUNCH_HOW "%KERNEL_IMAGE%" python -c "{{ stamp }}" /src/build/container/python || exit /b 1
 )
 
 docker run %DOCKER_ARGS% %DOCKER_ENV% %DOCKER_PASS% "%KERNEL_IMAGE%" python -u -m %LAUNCH_MODULE% %* & exit /b
@@ -373,7 +372,6 @@ rem install would then go into.
 rem It goes through the network's package server when DELIVERY_NEXUS_URL names one that gives a file (si#1053).
 rem Due, too, when the lock is newer, or is there and something came in by version (si#1403).
 python -c "{{ deps_due }}" "%VENV%" "%REQ%" "%LOCK%" || (
-    del /q "%VENV%\.deps-stamp" "%VENV%\.deps-hashed" 2>nul
     rem Set before the install: in a .cmd file `set` itself puts ERRORLEVEL back to 0.
     set "LAUNCH_HOW=.deps-stamp"
     rem si#757: without the declared names, which reach the kernel's process only, as in the container.

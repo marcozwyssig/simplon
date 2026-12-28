@@ -287,12 +287,13 @@ OLDEST = tuple(int(part) for part in pythonlock.PYTHONS[0].split("."))
 #: `# read` lines (`pythonlock.digest`) are not the files of this checkout installs nothing. `support launchers` alone gets
 #: past that, by version, because it is what writes the lock and needs a kernel to run. pip asks for no checksum of a package
 #: that is there already, and takes none away, so A LAUNCHER WITH A LOCK INSTALLS INTO AN EMPTY PLACE. Each kind of install has
-#: a stamp of its own, both go before either starts, and one by version, by an older launcher too, makes the next one due. The
+#: a stamp of its own, both go before pip starts, and one by version, by an older launcher too, makes the next one due. The
 #: second pip puts in what has no checksum, a tree of the checkout; `--no-index` holds it to that, so a package the lock
 #: forgot is red. Same constraints as USERBASE_CHECK. argv: `PIP_INDEX`, product, requirements.txt, the lock, '1' for `support
 #: launchers`, the place the packages go to, and pip's own command as far as its options. WITHOUT A COMMAND IT IS ASKED BEFORE
-#: THE PLACE IS EMPTIED: HASHED when the lock fits and is, byte for byte, the one in the place's `.deps-hashed`, whose
-#: time it renews; 0 when the place has to be made new; 1, with the reason, for a lock that does not fit or a Python too old.
+#: THE PLACE IS EMPTIED: HASHED when the lock fits and is, byte for byte, the one in the place's `.deps-hashed`, so the place
+#: is kept. The lock knows a tree of the checkout by its project files alone and not by its code, so with a tree the stamp stays
+#: old, and the call with pip that follows runs the second pip only; without one the stamp has its new time and nothing follows; 0 when the place has to be made new; 1, with the reason, for a lock that does not fit or a Python too old.
 LOCKED = (
     "import hashlib,os,signal,subprocess,sys; from pathlib import Path as P; signal.signal(2,signal.SIG_DFL); "
     "through,prod,req,lock,writes,place=sys.argv[1:7]; cmd=sys.argv[7:]; again='./'+prod+'.sh support launchers'; "
@@ -308,26 +309,27 @@ LOCKED = (
     "there and off and not writes and (tell(lock+' was not written for '+off[0]+' as it is now, so nothing is installed. Run '"
     "+again+', which writes it again, look at what changed, and commit both'),sys.exit(1)); "
     "mark=lambda n: os.path.join(place,n); "
-    "cmd or off or os.path.isfile(mark('.deps-stamp')) or not os.path.isfile(mark('.deps-hashed')) "
-    "or not P(mark('.deps-hashed')).read_bytes()==raw "
-    f"or (os.utime(mark('.deps-hashed')),sys.exit({HASHED})); "
+    "stamps=[n for n in map(mark,('.deps-stamp','.deps-hashed')) if os.path.isfile(n)]; "
+    "keep=there and not off and stamps==[mark('.deps-hashed')] and P(stamps[0]).read_bytes()==raw; "
+    "trees=[p for s,p in read if os.path.basename(p) in ('pyproject.toml','setup.py')]; "
+    f"keep and not cmd and (trees or os.utime(stamps[0]),sys.exit({HASHED})); "
     f"cmd or min(sys.version_info[:2],{OLDEST})=={OLDEST} or (tell(sys.executable+' is '"
     "+'.'.join(str(n) for n in sys.version_info[:2])+', and simplon needs Python "
     f"{'.'.join(map(str, OLDEST))} or newer, so no new environment is made and nothing was removed. Put a newer one first on "
     "PATH'),sys.exit(1)); "
-    "cmd or sys.exit(0); "
+    "cmd or sys.exit(0); keep or [os.remove(n) for n in stamps]; "
     "there or tell('there is no '+lock+', so pip installs by version and not by checksum. '+again+' writes it; commit it'); "
     "there and off and tell(lock+' was not written for '+off[0]+' as it is now, so this one command runs with packages "
     "installed by version, and writes it again'); "
     "there and not off or sys.exit(pip('-r',req)); "
-    f"P(mark('{INSTALLING}')).write_bytes(raw); code=pip('--require-hashes','-r',mark('{INSTALLING}')); "
+    f"P(mark('{INSTALLING}')).write_bytes(raw); code=0 if keep else pip('--require-hashes','-r',mark('{INSTALLING}')); "
     f"code and not code=={BAD_ADDRESS} and tell('nothing was installed: a package named above has other bytes than '+lock+' "
     "says. Do not write that file again to get past it: find out first where those bytes come from' if "
     "'DO NOT MATCH THE HASHES' in ''.join(heard) else 'pip did not install what '+lock+' names, for the reason above. The head "
     "of that file says which platforms and versions of Python it is for'); "
     "code and sys.exit(code); "
-    "code=subprocess.call([*cmd,'--no-index','--no-deps','--no-build-isolation','-r',req]); "
-    "code and tell(lock+' does not hold everything '+req+' asks for. Run '+again+', which writes it again'); "
+    "code=0 if keep and not trees else subprocess.call([*cmd,'--no-index','--no-deps','--no-build-isolation','-r',req]); "
+    "code and tell('a package of the checkout was not installed, for the reason above' if keep else lock+' does not hold everything '+req+' asks for. Run '+again+', which writes it again'); "
     f"sys.exit(code or {HASHED})"
 )
 

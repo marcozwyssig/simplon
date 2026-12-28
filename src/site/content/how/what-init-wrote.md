@@ -114,7 +114,8 @@ the lock and run the command.
 
 - **It installs exactly what the lock names**, into an empty environment: when the lock is new or changed, the venv is made again,
   which takes some seconds, and a package the lock no longer names is gone. When only the files are newer, after a `git switch`
-  and back or with a venv from a cache, it is kept, and no network is needed. On the container route that is
+  and back or with a venv from a cache, it is kept, and no network is needed. A package of the checkout (`./libs/own`) is then installed again, since its code may be
+  another. On the container route that is
   `build/container/python`. What the kernel image brings itself stays there under it: a package it has in the version the lock names is taken
   from the image and not loaded, so its checksum is the image's and not the lock's.
 - **It checks each package it loads.** One package with other bytes, from PyPI, from a `PIP_INDEX_URL` or from the

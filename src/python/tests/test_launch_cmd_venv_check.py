@@ -235,7 +235,7 @@ def test_an_install_that_ended_with_anything_but_its_two_good_codes_does_not_cou
         assert 'set "LAUNCH_HOW=.deps-stamp"' in lines[at - 6:at]
     # and a check that crashed means that an install is due
     due = [line for line in lines if "getmtime" in line]
-    assert len(due) == 3 and all(line.endswith("|| (") for line in due)
+    assert len(due) == 4 and all(line.endswith("|| (") for line in due)
 
 
 @pytest.mark.parametrize(("lock", "stamps", "due"), [

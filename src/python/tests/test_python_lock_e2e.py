@@ -189,6 +189,8 @@ def test_an_environment_made_by_the_same_lock_is_kept_and_needs_no_index(index, 
     _aged(product, what)
     index.down = True
     index.asked.clear()
+    # a pip that is asked for these packages again would miss this one
+    shutil.rmtree(next((product / BLOCK / ".venv").rglob("aa-1.0.dist-info")))
 
     # act
     done = _run(product, "help")
@@ -198,6 +200,77 @@ def test_an_environment_made_by_the_same_lock_is_kept_and_needs_no_index(index, 
     assert index.asked == [] and (product / BLOCK / ".venv/mine").exists()
     stamp = (product / BLOCK / ".venv/.deps-hashed").stat().st_mtime
     assert all(stamp >= (product / BLOCK / name).stat().st_mtime for name in ("requirements.txt", "requirements.lock"))
+
+
+#: The build of a package of the checkout, with nothing to load for it.
+_BACKEND = """
+import pathlib, zipfile
+def build_wheel(into, config_settings=None, metadata_directory=None):
+    name = "own-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(pathlib.Path(into, name), "w") as wheel:
+        wheel.write("own.py")
+        wheel.writestr("own-1.0.dist-info/METADATA", "Metadata-Version: 2.1\\nName: own\\nVersion: 1.0\\n")
+        wheel.writestr("own-1.0.dist-info/WHEEL", "Wheel-Version: 1.0\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n")
+        wheel.writestr("own-1.0.dist-info/RECORD", "")
+    return name
+"""
+
+
+def _tree(root) -> Path:
+    tree = root / "libs/own"
+    tree.mkdir(parents=True)
+    (tree / "own.py").write_text("HERE = 'before'\n", encoding="utf-8")
+    (tree / "backend.py").write_text(_BACKEND, encoding="utf-8")
+    (tree / "pyproject.toml").write_text(
+        '[build-system]\nrequires = []\nbuild-backend = "backend"\nbackend-path = ["."]\n', encoding="utf-8")
+    return tree
+
+
+@pytest.fixture
+def own(product):
+    """A package of the checkout, copied into the environment and not linked."""
+    tree = _tree(product)
+    _ask(product, "simplon==9.0\naa==1.0\n./libs/own\n")
+    _write_lock(product)
+    done = _run(product, "help")
+    assert done.returncode == 0, done.stderr
+    return tree
+
+
+def _installed(root) -> str:
+    return next((root / BLOCK / ".venv").rglob("own.py")).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("what", ["switched", "restored"])
+def test_a_package_of_the_checkout_is_installed_as_it_is_now_into_an_environment_that_is_kept(index, few, product, own, what):
+    # arrange: other code under the same version number, and nothing else
+    (product / BLOCK / ".venv/mine").touch()
+    (own / "own.py").write_text("HERE = 'after'\n", encoding="utf-8")
+    _aged(product, what)
+    index.down = True
+
+    # act
+    done = _run(product, "help")
+
+    # assert
+    assert (done.returncode, done.stdout) == (0, "ran help with aa 1.0\n"), done.stderr
+    assert _installed(product) == "HERE = 'after'\n" and (product / BLOCK / ".venv/mine").exists()
+    stamp = (product / BLOCK / ".venv/.deps-hashed").stat().st_mtime
+    assert all(stamp >= (product / BLOCK / name).stat().st_mtime for name in ("requirements.txt", "requirements.lock"))
+
+
+def test_a_package_of_the_checkout_that_does_not_build_ends_the_run_every_time(index, few, product, own):
+    # arrange
+    stamp = product / BLOCK / ".venv/.deps-hashed"
+    (own / "backend.py").write_text("raise SystemExit('broken')\n", encoding="utf-8")
+    _aged(product, "restored")
+
+    # act
+    runs = [_run(product, "help") for _ in range(2)]
+
+    # assert
+    assert all(run.returncode == 1 and "of the checkout was not installed" in run.stderr for run in runs)
+    assert stamp.stat().st_mtime == 1 and _installed(product) == "HERE = 'before'\n"
 
 
 def _with(tools: Path, name: str, text: str) -> str:
@@ -421,7 +494,8 @@ def test_the_container_route_installs_by_the_same_file(tmp_path, few):
     assert bootstrap.main(["init", name, "--dir", str(tmp_path), "--launchers-only"]) == 0
     (tmp_path / "deploy/image").mkdir(parents=True, exist_ok=True)
     (tmp_path / "deploy/image/image.pin").write_text(f"{KERNEL}\n", encoding="utf-8")
-    (tmp_path / BLOCK / "requirements.txt").write_text("iniconfig==2.1.0\n", encoding="utf-8")
+    (tmp_path / BLOCK / "requirements.txt").write_text("iniconfig==2.1.0\n./libs/own\n", encoding="utf-8")
+    tree = _tree(tmp_path)
     lock, block = tmp_path / BLOCK / "requirements.lock", tmp_path / "build/container/python"
 
     # a docker that gives the lock another line as soon as the install ended
@@ -446,7 +520,8 @@ exit $rc
     hashed, hashed_stamps, left = launch(), stamps(), (block / "left").exists()
     (block / "kept").touch()
     os.utime(block / ".deps-hashed", (1, 1))
-    again, kept = launch(), (block / "kept").exists()
+    (tree / "own.py").write_text("HERE = 'after'\n", encoding="utf-8")
+    again, kept, own = launch(), (block / "kept").exists(), next(block.rglob("own.py")).read_text(encoding="utf-8")
     before = lock.read_bytes()
     os.utime(block / ".deps-hashed", (1, 1))
     lock.write_bytes(before + b"# one\n")
@@ -461,7 +536,8 @@ exit $rc
     assert hashed.returncode == 0 and hashed.stderr == "", hashed.stderr
     assert "ran with /src/build/container/python/" in plain.stdout and hashed.stdout == plain.stdout
     assert (plain_stamps, hashed_stamps, left) == ([".deps-stamp"], [".deps-hashed"], False)
-    assert again.returncode == 0 and again.stdout == plain.stdout and kept
+    assert again.returncode == 0 and again.stdout == plain.stdout and kept, again.stderr
+    assert own == "HERE = 'after'\n"
     assert changed.returncode == 0 and stamp == before + b"# one\n" and text.endswith("# one\n# another\n"), changed.stderr
     assert stopped.returncode == 1 and stopped.stdout == "" and "iniconfig==2.1.0 from" in stopped.stderr
     assert "has other bytes than" in stopped.stderr and stamps() == []
