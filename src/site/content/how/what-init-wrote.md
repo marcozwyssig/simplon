@@ -113,7 +113,8 @@ the lock and run the command.
 **What the launcher does with it**, on both routes, whenever it has something to install:
 
 - **It installs exactly what the lock names**, into an empty environment: when the lock is new or changed, the venv is made again,
-  which takes some seconds, and a package the lock no longer names is gone. On the container route that is
+  which takes some seconds, and a package the lock no longer names is gone. When only the files are newer, after a `git switch`
+  and back or with a venv from a cache, it is kept, and no network is needed. On the container route that is
   `build/container/python`. What the kernel image brings itself stays there under it: a package it has in the version the lock names is taken
   from the image and not loaded, so its checksum is the image's and not the lock's.
 - **It checks each package it loads.** One package with other bytes, from PyPI, from a `PIP_INDEX_URL` or from the
@@ -123,6 +124,9 @@ the lock and run the command.
   that only moves the pin gets a red build and not packages nobody looked at. That command alone still runs then, with packages installed by
   version, since it is what writes the lock. The next command installs again, by checksum. A comment or an empty line is no change.
 - **Without a lock it installs by version, as before**, and says so in one line when it installs.
+
+Two launchers started at once in one checkout, when an install is due, can get in each other's way, and one of them then fails with
+an error; the next run is right.
 
 `support launchers --check` is red when the lock does not fit, and so is `test generated` when the manifest names the file:
 
