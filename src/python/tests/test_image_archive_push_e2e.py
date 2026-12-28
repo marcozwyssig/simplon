@@ -22,7 +22,6 @@ import base64
 import json
 import os
 import shutil
-import socket
 import subprocess
 import time
 import urllib.request
@@ -36,6 +35,7 @@ import yaml
 from typer.testing import CliRunner
 
 from conftest import docker_is_usable
+from freeport import free
 from simplon import cli
 from simplon.kernel.run import run
 from simplon.manifest import artifactsection, catalogue as catalogue_mod, context, load as manifest_mod
@@ -86,12 +86,6 @@ ci:
         task: "release:image"
         consumes: {{ image: hello-image, archive: hello-oci, evidence: [hello-checked] }}
 """
-
-
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
 
 
 def _checkout(root: Path, name: str, registry: str) -> ProductContext:
@@ -163,7 +157,7 @@ def _run_steps(steps: list[dict], cwd: Path, temp: Path) -> None:
 
 @pytest.fixture
 def registry() -> Iterator[str]:
-    port = _free_port()
+    port = free()
     container = f"si1094-registry-{RUN}"
     started = run(["docker", "run", "-d", "--rm", "--name", container, "-p", f"127.0.0.1:{port}:5000",
                    REGISTRY_IMAGE])
