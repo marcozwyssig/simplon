@@ -195,16 +195,25 @@ support typeOf simplon.pipeline.CatalogueGroup {
       task = simplon.catalogue.support_workflows
     }
   }
-  // `support runner` (si#1194, Marco 2026-12-14): the shelf for the `runner:*` tasks a CI host needs. DECLARED
-  // WITH HELP AND NO COMMAND, and that is si#327's reasoning one level up: these tasks grant sudo, restart the
-  // docker engine or register an emulator, and no host command appears in a CLI that did not ask for it. A
-  // product that runs CI on its own hosts places the members it needs here (`support runner disk-preflight`);
-  // the derived workflows call them by the words the product chose. Not `support ci`: `ci` is already the
+  // `support runner` (si#1194, Marco 2026-12-14): the shelf for the `runner:*` tasks a CI host needs. Those that
+  // grant sudo, restart the docker engine or register an emulator are NOT PLACED, and that is si#327's reasoning one
+  // level up: no command that changes the host appears in a CLI that did not ask for it. A product that runs CI on
+  // its own hosts places the members it needs here (`support runner disk-hygiene`).
+  // THE TWO IN-JOB HALVES ARE PLACED (si#1437): they need no privilege, and the workflows are the kernel's, so the
+  // cleanup around their jobs must not wait for a product to write two lines. Unplaced, a machine ran full with the
+  // comment naming both lines in its workflows. A product that placed one under a name of its own keeps that name
+  // alone (`treeform.yield_shelves`), and the derived workflows call it by the words the product chose. Not `support ci`: `ci` is already the
   // transparent area over build, test and release. The one nested group a namespace is bound to: a `runner:`
   // task placed outside it is refused (`treeform.NAMESPACE_SHELVES`, the PLACEMENT OR FAMILY rule above).
   group runner typeOf simplon.pipeline.CatalogueGroup {
     help = "Set up and check a CI host"
     shelf = true
+    command disk_preflight typeOf simplon.pipeline.CatalogueCommand {
+      task = simplon.catalogue.runner_disk_preflight
+    }
+    command disk_cleanup typeOf simplon.pipeline.CatalogueCommand {
+      task = simplon.catalogue.runner_disk_cleanup
+    }
   }
   group git typeOf simplon.pipeline.CatalogueGroup {
     help = "Commit, push and tidy the repository"

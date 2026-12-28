@@ -869,10 +869,10 @@ docker engine, which kills every container on the machine, and that is not somet
 appearing in a CLI they did not ask for it in.
 
 The other two run inside a job and need no privilege at all. `runner:disk-preflight` refuses to start
-work on a machine that cannot finish it; `runner:disk-cleanup` hands back what a run took, whatever
-that run decided. They are offered rather than placed because a product on a GitHub-hosted runner has no
-use for either - the machine is destroyed after every job - and a generated workflow places them for the
-product automatically when its runner kind says the disk survives. That is the one place in this catalogue
+work on a machine that cannot finish it; `runner:disk-cleanup` hands back what jobs left there more than a day
+ago, whatever the run decided. They are placed in every product (si#1437), because the workflows that call
+them are the kernel's: a generated job has both when its runner kind says the disk survives, and none on a
+GitHub-hosted runner, whose machine is destroyed after every job. That is the one place in this catalogue
 where the KIND OF MACHINE, not the manifest, decides whether a command ends up in a pipeline.
 
 `runner:docker-preflight` (si#623) is the third in-job half and goes first: it runs a pinned container

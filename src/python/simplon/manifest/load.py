@@ -1000,9 +1000,11 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # says nothing about groups at all - and an unconditional lock against an empty kernel tree would
     # reject every group any manifest could possibly declare, which is a rule about nothing enforced over
     # everything. The kernel's own catalogue declares all six, so every real product is locked.
+    catalogue_tasks = getattr(catalogue, "tasks", {}) or {}
+    kernel_tree = treeform.yield_shelves(kernel_tree, tree, product_tasks=product_tasks, catalogue_tasks=catalogue_tasks)
     merged = treeform.merge(kernel_tree, tree,
                             product_tasks=product_tasks,
-                            catalogue_tasks=getattr(catalogue, "tasks", {}) or {},
+                            catalogue_tasks=catalogue_tasks,
                             locked=bool(catalogue_groups))
     # The transparent level folded away (si#344): from here on `merged` holds `build`, `deploy`, ...
     # where the tree holds `ci.build`, `cd.deploy`, and every path below is the one the CLI has always

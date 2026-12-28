@@ -1,0 +1,97 @@
+"""The two in-job disk commands are the kernel's to place (si#1437): every product has them, a product that placed one
+under a name of its own keeps that name alone, and a name taken by something else is said at load."""
+from __future__ import annotations
+
+import pytest
+import yaml
+
+from simplon.manifest import catalogue as catalogue_mod
+from simplon.manifest import load as manifest_mod
+from simplon.tasks import workflowgen
+
+_PRODUCT = """
+tasks:
+  suite: {{ impl: "simplon.test_impls:nullary", help: "Run every test." }}
+{tasks}
+ci:
+  test:
+    commands:
+      all: {{ task: suite }}
+{support}
+"""
+_JOB = """
+workflows:
+  ci:
+    exception: "a test fixture"
+    on: [push]
+    jobs:
+      build:
+        runner: { kind: self-hosted-debian, labels: my-runner }
+        steps:
+          - command: test all
+"""
+
+
+def _load(commands: str = "", tasks: str = ""):
+    support = f"support:\n  groups:\n    runner:\n      commands:\n{commands}" if commands else ""
+    return manifest_mod.load(_PRODUCT.format(support=support, tasks=tasks), catalogue=catalogue_mod.load())
+
+
+def _shelf(manifest) -> list[str]:
+    return sorted(manifest.commands.get("support.runner", {}))
+
+
+def _steps(manifest) -> list[dict]:
+    parsed = workflowgen.parse(yaml.safe_load(_JOB))
+    text = "".join(workflowgen.render(w, manifest=manifest, product="sample", source="sample.yaml", artifacts={}) for w in parsed)
+    return yaml.safe_load(text)["jobs"]["build"]["steps"]
+
+
+def test_a_product_that_wrote_nothing_has_both_commands():
+    assert _shelf(_load()) == ["disk-cleanup", "disk-preflight"]
+
+
+def test_a_product_that_wrote_nothing_gets_both_steps_on_a_machine_that_outlives_the_job():
+    steps = _steps(_load())
+    runs = [step.get("run", "") for step in steps]
+    assert "exec ./sample.sh support runner disk-preflight" in runs
+    assert steps[-1] == {"if": "always()", "continue-on-error": True,
+                         "run": "exec ./sample.sh support runner disk-cleanup"}
+
+
+def test_a_product_that_wrote_the_kernels_own_names_has_each_once():
+    manifest = _load('        disk-preflight: { task: "runner:disk-preflight" }\n'
+                     '        disk-cleanup: { task: "runner:disk-cleanup" }\n')
+    assert _shelf(manifest) == ["disk-cleanup", "disk-preflight"]
+
+
+def test_a_product_that_named_one_itself_keeps_its_name_and_gets_no_second_command():
+    manifest = _load('        room: { task: "runner:disk-preflight" }\n')
+    assert _shelf(manifest) == ["disk-cleanup", "room"]
+    runs = [step.get("run", "") for step in _steps(manifest)]
+    assert "exec ./sample.sh support runner room" in runs
+    assert not any("disk-preflight" in run for run in runs)
+
+
+def test_a_task_of_the_products_own_over_the_kernels_body_counts_as_its_name():
+    manifest = _load("        room: { task: my-room }\n",
+                     tasks='  my-room: { impl: "simplon.tasks.cidisk:preflight", help: "Is there room?" }')
+    assert _shelf(manifest) == ["disk-cleanup", "room"]
+
+
+def test_the_name_taken_by_another_body_is_said_at_load():
+    with pytest.raises(ValueError, match=r"'support runner disk-cleanup' redeclares `task:` from "
+                                         r"'runner:disk-cleanup' to 'suite'.*override: true"):
+        _load("        disk-cleanup: { task: suite }\n")
+
+
+def test_the_name_is_free_once_the_product_placed_the_kernels_task_under_another():
+    manifest = _load('        disk-cleanup: { task: suite }\n        give-back: { task: "runner:disk-cleanup" }\n')
+    assert _shelf(manifest) == ["disk-cleanup", "disk-preflight", "give-back"]
+    assert _steps(manifest)[-1]["run"] == "exec ./sample.sh support runner give-back"
+
+
+def test_a_refined_help_line_beside_a_second_name_keeps_both():
+    """`disk-cleanup: { help: ... }` refines the kernel's command, so taking that away would leave it without a body."""
+    manifest = _load('        disk-cleanup: { help: "Tidy up" }\n        tidy: { task: "runner:disk-cleanup" }\n')
+    assert _shelf(manifest) == ["disk-cleanup", "disk-preflight", "tidy"]

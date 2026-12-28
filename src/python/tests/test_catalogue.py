@@ -776,7 +776,9 @@ def test_the_shipped_catalogue_places_the_general_commands_and_nothing_that_need
     # section 9), and si#858 turns the missing section into the derived case.
     # `vcs:submodules` was here until si#1387: most products have no submodule, and a command for nothing.
     # `support:firn-editor` (si#930) was here until si#1061: a product without firn had a command for nothing.
-    assert placed == {"vcs:commit", "vcs:push", "vcs:prune-branches", "vcs:clean",
+    # `runner:disk-preflight` and `runner:disk-cleanup` (si#1437): a generated job on a machine that outlives it calls
+    # both, and they need no privilege and no product data.
+    assert placed == {"runner:disk-preflight", "runner:disk-cleanup", "vcs:commit", "vcs:push", "vcs:prune-branches", "vcs:clean",
                       "vcs:auth-scopes", "support:install", "support:completion", "support:migrate",
                       "support:model", "support:model-show", "support:model-migrate",
                       "support:claude-plugins", "support:claude-md", "support:toolchain",

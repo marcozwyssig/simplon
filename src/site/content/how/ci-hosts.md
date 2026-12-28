@@ -20,8 +20,9 @@ not find commands in its CLI that change who may become root or restart a docker
 
 ## Where they live: `runner:*` under `support runner`
 
-The six tasks on this page are the `runner:*` coordinates (si#1194). The catalogue declares the group
-`support runner` with its help and no command, and a product places the members its hosts need there:
+The six tasks on this page are the `runner:*` coordinates (si#1194). Every product has two of them without writing
+anything (si#1437): `support runner disk-preflight` and `support runner disk-cleanup`. A product places the others its
+hosts need beside them:
 
 ```yaml
 support:
@@ -31,15 +32,14 @@ support:
         privileges: { task: "runner:privileges" }
         disk-hygiene: { task: "runner:disk-hygiene" }
         arm64: { task: "runner:arm64" }
-        disk-preflight: { task: "runner:disk-preflight" }
-        disk-cleanup: { task: "runner:disk-cleanup" }
         docker-preflight: { task: "runner:docker-preflight" }
 ```
 
-A product that places none of them has no `support runner` at all, and a `runner:` task placed anywhere
-else (under `test`, say) is refused at load, naming this group as the way out. The command lines on this page assume
-these words; a product that places a task under another name runs it under that name, and a derived
-workflow calls it by the name placed.
+A `runner:` task placed anywhere else (under `test`, say) is refused at load, naming this group as the way out.
+The command lines on this page assume these words; a product that places a task under another name runs it under that
+name, and a derived workflow calls it by the name placed. A product that placed one of the two disk commands before
+keeps what it wrote, and gets no second command when the name was its own. Where something else already has one of the
+two names, the load stops and says so: give yours another name, or write `override: true` beside it to keep it.
 
 Until si#1194 the six were `support:ci-privileges`, `support:ci-disk-hygiene`, `support:ci-arm64`,
 `support:ci-disk-preflight`, `support:ci-disk-cleanup` and `support:ci-docker-preflight`. There is no
@@ -119,18 +119,36 @@ docker buildx ls                       # the simplon builder lists linux/arm64
 ./<product>.sh support runner disk-cleanup      # after them, whatever they decided
 ```
 
-Neither needs a privilege. The preflight reads `df` — not docker, so it works on a runner whose engine is
-installed inside the job — and **refuses** below 15% free, which is the same line as "85% used". A machine
-that cannot finish the work says so in one second instead of eight minutes, with the disk named. A disk it
-could not measure is reported rather than passed over as a healthy one, and does **not** fail the job: a
-preflight that blocked every build because `df` changed its output would cost more than the defect it
-guards.
+Neither needs a privilege.
 
-The cleanup prunes build cache older than a day. There is an age filter because an unfiltered prune on
-every run would trade a full disk for a cold build every time, and there is no `--volumes` anywhere,
-because a runner with a persistent volume would lose it and the loss would look like a bug somewhere else.
+**The preflight** looks at docker's disk, the temporary directory and the workspace, and says one line per disk. It
+**refuses** when one has less than 15% of its space free, or of the files it can hold: a `/tmp` in memory has a size
+and a number of files of its own, and both end in the same `No space left on device`. A machine that cannot finish the
+work says so in one second instead of eight minutes, with the disk, what docker holds and the largest entries. It
+reads `df` and not docker, so it works on a runner whose engine is installed inside the job. A disk it could not
+measure is reported and does **not** fail the job: a preflight that blocked every build because `df` changed its
+output would cost more than the defect it guards.
 
-**A generated workflow places both for you**, when the job's runner kind says the disk survives it:
+**The cleanup** gives back what nobody touched for a day:
+
+| what | which of it | what stays |
+| --- | --- | --- |
+| docker's build cache | of every buildx builder the user has, the engine's own included | a builder on another machine, and one that does not run; both are named |
+| docker's images | dangling ones, so without any tag | every tagged image, every image a container uses, every volume |
+| the temporary directory | what belongs to the job's user and is called `pytest-of-*`, `pip-*`, `simplon-*`, `change-pr-*` or `test-wheel-*` | everything else; the largest are named, so you can decide |
+
+A link is neither followed nor removed. What could not be freed is a warning, and the job keeps its result.
+
+**Several runners on one machine share its docker and its temporary directory.** Only the age keeps their work apart:
+a job that runs now made its cache, its images and its files less than a day ago. So a single job that runs for more
+than a day may lose what it has not touched since then. The daily prune of `disk-hygiene` stays yours to set up,
+because it needs root.
+
+On the launcher's container route the kernel cannot see the machine's temporary directory, so neither command says
+anything about it but that. A runner takes that route only without a `python3`, or when `DELIVERY_ROUTE` asks for it.
+
+**A generated workflow has both without a word from you**, when the job's runner kind says the disk survives it. The
+cleanup is the job's last step and runs whatever the job's outcome:
 
 ```yaml
 jobs:
@@ -140,9 +158,7 @@ jobs:
 
 `github-ubuntu` gets neither, because that machine is destroyed after every job and cannot have the
 problem. A job that writes `runs-on:` itself gets neither either — that spelling says *the machine is
-mine*, and the kernel has no table entry to reason from. If the two coordinates are not placed in the
-command tree, the generated file **says so in a comment** naming what to place: a step calling a command
-that does not exist would fail on the runner with the manifest looking correct.
+mine*, and the kernel has no table entry to reason from.
 
 The preflight stands **after** the checkout, and that is a limit rather than a preference. It is one of the
 product's own commands, and a command needs the checkout it lives in. A checkout is cheap; what the

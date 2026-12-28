@@ -2383,19 +2383,20 @@ accumulates until something fails a long way from the cause. This account's own 
 gate green, then `build image` dying on `E: You don't have enough free space in /var/cache/apt/archives/`,
 and on a second run a step with no log at all and a runner gone offline.
 
-So the disk is measured BEFORE the product's own steps, and given back after them whatever they decided.
-The preflight refuses the job when the docker data filesystem is under {min_free}% free - one second
-instead of eight minutes, and a message that names the disk. The cleanup carries `continue-on-error`
-deliberately: handing space back is not a verdict about this product's code and must not be able to fail a
-run that passed."""
+So the disks are measured BEFORE the product's own steps, and given back after them whatever they decided.
+The preflight refuses the job when docker's disk, the temporary directory or the workspace is under
+{min_free}% free - one second instead of eight minutes, and a message that names the disk. The cleanup takes
+what nobody touched for a day: build cache, dangling images, known names in the temporary directory. It
+carries `continue-on-error` deliberately: handing space back is not a verdict about this product's code and
+must not be able to fail a run that passed."""
 
-#: What the file says INSTEAD when the product has not placed the commands. Not a refusal, and not a
-#: silent omission either - the two things this repository refuses to choose between.
+#: What the file says INSTEAD where a command is missing: the kernel places both (si#1437), so only a product that
+#: put a body of its own under the name gets here. Not a refusal, and not a silent omission either.
 DISK_UNPLACED = """si#327: a {kind} runner's disk fills up, and this job would be given a preflight and a
-cleanup step - except that this product has placed neither command. The kernel will not write a step
-calling a command that does not exist: that fails on the runner with the manifest looking correct.
+cleanup step - except that this product runs a body of its own under the name the kernel places one of them at.
+The kernel will not write a step calling a command that does something else.
 
-To get them, place both coordinates in the command tree and regenerate:
+To get both steps, place what is missing under a name of its own beside the override and regenerate:
 
     {coordinates}
 

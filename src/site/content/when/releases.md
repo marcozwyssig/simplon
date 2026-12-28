@@ -27,8 +27,10 @@ it is the one section held only to existing.
 
 This is M4.7.
 
-**What a product has to do:** nothing, but for two cases:
+**What a product has to do:** write the workflows again (`support github workflows`), and nothing else but for three cases:
 
+- A product whose `support runner` has a command `disk-preflight` or `disk-cleanup` that is not the kernel's is refused with the
+  way out (si#1437): give it another name, or write `override: true` beside it.
 - `cd: site:` is refused (si#1419). Nothing ever read it: strike it, or write the sites under the environment's `sites:`.
 - A product with a firn model that has a website among its artifacts runs `firn fmt` once: `typeOf simplon.vocabulary.Site` is now
   written `typeOf Site`. The old spelling still builds, but the check of the form is red until then. A model
@@ -41,6 +43,10 @@ This is M4.7.
   ([how, and the steps of the move](../../how/manifest/#an-environment-with-several-sites)). A stack that was deployed as `prod-a` before is still
   updated by the same command. `support environments` says which keys a site states itself,
   and which protection of its environment it lost by that.
+- **Every generated workflow cleans up its machine** (si#1437), and the product writes nothing for it. A job on a machine that outlives it
+  starts by looking at docker's disk, the temporary directory and the workspace, and ends by giving back what nobody touched for a day
+  ([what goes and what stays](../../how/ci-hosts/#the-two-halves-that-run-inside-a-job)). Until now it did so only when the product had placed
+  two commands, and it freed one build cache. Run `support github workflows` after the new pin and commit what it writes.
 
 ## 0.97.0
 

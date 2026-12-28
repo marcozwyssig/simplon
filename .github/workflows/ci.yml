@@ -373,11 +373,12 @@ jobs:
       # gate green, then `build image` dying on `E: You don't have enough free space in /var/cache/apt/archives/`,
       # and on a second run a step with no log at all and a runner gone offline.
       #
-      # So the disk is measured BEFORE the product's own steps, and given back after them whatever they decided.
-      # The preflight refuses the job when the docker data filesystem is under 15% free - one second
-      # instead of eight minutes, and a message that names the disk. The cleanup carries `continue-on-error`
-      # deliberately: handing space back is not a verdict about this product's code and must not be able to fail a
-      # run that passed.
+      # So the disks are measured BEFORE the product's own steps, and given back after them whatever they decided.
+      # The preflight refuses the job when docker's disk, the temporary directory or the workspace is under
+      # 15% free - one second instead of eight minutes, and a message that names the disk. The cleanup takes
+      # what nobody touched for a day: build cache, dangling images, known names in the temporary directory. It
+      # carries `continue-on-error` deliberately: handing space back is not a verdict about this product's code and
+      # must not be able to fail a run that passed.
       - id: prepare_disk
         run: exec ./simplon.sh support runner disk-preflight
       - id: leaf_build_wheel
