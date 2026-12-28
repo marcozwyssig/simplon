@@ -3330,6 +3330,48 @@ ci:
   condition instead of `github.event_name == 'pull_request'`. The default branch is `main` here as in every
   derived file. With `workflows: ci:` declared the key is refused, as `main_queue:` is.
 
+**`ci: take_over: true` lets a push to the default branch take over a green run for the same content** (si#1436)
+instead of running every job a second time. It is off until you write it:
+
+```yaml
+ci:
+  trigger: push
+  take_over: true   # false (the default) | true
+```
+
+ci.yml then starts with a job `takeover` on a GitHub-hosted machine, which asks GitHub for such a run. All of
+this must hold, and where anything is missing or unclear the jobs run as they do without the key, and the log of
+`takeover` says why:
+
+- **The content is the same**: the tree id of the two commits, never a message, a time or a branch name.
+- **The run is one of ci.yml in this repository, started by a push or by hand.** A pull request's run does not count: it
+  tests the merge with the base, and GitHub does not say which commit that was. So the key does something under
+  `trigger: push`, or where somebody starts ci.yml by hand on the branch before the merge, and nothing where only pull
+  request runs exist.
+- **The run ended green, and so did every job of today's plan**, each cell of a matrix included. A job that is
+  missing or was skipped is not green.
+- **It is fresh**: none of these jobs started more than 24 hours ago.
+
+A forced push, a push to a `release/v*` branch, a run started by hand and one that is started again always do the work.
+
+**How to tell the two apart.** A run that ran shows its jobs. A run that took over shows them as skipped, and its summary
+says "Taken over, not run again" with a link to the run that did the work; the test report of that run is copied to this one.
+The commit counts as green for a release and for the website, as one that ran does. A run that took over is never taken
+over itself. A merge that `merge: auto` makes starts ci.yml by hand (a dispatch), so it always runs.
+
+**What a takeover does not cover** is everything a verdict depends on besides the content of the commit:
+
+- **The history and the tags.** `test:release-notes` and `test:stale-branch` read them, so they run on every push, in a job
+  `history` where a run was taken over, and red there makes the run red. A command of your own that reads the history, the tags
+  or the date says so with [`after_take_over: true`](#variant-keys-how-a-leaf-runs).
+- **The version of a build.** An image or a package takes its version from the tags (`git describe`), and its
+  commit from `HEAD`. A run that took over built nothing, so it has no such file; a release builds its own as always.
+- **The world outside**: a moving image tag, a package released since, a server a test asks. For up to 24 hours the older
+  answer stands. A command on a [`cadence:`](#variant-keys-how-a-leaf-runs) is the place to notice those.
+- **Caches.** A skipped job saves none, so what ci.yml keeps in the Actions cache is not renewed on the default branch.
+
+With `workflows: ci:` declared the key is refused, as `main_queue:` is.
+
 A leaf with `ci: python:` or
 `ci: platforms:` adds a job of its own beside it ([the variant keys](#variant-keys-how-a-leaf-runs)).
 
@@ -3380,7 +3422,7 @@ packages: write } }`, because only the catalogue's publishing tasks carry their 
 #### Variant keys: how a leaf runs
 
 **`skip:` says whether a leaf runs; `cadence:`, `platforms:`, `python:`, `routes:`, `timeout_minutes:`,
-`emulates:`, `params:` and `env:` under the same `ci:` say how** (si#860, si#863, si#1018). Each is
+`emulates:`, `params:`, `env:` and `after_take_over:` under the same `ci:` say how** (si#860, si#863, si#1018, si#1436). Each is
 read at load, and a value of the wrong shape is refused with the form it should take:
 
 ```yaml
@@ -3479,6 +3521,11 @@ outside the cell would not.
   secret reaches a job through the secrets module (si#833), and so is `DELIVERY_ROUTE` beside `routes:`,
   which would put every cell on one route. It is the one env form: an aggregate's `ci: env:` is the same
   reader, and the env of the one job the aggregate runs in (si#1018).
+- **`after_take_over: true`** is for a product with `ci: take_over: true` ([above](#a-product-with-no-workflows-ci)): the
+  command reads more than the content of the commit, so it runs even where another run was taken over (si#1436). It runs in the
+  job `history` then, and a leaf with cells in its own cells. The catalogue's `test:release-notes` and `test:stale-branch` do
+  so without it. What such a command consumes must come from a command that carries the key too, and the key is refused where
+  nothing reads it: without `take_over: true`, on a `cadence:`, in a gate or on an `after_all` command.
 
 `skip:` beside any of them is refused, since the leaf does not run, save `cadence: tag`, which puts a skipped
 leaf on the tag (si#1098, [above](#a-product-with-no-workflows-ci)). Three pairs are refused on one leaf:
