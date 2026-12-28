@@ -1952,7 +1952,7 @@ def _taking_over(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[
             _job(manifest, data, takeover.HISTORY_JOB, Selection(tuple(marked), ()), runner, labels, kernel, PATH),
             on_takeover=takeover.ONLY))
     _refuse_marks_that_take_from_a_skipped_job(manifest, out)
-    planned = tuple(workflowschema.PlannedJob(job_key=job.key, cells=len(_cell_values(job)[1]) if job.matrix else None)
+    planned = tuple(workflowschema.PlannedJob(job_key=job.key, cells=_cell_values(job)[1] if job.matrix else ())
                     for job in out if job.on_takeover == takeover.SKIPPED)
     hosted, machine = runner_of({})
     return (workflowschema.Job(
@@ -2007,7 +2007,7 @@ def _take_over_job(job: workflowschema.Job) -> workflowgen.Job:
     """The deciding job as the renderer's (si#1436): the script, and the copy of the other run's test report where there is
     one. No checkout and no launcher: nothing here runs the product."""
     assert job.take_over is not None
-    planned = [{"job": each.job_key, "cells": each.cells or 0} for each in job.take_over.planned]
+    planned = [{"job": each.job_key, "cells": list(each.cells)} for each in job.take_over.planned]
     took = f"steps.{takeover.STEP}.outputs"
     steps = [workflowgen.Step(verbatim={
         "name": takeover.NAME, "id": takeover.STEP, "shell": "bash",
@@ -2017,9 +2017,10 @@ def _take_over_job(job: workflowschema.Job) -> workflowgen.Job:
         name, at = workflowgen.RELEASE_ARCHIVE, "taken-over"
         steps += [workflowgen.Step(verbatim=body) for body in (
             {"uses": workflowgen.DOWNLOAD_ACTION, "id": "report", "if": f"{took}.run != ''", "continue-on-error": True,
+             "timeout-minutes": 1,
              "with": {"name": name, "path": at, "run-id": f"${{{{ {took}.run }}}}", "github-token": "${{ github.token }}"}},
             {"uses": workflowgen.UPLOAD_ACTION, "id": "copy", "if": "steps.report.outcome == 'success'",
-             "continue-on-error": True,
+             "continue-on-error": True, "timeout-minutes": 1,
              "with": {"name": name, "path": at, "if-no-files-found": "error", "retention-days": 90}},
             {"name": takeover.LOST_NAME, "if": f"{took}.run != '' && steps.copy.outcome != 'success'", "shell": "bash",
              "env": {"URL": f"${{{{ {took}.url }}}}"}, "run": takeover.LOST_SCRIPT})]

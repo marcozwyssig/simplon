@@ -24,12 +24,15 @@ HISTORY_JOB = "history"
 SKIPPED, ONLY = "skipped", "only"
 
 NAME = "Look for a green run of the same content"
+#: The waits of the script and of the copied report together are shorter, so that a slow GitHub ends in "do the work". GitHub's
+#: workflow syntax (read 2026-12-28) says that a job over its time is cancelled, and that `continue-on-error` lets a run pass
+#: when a job fails. Whether that holds for a cancelled job it does not say, so nothing here leans on it.
 TIMEOUT_MINUTES = 5
 
 NOTE = (
     "si#1436: `ci: take_over: true`. A push to the default branch asks GitHub for a green run of this file for the same "
     "content (the commit's tree id), started by a push or by hand at most 24 hours ago, in which every job below ran and "
-    "ended green. Where there is one, the jobs below are skipped, and the summary of this run names it with its link: "
+    "ended green. The newest run of that content decides: a red or unfinished one is not passed over. Where there is one, the jobs below are skipped, and the summary of this run names it with its link: "
     "that is how a run that took over is told from one that ran. A skipped job is not green here, so a run that took over "
     "is never taken over itself.",
     "Whenever anything is unclear (no such run, GitHub does not answer, a forced push, this run started again by hand) the "
@@ -44,62 +47,50 @@ HISTORY_NOTE = (
     "run's verdict is not theirs. Where a run was taken over they run here and can turn this run red; otherwise they run "
     "in their place above and this job is skipped.")
 
-#: Bash with `gh` and `jq`, both on GitHub's hosted Linux machines. It reads its `env:` alone. Every call ends after a minute.
+#: Bash with `gh` and `jq`, both on GitHub's hosted Linux machines. It reads its `env:` alone. Every call
+#: ends after half a minute, and all of them with the copy of the report fit into `TIMEOUT_MINUTES`.
+#: A matrix cell is asked by its name: GitHub calls it `<job> (<value>)`, or `<job> (<value>, <value>)` with all of its row.
 SCRIPT = r"""at="$(mktemp -d)"
 nothing() {
   echo "$1"
   echo "Nothing taken over, the jobs of this run do the work: $1" >> "$GITHUB_STEP_SUMMARY"
   exit 0
 }
-ask() { timeout 60 gh api "$1" > "$2"; }
+ask() { timeout -k 5 25 gh api "$1" > "$2"; }
 [ "$GITHUB_RUN_ATTEMPT" = 1 ] || nothing "this run was started again by hand"
 [ "$FORCED" = false ] || nothing "the push was forced"
 ask "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" "$at/commit" || nothing "GitHub did not answer which content this commit has"
 tree="$(jq -er '.tree.sha | strings' "$at/commit")" || nothing "GitHub named no content for this commit"
 for event in push workflow_dispatch; do
-  ask "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=$event&status=success&per_page=100" "$at/runs" || nothing "GitHub did not answer which $event runs there are"
+  ask "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=$event&per_page=100" "$at/runs" || nothing "GitHub did not answer which $event runs there are"
   jq -r --arg event "$event" --arg tree "$tree" --arg own "$GITHUB_REPOSITORY" --argjson this "$GITHUB_RUN_ID" '
-    .workflow_runs[] | select(.event == $event and .status == "completed" and .conclusion == "success" and .id != $this
+    .workflow_runs[] | select(.event == $event and .id != $this
       and ((.path // "") | split("@")[0]) == ".github/workflows/ci.yml" and .head_repository.full_name == $own
-      and .head_commit.tree_id == $tree) | [.id, .run_attempt, .head_sha, .html_url] | @tsv' "$at/runs" >> "$at/found" || nothing "the list of the $event runs could not be read"
+      and .head_commit.tree_id == $tree)
+    | [(.run_started_at | fromdateiso8601), if .status == "completed" then "ended \(.conclusion)" else "has not ended" end,
+       .id, .run_attempt, .head_sha, .html_url] | @tsv' "$at/runs" >> "$at/found" || nothing "the list of the $event runs could not be read"
 done
-[ -s "$at/found" ] || nothing "there is no green run of this content among the latest 100 of a push and the latest 100 started by hand"
-sort -rn "$at/found" | head -n 5 > "$at/newest"
-while IFS=$'\t' read -r run attempt sha url; do
-  if ! ask "repos/$GITHUB_REPOSITORY/git/commits/$sha" "$at/theirs"; then
-    echo "$url: GitHub did not answer which content its commit has"
-    continue
-  fi
-  if [ "$(jq -r '.tree.sha' "$at/theirs")" != "$tree" ]; then
-    echo "$url: its commit has other content"
-    continue
-  fi
-  if ! ask "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt/jobs?per_page=100" "$at/jobs"; then
-    echo "$url: GitHub did not answer which jobs it had"
-    continue
-  fi
-  if ! why="$(jq -r --argjson planned "$PLANNED" '
-    .jobs as $jobs | if .total_count > 100 then "it has more than 100 jobs, and they are not all listed" else
-      [$planned[] | . as $one
-        | [$jobs[] | select(if $one.cells == 0 then .name == $one.job else .name | startswith($one.job + " (") end)] as $ran
-        | if ($ran | length) != ([$one.cells, 1] | max) then "job \u0027\($one.job)\u0027 is missing, or not all of it ran"
-          else $ran[] | if .status != "completed" or .conclusion != "success"
-              then "job \u0027\(.name)\u0027 ended \(.conclusion)"
-            elif (.started_at | fromdateiso8601) < now - 86400 then "job \u0027\(.name)\u0027 started more than 24 hours ago"
-            else empty end end] | first // "" end' "$at/jobs")"; then
-    echo "$url: its jobs could not be read"
-    continue
-  fi
-  if [ -n "$why" ]; then
-    echo "$url: $why"
-    continue
-  fi
-  echo "Taken over: $url"
-  echo "**Taken over, not run again:** the checks and tests of [run $run]($url), which ended green for the same content (tree \`$tree\`)." >> "$GITHUB_STEP_SUMMARY"
-  printf 'run=%s\nurl=%s\n' "$run" "$url" >> "$GITHUB_OUTPUT"
-  exit 0
-done < "$at/newest"
-nothing "no run of the same content counts; the lines above say why"
+[ -s "$at/found" ] || nothing "there is no run of this content among the latest 100 of a push and the latest 100 started by hand"
+unfinished="$(awk -F '\t' '$2 == "has not ended" { print $6; exit }' "$at/found")"
+[ -z "$unfinished" ] || nothing "a run of the same content has not ended yet: $unfinished"
+sort -rn "$at/found" | head -n 1 > "$at/newest"
+IFS=$'\t' read -r _ ended run attempt sha url < "$at/newest"
+[ "$ended" = "ended success" ] || nothing "the newest run of the same content $ended: $url"
+ask "repos/$GITHUB_REPOSITORY/git/commits/$sha" "$at/theirs" || nothing "GitHub did not answer which content the commit of $url has"
+[ "$(jq -r '.tree.sha' "$at/theirs")" = "$tree" ] || nothing "the commit of $url has other content"
+ask "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt/jobs?per_page=100" "$at/jobs" || nothing "GitHub did not answer which jobs $url had"
+why="$(jq -r --argjson planned "$PLANNED" '
+  .jobs as $jobs | if .total_count > 100 then "it has more than 100 jobs, and they are not all listed" else
+    [$planned[] | . as $one | (if $one.cells == [] then [$one.job] else [$one.cells[] | "\($one.job) (\(.)"] end)[] as $name
+      | [$jobs[] | select(.name == $name or (.name | startswith($name + ")") or startswith($name + ",")))] as $ran
+      | if ($ran | length) != 1 then "job \u0027\($name)\(if $one.cells == [] then "" else ")" end)\u0027 is missing, or listed twice"
+        else $ran[0] | if .status != "completed" or .conclusion != "success" then "job \u0027\(.name)\u0027 ended \(.conclusion)"
+          elif (.started_at | fromdateiso8601) < now - 86400 then "job \u0027\(.name)\u0027 started more than 24 hours ago"
+          else empty end end] | first // "" end' "$at/jobs")" || nothing "the jobs of $url could not be read"
+[ -z "$why" ] || nothing "$url does not count: $why"
+echo "Taken over: $url"
+echo "**Taken over, not run again:** the checks and tests of [run $run]($url), which ended green for the same content (tree \`$tree\`)." >> "$GITHUB_STEP_SUMMARY"
+printf 'run=%s\nurl=%s\n' "$run" "$url" >> "$GITHUB_OUTPUT"
 """
 
 LOST_NAME = "Say that the test report was not copied"
@@ -114,6 +105,7 @@ def behind(extras: Mapping[str, object], on: str) -> dict[str, object]:
     here, except where the job has a condition of its own that says what it waits for (the report, the cleanup)."""
     declared = extras.get("needs") or ()
     needs = [declared] if isinstance(declared, str) else [str(each) for each in declared]  # type: ignore[attr-defined]
+    needs = [need for need in needs if need != JOB]  # the cleanup needs every job, this one too
     own = str(extras.get("if") or "").removeprefix("${{").removesuffix("}}").strip()
     said = ["!cancelled()", f"needs.{JOB}.outputs.run {'==' if on == SKIPPED else '!='} ''"]
     if "cancelled()" not in own:

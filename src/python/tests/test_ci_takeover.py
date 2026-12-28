@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import textwrap
 from datetime import datetime, timedelta, timezone
@@ -146,7 +147,7 @@ def test_the_deciding_job_is_hosted_reads_only_and_cannot_turn_the_run_red(tmp_p
     assert job["continue-on-error"] is True and job["timeout-minutes"] == 5
     assert not [step for step in job["steps"] if "checkout" in str(step.get("uses", ""))]
     assert "./demo.sh" not in str(job) and "${{" not in job["steps"][0]["run"]
-    assert json.loads(job["steps"][0]["env"]["PLANNED"]) == [{"job": "ci", "cells": 0}, {"job": "test-cells-python", "cells": 2}]
+    assert json.loads(job["steps"][0]["env"]["PLANNED"]) == [{"job": "ci", "cells": []}, {"job": "test-cells-python", "cells": ["3.13", "3.14"]}]
     said = " ".join(line.strip().removeprefix("#").strip() for line in text.splitlines() if line.strip().startswith("#"))
     assert "cache" in said and "trigger: push" in said
 
@@ -172,7 +173,7 @@ def test_a_marked_command_with_cells_of_its_own_always_runs_and_is_not_asked_of_
     doc, _ = _ci(tmp_path, monkeypatch, text)
     cells = next(job for key, job in doc["jobs"].items() if key.startswith("test-cells"))
     assert "needs" not in cells and "if" not in cells
-    assert json.loads(doc["jobs"]["takeover"]["steps"][0]["env"]["PLANNED"]) == [{"job": "ci", "cells": 0}]
+    assert json.loads(doc["jobs"]["takeover"]["steps"][0]["env"]["PLANNED"]) == [{"job": "ci", "cells": []}]
     assert _runs(doc["jobs"]["history"]) == ["test notes"]
 
 
@@ -202,7 +203,7 @@ def test_the_report_job_still_runs_after_a_red_job(tmp_path, monkeypatch):
     report = doc["jobs"][cipipeline.REPORT_JOB]
     assert report["needs"][0] == "takeover" and "ci" in report["needs"]
     assert report["if"] == "${{ !cancelled() && needs.takeover.outputs.run == '' }}"
-    assert {"job": cipipeline.REPORT_JOB, "cells": 0} in json.loads(doc["jobs"]["takeover"]["steps"][0]["env"]["PLANNED"])
+    assert {"job": cipipeline.REPORT_JOB, "cells": []} in json.loads(doc["jobs"]["takeover"]["steps"][0]["env"]["PLANNED"])
 
 
 def test_the_report_of_the_other_run_is_copied_and_a_copy_that_failed_is_said(tmp_path, monkeypatch):
@@ -222,6 +223,9 @@ def test_handoffs_through_the_cache_are_not_cleaned_up_after_a_run_that_made_non
     doc, _ = _ci(tmp_path, monkeypatch, "handoffs: cache\n" + _LEVELS)
     last = doc["jobs"][list(doc["jobs"])[-1]]
     assert last["permissions"] == {"actions": "write"}
+    for key, job in doc["jobs"].items():
+        needs = job.get("needs", [])
+        assert isinstance(needs, str) or len(needs) == len(set(needs)), (key, needs)
     assert "needs.takeover.outputs.run == ''" in last["if"] and "!contains(needs.*.result, 'failure')" in last["if"]
 
 
@@ -231,6 +235,11 @@ _MINE, _THEIRS, _CONTENT = "a" * 40, "b" * 40, "c" * 40
 _REPO = "repos/o/demo"
 
 
+_PUSHES = f"{_REPO}/actions/workflows/ci.yml/runs?event=push&per_page=100"
+_DISPATCHES = _PUSHES.replace("event=push", "event=workflow_dispatch")
+_THEIR_JOBS = f"{_REPO}/actions/runs/7/attempts/2/jobs?per_page=100"
+
+
 def _ago(**past) -> str:
     return (datetime.now(timezone.utc) - timedelta(**past)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -238,6 +247,7 @@ def _ago(**past) -> str:
 def _run(**other) -> dict:
     return {"id": 7, "run_attempt": 2, "event": "workflow_dispatch", "status": "completed", "conclusion": "success",
             "path": _CI, "head_sha": _THEIRS, "head_repository": {"full_name": "o/demo"}, "html_url": "https://gh/run/7",
+            "run_started_at": _ago(hours=3),
             "head_commit": {"tree_id": _CONTENT}, **other}
 
 
@@ -255,8 +265,8 @@ def _asked(tmp_path: Path, monkeypatch, *, runs=(), jobs=None, answers=None, **e
     jobs = _JOBS if jobs is None else jobs
     known = {f"{_REPO}/git/commits/{_MINE}": {"tree": {"sha": _CONTENT}},
              f"{_REPO}/git/commits/{_THEIRS}": {"tree": {"sha": _CONTENT}},
-             f"{_REPO}/actions/workflows/ci.yml/runs?event=push&status=success&per_page=100": {"workflow_runs": []},
-             f"{_REPO}/actions/workflows/ci.yml/runs?event=workflow_dispatch&status=success&per_page=100":
+             f"{_REPO}/actions/workflows/ci.yml/runs?event=push&per_page=100": {"workflow_runs": []},
+             f"{_REPO}/actions/workflows/ci.yml/runs?event=workflow_dispatch&per_page=100":
                  {"workflow_runs": list(runs)},
              f"{_REPO}/actions/runs/7/attempts/2/jobs?per_page=100": {"total_count": len(jobs), "jobs": jobs},
              **(answers or {})}
@@ -287,20 +297,60 @@ def test_a_green_run_of_the_same_content_is_taken_over_and_named(tmp_path, monke
 
 
 def test_a_push_run_counts_too(tmp_path, monkeypatch):
-    listed = f"{_REPO}/actions/workflows/ci.yml/runs?event=push&status=success&per_page=100"
+    listed = f"{_REPO}/actions/workflows/ci.yml/runs?event=push&per_page=100"
     output, _, _, _ = _asked(tmp_path, monkeypatch, answers={listed: {"workflow_runs": [_run(event="push")]}})
     assert output.startswith("run=7\n")
 
 
-def test_the_next_run_is_asked_where_the_newest_does_not_count(tmp_path, monkeypatch):
-    output, _, log, _ = _asked(tmp_path, monkeypatch, runs=[_run(), _run(id=8, html_url="https://gh/run/8")], answers={
-        f"{_REPO}/actions/runs/8/attempts/2/jobs?per_page=100": {"total_count": 1, "jobs": [_job("ci", conclusion="skipped")]}})
-    assert output.startswith("run=7\n") and "https://gh/run/8" in log
+_JOBS_OF_8 = f"{_REPO}/actions/runs/8/attempts/2/jobs?per_page=100"
 
 
-_PUSHES = f"{_REPO}/actions/workflows/ci.yml/runs?event=push&status=success&per_page=100"
-_DISPATCHES = _PUSHES.replace("event=push", "event=workflow_dispatch")
-_THEIR_JOBS = f"{_REPO}/actions/runs/7/attempts/2/jobs?per_page=100"
+@pytest.mark.parametrize(("newer", "why"), [
+    ({"conclusion": "failure"}, "ended failure"),
+    ({"conclusion": "cancelled"}, "ended cancelled"),
+    ({"status": "in_progress", "conclusion": None}, "has not ended"),
+    ({"status": "queued", "conclusion": None}, "has not ended"),
+    ({"status": None, "conclusion": None}, "has not ended"),
+])
+def test_an_older_green_run_does_not_outweigh_the_newest_one(tmp_path, monkeypatch, newer, why):
+    runs = [_run(), _run(id=8, html_url="https://gh/run/8", run_started_at=_ago(hours=1), **newer)]
+    output, summary, log, _ = _asked(tmp_path, monkeypatch, runs=runs)
+    assert output == "" and "https://gh/run/8" in summary and why in log
+
+
+def test_the_newest_run_is_the_one_started_last_and_not_the_one_with_the_highest_number(tmp_path, monkeypatch):
+    """Run 7 was started again after run 8 had gone red, and went green. A push run and a run by hand compare too."""
+    red = _run(id=8, event="push", conclusion="failure", run_started_at=_ago(hours=5))
+    output, _, _, _ = _asked(tmp_path, monkeypatch, runs=[_run()], answers={_PUSHES: {"workflow_runs": [red]}})
+    assert output.startswith("run=7\n")
+
+
+def test_an_unfinished_run_of_the_content_holds_back_a_newer_green_one(tmp_path, monkeypatch):
+    waiting = _run(id=8, status="waiting", conclusion=None, html_url="https://gh/run/8", run_started_at=_ago(hours=5))
+    output, summary, _, _ = _asked(tmp_path, monkeypatch, runs=[_run(), waiting])
+    assert output == "" and "https://gh/run/8" in summary
+
+
+def test_a_cell_is_asked_by_its_name(tmp_path, monkeypatch):
+    twice = [_job("ci"), _job("test-cells-python (3.13)"), _job("test-cells-python (3.13)")]
+    output, _, log, _ = _asked(tmp_path, monkeypatch, runs=[_run()], jobs=twice)
+    assert output == "" and "'test-cells-python (3.1" in log
+    # GitHub names a platform cell by every value of its row, the cell first
+    wide = [_job("ci"), _job("test-cells-python (3.13, ubuntu-latest, x86_64)"), _job("test-cells-python (3.14, a, b)")]
+    (tmp_path / "wide").mkdir()
+    output, _, _, _ = _asked(tmp_path / "wide", monkeypatch, runs=[_run()], jobs=wide)
+    assert output.startswith("run=7\n")
+
+
+def test_every_wait_together_fits_into_the_time_of_the_job(tmp_path, monkeypatch):
+    """A slow GitHub ends in "do the work", said in the log, and not in a job that is cut off."""
+    doc, _ = _ci(tmp_path / "levels", monkeypatch, _LEVELS)
+    job = doc["jobs"]["takeover"]
+    asks, fetch, put, _ = job["steps"]
+    _, _, _, calls = _asked(tmp_path, monkeypatch, runs=[_run()])
+    ends, waits = re.search(r"timeout -k (\d+) (\d+) gh api", asks["run"]).groups()
+    seconds = len(calls.splitlines()) * (int(ends) + int(waits)) + 60 * (fetch["timeout-minutes"] + put["timeout-minutes"])
+    assert asks["run"].count("gh api") == 1 and seconds < 60 * job["timeout-minutes"]
 
 
 @pytest.mark.parametrize(("given", "why"), [
@@ -312,23 +362,26 @@ _THEIR_JOBS = f"{_REPO}/actions/runs/7/attempts/2/jobs?per_page=100"
     ({"answers": {_PUSHES: None}}, "GitHub did not answer"),
     ({"answers": {_DISPATCHES: None}}, "GitHub did not answer"),
     ({"answers": {_DISPATCHES: "<html>"}}, "could not be read"),
-    ({"runs": []}, "no green run"),
-    ({"runs": [_run(head_commit={"tree_id": "d" * 40})]}, "no green run"),
-    ({"runs": [_run(head_commit=None)]}, "no green run"),
-    ({"runs": [_run(event="pull_request")]}, "no green run"),
-    ({"runs": [_run(path=".github/workflows/other.yml")]}, "no green run"),
-    ({"runs": [_run(head_repository={"full_name": "x/demo"})]}, "no green run"),
-    ({"runs": [_run(head_repository=None)]}, "no green run"),
-    ({"runs": [_run(status="in_progress", conclusion=None)]}, "no green run"),
-    ({"runs": [_run(conclusion="failure")]}, "no green run"),
-    ({"runs": [_run(id=9)]}, "no green run"),
+    ({"runs": []}, "no run of this content"),
+    ({"runs": [_run(head_commit={"tree_id": "d" * 40})]}, "no run of this content"),
+    ({"runs": [_run(head_commit=None)]}, "no run of this content"),
+    ({"runs": [_run(event="pull_request")]}, "no run of this content"),
+    ({"runs": [_run(path=".github/workflows/other.yml")]}, "no run of this content"),
+    ({"runs": [_run(head_repository={"full_name": "x/demo"})]}, "no run of this content"),
+    ({"runs": [_run(head_repository=None)]}, "no run of this content"),
+    ({"runs": [_run(status="in_progress", conclusion=None)]}, "has not ended"),
+    ({"runs": [_run(conclusion="failure")]}, "ended failure"),
+    ({"runs": [_run(id=9)]}, "no run of this content"),
     ({"runs": [_run()], "answers": {f"{_REPO}/git/commits/{_THEIRS}": {"tree": {"sha": "d" * 40}}}}, "other content"),
     ({"runs": [_run()], "answers": {f"{_REPO}/git/commits/{_THEIRS}": None}}, "GitHub did not answer"),
     ({"runs": [_run()], "answers": {_THEIR_JOBS: None}}, "GitHub did not answer"),
     ({"runs": [_run()], "answers": {_THEIR_JOBS: {"total_count": 101, "jobs": _JOBS}}}, "more than 100 jobs"),
     ({"runs": [_run()], "answers": {_THEIR_JOBS: {"jobs": None}}}, "could not be read"),
     ({"runs": [_run()], "jobs": _JOBS[1:]}, "'ci' is missing"),
-    ({"runs": [_run()], "jobs": _JOBS[:2]}, "'test-cells-python' is missing"),
+    ({"runs": [_run()], "jobs": _JOBS[:2]}, "'test-cells-python (3.14)' is missing"),
+    ({"runs": [_run()], "jobs": [_job("ci"), *_JOBS]}, "'ci' is missing, or listed twice"),
+    ({"runs": [_run()], "PLANNED": '[{"job": "test-cells-python", "cells": ["3.1"]}]', "jobs": _JOBS[:2]},
+     "'test-cells-python (3.1)' is missing"),
     ({"runs": [_run()], "jobs": [_job("ci", conclusion="skipped"), *_JOBS[1:]]}, "'ci' ended skipped"),
     ({"runs": [_run()], "jobs": [_job("ci", conclusion="failure"), *_JOBS[1:]]}, "'ci' ended failure"),
     ({"runs": [_run()], "jobs": [_job("ci", started_at=_ago(hours=25)), *_JOBS[1:]]}, "more than 24 hours ago"),

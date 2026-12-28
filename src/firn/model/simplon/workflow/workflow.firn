@@ -396,7 +396,7 @@ TakeOver typeOf firn.core.Class extends firn.core.NamedResource {
   }
 }
 
-// One job a run taken over must have run (si#1436): its key, and for a matrix job how many cells it has, each a job of
+// One job a run taken over must have run (si#1436): its key, and for a matrix job the names of its cells, each a job of
 // its own to GitHub, named `<key> (<cell>)`.
 PlannedJob typeOf firn.core.Class extends firn.core.NamedResource {
   property job_key typeOf firn.core.Attribute {
@@ -404,8 +404,8 @@ PlannedJob typeOf firn.core.Class extends firn.core.NamedResource {
     subjectCardinality = 1..1
   }
   property cells typeOf firn.core.Attribute {
-    range = firn.core.IntegerLiteral
-    subjectCardinality = 0..1
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
   }
 }
 

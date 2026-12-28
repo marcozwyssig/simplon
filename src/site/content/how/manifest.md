@@ -3348,6 +3348,8 @@ this must hold, and where anything is missing or unclear the jobs run as they do
   tests the merge with the base, and GitHub does not say which commit that was. So the key does something under
   `trigger: push`, or where somebody starts ci.yml by hand on the branch before the merge, and nothing where only pull
   request runs exist.
+- **It is the newest run of that content.** A newer red or cancelled one is not passed over, and while a run of the same
+  content has not ended, the jobs run too.
 - **The run ended green, and so did every job of today's plan**, each cell of a matrix included. A job that is
   missing or was skipped is not green.
 - **It is fresh**: none of these jobs started more than 24 hours ago.
@@ -3364,8 +3366,12 @@ over itself. A merge that `merge: auto` makes starts ci.yml by hand (a dispatch)
 - **The history and the tags.** `test:release-notes` and `test:stale-branch` read them, so they run on every push, in a job
   `history` where a run was taken over, and red there makes the run red. A command of your own that reads the history, the tags
   or the date says so with [`after_take_over: true`](#variant-keys-how-a-leaf-runs).
+- **What a command does on the default branch.** One that publishes an `edge` image, uploads a coverage figure or writes check
+  runs does none of it after a takeover. Mark it with the same key, or leave the takeover off. `test:failures` writes check
+  runs and cannot carry the mark, because it runs after all the others: a commit that took over has none of its check runs.
 - **The version of a build.** An image or a package takes its version from the tags (`git describe`), and its
   commit from `HEAD`. A run that took over built nothing, so it has no such file; a release builds its own as always.
+  `test:image-provenance`, which compares an image with `HEAD`, did so for the commit of the other run.
 - **The world outside**: a moving image tag, a package released since, a server a test asks. For up to 24 hours the older
   answer stands. A command on a [`cadence:`](#variant-keys-how-a-leaf-runs) is the place to notice those.
 - **Caches.** A skipped job saves none, so what ci.yml keeps in the Actions cache is not renewed on the default branch.
