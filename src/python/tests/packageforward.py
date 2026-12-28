@@ -44,7 +44,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         _, _, name, path = self.path.split("/", 3)
         mode = (HERE / "mode").read_text() if (HERE / "mode").exists() else ""
         own = f"{ADDRESS}/repository/{name}/"
-        if path == PROBES[name]:
+        if path == PROBES[name] and PROBED[name][0] == 200:
             code, body, kind = PROBED[name]
         elif mode == "probe":
             code, body, kind = 500, b"stopped here", "text/plain"

@@ -18,6 +18,8 @@ import subprocess
 import sys
 import time
 import types
+import urllib.error
+import urllib.request
 import uuid
 from pathlib import Path
 
@@ -99,7 +101,28 @@ def _asked(lab) -> str:
     return "\n".join(line for line in lines if line.split("/", 3)[3] not in nexusclient.PROBES.values())
 
 
+CENTRAL = "https://repo.maven.apache.org/maven2/junit/junit/4.13.2/junit-4.13.2.pom"
+_patience = [90.0]
+
+
+def _central_answers(tool: str) -> None:
+    """Maven Central refuses a network for a while that has asked it often (429). That says nothing about the tools: it is waited for,
+    once in a run, and then the test is skipped with the reason."""
+    while tool in (MAVEN, GRADLE, OLD_GRADLE):
+        try:
+            urllib.request.urlopen(CENTRAL, timeout=30).close()
+            return
+        except urllib.error.HTTPError as refused:
+            if refused.code != 429:
+                raise
+        if _patience[0] <= 0:
+            pytest.skip("Maven Central refuses this network for now: 429 Too Many Requests")
+        _patience[0] -= 10
+        time.sleep(10)
+
+
 def _run(tool: str, *argv: str, network: "str | None" = None, **env: str) -> int:
+    _central_answers(tool)
     return toolchain.run_toolchain(types.SimpleNamespace(command_path="./demo.sh build made"), image=tool, argv=list(argv), env=env,
                                    network=network)
 
@@ -547,6 +570,7 @@ def test_a_build_loads_through_the_server_and_the_image_does_not_know_it(lab, mo
 ])
 def test_the_mounts_the_page_shows_lead_the_other_three_there(lab, tool, mount, line, loaded):
     # arrange
+    _central_answers(tool)
     if tool is DOTNET:
         (lab.root / "demo.csproj").write_text(PROJECT)
         (lab.root / "all.pem").write_text(_public_certificates() + (lab.root / "ca.pem").read_text())
@@ -567,6 +591,7 @@ def test_the_mounts_the_page_shows_lead_the_other_three_there(lab, tool, mount, 
 
 def test_gradle_in_an_image_build_finds_offline_what_an_earlier_layer_loaded(lab, monkeypatch):
     # arrange
+    _central_answers(GRADLE)
     _java_trusts(lab, GRADLE)
     _gradle(lab, PLUGIN)
     mount = "RUN --mount=type=secret,id=simplon-gradle,target=/opt/gradle/init.d/simplon.gradle gradle -q --no-daemon load"
