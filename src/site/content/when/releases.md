@@ -64,6 +64,8 @@ red; `npm install` does that when it adds a package. Run such a line with `DELIV
 - **A site build is no longer red for good after one refused download** (si#1424): Hugo keeps a 403 and never asks again, so the kernel drops it.
   A site can also [bring the theme's scripts itself](../../how/manifest/#a-site-without-a-cdn), as simplon's own does now.
 
+**Also in this release:** the kernel pins its own 0.95.0 image (#1425).
+
 ## 0.95.0
 
 This is M4.3 (one package server for the network).
