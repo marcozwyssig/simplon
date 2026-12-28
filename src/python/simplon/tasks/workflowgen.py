@@ -65,7 +65,7 @@ import shlex
 import textwrap
 import urllib.parse
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, cast
@@ -2383,19 +2383,20 @@ accumulates until something fails a long way from the cause. This account's own 
 gate green, then `build image` dying on `E: You don't have enough free space in /var/cache/apt/archives/`,
 and on a second run a step with no log at all and a runner gone offline.
 
-So the disk is measured BEFORE the product's own steps, and given back after them whatever they decided.
-The preflight refuses the job when the docker data filesystem is under {min_free}% free - one second
-instead of eight minutes, and a message that names the disk. The cleanup carries `continue-on-error`
-deliberately: handing space back is not a verdict about this product's code and must not be able to fail a
-run that passed."""
+So the disks are measured BEFORE the product's own steps, and given back after them whatever they decided.
+The preflight refuses the job when docker's disk, the temporary directory or the workspace is under
+{min_free}% free - one second instead of eight minutes, and a message that names the disk. The cleanup takes
+what nobody touched for a day: build cache, images without a name, known names in the temporary directory. It
+carries `continue-on-error` deliberately: handing space back is not a verdict about this product's code and
+must not be able to fail a run that passed."""
 
-#: What the file says INSTEAD when the product has not placed the commands. Not a refusal, and not a
-#: silent omission either - the two things this repository refuses to choose between.
+#: What the file says INSTEAD where a command is missing: the kernel places both (si#1437), so only a product that
+#: put a body of its own under the name gets here. Not a refusal, and not a silent omission either.
 DISK_UNPLACED = """si#327: a {kind} runner's disk fills up, and this job would be given a preflight and a
-cleanup step - except that this product has placed neither command. The kernel will not write a step
-calling a command that does not exist: that fails on the runner with the manifest looking correct.
+cleanup step - except that this product runs a body of its own under the name the kernel places one of them at.
+The kernel will not write a step calling a command that does something else.
 
-To get them, place both coordinates in the command tree and regenerate:
+To get both steps, place what is missing under a name of its own beside the override and regenerate:
 
     {coordinates}
 
@@ -2410,22 +2411,38 @@ while the disk preflight stayed green, and the run went thirty steps before it s
 pinned container first, and a refusal names the uid and groups, the socket's uid, gid and mode, the
 `--group-add` gids and the way out."""
 
-#: What the file says INSTEAD when the product has not placed the probe - `DISK_UNPLACED`'s reason.
-DOCKER_UNPLACED = """si#623: a {kind} runner is updated by this account, and an update can take docker
-access away; this job would start with a probe that runs a container - except that this product has not
-placed the command. To get it, place the coordinate (under `support runner`, say) and regenerate:
+#: What the file says INSTEAD where a product put a body of its own under the name - `DISK_UNPLACED`'s reason.
+DOCKER_UNPLACED = """si#623: this job on a {kind} runner would start with a probe that runs a container - except
+that this product runs a body of its own under the name the kernel places it at. To get it, place it under a name
+of its own beside the override and regenerate:
 
-    docker-preflight: {{ task: "{coordinate}" }}"""
+    <name>: {{ task: "{coordinate}" }}"""
+
+#: What the file says where nothing in the manifest says the job uses docker (si#1437, `needs_docker`).
+DOCKER_UNUSED = """si#1437: no command of this job names an image, so it does not start with the docker probe: it
+would install docker, or turn a job red that needs none."""
 
 
-def _docker_step(job: Job, manifest: Manifest) -> "tuple[Step | None, str]":
-    """`(the probe, the note for the file)` for one job: on the machines the disk steps go to, and on no other."""
+def needs_docker(manifest: Manifest, specs: Iterable[object]) -> bool:
+    """Whether a job that runs `specs` starts with the docker probe: where the product placed the probe itself, or one
+    of them names an image it runs in (`with: image:`), makes or takes. What a product's own body does cannot be seen
+    here, so a product whose bodies start containers without saying so places the probe itself."""
+    return manifest.asks_for_the_probe or any(
+        isinstance(spec, TaskCommand) and ("image" in spec.with_ or any(port.accepts == "image" for port in spec.ports))
+        for spec in specs)
+
+
+def _docker_step(job: Job, manifest: Manifest, specs: Iterable[object] | None = None) -> "tuple[Step | None, str]":
+    """`(the probe, the note for the file)` for one job that runs `specs`: on the machines the disk steps go to, and on
+    no other, and only where `needs_docker` says so. None leaves that question to the caller."""
     runner = job.runner
     if runner is None or not runner.disk_persists:
         return None, ""
     placed = _placed(manifest, runners.DOCKER_PREFLIGHT[1])
     if not placed:
         return None, DOCKER_UNPLACED.format(kind=runner.kind, coordinate=runners.DOCKER_PREFLIGHT[0])
+    if specs is not None and not needs_docker(manifest, specs):
+        return None, DOCKER_UNUSED
     return Step(command=placed, note=DOCKER_NOTE), ""
 
 
@@ -2807,13 +2824,13 @@ def _is_a_start(step: Step, product: str) -> bool:
     return bool(step.command) or any(name in script for name in (f"{product}.sh", f"{product}.cmd", "matrix.entry"))
 
 
-def _starts_the_launcher(job: Job, steps: Sequence[Step], manifest: Manifest, product: str,
+def _starts_the_launcher(job: Job, steps: Sequence[Step], specs: Sequence[object], manifest: Manifest, product: str,
                          declared_sources: "Sequence[sources.Source]") -> bool:
     """Whether `job` starts the product's launcher (si#1334): a step of its own, or one the renderer inserts itself
     (`support sources`, the docker probe, the disk steps)."""
     return (any(_is_a_start(step, product) for step in steps)
             or not job.prepared and ((job.checkout and _sources_step(manifest, declared_sources)[0] is not None)
-                                     or _docker_step(job, manifest)[0] is not None
+                                     or _docker_step(job, manifest, specs)[0] is not None
                                      or _disk_steps(job, manifest)[0] is not None))
 
 
@@ -2892,7 +2909,8 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
               for each in _leaves(manifest, step, f"{where}, step {at + 1}")]
     publishing = _can_publish(job, workflow_extras, expanded, [leaf for _, leaf in leaves])
     # si#1334: only for a product with a firn model, and only for a job that starts its launcher.
-    starts = bool(start_image) and _starts_the_launcher(job, expanded, manifest, product, declared_sources)
+    starts = bool(start_image) and _starts_the_launcher(job, expanded, [leaf for _, leaf in leaves], manifest,
+                                                          product, declared_sources)
     if starts:
         from simplon.tasks import cipipeline  # it builds on this module
         _refuse_a_machine_without_the_start(job, where)
@@ -3038,7 +3056,7 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         steps.append(cleanup)
     # si#623: the docker probe before even the disk preflight, and placed on its own, so a product that
     # placed only the disk pair keeps it.
-    probe, probe_unplaced = _docker_step(job, manifest) if not job.prepared else (None, "")
+    probe, probe_unplaced = _docker_step(job, manifest, [leaf for _, leaf in leaves]) if not job.prepared else (None, "")
     if probe_unplaced:
         lines += _comment(probe_unplaced, "      ", manifest)
     if probe is not None:

@@ -20,8 +20,9 @@ not find commands in its CLI that change who may become root or restart a docker
 
 ## Where they live: `runner:*` under `support runner`
 
-The six tasks on this page are the `runner:*` coordinates (si#1194). The catalogue declares the group
-`support runner` with its help and no command, and a product places the members its hosts need there:
+The six tasks on this page are the `runner:*` coordinates (si#1194). Every product has three of them without writing
+anything (si#1437): `support runner disk-preflight`, `support runner disk-cleanup` and `support runner docker-probe`.
+A product places the others its hosts need beside them:
 
 ```yaml
 support:
@@ -31,15 +32,13 @@ support:
         privileges: { task: "runner:privileges" }
         disk-hygiene: { task: "runner:disk-hygiene" }
         arm64: { task: "runner:arm64" }
-        disk-preflight: { task: "runner:disk-preflight" }
-        disk-cleanup: { task: "runner:disk-cleanup" }
-        docker-preflight: { task: "runner:docker-preflight" }
 ```
 
-A product that places none of them has no `support runner` at all, and a `runner:` task placed anywhere
-else (under `test`, say) is refused at load, naming this group as the way out. The command lines on this page assume
-these words; a product that places a task under another name runs it under that name, and a derived
-workflow calls it by the name placed.
+A `runner:` task placed anywhere else (under `test`, say) is refused at load, naming this group as the way out.
+The command lines on this page assume these words; a product that places a task under another name runs it under that
+name, and a derived workflow calls it by the name placed. A product that placed one of the three before
+keeps what it wrote, and gets no second command when the name was its own. Where something else already has one of the
+three names, the load stops and says so: give yours another name, or write `override: true` beside it to keep it.
 
 Until si#1194 the six were `support:ci-privileges`, `support:ci-disk-hygiene`, `support:ci-arm64`,
 `support:ci-disk-preflight`, `support:ci-disk-cleanup` and `support:ci-docker-preflight`. There is no
@@ -119,18 +118,45 @@ docker buildx ls                       # the simplon builder lists linux/arm64
 ./<product>.sh support runner disk-cleanup      # after them, whatever they decided
 ```
 
-Neither needs a privilege. The preflight reads `df` — not docker, so it works on a runner whose engine is
-installed inside the job — and **refuses** below 15% free, which is the same line as "85% used". A machine
-that cannot finish the work says so in one second instead of eight minutes, with the disk named. A disk it
-could not measure is reported rather than passed over as a healthy one, and does **not** fail the job: a
-preflight that blocked every build because `df` changed its output would cost more than the defect it
-guards.
+Neither needs a privilege.
 
-The cleanup prunes build cache older than a day. There is an age filter because an unfiltered prune on
-every run would trade a full disk for a cold build every time, and there is no `--volumes` anywhere,
-because a runner with a persistent volume would lose it and the loss would look like a bug somewhere else.
+**The preflight** looks at docker's disk, the temporary directory and the workspace, and says one line per disk. It
+**refuses** when one has less than 15% of its space free, or of the files it can hold: a `/tmp` in memory has a size
+and a number of files of its own, and both end in the same `No space left on device`. A machine that cannot finish the
+work says so in one second instead of eight minutes, with the disk, what docker holds and the largest entries. It
+reads `df` and not docker, so it works on a runner whose engine is installed inside the job. A disk it could not
+measure is reported and does **not** fail the job: a preflight that blocked every build because `df` changed its
+output would cost more than the defect it guards.
 
-**A generated workflow places both for you**, when the job's runner kind says the disk survives it:
+**The cleanup** gives back what nobody touched for a day:
+
+| what | which of it | what stays |
+| --- | --- | --- |
+| docker's build cache | of every buildx builder the user has, the engine's own included | a builder on another machine, or whose docker context docker does not know, and one that does not run; all are named |
+| docker's images | those with neither a tag nor a digest, built more than a day ago | every image with a tag, every image pulled by its digest or by a tag that moved on since, every image a container uses, every volume |
+| the temporary directory | directories of the job's user called `pip-*`, `simplon-*`, `change-pr-*` or `test-wheel-*`, and pytest's runs (`pytest-of-*/pytest-*`), when nothing at any depth in them changed for a day | one that holds a git checkout (a `.git` at any depth; not asked of pytest's runs, whose tests make repositories, nor of `change-pr-*`, which is a worktree of the kernel's own) or a mounted directory, whole, and both are named; everything else; the sizes of the largest are printed, so you can decide |
+
+What pip leaves of a `git+https` install can hold a `.git`, and then it stays.
+
+A link is neither followed nor removed, and neither is a plain file: it may be a lock that a run holds. What could not be freed is a warning, and the job keeps its result.
+
+The temporary directory is the first of `TMPDIR`, `TEMP` and `TMP` that names a directory, else `/tmp`. When it lies in the
+workspace, or the workspace lies in it, nothing in it is removed, and the log says so. When the docker in use is on
+another machine, its images and its cache stay.
+
+A CI log shows the largest entries only as sizes and counts, with the command that shows their names on the machine
+itself, and the builders as a number. This holds for the preflight's list too.
+
+**Several runners on one machine share its docker and its temporary directory.** Only the age keeps their work apart:
+a job that runs now made its cache, its images and its files less than a day ago. So a single job that runs for more
+than a day may lose what it has not touched since then. The daily prune of `disk-hygiene` stays yours to set up,
+because it needs root.
+
+On the launcher's container route the kernel cannot see the machine's temporary directory, so neither command says
+anything about it but that. A runner takes that route only without a `python3`, or when `DELIVERY_ROUTE` asks for it.
+
+**A generated workflow has both without a word from you**, when the job's runner kind says the disk survives it. The
+cleanup is the job's last step and runs whatever the job's outcome:
 
 ```yaml
 jobs:
@@ -140,9 +166,7 @@ jobs:
 
 `github-ubuntu` gets neither, because that machine is destroyed after every job and cannot have the
 problem. A job that writes `runs-on:` itself gets neither either — that spelling says *the machine is
-mine*, and the kernel has no table entry to reason from. If the two coordinates are not placed in the
-command tree, the generated file **says so in a comment** naming what to place: a step calling a command
-that does not exist would fail on the runner with the manifest looking correct.
+mine*, and the kernel has no table entry to reason from.
 
 The preflight stands **after** the checkout, and that is a limit rather than a preference. It is one of the
 product's own commands, and a command needs the checkout it lives in. A checkout is cheap; what the
@@ -151,7 +175,7 @@ preflight buys is every step after it.
 ### Can the kernel run a container at all (si#623)
 
 ```bash
-./<product>.sh support runner docker-preflight   # first, before the disk preflight
+./<product>.sh support runner docker-probe   # first, before the disk preflight
 ```
 
 It runs the kernel's pinned busybox with `docker run --rm` from where the kernel uses docker: inside the
@@ -183,9 +207,15 @@ runs as, the socket's uid, gid and mode, the gids `--group-add` handed the kerne
 the venv route), and the way out - the docker group and a runner restart for a host runner, `0660` for a
 socket no group can write, the launcher's `--group-add` for a container that did not get the socket's gid.
 
-A generated workflow places it on the same jobs as the disk pair, as their first step, when the product has
-placed `runner:docker-preflight`; otherwise the file says what to place. It is placed on its own, so a
-product that placed only the disk pair keeps both of those.
+A generated workflow writes it into the same jobs as the disk pair, as their first step, when the job uses docker: one
+of its own commands, or a `ci: prepare:` command it runs first, names an image, in `with: image:` or as an artifact (si#1437). Otherwise the file says why it is not there,
+because the probe installs docker or turns red, and a job that needs none must meet neither. The kernel cannot see
+what your own code does. If that starts a container, write the command under `support runner` yourself, and every
+such job starts with it:
+
+```yaml
+docker-probe: { task: "runner:docker-preflight" }
+```
 
 ### What a cancelled job left running (si#756)
 

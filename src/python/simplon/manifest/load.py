@@ -92,6 +92,9 @@ class Manifest(NamedTuple):
     main_queue: str = ""
     # `ci: trigger:` (si#1058): one of `TRIGGERS`, "" when unwritten, which is `pull_request`.
     trigger: str = ""
+    # si#1437: whether the product placed the docker probe itself, beside the kernel's own placement. Then every job on a
+    # machine that outlives it starts with the probe; otherwise only one whose commands name an image.
+    asks_for_the_probe: bool = False
 
     def area_of(self, group: str) -> str | None:
         """`ci` or `cd` for a phase group and everything nested under it; None for `support` and its
@@ -1000,9 +1003,13 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # says nothing about groups at all - and an unconditional lock against an empty kernel tree would
     # reject every group any manifest could possibly declare, which is a rule about nothing enforced over
     # everything. The kernel's own catalogue declares all six, so every real product is locked.
+    catalogue_tasks = getattr(catalogue, "tasks", {}) or {}
+    asks_for_the_probe = (task.body_identity(runners.DOCKER_PREFLIGHT[1])
+                          in treeform.placed_bodies({"groups": tree}, product_tasks, catalogue_tasks))
+    kernel_tree = treeform.yield_shelves(kernel_tree, tree, product_tasks=product_tasks, catalogue_tasks=catalogue_tasks)
     merged = treeform.merge(kernel_tree, tree,
                             product_tasks=product_tasks,
-                            catalogue_tasks=getattr(catalogue, "tasks", {}) or {},
+                            catalogue_tasks=catalogue_tasks,
                             locked=bool(catalogue_groups))
     # The transparent level folded away (si#344): from here on `merged` holds `build`, `deploy`, ...
     # where the tree holds `ci.build`, `cd.deploy`, and every path below is the one the CLI has always
@@ -1113,7 +1120,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     loaded = Manifest(groups=groups, env_groups=env_groups, commands=commands, tree=tree,
                       generate=generate, areas=areas, sources=declared_sources,
                       prepare=_ci_prepare(data.get("ci"), commands), main_queue=_ci_main_queue(data.get("ci")),
-                      trigger=_ci_trigger(data.get("ci")))
+                      trigger=_ci_trigger(data.get("ci")), asks_for_the_probe=asks_for_the_probe)
     ports.check(loaded, artifactsection.declared(data),
                 getattr(catalogue, "kinds", {}) or artifactsection.REFINES,
                 _release_commands(loaded))

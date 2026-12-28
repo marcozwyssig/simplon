@@ -750,26 +750,12 @@ Run it logged in to gh as the owner of the repositories. The table is written to
       // container on the machine - so it is a command a person types on a host, once, and never a step in
       // a job.
       //
-      // The other two are the in-job halves and need no privilege at all. They are placed here because
-      // the generated `ci.yml` below CALLS them by coordinate: the kernel will not write a step for a
-      // command a product has not placed, and says so in the generated file instead - which is the reason
-      // these two lines are load-bearing rather than decorative. Remove them and the workflow loses its
-      // preflight, visibly, in a diff.
+      // The in-job ones, the disk pair and the docker probe, are the kernel's to place since si#1437.
       run disk-hygiene typeOf TaskCommand {
         task = runner_disk_hygiene
       }
       run arm64 typeOf TaskCommand {
         task = runner_arm64
-      }
-      run disk-preflight typeOf TaskCommand {
-        task = runner_disk_preflight
-      }
-      run disk-cleanup typeOf TaskCommand {
-        task = runner_disk_cleanup
-      }
-      // si#623, load-bearing for the same reason: the generated `ci.yml` starts the self-hosted job with it.
-      run docker-preflight typeOf TaskCommand {
-        task = runner_docker_preflight
       }
     }
     // si#1061: placed here since the catalogue stopped placing it in every product. simplon's own firn project has

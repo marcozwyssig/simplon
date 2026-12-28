@@ -2523,6 +2523,18 @@ def _image_reference(document: Mapping[str, object], name: str, tag: str = "") -
     return githubpackages.reference(registry, repository, tag)
 
 
+def _specs_of(manifest: Manifest, job: workflowschema.Job, prepared: Collection[str] = ()) -> list[object]:
+    """What `job` runs: its steps' commands, and the plan leaves of the `ci: prepare:` commands its install steps run,
+    of `prepared`, and of a step whose command is an aggregate."""
+    installs = dict(zip(_installs(len(manifest.prepare)), manifest.prepare))
+    prepared = {*prepared, *(installs[step.kernel_step] for step in job.step if step.kernel_step in installs),
+                *(step.command_words for step in job.step
+                  if step.command is not None and not isinstance(step.command, TaskCommand) and step.command_words)}
+    return [*(step.command for step in job.step if step.command is not None),
+            *(node.spec for group, members in manifest.commands.items() for name in members
+              if _words(group, name) in prepared for node in manifest.plan_tree_for(name, group=group).leaves())]
+
+
 def job_pins(manifest: Manifest, data: Mapping[str, object], job: workflowschema.Job,
              prepared: Collection[str] = (), *, named: bool = False) -> tuple[str, ...]:
     """`registry_pins` less the images a leaf of `job` builds itself (si#1153): what the job pulls and does not
@@ -2540,13 +2552,7 @@ def job_pins(manifest: Manifest, data: Mapping[str, object], job: workflowschema
     release.yml's and pages.yml's jobs run a release's or a site's leaves and not the test suite, so they ask for
     what they run (measured: biz-cockpit's release jobs would otherwise ask for its gate image, which only ci.yml
     builds and nobody publishes - 404, the release red; si#1135)."""
-    installs = dict(zip(_installs(len(manifest.prepare)), manifest.prepare))
-    prepared = {*prepared, *(installs[step.kernel_step] for step in job.step if step.kernel_step in installs),
-                *(step.command_words for step in job.step
-                  if step.command is not None and not isinstance(step.command, TaskCommand) and step.command_words)}
-    specs = [*(step.command for step in job.step),
-             *(node.spec for group, members in manifest.commands.items() for name in members
-               if _words(group, name) in prepared for node in manifest.plan_tree_for(name, group=group).leaves())]
+    specs = _specs_of(manifest, job, prepared)
     built = {_host_folded(reference) for spec in specs if isinstance(spec, TaskCommand)
              for port in spec.ports if port.direction == "output" and port.accepts == "image"
              for artifact in spec.produces.get(port.name, ())
@@ -2610,6 +2616,14 @@ def _registry_step(manifest: Manifest, data: Mapping[str, object], job: workflow
     brings_docker = any(env.env_name == runners.BOOTSTRAP for env in job.runner.kind.env)
     return workflowschema.Step(kernel_step=REGISTRY_LOGIN if pins or brings_docker else REGISTRY_PULL, params=(
         workflowschema.StepParam(param_name=IMAGE_PARAM, param_value=start_image),))
+
+
+def _probed(derivation: Derivation, manifest: Manifest) -> Derivation:
+    """`derivation` with the docker probe only in the jobs whose own commands need docker (si#1437): it installs docker or
+    turns red, and a job that needs none must meet neither."""
+    jobs = tuple(job if workflowgen.needs_docker(manifest, _specs_of(manifest, job)) else dataclasses.replace(
+        job, step=tuple(step for step in job.step if step.kernel_step != DOCKER_PREFLIGHT)) for job in derivation.model.job)
+    return derivation._replace(model=dataclasses.replace(derivation.model, job=jobs))
 
 
 def _logged_in(derivation: Derivation, manifest: Manifest, data: Mapping[str, object],
@@ -3225,6 +3239,9 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
     kind = next(name for name, known in workflowschema.RUNNER_KINDS.items() if known is job.runner.kind)
     runner = runners.TABLE[kind]
     kernel, unplaced = _kernel_steps(manifest, data, runner)
+    ran = {step.kernel_step for step in job.step}
+    if DOCKER_PREFLIGHT in kernel and DISK_PREFLIGHT in ran and DOCKER_PREFLIGHT not in ran:
+        unplaced = (*unplaced, workflowgen.DOCKER_UNUSED)
     # si#1247: a platform cell runs no `ci: prepare:` command, and its file says why.
     if manifest.prepare and (runner.platform or (job.matrix is not None and job.matrix.platform)):
         unplaced = (*unplaced, textwrap.fill(" ".join(UNPREPARED_NOTE.split()), width=95))
@@ -3573,7 +3590,7 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
     derivations += _cadence_derivations(manifest, data, own)
     derivations += [derive_gate(manifest, data, run, called=run.path in called) for run in derived_gates]
     # si#1130: every one of them runs the product, so each logs in where the manifest pins an image on ghcr.io.
-    derivations = [_logged_in(derivation, manifest, data, reached) for derivation in derivations]
+    derivations = [_logged_in(_probed(derivation, manifest), manifest, data, reached) for derivation in derivations]
     out = (*declared, *(to_workflow(derivation, manifest, data, product=product) for derivation in derivations))
     # si#995: `website: pages: push` derives pages.yml, unless the product declares `workflows: pages:` itself.
     from simplon.tasks import releasepipeline  # it builds on this module's runner and trigger readers

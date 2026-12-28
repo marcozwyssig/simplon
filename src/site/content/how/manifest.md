@@ -3125,24 +3125,23 @@ last: it does not need to be, as the next paragraph says.
 
 **One red leaf hides none of the others.** A GitHub job stops at its first red step, so every leaf after
 the first runs `if: ${{ !cancelled() && ... }}` and the job is red if any leaf was. The `...` is the
-preparation: the docker probe and the disk preflight where the machine's disk persists and the product
-places them, and the commands it names in `ci: prepare:` (below). They run first, carry the ids
+preparation: the disk preflight where the machine's disk persists, before it the docker probe if the job uses
+docker, and the commands it names in `ci: prepare:` (below). They run first, carry the ids
 `prepare_docker`, `prepare_disk` and `prepare_install`, and every later leaf also asks that each one
 present succeeded, so after a red preparation the leaves are skipped instead of every one turning red
 for the same cause. The report and its upload still run (`after_all`, below) and say what they found.
 
-**The probe, the disk preflight and the cleanup are the `runner:*` tasks** (si#1194), and a product places
-them under `support runner`, a group the catalogue declares with help and no command. The job runs them in
-the words you place them under, and finds them by task, not by name:
+**The probe, the disk preflight and the cleanup are `runner:*` tasks** (si#1194) under `support runner`. Every product
+has all three (si#1437), and the probe goes into a job when one of its commands names an image
+([when, and how to ask for it](../ci-hosts/#can-the-kernel-run-a-container-at-all-si623)). The job finds them by task, not by name, so
+one you place under a name of your own runs under that name:
 
 ```yaml
 support:
   groups:
     runner:
       commands:
-        docker-preflight: { task: "runner:docker-preflight" }
-        disk-preflight: { task: "runner:disk-preflight" }
-        disk-cleanup: { task: "runner:disk-cleanup" }
+        docker-probe: { task: "runner:docker-preflight" }
 ```
 
 They are placed there and nowhere else: a `runner:` task under another group is refused at load.

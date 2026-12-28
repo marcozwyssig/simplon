@@ -475,7 +475,7 @@ def test_a_build_secret_of_a_promoted_image_is_checked_before_the_tag():
     text = DEMO.replace("  app: { kind: image,", "  app: { kind: image, secrets: [MAVEN_TOKEN],", 1)
     steps = _jobs(text)["release"]["steps"]
     checked = next(at for at, step in enumerate(steps) if "SET_MAVEN_TOKEN" in step.get("env", {}))
-    assert checked < next(at for at, step in enumerate(steps) if "./demo.sh" in str(step.get("run")))
+    assert checked < next(at for at, step in enumerate(steps) if "./demo.sh release" in str(step.get("run")))
     assert "'build app'" in _text(text).partition("jobs:")[2].partition("Checked here:")[2][:200]
 
 

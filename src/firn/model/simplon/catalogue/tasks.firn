@@ -146,8 +146,8 @@ vcs_maven_pin typeOf simplon.pipeline.CatalogueTask {
 
 // --- runner: what a CI host needs (si#1194) ----------------------------------------------------------
 // The six tasks below were `support:ci-*` until si#1194 (Marco 2026-12-14) gave them their own namespace,
-// so that the coordinate and the command say the same thing: groups.firn declares `support runner`, with
-// help and no command, and a product places there what its hosts need (`support runner disk-preflight`).
+// so that the coordinate and the command say the same thing: groups.firn declares `support runner`, places the two
+// in-job disk commands and the docker probe there (si#1437), and a product places the others its hosts need (`support runner arm64`).
 // `runner` names no TOP-LEVEL group, and it is still not a family: `treeform.NAMESPACE_SHELVES` binds it to the
 // nested group `support runner` (Marco 2026-12-15), and `treeform.check_coordinate_placement` refuses a `runner:`
 // task placed anywhere else. There is no alias: an old coordinate is refused as unknown.
@@ -220,16 +220,16 @@ runner_arm64 typeOf simplon.pipeline.CatalogueTask {
 runner_disk_preflight typeOf simplon.pipeline.CatalogueTask {
   key = "runner:disk-preflight"
   body = "simplon.tasks.cidisk:preflight"
-  help = "Stop a job early when the docker disk is too full"
-  details = "Refuses to start a job on a runner whose docker disk is too full to finish one."
+  help = "Stop a job early when a disk of the machine is too full"
+  details = "Looks at docker's disk, the temporary directory and the workspace, at their space and at the files they can still hold."
   unattended = true
 }
 
 runner_disk_cleanup typeOf simplon.pipeline.CatalogueTask {
   key = "runner:disk-cleanup"
   body = "simplon.tasks.cidisk:cleanup"
-  help = "Prune build cache older than a day"
-  details = "The step a job runs when it is done, whatever its outcome."
+  help = "Give back what jobs left on this machine more than a day ago"
+  details = "The build cache of every builder, images with neither a tag nor a digest, and what pytest, pip and simplon left in the temporary directory. Never a volume or a git checkout. A generated job runs it last, whatever its outcome."
   unattended = true
 }
 

@@ -193,6 +193,9 @@ adapters typeOf simplon.architecture.Component {
   module m_adapters_checksum typeOf simplon.architecture.Module {
     path = "adapters.checksum"
   }
+  module m_adapters_tempclean typeOf simplon.architecture.Module {
+    path = "adapters.tempclean"
+  }
   module m_adapters_treearchive typeOf simplon.architecture.Module {
     path = "adapters.treearchive"
   }

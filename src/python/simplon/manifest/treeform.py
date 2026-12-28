@@ -1219,6 +1219,60 @@ def namespace_shelves(tree: dict) -> dict[str, str]:
     return {namespace: path for namespace, path in NAMESPACE_SHELVES.items() if path in declared}
 
 
+def placed_bodies(node: object, product_tasks: dict, catalogue_tasks: dict) -> "set[str]":
+    """The bodies the commands of a tree node and its subgroups run, as the node itself writes them."""
+    if not isinstance(node, dict):
+        return set()
+    found: set[str] = set()
+    commands, groups = node.get("commands"), node.get("groups")
+    for spec in (commands.values() if isinstance(commands, dict) else ()):
+        if isinstance(spec, dict) and spec.get("task") is not None:
+            found.add(_impl_of(str(spec["task"]), product_tasks, catalogue_tasks))
+    for child in (groups.values() if isinstance(groups, dict) else ()):
+        found |= placed_bodies(child, product_tasks, catalogue_tasks)
+    return found
+
+
+def yield_shelves(kernel: dict, product: dict, *, product_tasks: dict, catalogue_tasks: dict) -> dict:
+    """The kernel's tree without the shelf commands (`NAMESPACE_SHELVES`) the product placed under a name of its own.
+
+    si#1437: the kernel places the in-job commands in every product, and products placed them before, under
+    names they chose. Such a product keeps its name and gets no second command. By BODY, not by coordinate, because that
+    is how a derived workflow finds the command (`workflowgen._placed`). A command the product only refines (no `task:`)
+    stays, or the refinement would have no body.
+    """
+    placed = placed_bodies({"groups": product}, product_tasks, catalogue_tasks)
+    out = dict(kernel)
+    for shelf in NAMESPACE_SHELVES.values():
+        first, *rest = shelf.split(".")
+        node, own = out.get(first), product.get(first)
+        if node is None:
+            continue
+        node = out[first] = dict(node)
+        for step in rest:
+            groups = node["groups"] = dict(node.get("groups") or {})
+            if step not in groups:
+                break
+            node = groups[step] = dict(groups[step])
+            inside = own.get("groups") if isinstance(own, dict) else None
+            own = inside.get(step) if isinstance(inside, dict) else None
+        else:
+            written = own.get("commands") if isinstance(own, dict) else None
+            written = written if isinstance(written, dict) else {}
+            node["commands"] = {
+                name: spec for name, spec in (node.get("commands") or {}).items()
+                if _refines(written.get(name), name in written)
+                or _impl_of(str(spec.get("task")), product_tasks, catalogue_tasks) not in placed}
+            if not node["commands"]:
+                del node["commands"]
+    return out
+
+
+def _refines(spec: object, written: bool) -> bool:
+    """Whether the product's entry of that name changes the kernel's command and names no body itself."""
+    return written and not (isinstance(spec, dict) and {"task", "depends_on"} & set(spec))
+
+
 def check_coordinate_placement(flat: dict, platform_groups: frozenset[str],
                                areas: dict[str, str] | None = None,
                                shelves: "dict[str, str] | None" = None) -> int:
