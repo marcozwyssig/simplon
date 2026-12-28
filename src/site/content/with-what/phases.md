@@ -1154,6 +1154,9 @@ with:
   the refusal, or `""` once both ends exist. `simplon.adapters.hostpath.mount_argv` spells one translated
   `-v` for anything else.
 
+**Load packages through the network's server** (si#1054): on a machine that names one, npm, Maven, Gradle and NuGet do, and the manifest says
+nothing about it ([how](../../how/manifest/#npm-maven-gradle-and-nuget-through-the-server)).
+
 **Run only what has to run: `inputs:`, `prepare:` and `tools:` (si#672).**
 
 ```yaml

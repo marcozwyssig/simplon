@@ -23,11 +23,14 @@ AAA throughout.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import pathlib
 
 import pytest
 
-from simplon.adapters import docker
+from simplon.adapters import cachedir, docker, fetch
+from simplon.kernel.run import Result
 from simplon.model import carrierspec
 from simplon.manifest import environments
 from simplon.tasks import carrier, proxmoxapi
@@ -58,6 +61,9 @@ CARRIER = carrierspec.Carrier(
 )
 
 
+PROVIDER = pathlib.Path("/kept/provider-linux-amd64.tar.gz")
+
+
 def test_the_rendered_project_is_the_three_files_pulumi_needs(tmp_path):
     # act
     where = carrier.render(CARRIER, tmp_path)
@@ -67,6 +73,13 @@ def test_the_rendered_project_is_the_three_files_pulumi_needs(tmp_path):
     assert where.is_relative_to(tmp_path / carrier.PROGRAM_DIR), (
         "the program is an OUTPUT and belongs under build/, which every product already ignores - the "
         "STATE is the half that is committed")
+
+
+def test_every_kind_a_manifest_may_name_is_one_the_program_makes():
+    """si#1423: `kind: vm` was accepted, and an LXC was made."""
+    makes = {carrierspec.LXC: "proxmox.ContainerLegacy("}
+
+    assert all(makes[kind] in _code(carrier.PROGRAM) for kind in carrierspec.KINDS)
 
 
 def test_the_program_sets_nesting_and_does_not_set_keyctl():
@@ -308,7 +321,7 @@ def test_no_secret_is_put_on_a_docker_command_line():
 
 MACHINE = carrierspec.Carrier(
     name="lab",
-    proxmox=carrierspec.Proxmox(node="pve-2", kind="vm", endpoint="https://10.0.0.6:8006/",
+    proxmox=carrierspec.Proxmox(node="pve-2", kind="lxc", endpoint="https://10.0.0.6:8006/",
                                 token_from="PROXMOX", insecure=True, template="local:vztmpl/deb.tar.zst",
                                 storage="local-zfs", ssh_key="ssh-ed25519 AAAA notarealkey"),
 )
@@ -325,6 +338,7 @@ def _stub(monkeypatch, tmp_path, carrier_, seen: list) -> None:
                                      carrier_.proxmox))
     monkeypatch.setattr(carrier, "_token", lambda *a, **k: "tok")
     monkeypatch.setattr(carrier, "_pulumi", lambda *a, **k: 0)
+    monkeypatch.setattr(carrier, "_provider", lambda: PROVIDER)  # si#1413, tested on its own
     monkeypatch.setattr(carrier, "_address", lambda *a, **k: "10.0.0.9")
     monkeypatch.setattr(carrier, "_recognise", lambda *a, **k: 0)  # si#1410, tested on its own
     monkeypatch.setattr(carrier, "_ansible", lambda *a, **k: seen.append("ansible") or 0)
@@ -438,7 +452,7 @@ def _interrupted(monkeypatch, seen: list) -> None:
 
 def test_the_pulumi_and_the_ansible_containers_are_named_and_labelled(_lines, tmp_path):
     # act
-    carrier._pulumi(CARRIER, CARRIER.proxmox, "tok", tmp_path, tmp_path / "state", "h")
+    carrier._pulumi(CARRIER, CARRIER.proxmox, "tok", tmp_path, tmp_path / "state", "h", provider=PROVIDER)
     carrier._ansible(CARRIER, "10.0.0.9", tmp_path, 9443)
 
     # assert
@@ -466,7 +480,7 @@ def test_an_interrupted_pulumi_run_is_left_to_finish_and_its_label_finds_it(_lin
 
     # act
     with pytest.raises(KeyboardInterrupt):
-        carrier._pulumi(CARRIER, CARRIER.proxmox, "tok", tmp_path, tmp_path / "state", "h")
+        carrier._pulumi(CARRIER, CARRIER.proxmox, "tok", tmp_path, tmp_path / "state", "h", provider=PROVIDER)
 
     # assert: nothing removed, and the container is still one the label finds
     assert removals == []
@@ -480,7 +494,7 @@ def test_pulumi_is_execed_so_the_signal_the_client_forwards_reaches_pulumi_itsel
     # front must not be the child that receives it. The image's bash 5.2 happens to exec the last command
     # of an `&&` list by itself; the `exec` says so rather than leaning on that
     # act
-    carrier._pulumi(CARRIER, CARRIER.proxmox, "tok", tmp_path, tmp_path / "state", "h")
+    carrier._pulumi(CARRIER, CARRIER.proxmox, "tok", tmp_path, tmp_path / "state", "h", provider=PROVIDER)
 
     # assert
     script = _lines[0][-1]
@@ -1163,8 +1177,8 @@ def test_the_play_accepts_only_the_remembered_key(_lines, tmp_path):
 def test_pulumi_trusts_the_named_authority_beside_the_systems_and_only_when_one_is_named(_lines, tmp_path):
     (tmp_path / "ca.pem").write_text("the authority", encoding="utf-8")
 
-    carrier._pulumi(MACHINE, MACHINE.proxmox, "tok", tmp_path, tmp_path / "state", "h")
-    carrier._pulumi(MACHINE, MACHINE.proxmox, "tok", tmp_path, tmp_path / "state", "h", ca=str(tmp_path / "ca.pem"))
+    carrier._pulumi(MACHINE, MACHINE.proxmox, "tok", tmp_path, tmp_path / "state", "h", provider=PROVIDER)
+    carrier._pulumi(MACHINE, MACHINE.proxmox, "tok", tmp_path, tmp_path / "state", "h", provider=PROVIDER, ca=str(tmp_path / "ca.pem"))
 
     assert not [word for word in _lines[0] if "SSL_CERT" in word]
     assert "SSL_CERT_DIR=/etc/ssl/certs:/work/authority" in _lines[1]
@@ -1219,7 +1233,7 @@ def _environment_of(line: list[str]) -> dict[str, str]:
 
 
 def test_a_carrier_without_a_firewall_runs_pulumi_as_before(_lines, tmp_path):
-    carrier._pulumi(CARRIER, CARRIER.proxmox, "tok", tmp_path, tmp_path / "state", "h")
+    carrier._pulumi(CARRIER, CARRIER.proxmox, "tok", tmp_path, tmp_path / "state", "h", provider=PROVIDER)
 
     assert "CARRIER_FIREWALL" not in _environment_of(_lines[0])
     assert "refresh" not in _lines[0][-1]
@@ -1228,9 +1242,9 @@ def test_a_carrier_without_a_firewall_runs_pulumi_as_before(_lines, tmp_path):
 
 def test_a_declared_firewall_reaches_pulumi_and_is_compared_with_proxmox_once_pulumi_knows_it(_lines, tmp_path):
     state = tmp_path / "state"
-    carrier._pulumi(WALLED, WALLED.proxmox, "tok", tmp_path, state, "h")
+    carrier._pulumi(WALLED, WALLED.proxmox, "tok", tmp_path, state, "h", provider=PROVIDER)
     _state(state, "hausportainer", RULES_IN_STATE)
-    carrier._pulumi(WALLED, WALLED.proxmox, "tok", tmp_path, state, "h", enforced=False)
+    carrier._pulumi(WALLED, WALLED.proxmox, "tok", tmp_path, state, "h", provider=PROVIDER, enforced=False)
 
     first, second = (json.loads(_environment_of(line)["CARRIER_FIREWALL"]) for line in _lines)
     assert first == {"rules": [[22, "192.0.2.10"], [9443, "192.0.2.10"]], "on": True, "mark": carrier.FIREWALL_MARK}
@@ -1581,3 +1595,87 @@ def test_a_run_that_stops_before_its_end_has_said_what_the_firewall_lacks(_walle
     assert rc == 3
     said = capsys.readouterr()
     assert "off for the datacenter" in said.out + said.err and "port 80 and 443" in said.out + said.err
+
+
+# --- si#1413: Pulumi's Proxmox provider is kept on the machine and checked ------------------------------------
+
+BODY = b"the release file"
+
+
+@pytest.fixture
+def _release(monkeypatch, tmp_path):
+    """A machine whose docker is amd64 and a GitHub that serves BODY: what it was asked for."""
+    asked: list[str] = []
+
+    def download(url, dest, *, label="", sha256=""):
+        asked.append(url)
+        assert sha256 == hashlib.sha256(BODY).hexdigest()
+        dest.write_bytes(BODY)
+    monkeypatch.setenv(cachedir.CACHE_ENV, str(tmp_path / "caches"))
+    monkeypatch.setattr(carrier.run, "run", lambda argv, **kw: Result(0, "amd64\n", ""))
+    monkeypatch.setattr(carrier.fetch, "download", download)
+    monkeypatch.setitem(carrier.PROVIDER_SHA256, "amd64", hashlib.sha256(BODY).hexdigest())
+    return asked
+
+
+def test_the_provider_is_loaded_once_from_its_own_address_and_kept(_release):
+    # act
+    first, second = carrier._provider(), carrier._provider()
+
+    # assert: not the API, whose 60 requests an hour are what turned runs red
+    version = carrier.PROVIDER_VERSION
+    assert _release == [f"https://github.com/muhlba91/pulumi-proxmoxve/releases/download/v{version}/"
+                        f"pulumi-resource-proxmoxve-v{version}-linux-amd64.tar.gz"]
+    assert first == second and first.read_bytes() == BODY
+
+
+def test_a_kept_provider_that_is_not_the_pinned_file_is_loaded_again(_release, capsys):
+    # arrange
+    carrier._provider().write_bytes(b"something else")
+
+    # act
+    kept = carrier._provider()
+
+    # assert
+    assert kept.read_bytes() == BODY and len(_release) == 2
+    assert "is not the pinned file" in capsys.readouterr().out
+
+
+def test_a_provider_that_does_not_come_stops_the_run_before_pulumi_and_says_so(_release, monkeypatch, tmp_path, capfd):
+    # arrange
+    def refused(url, dest, **kw):
+        raise fetch.DownloadError(f"could not download {url}: HTTPError: HTTP Error 403: rate limit exceeded")
+    provider, seen = carrier._provider, []
+    _stub(monkeypatch, tmp_path, MACHINE, seen)
+    monkeypatch.setattr(carrier, "_provider", provider)
+    monkeypatch.setattr(carrier, "_pulumi", lambda *a, **k: seen.append("pulumi") or 0)
+    monkeypatch.setattr(carrier.fetch, "download", refused)
+
+    # act
+    rc = carrier.up("prod")
+
+    # assert
+    said = "".join(capfd.readouterr())
+    assert rc == 1 and seen == []
+    assert "could not be loaded, so nothing was changed" in said and "403" in said and "in a few minutes" in said
+
+
+def test_a_docker_the_provider_is_not_pinned_for_is_named(_release, monkeypatch, capsys):
+    monkeypatch.setattr(carrier.run, "run", lambda argv, **kw: Result(0, "s390x\n", ""))
+
+    assert carrier._provider() is None
+
+    assert "s390x" in capsys.readouterr().err and _release == []
+
+
+def test_pulumi_gets_the_kept_provider_before_it_looks_for_one(_lines, tmp_path):
+    # act
+    carrier._pulumi(CARRIER, CARRIER.proxmox, "tok", tmp_path, tmp_path / "state", "h", provider=PROVIDER)
+
+    # assert
+    script = _lines[0][-1]
+    install = f"pulumi plugin install resource proxmoxve v{carrier.PROVIDER_VERSION} --file /provider/provider-linux-amd64.tar.gz"
+    assert "/kept:/provider:ro" in _lines[0]
+    assert _lines[0][_lines[0].index("--platform") + 1] == "linux/amd64", "the file is for one platform"
+    assert install in script and script.index(install) < script.index("pulumi stack init")
+    assert f"pulumi-proxmoxve=={carrier.PROVIDER_VERSION}\n" in carrier.REQUIREMENTS

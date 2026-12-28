@@ -608,14 +608,33 @@ def check_registry_access(target: PortainerTarget, repository: "Repository | Non
 
 
 def written(values: "Mapping[str, str]") -> dict[str, str]:
-    """Values as a stack that is sent as text needs them (si#1408). Compose reads `$` in one as the start of a variable, and it arrives
-    when it is doubled. A line break, a quote at the start, a `#` after a blank or a blank at either end ends or changes the value, so that is
-    refused (all measured). `stack_env` is the way back."""
-    changed = [name for name, value in values.items() if re.search(r"""[\r\n]|(^|\s)#|^["']|^\s|\s$""", value)]
-    if changed:
-        raise PortainerError(f"the value of {', '.join(changed)} would not arrive as it is: it starts with a quote, has a blank at "
-                             f"either end, or has a line break or a ` #` in it. Nothing was changed")
-    return {name: value.replace("$", "$$") for name, value in values.items()}
+    """Values as Portainer needs them for a stack, sent as text (si#1408) or cloned (si#1412). `stack_env` is the way back.
+
+    Portainer writes them into an env file as they are, and compose reads `$` there as the start of a variable. A line break, a
+    quote at the start, a ` #` or a blank at either end ends or changes a value. So a `$` is doubled, and a value with one of the
+    others goes in double quotes, in which compose reads `\\\\` and `\\"` back and takes everything else as it stands. Nothing else
+    is quoted, so a value that needs none stays readable in Portainer."""
+    def one(value: str) -> str:
+        value = value.replace("$", "$$")
+        if not re.search(r"""\n| #|^["']|^\s|\s$""", value):
+            return value
+        return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return {name: one(value) for name, value in values.items()}
+
+
+#: What is read back in double quotes: `$$`, and a `\` before one of `_ESCAPED`. Compose reads `\a`, `\b`, `\f`, `\v` and `\0nnn` there too;
+#: `written` makes none of them, so here they stay as they are.
+_QUOTED = re.compile(r"\$\$|\\(.)", re.DOTALL)
+_ESCAPED = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", '"': '"', "$": "$"}
+
+
+def _read(held: str) -> str:
+    """A value as compose reads it from Portainer's env file: as `written` made it, or as a person quoted it before that did (si#1412)."""
+    if re.fullmatch(r'"(?:[^"\\]|\\.)*"', held, re.DOTALL):
+        return _QUOTED.sub(lambda found: _ESCAPED.get(found[1], found[0]) if found[1] else "$", held[1:-1])
+    if re.fullmatch(r"'(?:[^'\\]|\\.)*'", held, re.DOTALL):
+        return held[1:-1].replace("\\'", "'")
+    return held.replace("$$", "$")
 
 
 def deploy(target: PortainerTarget, compose_yaml: str, env_vars: dict[str, str], *, pull: bool = True,
@@ -742,7 +761,7 @@ def deploy_from_repository(target: PortainerTarget, repository: "Repository",
     (owner decision, 2026-12-23).
     """
     payload_env = [{"name": name, "value": value}
-                   for name, value in sorted((env_vars or {}).items())]
+                   for name, value in sorted(written(env_vars or {}).items())]
     existing = find_stack(target)
     if sends is not None:
         sends()
@@ -1053,12 +1072,13 @@ def start(target: PortainerTarget) -> str:
 
 
 def stack_env(stack: dict) -> dict[str, str]:
-    """The values of the stack, as every deployment was given them: one that was sent as text holds them as `written` made them."""
-    pairs = stack.get("Env") or []
+    """The values of the stack as its containers have them: Portainer holds them as `written` made them.
 
-    def given(value: str) -> str:
-        return value if stack.get("GitConfig") else value.replace("$$", "$")
-    return {str(pair["name"]): given(str(pair.get("value") or "")) for pair in pairs
+    A few forms that a person wrote by hand before `written` quoted (si#1412) are read as stored and not as the container has them, until
+    the next deployment writes them anew: `\\a`, `\\b`, `\\f`, `\\v` and `\\0nnn` in double quotes, `a #b` without quotes, and a quoted
+    value with ` #c` after it."""
+    pairs = stack.get("Env") or []
+    return {str(pair["name"]): _read(str(pair.get("value") or "")) for pair in pairs
             if isinstance(pair, dict) and pair.get("name")} if isinstance(pairs, list) else {}
 
 
@@ -1562,8 +1582,6 @@ class PortainerBackend:
                 f"deploy that")
         values = {**stack_values(env), **instancerecord.current(env, version).variables()}
         document = "" if repository else sent_document(env)
-        if not repository:
-            written(values)  # refused before a route is shut or a directory made
         credential = _clone_credential(repository, env) if repository else None
 
         def directories() -> None:

@@ -46,16 +46,17 @@ it. No client is ever told to trust a host or to skip a certificate.
 |---|---|---|
 | `build:fetch` | yes | the sha256 in the manifest, which is required |
 | pip | no | hashes for every package; no install of the kernel has them. si#1403 opens this |
-| npm | `npm ci` only | a lock file in which every package from a registry has `integrity`. `npm install` may change the lock file: no |
-| Gradle | when the file is there | `gradle/verification-metadata.xml` with checksums and `verify-metadata` on. The distribution itself needs `distributionSha256Sum` |
+| npm | no (changed with si#1054) | a lock file with `integrity` would do for `npm ci`, but not for an install script or a git dependency |
+| Gradle | no (changed with si#1054) | `gradle/verification-metadata.xml` would do, but options, properties and trusted entries can take its check away |
 | Maven | no | the project has no such file for the kernel to read; the checksums Maven compares come from the same server |
-| NuGet | in locked mode only | a `packages.lock.json` with `contentHash` for every project, restored with `--locked-mode` |
+| NuGet | no (changed with si#1054) | `packages.lock.json` holds a `contentHash` for each package and nothing about the packs the SDK loads by itself |
 | An image the kernel pulls | by digest only | the digest beside the name |
 | BuildKit `mirrors`, dockerd `registry-mirrors` | no | nothing would do: the setting holds for a whole registry, so a name with a tag would be asked there too |
 | uv | not decided | `uv.lock` holds hashes; how it reacts to another index is not measured |
 
-pip is built this way. The others come with si#1054 and need this check in front of them. npm, Gradle and NuGet are written here from what
-their files hold; that each one stops on a wrong file from the server has to be seen red first.
+pip is built this way, and npm, Maven, Gradle and NuGet since si#1054 (`tasks/packageserver.py`). A first form of si#1054 let `npm ci` and Gradle through over
+HTTP when the checkout held a hash of everything. It was taken out again: the exceptions were more than the rule, and the network's server speaks HTTPS. What
+would reopen it: a server that cannot have a certificate.
 
 ### HTTPS from the start: decided on 2026-12-27
 
@@ -496,7 +497,7 @@ routes. Outdated in the text: the index "from the `nexus:` section", and netctl'
 check would choose a server without a licence, and pip would be red. The check runs with the `python3` this route has
 anyway, so it needs no curl.
 
-**si#1054, tools through Nexus. Not built: it is large, and most of it cannot be measured before the licence is accepted.** Outdated in the text: the
+**si#1054, tools through Nexus. Built** (`tasks/packageserver.py`), except the `mirrors` of part 5. A download through the real server waits for its licence; the tools were measured against a stand-in. Outdated in the text: the
 `nexus:` section as the source, and its contradiction with si#673, which is decision 2. The parts, each a commit of its own:
 
 1. `toolchain:run` hands over the address: npm (one variable), Maven (a settings file), Gradle (an init script, for the plugins too) and NuGet (a config file),

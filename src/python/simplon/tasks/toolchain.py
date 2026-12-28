@@ -44,7 +44,7 @@ import os
 import posixpath
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NoReturn
 
@@ -52,9 +52,9 @@ import typer
 import yaml
 
 from simplon.manifest import catalogue, context, deliverymodel, launcherenv, layout, outputs, yamllines
-from simplon.adapters import cachedir, docker, hostpath, labinstance
+from simplon.adapters import cachedir, docker, hostpath, labinstance, nexusclient
 from simplon.kernel import log
-from simplon.tasks import buildcopy, launchers, profiles, uptodate
+from simplon.tasks import buildcopy, launchers, packageserver, profiles, uptodate
 
 
 @dataclass(frozen=True)
@@ -133,7 +133,8 @@ def docker_argv(cfg: Toolchain, root: Path, product: str, instance: str,
                 extra: list[str], network: str | None = None,
                 build_root: str = "", home: str = "", name: str = "",
                 passes: tuple[str, ...] = (), entrypoint: str = "",
-                cache_dirs: Mapping[str, Path] | None = None, uv_environment: str = "") -> list[str]:
+                cache_dirs: Mapping[str, Path] | None = None, uv_environment: str = "",
+                packages: Sequence[str] = ()) -> list[str]:
     """The full docker argv for one toolchain invocation. PURE: it assembles, it runs nothing.
 
     NAMED `docker_argv` SINCE si#105, and the rename is the loader's doing rather than taste: `argv:` is
@@ -174,6 +175,9 @@ def docker_argv(cfg: Toolchain, root: Path, product: str, instance: str,
     `uv_environment` (si#933) is `UV_PROJECT_ENVIRONMENT`, right after `HOME` and on the same footing: a
     default the manifest's `env:` overrides by coming later. `run_toolchain` names one per command; an
     empty one adds nothing, so `firngen` and a product calling this itself get the line they had.
+
+    `packages` are the options that lead npm, Maven or NuGet to the network's package server (si#1054). Before the
+    manifest's `env:`, so a value a product states still wins.
     """
     volumes = cache_argv(cfg.caches, product, instance, cache_dirs)
     # si#511: AFTER the caches and, like every flag, before the image - after it docker would hand the
@@ -197,6 +201,7 @@ def docker_argv(cfg: Toolchain, root: Path, product: str, instance: str,
             *volumes,
             *(["-e", f"HOME={home}"] if home else []),
             *(["-e", f"UV_PROJECT_ENVIRONMENT={uv_environment}"] if uv_environment else []),
+            *packages,
             *[arg for passed in passes for arg in ("-e", passed)], *env,
             *(["--entrypoint", entrypoint] if entrypoint else []),
             cfg.image, *cfg.argv, *extra]
@@ -269,6 +274,10 @@ def run_toolchain(ctx: typer.Context, image: str = "", argv: list[str] | None = 
     declared output is not there is red: the command said it writes it, and the next step would miss it. That holds in every
     other run too (si#672).
 
+    npm, MAVEN, GRADLE AND NuGet LOAD THROUGH THE NETWORK'S PACKAGE SERVER when the machine names one (si#1054,
+    `tasks.packageserver`). A red `prepare:` runs once more without it, since it only makes what the command needs; the
+    command itself may do more than load and is not run twice. One that writes the server's address into a file git holds is red.
+
     `inputs:`, `prepare:` AND `tools:` ARE si#672's (`tasks.uptodate`): run nothing when nothing changed, make first what the command needs
     when that is out of date, and refuse an image that lacks a program. In a job that can publish nothing is skipped.
     """
@@ -292,12 +301,23 @@ def run_toolchain(ctx: typer.Context, image: str = "", argv: list[str] | None = 
         fault = uptodate.not_built(image) or (uptodate.lacking(_pinned(image, where), needed) if needed else "")
         if fault:
             raise ValueError(fault)
-        with buildcopy.tree(where, made if publishes else ()) as tree:
-            def contained(argv: list[str] | None, extra: list[str]) -> int:
+        with buildcopy.tree(where, made if publishes else ()) as tree, packageserver.of(where, context.current().root) as server:
+            def once(argv: list[str] | None, extra: list[str], server: packageserver.Server | None) -> int | None:
                 got = invocation(where, image=image, argv=argv, workdir=workdir, env=env, caches=caches,
                                  network=network, cwd=cwd, mounts=mounts, extra=extra,
-                                 uv_environment=_uv_environment(where), tree=tree.root)
-                return 1 if got is None else docker.run_container(*got).rc
+                                 uv_environment=_uv_environment(where), tree=tree.root, server=server)
+                return None if got is None else docker.run_container(*got).rc
+
+            def contained(argv: list[str] | None, extra: list[str], again: bool = False) -> int:
+                rc = once(argv, extra, server)
+                if rc and server.used:
+                    if again:
+                        nexusclient.went_past(f"{where}: its `prepare:` failed (rc {rc}) with the packages of {server.url}. It runs once "
+                                              f"more, from the internet")
+                        rc = once(argv, extra, None)
+                    else:
+                        log.error(server.blamed(rc))
+                return 1 if rc is None else rc
 
             if first is not None and not _prepared(where, first, container, publishes, contained):
                 return 1
@@ -305,9 +325,13 @@ def run_toolchain(ctx: typer.Context, image: str = "", argv: list[str] | None = 
                 uptodate.forget(made)
             rc = contained(argv, list(extra or []))
             missing = tree.bring_back() if publishes else uptodate.missing(made)
+            left = server.left_behind()
     except ValueError as refused:
         log.error(str(refused))
         return 1
+    if left:
+        log.error(left)
+        return rc or 1
     if rc == 0 and missing:
         log.error(f"{where}: exited 0 and wrote nothing at {', '.join(missing)}, which it declares as its output")
         return 1
@@ -317,11 +341,11 @@ def run_toolchain(ctx: typer.Context, image: str = "", argv: list[str] | None = 
 
 
 def _prepared(where: str, first: uptodate.Prepare, container: Mapping[str, object], publishes: bool,
-              contained: Callable[[list[str] | None, list[str]], int]) -> bool:
+              contained: Callable[[list[str] | None, list[str], bool], int]) -> bool:
     """Whether what the command needs is there, made now when its inputs have changed. One process at a time makes it. In a job
     that can publish it is made in the throwaway copy, whatever the tree holds, and nothing is kept about it."""
     if publishes:
-        return contained(list(first.argv), []) == 0
+        return contained(list(first.argv), [], True) == 0
     with uptodate.alone(first.makes):
         wanted = uptodate.digest(where, first.inputs, first.makes, {**container, "argv": first.argv})
         image = str(container["image"])
@@ -329,7 +353,7 @@ def _prepared(where: str, first: uptodate.Prepare, container: Mapping[str, objec
             return True
         log.info(f"{where}: {', '.join(first.makes)} is out of date, so it is made first: {' '.join(first.argv)}")
         uptodate.forget(first.makes)
-        if contained(list(first.argv), []) != 0:
+        if contained(list(first.argv), [], True) != 0:
             log.error(f"{where}: its `prepare:` failed, so the command itself did not run")
             return False
         missing = uptodate.missing(first.makes)
@@ -344,13 +368,14 @@ def invocation(where: str, *, image: str, argv: list[str] | None, workdir: str, 
                network: str | None, cwd: str | None, extra: list[str],
                mounts: object = None, entrypoint: str = "",
                uv_environment: str = "", tree: Callable[[], Path] | None = None,
-               launcher_env: bool = True) -> tuple[list[str], str] | None:
+               launcher_env: bool = True,
+               server: packageserver.Server | None = None) -> tuple[list[str], str] | None:
     """The `docker run` line for one toolchain invocation and its container's name, or None when the
     output tree is not the caller's (the fault is logged). Shared by `run_toolchain` and `firngen.generate`
     (si#400 4b), which needs the same line and firn's stdout back. `tree` answers the directory mounted as the
     product root, asked last, when everything is prepared (si#1311, `buildcopy.Tree.root`); without it, the root.
     `launcher_env=False` leaves the manifest's `launcher: env: pass:` out of the container: for a tool that has no
-    use for it (si#1328)."""
+    use for it (si#1328). `server` is the package server the line may load through (si#1054)."""
     # HANDED OVER RAW, not coerced on the way in, and that is not tidiness. `declared` is the gate that
     # decides what is legal and refuses in a command's voice; a `dict(env)` here would meet a stray
     # `--env foo` FIRST and hand the caller `ValueError: dictionary update sequence element #0 has
@@ -390,13 +415,19 @@ def invocation(where: str, *, image: str, argv: list[str] | None, workdir: str, 
     if fault:
         log.error(fault)
         return None
+    build_root = layout.declared(context.current().manifest_data()).build_root
+    passes = launcherenv.running() if launcher_env else ()
+    words = [*cfg.argv, *(extra or [])]
+    packages: Sequence[str] = ()
+    if server is not None:
+        packages, words = server.for_line(words, posixpath.join(build_root, cfg.cwd), network,
+                                          {**{name: os.environ[name] for name in passes if name in os.environ}, **cfg.env})
     # si#409: the kernel names the container, so a cancelled run can stop it - see `docker.run_container`.
     name = docker.container_name(product.name)
-    line = docker_argv(cfg, root=tree() if tree else product.root, product=product.name, instance=instance,
+    line = docker_argv(replace(cfg, argv=words), root=tree() if tree else product.root, product=product.name, instance=instance,
                        home=outputs.home_in_container(cfg.workdir),
-                       build_root=layout.declared(context.current().manifest_data()).build_root,
-                       extra=list(extra or []), network=network, name=name,
-                       passes=launcherenv.running() if launcher_env else (), entrypoint=entrypoint, cache_dirs=cache_dirs,
+                       build_root=build_root, extra=[], network=network, name=name,
+                       passes=passes, entrypoint=entrypoint, cache_dirs=cache_dirs, packages=packages,
                        uv_environment=outputs.in_container(cfg.workdir, *outputs.UV_ENVIRONMENTS, uv_environment)
                        if uv_environment else "")
     return line, name

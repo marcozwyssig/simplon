@@ -36,7 +36,7 @@ from portainerlab import load, running_portainer
 from simplon.adapters import carriernexus, carrierproxy, nexusapi, nexusclient, portainer
 from simplon.manifest import context
 from simplon.model import carrierspec
-from simplon.tasks import carrier
+from simplon.tasks import carrier, packageserver
 
 HOST = "packages.example.org"
 PASSWORD = "simplon-e2e-nexus-password"
@@ -280,6 +280,18 @@ def test_a_list_that_answers_is_not_taken_for_a_server_that_serves(lab) -> None:
     # assert
     assert set(outside.values()) == {nexusclient.Serves.NO_LICENCE}, outside
     assert outside == inside
+
+
+def test_a_command_in_a_container_hears_the_same_and_loads_from_the_internet(lab) -> None:
+    """si#1054: the question `toolchain:run` asks, from a container beside the server."""
+    # arrange
+    server = carriernexus._running(lab[0])
+
+    # act
+    verdict = nexusclient.check("http://localhost:8081", "npm", packageserver._asked(f"container:{server}"))
+
+    # assert
+    assert verdict.serves is nexusclient.Serves.NO_LICENCE and "accept its licence" in verdict.said
 
 
 def test_the_status_says_what_is_missing_and_how_full_it_is(lab) -> None:

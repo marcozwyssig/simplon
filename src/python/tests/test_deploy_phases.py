@@ -85,6 +85,7 @@ esac
     monkeypatch.setattr(carrier.proxmoxapi, "check_storage", lambda *a, **k: None)
     monkeypatch.setattr(carrier.proxmoxapi, "named", lambda *a, **k: [])
     monkeypatch.setattr(carrier, "_recognise", lambda *a: 0)
+    monkeypatch.setattr(carrier, "_provider", lambda: tmp_path / "provider-linux-amd64.tar.gz")
     monkeypatch.setattr("simplon.manifest.context.ProductContext.manifest_data", lambda self: {})
     write()
     return {"says": says, "write": write, "declared": declared, "calls": tmp_path / "docker.calls"}
@@ -98,8 +99,8 @@ def _logs(product) -> str:  # noqa: F811
 
 def test_the_carrier_shows_its_phases(lab, terminal, product):  # noqa: F811
     assert carrier.up() == 0
-    assert _states(terminal[0]) == [("storage", "ok"), ("container name", "ok"), ("machine", "ok"), ("address", "ok"),
-                                    ("host key", "ok"), ("docker", "ok")]
+    assert _states(terminal[0]) == [("storage", "ok"), ("container name", "ok"), ("provider", "ok"), ("machine", "ok"),
+                                    ("address", "ok"), ("host key", "ok"), ("docker", "ok")]
     machine = _log(product, "deploy-carrier-machine.log")
     assert "pulumi speaking" in machine and "pulumi on stderr" in machine
     assert "ansible_host=10.0.0.9" in (product / carrier.PROGRAM_DIR / CARRIER.name / "inventory.ini").read_text()
@@ -142,7 +143,7 @@ def test_a_red_pulumi_names_the_machine_and_installs_nothing(capsys, lab, termin
     lab["says"]["pulumi_rc"] = 5
     lab["write"]()
     assert carrier.up() == 5
-    assert _states(terminal[0]) == [("storage", "ok"), ("container name", "ok"), ("machine", "failed"), ("address", "skipped"),
+    assert _states(terminal[0]) == [("storage", "ok"), ("container name", "ok"), ("provider", "ok"), ("machine", "failed"), ("address", "skipped"),
                                     ("host key", "skipped"), ("docker", "skipped")]
     said = capsys.readouterr().out
     assert "why deploy:carrier machine failed (rc 5):" in said and "deploy-carrier-machine.log" in said, said
@@ -153,7 +154,7 @@ def test_a_red_pulumi_names_the_machine_and_installs_nothing(capsys, lab, termin
 def test_a_carrier_that_is_a_machine_shows_two_phases_and_says_so_after(capsys, lab, terminal):  # noqa: F811
     lab["declared"]["carrier"] = MACHINE
     assert carrier.up() == 0
-    assert _states(terminal[0]) == [("storage", "ok"), ("container name", "ok"), ("machine", "ok")]
+    assert _states(terminal[0]) == [("storage", "ok"), ("container name", "ok"), ("provider", "ok"), ("machine", "ok")]
     assert "nothing was installed on it" in capsys.readouterr().out
 
 

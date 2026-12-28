@@ -711,10 +711,37 @@ mechanism working, not a fault: the manifest is the single place the theme versi
 clean tree after a site build.
 
 It also writes `build/hugo-cache/`, which is Hugo's own cache kept between runs so that a second build
-needs no network - the module it resolves and the theme's remote assets are both answered from it. That
+needs no network - the module it resolves and the theme's remote assets are both answered from it. A
+download that was refused is not: Hugo would keep a 403 for good, so the kernel drops it before the next build. That
 path is the kernel's, not the manifest's: it is covered by the same `build/` rule a product's `clean`
 and `.gitignore` already carry, and a CI job that wants offline builds is the one that should cache it.
 {{< /callout >}}
+
+### A site without a CDN
+
+While Hugo builds, the Hextra theme fetches FlexSearch and, for a page
+with a diagram, Mermaid from a public CDN (si#1424), and Mermaid as `@latest`. When that CDN refuses, the site is not built. Hextra
+takes a file of yours instead:
+
+1. Take `dist/flexsearch.bundle.min.js` and `dist/mermaid.min.js` out of the npm packages of the versions you want.
+   `npm pack flexsearch@0.8.143` fetches one, and npm checks it. The version the theme would load stands in its
+   `layouts/_partials/scripts/search.html`; for Mermaid take the one of the image that checks your diagrams, which the
+   build names when it runs it.
+2. Put them under `assets/js/` in the site directory, and the `LICENSE` of each package under `static/js/`, for example as
+   `mermaid-11.17.0.LICENSE`: Hugo then publishes it beside the script, as the licences ask of a copy. Commit all four. Mermaid is about 3.5 MB, and about 1 MB in git.
+3. Name them in `hugo.yaml`:
+
+```yaml
+params:
+  search:
+    flexsearch:
+      js: "js/flexsearch-0.8.143.min.js"
+  mermaid:
+    js: "js/mermaid-11.17.0.min.js"
+```
+
+Set no `base:` beside `js:`, or the theme fetches again. Measured with Hextra v0.12.3; its KaTeX, MathJax, asciinema and image zoom
+have a CDN of their own when a page or the configuration uses them.
 
 ### The names the kernel has claimed
 
@@ -4322,7 +4349,7 @@ carriers:
       token_from: PROXMOX       # a PREFIX -> PROXMOX_API_TOKEN; never the token itself
       ca_file: deploy/pve-root-ca.pem   # who signed Proxmox's certificate; see below
       node: pve1
-      kind: lxc                 # or vm - the choice is per environment
+      kind: lxc                 # a container on the node; the only kind so far
       template: local:vztmpl/debian-13-standard_amd64.tar.zst
       storage: local-lvm
       cores: 2                  # these three may be left out
@@ -4428,6 +4455,11 @@ is `/etc/pve/pve-root-ca.pem` on the node. The kernel and Pulumi trust it beside
 server signed by anybody else, before anything is made. The name in `endpoint:` has to be one the certificate is for. Without
 `ca_file:` and with a certificate no known authority signed, `insecure: true` goes on as before, and nobody checks whom the kernel
 talks to. The two together are refused. Measured with the pinned Pulumi image and its provider against a local TLS server.
+
+**Pulumi's Proxmox provider is loaded once per machine** (si#1413), from its release page and not through GitHub's API, whose limit used to
+turn runs red. It is checked against a sha256 the kernel pins, in every run, and kept outside the tree: in `DELIVERY_DIR_CACHE`, else
+`$RUNNER_TOOL_CACHE/simplon/caches` on a CI runner, else `${XDG_CACHE_HOME:-~/.cache}/simplon/caches`. The Python packages beside it still come from PyPI in every
+run.
 
 **A container deleted by hand in Proxmox** is named by the run, with the one file of Pulumi's state to delete. The run after that makes a
 new container. A container that was moved to another node, or that the token may not see, looks the same to the run, so look in Proxmox
@@ -4669,6 +4701,12 @@ that runs and is not backed up is this project's recurring defect exactly: green
 every missing value is named, all of them at once - repairing eight variables one run at a time is the
 kernel's work handed to an operator.
 
+**With `backend: portainer` a value arrives as it was given** (si#1412), on both ways, `repository:` and `compose:`: a `$`, a `#`, a quote, a
+line break in the middle. Only blanks and line breaks at its two ends are cut off, also the last one of a PEM key. Nothing in a value is
+expanded: `${NAME}` in one arrives as these characters. Portainer hands the values to compose in an env file, so the kernel writes them for
+that: a `$` twice, and a value with a line break, with ` #` or with a quote at its start in double quotes. Portainer's web page shows
+them like that.
+
 **A name that is not in the list does not reach the deployment**, which is what keeps the manifest
 readable as the answer to "what goes over". And a manifest names variables here, never holds one:
 `TOGGL_API_TOKEN=4c2b9f` is refused rather than read as a name with an equals sign in it.
@@ -4787,7 +4825,7 @@ carriers:
       endpoint: https://10.0.0.6:8006/
       token_from: PROXMOX
       node: pve-2
-      kind: vm
+      kind: lxc
       template: local:vztmpl/debian-13-standard_amd64.tar.zst
       storage: local-zfs
       ssh_key: "ssh-ed25519 AAAAC3Nz... you@host"
@@ -4798,6 +4836,8 @@ installed on it"*. What runs there is your own to deploy, through a backend you 
 the `portainer:` block was required, which made *carrier* and *Portainer host* the same word: an
 apt -> Docker -> Portainer playbook ran at the end of every run with no branch in it, so a product that
 wanted a machine got a workload it never asked for - and on a machine without `apt`, a red run.
+
+**`kind: vm` is refused** (si#1423): a carrier is an LXC today. It used to be accepted, and an LXC was made.
 
 **`backend: portainer` pointed at such a carrier is refused by name**, because that backend has nowhere
 to put its stack. The refusal names the carrier and both ways out.
@@ -5119,12 +5159,98 @@ named and stays.
 **On each machine that should use it**, set `DELIVERY_NEXUS_URL` to its address, `https://<name>`. Without it a machine loads from the
 internet, as before. The first thing that uses it is pip (si#1053): the launcher on both routes, and the venvs of the test
 suites. Each asks for one file first. When the server gives none, one line says why, and pip loads from the internet. When pip
-fails although that file came, a line names the server and pip runs once more without it. A `PIP_INDEX_URL` of your own wins.
+fails although that file came, a line names the server and pip runs once more without it. A `PIP_INDEX_URL` of your own wins. Then come
+npm, Maven, Gradle and NuGet, [below](#npm-maven-gradle-and-nuget-through-the-server).
 
 **Over plain `http://` nothing that is not checked is loaded from a server.** That is for a server simplon did not set up. pip installs
 without hashes, so with such an address it loads from the internet and says "needs HTTPS or hashes". With an authority of your own,
 `SSL_CERT_FILE` names its certificate. Use a name in the address, not a number: pip cannot do HTTPS on a number. An address with a
 login in it is refused and not shown.
+
+#### npm, Maven, Gradle and NuGet through the server
+
+On a machine with `DELIVERY_NEXUS_URL`, a `toolchain:run` command that names `npm`, `npx`, `mvn`, `mvnw`, `gradle`, `gradlew` or
+`dotnet` loads through the server (si#1054). **The product changes nothing.** The kernel first asks for one file, from a container on the
+command's own network. When none comes, one line says why, the command loads from the internet, and the end of the run says it again.
+What only Gradle itself finds out (it is too old, its directory cannot be written, a repository has a login) is said once, in its own output.
+
+| Tool | What the kernel hands over | What it does |
+|---|---|---|
+| npm | a global npmrc with the registry | every `.npmrc`, option and variable of the product wins |
+| Maven | user settings with a mirror of Maven Central (`-s`; inside `sh -c` as `MAVEN_ARGS`, which Maven reads since 3.9) | every other repository is asked as before |
+| Gradle, from 6.4 | an init script that leads Maven Central and the plugin portal there | every other repository, the order and the filters stay |
+| NuGet | a copy of the product's `nuget.config` in which the address of nuget.org is replaced | every other source and the source mapping stay. The list of vulnerable packages still comes from nuget.org |
+
+**A product's own settings come first.** Where the kernel cannot be sure that it only adds, it does not lead the tool to the server, and one line says why:
+
+- npm: an `.npmrc` in the checkout or a variable of the command holds a login for `registry.npmjs.org`, or the command names an npmrc;
+- Maven: the line, `MAVEN_ARGS` or `.mvn/maven.config` names a settings file, the checkout holds one, or a `pom.xml` names another repository `central`;
+- NuGet: git ignores a `nuget.config` that says more than NuGet's own, there are several, one names a directory relative to itself, or the line
+  changes the sources;
+- Gradle: its repository for Maven Central or the plugin portal has a login. That repository alone loads as before. A login the build adds after
+  declaring the repository is not seen and would go to the server.
+
+Files git ignores are read for this, too. Outside of a git repository the kernel cannot see a product's settings, so npm, Maven and NuGet are not led there.
+Not seen either: settings the line itself copies into place, the files of a submodule, and a parent POM from outside of the checkout.
+**What stands only in the image or in a cache is not seen.** These give way to the kernel's file: the
+image's global npmrc, a `settings.xml` in the `.m2` of its user, its `MAVEN_ARGS` (inside `sh -c`), and its NuGet configuration. Its global Maven settings
+stay, except a mirror or a login they have for Maven Central. For an image that needs its own, name the file in the manifest and the kernel stays
+away: `npm_config_globalconfig` or `RestoreConfigFile` under `env:`, or `-s <file>` in the Maven line.
+
+**Offline** the server is not asked. Maven finds what was loaded through the server and what was not; so does npm with a lock file, and NuGet in its
+package directory. Gradle's cache knows a package by the address it came from, so Gradle also looks for the server's address when it is offline: the kernel
+tells it so in a line that starts with `gradle` or `gradlew`, and a small script in Gradle's own directory
+(`init.d/simplon-packages-<number>.gradle`), which the loading command leaves there, does so everywhere else. In a container without a network both also
+tell Gradle that it is offline. `npm install --offline` and `npx --offline`
+without a lock file find only what came from the same address.
+
+- **`exclusiveContent` in a Gradle build** that names Maven Central or the plugin portal as the only repository of a group: offline, Gradle does not
+  find what the server gave for that group. Run the loading command with `DELIVERY_NEXUS_URL=` in front.
+- **A product that publishes its Gradle directory** publishes the server's address with that script. The file may be deleted; then only a line that starts
+  with `gradle` or `gradlew` finds the server's packages offline.
+
+**What the checkout checks.** The server hands out bytes; which bytes are right stands in the product's files: `integrity` in
+`package-lock.json` with `npm ci`, `gradle/verification-metadata.xml`, `contentHash` in `packages.lock.json` with `--locked-mode`. A product
+without such a file trusts the server as it trusted the public registry before. `npm install`, `npx`, Maven, and the packs the .NET SDK
+loads by itself are checked by none of them.
+
+**Over plain `http://`** none of them is led to the server, and one line says so.
+
+**A command that is red** with packages of the server names the server and does not run again, since it may do more than load. A `prepare:` line
+only makes what the command needs, so it runs once more, from the internet. `DELIVERY_NEXUS_URL=` in front of a command does that for all of it.
+
+**A command that writes the server's address into a file git holds is red** and names the file, because nobody outside of the network could use it.
+It is red until the change is taken back or committed. `npm install` does that for each package it adds to a lock file: run it with
+`DELIVERY_NEXUS_URL=` in front. Outside of a git repository nothing checks this.
+
+What loads from the internet as before:
+
+- yarn and pnpm, and a tool that a script of the product starts, because its name is not in the line;
+- Gradle inside `sh -c`, and Gradle before 6.4;
+- npm lines with `audit`, `publish` or another word for the registry itself, or with `semantic-release`, `lerna`, `changeset` or `release-it`; Maven
+  lines with `deploy`;
+- a command with its own registry, `MAVEN_ARGS` in `sh -c`, or `RestoreConfigFile`;
+- a plugin in the `plugins` block of a `settings.gradle` that names no plugin repository, and what a wrapper loads to start itself;
+- a command with `network: none` or `--offline`, and `mvn -o`: nothing is asked and nothing is said.
+
+**A script that publishes to npm** (`npm run release`) is not seen as one, and `npm publish` in it would go to the server, which takes nothing. Name the
+registry in `package.json` (`publishConfig: { registry: ... }`), or run the command with `DELIVERY_NEXUS_URL=` in front.
+
+**In an image build** only the Dockerfile can say which `RUN` line loads packages. It mounts the file it wants, and `build:image` hands it over
+as a build secret, so the address stands in no argument, layer or history entry:
+
+```dockerfile
+RUN --mount=type=secret,id=simplon-npm,target=/usr/local/etc/npmrc npm ci
+RUN --mount=type=secret,id=simplon-maven,target=/root/.m2/settings.xml mvn package
+RUN --mount=type=secret,id=simplon-gradle,target=/root/.gradle/init.d/simplon.gradle gradle build
+RUN --mount=type=secret,id=simplon-nuget,target=/root/.nuget/NuGet/NuGet.Config dotnet restore
+```
+
+Without a server the file is not there and the line loads from the internet, so do not write `required=true`. A line that does not run as root
+adds `mode=0444`. In the image of `gradle`, whose home is another one, the target is `/opt/gradle/init.d/simplon.gradle`. Over plain `http://` nothing is handed over.
+The mounted file takes the place of one the image has there. A `RUN` line with `gradle --offline` mounts it as well, or it does not find what an earlier line loaded
+through the server. An image whose Gradle cache is to be used offline later does not mount it at all: the cache would know the server's address and
+nobody else would. What a tool writes into the image is yours: NuGet notes beside each package in its cache where it came from.
 
 **`support nexus status`** (the task `support:nexus`) says how the server is doing: licence, components and requests
 against the limits of the edition (40,000 and 100,000 a day; above either it stores nothing new), the disk, and a file of each

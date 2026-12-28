@@ -13,6 +13,8 @@ from simplon.tasks import allure
 import pytest
 
 from conftest import lifecycle_name
+from simplon.kernel import secrets
+from simplon.kernel.run import Result
 from simplon.manifest import context
 
 
@@ -528,7 +530,7 @@ def test_render_report_calls_a_present_docker_render_that_exits_nonzero_a_failur
     report_dir = str(tmp_path)
     os.makedirs(os.path.join(report_dir, "allure-results"))
     monkeypatch.setattr(allure.shutil, "which", lambda name: "/usr/bin/docker" if name == "docker" else None)
-    monkeypatch.setattr(allure, "run", lambda argv, **kw: SimpleNamespace(ok=False, rc=1))
+    monkeypatch.setattr(allure, "run", lambda argv, **kw: Result(1, "", ""))
 
     # act
     render = allure.render_report(report_dir)
@@ -536,6 +538,65 @@ def test_render_report_calls_a_present_docker_render_that_exits_nonzero_a_failur
     # assert
     assert render.failed
     assert render.tool == "docker"
+
+
+def _docker_that_fails(monkeypatch, tmp_path, rc: int, *, out: str = "", err: str = "") -> str:
+    report_dir = str(tmp_path)
+    os.makedirs(os.path.join(report_dir, "allure-results"))
+    monkeypatch.setattr(allure.shutil, "which", lambda name: "/usr/bin/docker" if name == "docker" else None)
+    monkeypatch.setattr(allure, "run", lambda argv, **kw: Result(rc, out, err))
+    return report_dir
+
+
+def test_a_failed_docker_render_says_the_last_lines_of_what_docker_said_and_no_secret(tmp_path, monkeypatch, capsys):
+    # arrange: allure speaks on both streams; a value this process reads as a secret stands in one of them
+    monkeypatch.setattr(secrets, "_roles", {})
+    monkeypatch.setattr(secrets, "_values", {})
+    secrets.read("SHOP_TOKEN", {"SHOP_TOKEN": "hunter2hunter2"})
+    report_dir = _docker_that_fails(monkeypatch, tmp_path, 1, out="".join(f"step {n}\n" for n in range(100)),
+                                    err="Could not read hunter2hunter2-result.json\n")
+
+    # act
+    render = allure.render_report(report_dir)
+
+    # assert
+    said = capsys.readouterr().err
+    assert render.failed and "rc 1" in said
+    assert "  step 99\n" in said and "  Could not read ***-result.json" in said
+    assert "hunter2" not in said and "step 1\n" not in said
+    assert "could not be loaded" not in said
+
+
+#: `docker run` of an image that is not here, from a registry that does not answer: rc 125, docker 29.
+_NOT_LOADED = (f"Unable to find image '{allure.IMAGE}' locally\n"
+               "docker: Error response from daemon: failed to resolve reference: dial tcp: i/o timeout\n\n"
+               "Run 'docker run --help' for more information\n")
+
+
+def test_an_allure_image_that_cannot_be_loaded_is_named_as_such(tmp_path, monkeypatch, capsys):
+    # arrange
+    report_dir = _docker_that_fails(monkeypatch, tmp_path, 125, err=_NOT_LOADED)
+
+    # act
+    allure.render_report(report_dir)
+
+    # assert
+    said = capsys.readouterr().err
+    assert f"the image {allure.IMAGE} could not be loaded" in said and "i/o timeout" in said
+
+
+def test_an_image_that_was_loaded_and_did_not_start_is_not_called_unloadable(tmp_path, monkeypatch, capsys):
+    # arrange: the same first line, and then the pull went well
+    report_dir = _docker_that_fails(monkeypatch, tmp_path, 125, err=(
+        f"Unable to find image '{allure.IMAGE}' locally\nStatus: Downloaded newer image for {allure.IMAGE}\n"
+        "docker: Error response from daemon: invalid mount config\n"))
+
+    # act
+    allure.render_report(report_dir)
+
+    # assert
+    said = capsys.readouterr().err
+    assert "could not be loaded" not in said and "invalid mount config" in said
 
 
 def test_render_report_calls_a_tool_that_produced_no_index_html_a_failure(tmp_path, monkeypatch):

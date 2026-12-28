@@ -23,6 +23,49 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.96.0
+
+This is M4.4 (packages through the Nexus, and clear messages).
+
+**What a product has to do:** a product whose environment has `backend: portainer` with a `repository:` looks at the values it hands over
+before its next `deploy up` (si#1412). Each now arrives as it was given, so what somebody did by hand to get one through has to go:
+
+- a `$` that was doubled: `a$$b` used to arrive as `a$b`, and now as `a$$b`;
+- quotes around a value: they used to be taken off, and now they arrive. In a value in double quotes, write a real line break for `\n`;
+- `${NAME}` or `$NAME` in a value: compose used to put another value there. Write out what it stood for.
+
+Every other value that arrived right still does. A carrier with `proxmox: kind: vm` is refused now: write `kind: lxc`, which is what `deploy carrier` made of it all along
+(si#1423).
+
+On a machine with `DELIVERY_NEXUS_URL`, a command that writes the server's address into a file git holds is now
+red; `npm install` does that when it adds a package. Run such a line with `DELIVERY_NEXUS_URL=` in front. A script that publishes to npm needs that too, or
+`publishConfig.registry` in its `package.json`. An image that brings settings of its own for npm, Maven or NuGet:
+[what is not seen](../../how/manifest/#npm-maven-gradle-and-nuget-through-the-server).
+
+**What a product can use now:**
+
+- **npm, Maven, Gradle and NuGet load through the network's Nexus** (si#1054) in every `toolchain:run` command, on a machine whose `DELIVERY_NEXUS_URL` names it.
+  The product changes nothing, and its own repositories stay. Where a setting of its own speaks against the server, the tool loads as before and one line says why
+  ([how](../../how/manifest/#npm-maven-gradle-and-nuget-through-the-server)). A server that does not answer costs one line, and the command loads from
+  the internet. Over plain `http://` none of them is led there. Offline, a command finds what was loaded through the server and what was not,
+  with [exceptions](../../how/manifest/#npm-maven-gradle-and-nuget-through-the-server) for npm without a lock file and `exclusiveContent` in Gradle.
+- **An image build loads through it, too** (si#1054), when its Dockerfile mounts one of the files `build:image` offers: `simplon-npm`, `simplon-maven`,
+  `simplon-gradle` or `simplon-nuget`.
+- **The end of a run says once more what it loaded past the server** (si#1054), pip included.
+- **A value arrives through Portainer as it was given** (si#1412), also for a stack that Portainer clones. It used to arrive changed there, and
+  nothing said so: `a$b$$c` as `a$c`, and `x #y` as `x`. A line break, a ` #` and a quote at the start arrive too, so a PEM key can be a
+  value; with `compose:` these were refused. Blanks and line breaks at the two ends of a value are cut off, as before
+  ([how](../../how/manifest/#carriers---what-an-environment-is-realised-on)).
+- **`deploy carrier` no longer fails at GitHub's request limit** (si#1413). Pulumi's Proxmox provider is loaded once per machine, from an
+  address that the limit does not count, checked against a sha256 the kernel pins, and kept. When it cannot be loaded, the run says so
+  before anything is changed.
+- **A failed Allure report through docker says why** (si#1415): the last lines of what docker and Allure said, with secrets blackened. An
+  image that could not be loaded is named as such.
+- **A site build is no longer red for good after one refused download** (si#1424): Hugo keeps a 403 and never asks again, so the kernel drops it.
+  A site can also [bring the theme's scripts itself](../../how/manifest/#a-site-without-a-cdn), as simplon's own does now.
+
+**Also in this release:** the kernel pins its own 0.95.0 image (#1425). The batch was built on the builder test of 0.95.0 (si#1399).
+
 ## 0.95.0
 
 This is M4.3 (one package server for the network).

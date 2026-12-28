@@ -1083,6 +1083,100 @@ def test_a_product_whose_output_swallows_the_cache_still_gets_a_directory(monkey
     assert (tmp_path / site_task.CACHE_DIR).is_dir()
 
 
+def _kept_answer(root, name, text):
+    entry = root / site_task.CACHE_DIR / "website" / "filecache" / "getresource" / name
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.write_bytes(text)
+    return entry
+
+
+def test_a_kept_refusal_is_dropped_before_the_build_and_everything_else_stays(monkeypatch, tmp_path, capsys):
+    # arrange: hugo keeps a 403 as the answer for good and never asks again (si#1424). Beside it a good answer, and one that is no answer
+    # over HTTP at all, which is not ours to judge
+    _register(monkeypatch, tmp_path)
+    _docker(monkeypatch)
+    refused = _kept_answer(tmp_path, "1", b"HTTP/2.0 403 Forbidden\r\nServer: x\r\n\r\nno")
+    good = _kept_answer(tmp_path, "2", b"HTTP/2.0 200 OK\r\n\r\nvar a; // HTTP/2.0 403 Forbidden")
+    other = _kept_answer(tmp_path, "3", b"\xff\xfe403")
+    _stub_run(monkeypatch, writes=["index.html"])
+
+    # act
+    rc = site_task.build()
+
+    # assert
+    said = capsys.readouterr()
+    assert rc == 0
+    assert (refused.exists(), good.exists(), other.exists()) == (False, True, True)
+    assert "403 Forbidden" in said.out + said.err
+
+
+def test_a_kept_refusal_that_cannot_be_dropped_is_said_and_hugo_decides(monkeypatch, tmp_path, capsys):
+    # arrange
+    _register(monkeypatch, tmp_path)
+    _docker(monkeypatch)
+    refused = _kept_answer(tmp_path, "1", b"HTTP/1.1 403 Forbidden\r\n\r\n")
+    _stub_run(monkeypatch, writes=["index.html"])
+
+    def denied(self, missing_ok=False):
+        raise PermissionError(13, "Permission denied", str(self))
+
+    # act
+    with monkeypatch.context() as patch:
+        patch.setattr(type(refused), "unlink", denied)
+        rc = site_task.build()
+
+    # assert
+    said = capsys.readouterr()
+    assert rc == 0
+    assert str(refused) in said.out + said.err and "Permission denied" in said.out + said.err
+
+
+def test_a_refusal_behind_a_link_out_of_the_cache_is_not_touched(monkeypatch, tmp_path):
+    # arrange: the glob follows a linked directory, and what lies there is not the cache's
+    outside = tmp_path / "outside" / "filecache" / "getresource" / "1"
+    outside.parent.mkdir(parents=True)
+    outside.write_bytes(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+    cache = tmp_path / site_task.CACHE_DIR
+    cache.mkdir(parents=True)
+    (cache / "website").symlink_to(tmp_path / "outside")
+
+    # act
+    site_task._drop_refusals(cache)
+
+    # assert
+    assert outside.exists()
+
+
+def test_a_directory_among_the_kept_answers_is_passed_over_without_a_word(tmp_path, capsys):
+    # arrange
+    cache = tmp_path / site_task.CACHE_DIR
+    (cache / "website" / "filecache" / "getresource" / "1").mkdir(parents=True)
+
+    # act
+    site_task._drop_refusals(cache)
+
+    # assert
+    said = capsys.readouterr()
+    assert said.out + said.err == ""
+
+
+def test_a_refusal_that_is_gone_already_is_no_warning(monkeypatch, tmp_path, capsys):
+    # arrange: another build on this cache was faster
+    refused = _kept_answer(tmp_path, "1", b"HTTP/1.1 403 Forbidden\r\n\r\n")
+
+    def gone(self, missing_ok=False):
+        raise FileNotFoundError(2, "No such file or directory", str(self))
+
+    # act
+    with monkeypatch.context() as patch:
+        patch.setattr(type(refused), "unlink", gone)
+        site_task._drop_refusals(tmp_path / site_task.CACHE_DIR)
+
+    # assert
+    said = capsys.readouterr()
+    assert said.out + said.err == ""
+
+
 def test_the_diagram_sweep_does_not_read_the_theme_out_of_the_cache(tmp_path):
     # arrange: the cache now holds the theme module's OWN Markdown, inside the product root. A product
     # whose site source is the product root would otherwise have every hextra page swept for diagrams,

@@ -14,6 +14,10 @@ pip installs without hashes today (si#1403), so it is of the second kind.
 
 AN ADDRESS IS NEVER PRINTED AS IT WAS GIVEN, because somebody may have written a login into it. `address` refuses that one and
 builds every other again from its parts, and `_why` shows only errors that cannot repeat it.
+
+WHAT WENT PAST THE SERVER IS SAID AGAIN AT THE END OF THE RUN (si#1054, `said_again`): the line stands above everything a build
+prints, and a rate limit that comes back unnoticed is what the server was set up against. The run is what one start of the
+launcher does; `PAST_ENV` names the file in which the commands it starts leave their lines.
 """
 from __future__ import annotations
 
@@ -21,13 +25,18 @@ import enum
 import functools
 import http.client
 import os
+import tempfile
 import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
+from pathlib import Path
 from typing import Callable, Mapping, NamedTuple
 
-from simplon.kernel import log
+from simplon.kernel import log, secrets
 from simplon.kernel.run import Result
 
 VARIABLE = "DELIVERY_NEXUS_URL"
@@ -38,6 +47,8 @@ NO_ADDRESS = (f"{VARIABLE} is not an address like https://packages.example:8443 
               f"may hold a password")
 #: Why a tool that does not check what it loads goes past the server.
 PLAIN_HTTP = "needs HTTPS or hashes"
+#: Names the file of the lines `went_past` said in this run, for the commands the run starts.
+PAST_ENV = "DELIVERY_NEXUS_PAST"
 #: What Nexus says instead of a file until its licence is accepted.
 LICENCE_TEXT = "end user license agreement"
 
@@ -155,13 +166,64 @@ def check(url: str, name: str, fetch: Fetch = fetched) -> Verdict:
     return judged(*fetch(repository(url, name) + PROBES[name]))
 
 
+def went_past(line: str) -> None:
+    """Say that a tool loads from the internet although this machine names a server, and keep it for the end of the run."""
+    log.warn(line)
+    if os.environ.get(PAST_ENV):
+        with suppress(OSError), open(os.environ[PAST_ENV], "a", encoding="utf-8") as kept:
+            kept.write(secrets.redact(line) + "\n")
+
+
+def _silent() -> "Path | None":
+    """The file of the servers that gave no answer in this run."""
+    return Path(os.environ[PAST_ENV] + ".silent") if os.environ.get(PAST_ENV) else None
+
+
+def gave_no_answer(url: str, network: str, said: str) -> None:
+    """Remember for this run that `url` does not answer from the docker network `network`, so its next command need not wait for it."""
+    if kept := _silent():
+        with suppress(OSError), open(kept, "a", encoding="utf-8") as lines:
+            lines.write(secrets.redact(f"{url}\t{network}\t{said.replace(chr(10), ' ')}") + "\n")
+
+
+def no_answer(url: str, network: str) -> str:
+    """What `gave_no_answer` remembers, or ""."""
+    if kept := _silent():
+        with suppress(OSError):
+            for line in kept.read_text(encoding="utf-8").splitlines():
+                if line.startswith(f"{url}\t{network}\t"):
+                    return line.split("\t", 2)[2]
+    return ""
+
+
+@contextmanager
+def said_again() -> Iterator[None]:
+    """Around one start of the launcher. The outermost one says every line of `went_past` once more, each once."""
+    if os.environ.get(PAST_ENV):
+        yield
+        return
+    kept = Path(tempfile.gettempdir()) / f"simplon-past-{uuid.uuid4().hex}"
+    os.environ[PAST_ENV] = str(kept)
+    try:
+        yield
+    finally:
+        os.environ.pop(PAST_ENV, None)
+        Path(f"{kept}.silent").unlink(missing_ok=True)
+        with suppress(OSError):
+            lines = list(dict.fromkeys(kept.read_text(encoding="utf-8").splitlines()))
+            kept.unlink()
+            log.warn("this run loaded from the internet, past the package server:")
+            for line in lines:
+                print(f"  {line}", flush=True)
+
+
 @functools.cache
 def _pip_verdict(url: str) -> Verdict:
     """Asked once per run, and said once when the answer is no. Over plain http nobody is asked."""
     verdict = (check(url, "pypi") if url.startswith("https:") else
                Verdict(Serves.NOT_THIS, f"pip {PLAIN_HTTP}"))
     if verdict.serves is not Serves.YES:
-        log.warn(f"{url} gives no Python package ({verdict.said}), so pip loads from the internet")
+        went_past(f"{url} gives no Python package ({verdict.said}), so pip loads from the internet")
     return verdict
 
 
@@ -192,6 +254,6 @@ def pip_through(start: "Callable[[dict[str, str]], Result]", environ: "Mapping[s
     if done.ok or not ours:
         return done
     server = ours["PIP_INDEX_URL"].partition("/repository/")[0]
-    log.warn(f"pip failed with the packages of {server}: {(done.err or done.out).strip()[-300:] or '(it wrote nothing)'}. "
-             f"It runs once more, from the internet")
+    went_past(f"pip failed with the packages of {server}: {(done.err or done.out).strip()[-300:] or '(it wrote nothing)'}. "
+              f"It runs once more, from the internet")
     return start({})
