@@ -81,6 +81,7 @@ def _a_unit_test_runs_on_a_machine_that_needs_no_limit(request, monkeypatch):
     from simplon.adapters import docker
     monkeypatch.setattr(docker, "_memory", None if request.module.__name__.endswith("_e2e") else 0)
     monkeypatch.setattr(docker, "_memory_said", False)
+    monkeypatch.setattr(docker, "_memory_again", 0.0, raising=False)
 
 
 @pytest.fixture(autouse=True)

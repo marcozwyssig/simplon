@@ -691,6 +691,11 @@ _memory: int | None = None
 _memory_lock = threading.Lock()
 #: Whether this process has said that docker gave no answer in time.
 _memory_said = False
+#: How long docker may take to say it: it takes 40 ms, and steps side by side wait for the one that asks.
+_MEMORY_LIMIT = 5.0
+#: How long a docker that took longer is left alone, and `time.monotonic()` when it is asked again.
+_MEMORY_PAUSE = 60.0
+_memory_again = 0.0
 
 
 def _aside(said: str) -> None:
@@ -712,18 +717,23 @@ def machine_memory() -> int:
     something only on one and the same Linux, so a docker on another one (Docker Desktop's VM, a remote docker) gets no limit.
 
     Docker is asked once per process, by one thread. ONLY AN ANSWER IS KEPT: a question that failed is no "nothing to limit", so the next
-    container asks again. A docker that is not there is the run's own to name; one that is too slow is said here, once."""
-    global _memory, _memory_said
+    container asks again. A docker that is not there is the run's own to name; one that is too slow is said here, once, and asked
+    again after `_MEMORY_PAUSE`, so that not every container waits for it."""
+    global _memory, _memory_again, _memory_said
     if sys.platform != "linux":
         return 0
     with _memory_lock:
         if _memory is not None:
             return _memory
-        asked = run(["docker", "info", "--format", "{{.MemTotal}} {{.MemoryLimit}} {{.KernelVersion}}"], timeout=_LOCAL_LIMIT)
+        if time.monotonic() < _memory_again:
+            return 0
+        asked = run(["docker", "info", "--format", "{{.MemTotal}} {{.MemoryLimit}} {{.KernelVersion}}"], timeout=_MEMORY_LIMIT)
+        if asked.timed_out:
+            _memory_again = time.monotonic() + _MEMORY_PAUSE
         if asked.timed_out and not _memory_said:
             _memory_said = True
-            _aside(f"docker did not say within {_LOCAL_LIMIT:g} s how much memory its machine has, so a container was started without a "
-                   f"memory limit; the next one asks again")
+            _aside(f"docker did not say within {_MEMORY_LIMIT:g} s how much memory its machine has, so a container is started without a "
+                   f"memory limit; it is asked again after {_MEMORY_PAUSE:g} s")
         if not asked.ok:
             return 0
         has, can, kernel = (*asked.out.split(), "", "", "")[:3]
@@ -957,19 +967,20 @@ def _say_out_of_memory(name: str, started: float) -> None:
     so the sentence names the limit and claims no more.
 
     DOCKER MISSES ITS OWN `oom` when the container ends with the victim: 7 of 40 runs, measured, and asking later finds none either. Its
-    `die` with a 137 is there, so that one is named with memory as a possible reason and not as the reason. It can still stay unsaid: docker keeps
+    `die` with a 137 is there, so that one is named with memory as a possible reason and not as the reason; a docker that was told to kill
+    the container recorded a `kill`, and nothing is said. It can still stay unsaid: docker keeps
     its last 256 events only, and may not answer."""
     limit = _memory
     if not limit:
         return
     asked = run(["docker", "events", "--since", f"{started:.3f}", "--until", f"{time.time():.3f}", "--filter", f"container={name}",
-                 "--filter", "event=oom", "--filter", "event=die", "--format", '{{.Action}} {{index .Actor.Attributes "exitCode"}}'],
+                 "--filter", "event=oom", "--filter", "event=kill", "--filter", "event=die", "--format", '{{.Action}} {{index .Actor.Attributes "exitCode"}}'],
                 timeout=_LOCAL_LIMIT)
     events = [line.split() for line in asked.out.splitlines()] if asked.ok else []
     if ["oom"] in events:
         what = f"Linux ended a process in the container {name} because memory ran out."
-    elif ["die", "137"] in events:
-        what = f"the container {name} ended with 137, a SIGKILL, and docker gives no reason. Memory may have run out."
+    elif ["die", "137"] in events and ["kill"] not in events:
+        what = f"the container {name} ended with 137, usually a SIGKILL, and docker gives no reason. Memory may have run out."
     else:
         return
     _aside(f"{what} The container may use {limit // 2**20} MiB, what docker's machine has. Give the tool less "

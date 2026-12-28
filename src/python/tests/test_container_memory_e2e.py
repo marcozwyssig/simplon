@@ -10,6 +10,8 @@ AAA throughout.
 from __future__ import annotations
 
 import subprocess
+import threading
+import time
 
 import pytest
 
@@ -69,3 +71,26 @@ def test_a_container_killed_by_somebody_else_is_not_said_to_have_run_out(monkeyp
     said = capfd.readouterr()
     assert done.rc == 137
     assert "docker gives no reason" in said.err and "because memory ran out" not in said.err
+
+
+def test_a_container_docker_was_told_to_kill_is_not_spoken_of(monkeypatch, capfd):
+    # arrange
+    monkeypatch.setattr(docker, "_memory", 48 * MIB)
+    name, flags = docker.lifecycle("si1428")
+
+    def kill():
+        for _ in range(50):
+            time.sleep(0.2)
+            if subprocess.run(["docker", "kill", name], capture_output=True).returncode == 0:
+                return
+
+    killer = threading.Thread(target=kill)
+
+    # act
+    killer.start()
+    done = docker.run_container(["docker", "run", "--rm", *flags, IMAGE, "sleep", "30"], name, capture=True)
+    killer.join()
+
+    # assert
+    said = capfd.readouterr()
+    assert done.rc == 137 and "memory" not in said.err.lower()

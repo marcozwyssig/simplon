@@ -27,7 +27,7 @@ def machine(monkeypatch):
         asked: list[list[str]] = []
 
         def answered(argv, *, timeout):
-            assert argv[:2] == ["docker", "info"] and 0 < timeout <= 30
+            assert argv[:2] == ["docker", "info"] and 0 < timeout <= 5
             asked.append(argv)
             time.sleep(0.02)                    # room for a second thread to ask as well
             return Result(rc, answer, "", timed_out=timed_out)
@@ -90,16 +90,22 @@ def test_a_question_that_failed_is_asked_again_for_the_next_container(machine):
     assert len(asked) == 1
 
 
-def test_a_docker_that_answers_too_late_is_said_once_on_stderr_and_asked_again(machine, capsys):
+def test_a_docker_that_answers_too_late_is_said_once_on_stderr_and_asked_again_after_a_minute(machine, monkeypatch, capsys):
     # arrange
     asked = machine("", rc=-9, timed_out=True)
+    clock = [1000.0]
+    monkeypatch.setattr(docker.time, "monotonic", lambda: clock[0])
 
     # act
-    lines = [docker.lifecycle_args("n", "demo") for _ in range(2)]
+    lines, counts = [], []
+    for now in (1000.0, 1059.0, 1061.0):
+        clock[0] = now
+        lines.append(docker.lifecycle_args("n", "demo"))
+        counts.append(len(asked))
 
     # assert
     said = capsys.readouterr()
-    assert not any("--memory" in line for line in lines) and len(asked) == 2
+    assert not any("--memory" in line for line in lines) and counts == [1, 1, 2]
     assert said.err.count("without a memory limit") == 1 and said.out == ""
 
 
@@ -147,7 +153,7 @@ def _events(monkeypatch, limit: int, answer: str, rc: int = 0) -> list[list[str]
 
 def test_a_container_that_ran_out_of_memory_is_named_with_its_limit(monkeypatch, capsys):
     # arrange: docker's record of it outlives the container, which `--rm` removed
-    asked = _events(monkeypatch, 4096 * 1024 * 1024, "oom \noom \ndie 137\n")
+    asked = _events(monkeypatch, 4096 * 1024 * 1024, "oom \noom \nkill \ndie 137\n")
     before = time.time()
 
     # act
@@ -160,7 +166,7 @@ def test_a_container_that_ran_out_of_memory_is_named_with_its_limit(monkeypatch,
     assert "simplon-demo-1 because memory ran out" in said.err and "4096 MiB" in said.err and "-Xmx" in said.err
     assert said.out == ""
     line = asked[0]
-    assert "container=simplon-demo-1" in line and "event=oom" in line and "event=die" in line
+    assert "container=simplon-demo-1" in line and "event=oom" in line and "event=die" in line and "event=kill" in line
     # without an end `docker events` waits for more
     assert before <= float(line[line.index("--since") + 1]) + 0.001
     assert float(line[line.index("--since") + 1]) <= float(line[line.index("--until") + 1]) <= time.time() + 0.001
@@ -176,13 +182,13 @@ def test_a_kill_docker_gives_no_reason_for_is_named_as_that(monkeypatch, capsys)
 
     # assert
     said = capsys.readouterr()
-    assert "simplon-demo-1 ended with 137" in said.err and "may have run out" in said.err and "4096 MiB" in said.err
+    assert "simplon-demo-1 ended with 137, usually a SIGKILL" in said.err and "may have run out" in said.err and "4096 MiB" in said.err
     assert "because memory ran out" not in said.err and said.out == ""
 
 
-@pytest.mark.parametrize("limit, answer, rc, asks", [(4096, "die 1\n", 0, 1), (4096, "die 0\n", 0, 1), (4096, "", 0, 1), (0, "oom \n", 0, 0),
+@pytest.mark.parametrize("limit, answer, rc, asks", [(4096, "die 1\n", 0, 1), (4096, "die 0\n", 0, 1), (4096, "", 0, 1), (4096, "kill \ndie 137\n", 0, 1), (0, "oom \n", 0, 0),
                                                      (4096, "oom \n", 1, 1)],
-                         ids=["the tool's own failure", "green", "nothing recorded", "no limit set", "docker's answer failed"])
+                         ids=["the tool's own failure", "green", "nothing recorded", "docker was told to kill it", "no limit set", "docker's answer failed"])
 def test_no_reason_is_given_where_docker_recorded_none(monkeypatch, capsys, limit, answer, rc, asks):
     # arrange
     asked = _events(monkeypatch, limit, answer, rc)
