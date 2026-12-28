@@ -45,8 +45,6 @@ def _declared(data: dict) -> tuple[dict, str, str]:
         raise ValueError(f"{ctx.manifest_path}: 'cd: environments' section is missing or empty")
     default = str(matrix["default"] or "").strip()
     if default not in envs:
-        if several := environments_mod.one_of_its_sites(default, data):
-            raise ValueError(f"{ctx.manifest_path}: 'cd: default': {several}")
         raise ValueError(f"{ctx.manifest_path}: 'cd: default' must name a declared environment, "
                          f"got '{default}'")
     return envs, default, str(data.get("env_var", "")).strip()
@@ -67,6 +65,7 @@ def environments() -> int:
 
     sites = {full: (name, own) for name, held in environments_mod.sites(ctx.manifest_data()).items()
              for full, own in held.items()}
+    fell_away = environments_mod.fell_away(ctx.manifest_data())
 
     active = _active(envs, default, env_var)
     log.info(f"environments (active: {active}; select env-first, e.g. `{ctx.name} <env> <command>`)")
@@ -76,7 +75,7 @@ def environments() -> int:
         backend = str(spec.get("backend", ""))
         description = str(spec.get("description", ""))
         if name in sites:
-            description = f"{description} ({_site(*sites[name])})".strip()
+            description = f"{description} ({'; '.join((_site(*sites[name]), *fell_away.get(name, ())))})".strip()
         print(f"  {mark} {name:<11} {backend:<9} {description}")
     # A listing has nothing to fail on once past the two validations above (both raise), so it is
     # always the green exit code - explicit `-> int` rather than an implicit `None` return, which is

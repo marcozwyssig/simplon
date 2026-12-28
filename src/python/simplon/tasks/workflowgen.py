@@ -1557,8 +1557,9 @@ def _rollout(workflow: "Workflow", registry: "Mapping[str, object] | None") -> "
         env = matrix.environments.get(stage.to)
         if env is None:
             raise ValueError(
-                f"workflow '{workflow.key}': stage '{stage.to}' names no declared environment - the "
-                f"matrix has: {', '.join(sorted(matrix.environments)) or '(none)'}")
+                f"workflow '{workflow.key}': stage '{stage.to}' names no declared environment - "
+                + (env_mod.one_of_its_sites(stage.to, data)
+                   or f"the matrix has: {', '.join(sorted(matrix.environments)) or '(none)'}"))
         if not env.deploys:
             raise ValueError(
                 f"workflow '{workflow.key}': environment '{stage.to}' does not say what it receives, so "

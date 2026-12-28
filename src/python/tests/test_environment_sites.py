@@ -2,13 +2,14 @@
 environment's keys, where a key it states itself stands instead. AAA; the name states the behaviour."""
 import copy
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
 from simplon import cli
 from simplon.manifest import context, environments, load
-from simplon.tasks import completiongen, deploy, env as env_cmd
+from simplon.tasks import completiongen, deploy, env as env_cmd, workflowgen
 
 FIXTURES = Path(__file__).parent / "fixtures"
 FLAT, SITES = (yaml.safe_load((FIXTURES / name).read_text(encoding="utf-8")) for name in ("sites-flat.yaml", "sites.yaml"))
@@ -75,11 +76,33 @@ def test_a_matrix_without_sites_is_handed_on_untouched():
     ({"a": {}}, {"prod-a": {"backend": "x"}}, "'prod-a' is both"),
     ({"a-b": {}}, {"prod-a": {"backend": "x", "sites": {"b": {}}}}, "'prod-a-b' is both"),
     ({"a": {"carier": "x"}}, {}, "environment 'prod-a': does not take carier"),
+    ({False: {}}, {}, "environment 'prod': the name False of a site or of the environment is no text"),
+    ({1.1: {}}, {}, "environment 'prod': the name 1.1 of a site or of the environment is no text"),
 ])
 def test_sites_that_say_nothing_or_two_things_are_refused(sites, others, said):
     with pytest.raises(ValueError) as refused:
         environments.parse_data(_document(sites, **others))
     assert said in str(refused.value)
+
+
+def test_an_environment_with_sites_whose_name_is_no_text_is_refused():
+    # act / assert: bare `on:` is True in YAML
+    with pytest.raises(ValueError, match=r"environment 'True': the name True .* is no text .*quote it"):
+        environments.parse_data({"cd": {"default": "True-a", "environments": {True: {"backend": "x", "sites": {"a": {}}}}}})
+
+
+def test_a_wrong_key_is_named_where_it_stands():
+    # arrange
+    common, own = _document({"a": {}}), _document({"a": {"carier": "x"}})
+    common["cd"]["environments"]["prod"]["carier"] = "x"
+    # act
+    with pytest.raises(ValueError) as at_the_environment:
+        environments.parse_data(common)
+    with pytest.raises(ValueError) as at_the_site:
+        environments.parse_data(own)
+    # assert: only an environment takes `sites:`
+    assert "environment 'prod': does not take carier" in str(at_the_environment.value)
+    assert "and `sites:`" in str(at_the_environment.value) and "`sites:`" not in str(at_the_site.value)
 
 
 def test_a_misspelt_sites_hears_the_right_word():
@@ -111,6 +134,88 @@ def test_one_site_is_refused_like_several():
     # act / assert: so a second site breaks no script
     with pytest.raises(ValueError, match=r"'prod' has sites, and a command runs on one of them: prod-a"):
         environments.parse_data({"cd": {**_document({"a": {}})["cd"], "default": "prod"}})
+
+
+def _resolved(argv, provider=None, groups=()):
+    return cli.resolve_environment(argv, provider or _provider(), groups)
+
+
+def test_a_group_of_the_same_name_is_the_group(product, monkeypatch):
+    # arrange: an environment `test` with sites beside the group `test`
+    document = _document({"a": {}}, test={"backend": "x", "sites": {"a": {}}})
+    monkeypatch.setattr(context.ProductContext, "manifest_data", lambda self: document)
+    provider = environments.Provider("DEPOT_ENV", shim="./depot.sh", valid_backends=("x",))
+    # act / assert: the group with no environment named, and refused where no group has the name
+    assert _resolved(["depot", "test", "unit"], provider, {"test"}) == "dev"
+    with pytest.raises(SystemExit):
+        _resolved(["depot", "test", "unit"], provider)
+
+
+@pytest.mark.parametrize("argv", [["app"], ["app", "dev", "up"], ["app", "build"], ["app", "what", "up"]])
+def test_a_provider_without_a_product_is_asked_and_nothing_else(monkeypatch, argv):
+    # arrange: a product's own test of its provider registers no product
+    monkeypatch.setattr(context, "_current", None)
+    for name in (context.ENVIRONMENT_ENV, "APP_ENV"):
+        monkeypatch.delenv(name, raising=False)
+    stub = SimpleNamespace(ENV_VAR="APP_ENV", names=lambda: ("dev",), default=lambda: "dev")
+    # act / assert
+    assert _resolved(argv, stub, {"build"}) == "dev"
+
+
+def test_a_line_without_an_unknown_word_reads_no_manifest(monkeypatch):
+    # arrange
+    def read(self):
+        raise AssertionError("the manifest was read")
+    monkeypatch.setattr(context, "_current", context.ProductContext("app", Path("/"), Path("/app.yaml")))
+    monkeypatch.setattr(context.ProductContext, "manifest_data", read)
+    for name in (context.ENVIRONMENT_ENV, "APP_ENV"):
+        monkeypatch.delenv(name, raising=False)
+    stub = SimpleNamespace(ENV_VAR="APP_ENV", names=lambda: ("dev",), default=lambda: "dev")
+    # act / assert
+    assert [_resolved(argv, stub, {"build"}) for argv in (["app"], ["app", "build"], ["app", "dev", "up"])] == ["dev"] * 3
+
+
+def test_a_rollout_to_the_environment_hears_its_sites():
+    # arrange
+    document = copy.deepcopy(SITES)
+    document["workflows"]["rollout"]["flow"] = [{"to": "prod"}]
+    # act / assert
+    with pytest.raises(ValueError, match="'prod' has sites, and a command runs on one of them: prod-north, prod-south"):
+        workflowgen._rollout(workflowgen.parse(document)[0], document)
+
+
+# --- what a site loses by stating a key itself ---------------------------------------------------------------------
+
+LOGIN = {"host": "shop.example.org", "port": 8080, "login": {"path": "/login"}}
+
+
+@pytest.mark.parametrize("common, own, said", [
+    ({"required": ["KEY", "WORD"], "secret": ["KEY", "WORD"]}, {"secret": ["KEY"]}, ("no longer secret: WORD",)),
+    ({"optional": ["WORD"], "secret": ["WORD"]}, {"secret": []}, ("no longer secret: WORD",)),
+    ({"required": ["KEY", "WORD"], "secret": ["WORD"]}, {"required": ["KEY"], "secret": []}, ()),
+    ({"required": ["WORD"], "secret": ["WORD"]}, {"carrier": "box"}, ()),
+    ({"proxy": LOGIN}, {"proxy": {"host": "b.example.org", "port": 8080}}, ("without the login of prod",)),
+    ({"proxy": LOGIN}, {"proxy": {**LOGIN, "host": "b.example.org"}}, ()),
+    ({"proxy": LOGIN}, {"proxy": None}, ()),
+    ({"proxy": LOGIN}, {}, ()),
+])
+def test_what_fell_away_at_a_site_is_named(common, own, said):
+    # arrange
+    document = {"cd": {"environments": {"prod": {"backend": "x", **common, "sites": {"a": own}}}}}
+    # act / assert
+    assert environments.fell_away(document) == ({"prod-a": said} if said else {})
+
+
+def test_the_listing_says_what_fell_away(product, monkeypatch, capsys):
+    # arrange
+    document = copy.deepcopy(SITES)
+    document["cd"]["environments"]["prod"]["sites"]["north"]["secret"] = []
+    monkeypatch.setattr(context.ProductContext, "manifest_data", lambda self: document)
+    # act
+    env_cmd.environments()
+    # assert
+    line, = (one for one in capsys.readouterr().out.splitlines() if "prod-north" in one)
+    assert line.endswith("(site of prod, states itself: carrier box-north, secret; no longer secret: DEPOT_PASSWORD)")
 
 
 def test_a_site_is_named_like_any_environment(product):

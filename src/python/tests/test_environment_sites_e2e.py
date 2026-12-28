@@ -128,6 +128,21 @@ def test_a_stack_deployed_before_the_move_is_the_sites_after_it(depot, boxes):
     assert boxes["SOUTH"].stacks == [] and boxes["SOUTH"].changes == []
 
 
+def test_a_site_that_loses_a_protection_says_so_when_it_is_deployed(depot, boxes):
+    # arrange
+    depot("sites.yaml")
+    manifest = depot.path / f"{NAME}.yaml"
+    document = yaml.safe_load(manifest.read_text())
+    document["cd"]["environments"]["prod"]["sites"]["south"]["secret"] = []
+    manifest.write_text(yaml.safe_dump(document, sort_keys=False))
+    # act
+    north, south = (depot.run(f"prod-{site} deploy up --version v1.4.0") for site in ("north", "south"))
+    # assert: once, on stderr, and it is deployed
+    assert (north.returncode, south.returncode) == (0, 0), _said(north) + _said(south)
+    assert south.stderr.count("prod-south states a key itself, and so it is no longer secret: DEPOT_PASSWORD") == 1
+    assert "no longer secret" not in south.stdout and "no longer secret" not in north.stdout + north.stderr
+
+
 def test_each_site_has_a_stack_of_one_name_on_its_own_carrier(depot, boxes):
     # arrange
     depot("sites.yaml")

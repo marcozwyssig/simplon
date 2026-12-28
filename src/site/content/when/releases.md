@@ -31,7 +31,8 @@ This is M4.7.
 
 - `cd: site:` is refused (si#1419). Nothing ever read it: strike it, or write the sites under the environment's `sites:`.
 - A product with a firn model that has a website among its artifacts runs `firn fmt` once: `typeOf simplon.vocabulary.Site` is now
-  written `typeOf Site`. The old spelling still builds, but the check of the form is red until then.
+  written `typeOf Site`. The old spelling still builds, but the check of the form is red until then. A model
+  that has a `simplon.pipeline.Site` or a deployment's `site` written by hand takes it out: both are gone, and nothing read them.
 
 **What a product can use now:**
 

@@ -717,7 +717,11 @@ def _sites_of(declared) -> dict[str, dict[str, Mapping]]:
         if not isinstance(held, Mapping) or not held:
             raise ValueError(f"environment '{name}': `sites:` must be a mapping of at least one site, such as "
                              f"`sites: {{ a: {{ carrier: box }} }}`, not {held!r}. Strike it when there is none")
-        found[str(name)] = {}
+        for word in (name, *held):
+            if not isinstance(word, str):
+                raise ValueError(f"environment '{name}': the name {word!r} of a site or of the environment is no text (YAML reads a bare "
+                                 f"`no`, `010` or `1.10` as another type); quote it")
+        found[name] = {}
         for site, own in held.items():
             own = {} if own is None else own
             if not isinstance(own, Mapping):
@@ -729,8 +733,38 @@ def _sites_of(declared) -> dict[str, dict[str, Mapping]]:
                 raise ValueError(f"'{full}' is both site '{site}' of environment '{name}' and another environment or site. "
                                  f"Rename one of them")
             names.add(full)
-            found[str(name)][full] = own
+            found[name][full] = own
     return found
+
+
+def fell_away(document: Mapping) -> dict[str, tuple[str, ...]]:
+    """Per site what protected it at its environment and no longer does, because a key it states replaces the whole
+    value (si#1419): a value sent as a secret that is now a plain one, and the login before its name."""
+    declared, unfolded = document["cd"]["environments"] if sites(document) else {}, matrix_section(document)["environments"]
+    found: dict[str, tuple[str, ...]] = {}
+    for environment, held in sites(document).items():
+        common = declared[environment]
+        for full in held:
+            spec = unfolded[full]
+            sent = _listed(spec, "required") + _listed(spec, "optional")
+            plain = [one for one in _listed(common, "secret") if one in sent and one not in _listed(spec, "secret")]
+            said = [f"no longer secret: {', '.join(plain)}"] if plain else []
+            if _has_login(common) and spec.get("proxy") and not _has_login(spec):
+                said.append(f"without the login of {environment}")
+            if said:
+                found[full] = tuple(said)
+    return found
+
+
+def _listed(spec: Mapping, key: str) -> list:
+    """A list as written; what is none is refused where the environment is read, not here."""
+    value = spec.get(key)
+    return value if isinstance(value, list) else []
+
+
+def _has_login(spec: Mapping) -> bool:
+    proxy = spec.get("proxy")
+    return isinstance(proxy, Mapping) and "login" in proxy
 
 
 def one_of_its_sites(name: str, document: Mapping) -> str:
@@ -785,15 +819,19 @@ def parse_data(data: Mapping[str, object],
     declared = matrix["environments"] or {}
     if not isinstance(declared, Mapping):
         raise ValueError("'cd: environments' must be a mapping of environment name -> descriptor")
+    stated = {full: (name, own) for name, held in sites(data).items() for full, own in held.items()}
     for name, spec in declared.items():
         spec = spec if isinstance(spec, Mapping) else {}
         # the probe `environment_keys` runs is the one spec not held to the list it is deriving
         taken = () if isinstance(spec, _Reads) else environment_keys()
         unknown = [] if not taken else sorted(str(k) for k in spec if str(k) not in taken)
         if unknown:
+            environment, own = stated.get(name, (name, {}))
+            common = [key for key in unknown if key not in own]     # of the environment, where no site has to look for it
+            where, wrong = (environment, common) if common else (name, unknown)
             raise ValueError(
-                f"environment '{name}': does not take {', '.join(unknown)} - an environment takes "
-                f"{', '.join(taken)}, and `sites:`. A key that was ignored would deploy without what it meant")
+                f"environment '{where}': does not take {', '.join(wrong)} - an environment takes "
+                f"{', '.join(taken)}{', and `sites:`' if common else ''}. A key that was ignored would deploy without what it meant")
         backend = str(spec.get("backend", "")).strip()
         if backend not in valid:
             allowed = " or ".join(f"'{b}'" for b in valid)

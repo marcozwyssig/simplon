@@ -1018,6 +1018,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("environments", "_sites_of", "must be a mapping of the keys it states itself"): DIAGNOSIS,
     ("environments", "_sites_of", "has `sites:` of its own"): DIAGNOSIS,
     ("environments", "_sites_of", "is both site"): DIAGNOSIS,
+    ("environments", "_sites_of", "is no text"): DIAGNOSIS,
     ("environments", "parse_data", "'cd: default': {several}"): DIAGNOSIS,
     # --- manifest.py -----------------------------------------------------------------------------
     ("task", "_split_impl", "impl must be 'module:function'"): DIAGNOSIS,
@@ -2503,7 +2504,6 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("buildfiles", "_declared_targets", "must be a mapping, got"): DIAGNOSIS,
     ("env", "_declared", "section is missing or empty"): DIAGNOSIS,
     ("env", "_declared", "must name a declared environment"): DIAGNOSIS,
-    ("env", "_declared", "'cd: default': {several}"): DIAGNOSIS,      # si#1419, as `parse_data` says it
     ("carrier", "_carrier_of", "is not a declared environment"): DIAGNOSIS,
     ("carrier", "_carrier_of", "declares no `carrier:`"): DIAGNOSIS,
     ("carrier", "_carrier_of", "declares no `proxmox:`"): DIAGNOSIS,

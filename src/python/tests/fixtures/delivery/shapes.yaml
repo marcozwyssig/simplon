@@ -52,6 +52,9 @@ cd:
       secret: [PASSWORD]
       sites:
         a: { carrier: box-a }
+        # two that are called like a key of the environment
+        proxy: { carrier: box-b, stack: shapes-proxy }
+        container: {}
         # another version
         b-2:
           carrier: box-b

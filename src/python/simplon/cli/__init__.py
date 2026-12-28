@@ -979,7 +979,11 @@ def env_token(argv: Sequence[str], environments: EnvironmentProvider, groups: Co
 
 def _refuse_an_environment_with_sites(name: str, where: str = "") -> None:
     """si#1419: with one site too, so that a second one breaks no script. A line for all of them does not exist."""
-    if several := matrix.one_of_its_sites(name, current().manifest_data()):
+    try:
+        product = current()
+    except RuntimeError:        # a product's own test of its provider registers none, and there is no manifest to ask
+        return
+    if several := matrix.one_of_its_sites(name, product.manifest_data()):
         log.die(f"{where}{several}")
 
 
@@ -1012,7 +1016,8 @@ def resolve_environment(argv: Sequence[str], environments: EnvironmentProvider,
     line = list(argv)
     consume_no_tui(line)
     word = line[1] if len(line) >= 2 else ""
-    _refuse_an_environment_with_sites("" if word in groups else word)
+    if word and word not in groups:
+        _refuse_an_environment_with_sites(word)
     known = environments.names()
     named = {var: os.environ.get(var, "").strip() for var in (ENVIRONMENT_ENV, environments.ENV_VAR)}
     for var, name in named.items():

@@ -76,7 +76,7 @@ an argument.
 | **all load-time refusals** | **848** | |
 
 si#1419 added seven diagnoses around the `sites:` of an environment: nothing under it, a site that is no mapping, sites in a site, a name
-that two entries have, a `default:` that names an environment with sites (said in two places), and the key `cd: site:`, which nothing read. That `myctl prod`
+that two entries have, a name YAML reads as a number or a flag, a `default:` that names an environment with sites, and the key `cd: site:`, which nothing read. That `myctl prod`
 is refused when `prod` has one site only is a rule of the command line and not of the manifest, so it is not counted here: a script that
 says `prod` would break on the day the second site comes.
 
