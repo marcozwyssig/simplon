@@ -65,6 +65,9 @@ This is M4.5 (work across repositories).
   `vcs:maven-pin` and the Homebrew steps read is asked for again, up to three times, and the message says how often and for how long
   ([how](../../how/releasing/)).
 
+**Also in this release:** the kernel pins its own 0.96.0 image (#1438), and its test suite no longer fills a runner's `/tmp` or picks a port another
+program takes (si#1433).
+
 ## 0.96.0
 
 This is M4.4 (packages through the Nexus, and clear messages).
