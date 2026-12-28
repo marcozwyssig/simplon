@@ -184,7 +184,9 @@ def test_npm_ci_stops_at_a_wrong_byte(lab, capfd):
 def test_npm_ci_finds_offline_what_either_loaded(lab, filled_by_the_server):
     # arrange
     _npm(lab.root)
-    assert (_run if filled_by_the_server else _without_server)(NODE, "npm", "ci", "--no-audit", **TRUST) == 0
+    fill = _run if filled_by_the_server else _without_server
+    # a second time, because the internet may not answer once
+    assert any(fill(NODE, "npm", "ci", "--no-audit", **TRUST) == 0 for _ in range(2))
     assert bool(_asked(lab)) is filled_by_the_server
 
     # act / assert
