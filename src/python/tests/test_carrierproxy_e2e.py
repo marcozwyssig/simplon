@@ -23,7 +23,7 @@ import pytest
 
 from conftest import docker_is_usable
 from portainerlab import docker as _docker
-from portainerlab import running_portainer
+from portainerlab import load, running_portainer
 from simplon.adapters import carrierproxy, portainer
 from simplon.adapters.carrierproxy import Route
 from simplon.manifest import context, deployment, environments
@@ -57,7 +57,7 @@ def lab(tmp_path_factory):
                    check=True, capture_output=True, timeout=60)
     ports = {name: _free() for name in ("web", "tls", "open", "http", "https", "api")}
     for image in (WHOAMI, carrierproxy.IMAGE):
-        _docker("pull", "-q", image)
+        load(image)
     indented = {name: (where / name).read_text().replace("\n", "\n      ") for name in ("c", "k")}
     document = f"""
 services:
@@ -87,7 +87,7 @@ configs:
         def stack(name: str) -> portainer.PortainerTarget:
             return portainer.PortainerTarget(url=url, token=token, endpoint_id=endpoint, stack_name=name)
 
-        for name, text in ((app, document), (second, f"services: {{open: {{image: '{WHOAMI}', ports: "
+        for name, text in ((app, document), (second, f"services: {{open: {{image: '{WHOAMI}', pull_policy: missing, ports: "
                                                      f"['{ports['open']}:80']}}}}")):
             portainer.deploy(stack(name), text, {})
             portainer._settled(stack(name), portainer.find_stack(stack(name)), "created", timeout=180)
@@ -267,7 +267,8 @@ def test_deploy_up_and_down_of_the_shipped_backend(lab, monkeypatch, tmp_path) -
                         "backend": "portainer", "carrier": "haus", "stack": names["second"],
                         "repository": {"url": "github.com/acme/app"}, "proxy": {"host": host, "port": ports["open"]}}}}}
         (tmp_path / "q.yaml").write_text(json.dumps(document), encoding="utf-8")
-        text = f"services: {{open: {{image: '{WHOAMI}', command: [--name, by-up], ports: {[f'{one}:80' for one in publish]}}}}}"
+        text = (f"services: {{open: {{image: '{WHOAMI}', pull_policy: missing, command: [--name, by-up], "
+                f"ports: {[f'{one}:80' for one in publish]}}}}}")
 
         def brought_up(target, repository, credential, env_vars, sends, ended):
             said = portainer.deploy(target, text, env_vars, sends=sends)

@@ -38,6 +38,7 @@ TOOLS = ("bash", "sh", "env", "docker", "curl", "tar", "gzip", "sed", "cut", "wc
 COMPOSE = """services:
   app:
     image: alpine:3.20
+    pull_policy: missing
     command: [sleep, "100000"]
     environment: { VERSION: "${SIMPLON_VERSION:?}", NAME: "${SHOP_NAME:?}", PASSWORD: "${SHOP_PASSWORD:?}" }
 """

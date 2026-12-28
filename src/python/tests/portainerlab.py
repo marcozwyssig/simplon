@@ -20,7 +20,8 @@ def docker(*args: str, timeout: float = 300) -> str:
 
 
 def load(image: str) -> None:
-    """The image is on this machine. One that is there is not asked for again: Docker Hub and the way to it are not the subject."""
+    """The image is on this machine. One that is there is not asked for again: Docker Hub and the way to it are not the subject.
+    A stack that is updated asks for its images again (`portainer.deploy`), so a compose text of a test says `pull_policy: missing`."""
     if subprocess.run(["docker", "image", "inspect", image], capture_output=True, timeout=60).returncode != 0:
         docker("pull", "-q", image, timeout=900)
 
