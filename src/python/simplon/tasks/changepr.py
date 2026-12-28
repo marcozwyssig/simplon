@@ -5,11 +5,16 @@ It never merges, and it never writes to the checkout it runs in: the change is m
 THE BRANCH IS THE KERNEL'S. Its caller names it from the manifest, always the same for the same thing, so a second run finds
 the pull request of the first and changes that one. It is force-pushed: what somebody committed on it is gone.
 
+NOTHING IS PROPOSED TWICE. An open pull request that says the same gets no push, unless it no longer merges; and what
+somebody closed without merging stays closed until there is something else to say. Only the newest closed one counts.
+
 CI IS DISPATCHED ON THE BRANCH, because nothing the run's own token pushes starts a workflow, and the pull request would
 carry no result (si#365).
 """
 from __future__ import annotations
 
+import json
+import operator
 import os
 import shutil
 import tempfile
@@ -44,6 +49,20 @@ class Change(NamedTuple):
     why: str
     #: What is said when the tree is as it was.
     unchanged: str
+    #: Whether two texts of a changed file say the same. What is proposed already, or was closed, is not proposed again.
+    same: Callable[[str, str], bool] = operator.eq
+
+
+def says_the_same(held: str | bytes, new: str | bytes) -> bool:
+    """Equal, or two JSON objects that differ in `measured` alone: the day somebody looked is no news (si#1022)."""
+    if held == new:
+        return True
+    try:
+        one, other = json.loads(held), json.loads(new)
+    except ValueError:
+        return False
+    return (isinstance(one, dict) and isinstance(other, dict) and "measured" in one and "measured" in other
+            and {**one, "measured": None} == {**other, "measured": None})
 
 
 def run_id() -> str:
@@ -94,13 +113,25 @@ def _proposed(root: Path, tree: Path, branch: str, change: Callable[[Path], Chan
         repo = github.repository(gitops.origin_url())
         head = f"{repo.full_name.split('/', 1)[0]}:{branch}"
         pull = next(iter(repo.get_pulls(state="open", head=head, base=base)), None)
+        closed = None if pull else next(iter(repo.get_pulls(state="closed", head=head, base=base)), None)
     except (github.Unanswered, GithubException, requests.exceptions.RequestException) as failure:
         log.error(f"nothing was pushed: GitHub could not be asked for the pull request of {branch}: {failure}")
         return 1
-    if pull is not None and _already_there(root, tree, branch):
-        log.ok(f"{pull.html_url} is open and already holds this change; nothing was pushed")
-        _summary(f"- **{branch}**: {pull.html_url} already holds this change.")
+    if pull is not None and _says_the_same(root, tree, f"refs/heads/{branch}", made) and not _conflicts(root, base):
+        log.ok(f"{pull.html_url} is open and already says this; nothing was pushed")
+        _summary(f"- **{branch}**: {pull.html_url} already says this.")
         return 0
+    if closed is not None and closed.merged_at is None:
+        # GitHub keeps a pull request's last commit here, the branch deleted or not
+        same = _says_the_same(root, tree, f"refs/pull/{closed.number}/head", made)
+        if same is None:
+            log.error(f"nothing was pushed: {closed.html_url} was closed without merging, and what it said could not be read")
+            return 1
+        if same:
+            log.ok(f"{closed.html_url} was closed without merging and says this already, so it is not opened again; reopen "
+                   f"it if you want it after all")
+            _summary(f"- **{branch}**: {closed.html_url} was closed without merging and says this already.")
+            return 0
     # The worktree shares the repository's refs, so the branch is pushed from the checkout `configure` named.
     pushed = gitops.push_branch(branch, force=True)
     if not pushed.ok:
@@ -109,13 +140,23 @@ def _proposed(root: Path, tree: Path, branch: str, change: Callable[[Path], Chan
     return _dispatched_and_opened(repo, pull, made, branch, base, workflow)
 
 
-def _already_there(root: Path, tree: Path, branch: str) -> bool:
-    """Whether origin's `branch` holds the files of the commit just made in `tree` as they are there."""
-    if not gitops.git(root, "fetch", "--quiet", "origin", f"refs/heads/{branch}", remote=True).ok:
-        return False    # it cannot be told, so it is pushed
-    files = _done(tree, "diff-tree", "-r", "-z", "--no-commit-id", "--name-only", "HEAD").rstrip("\0").split("\0")
+def _says_the_same(root: Path, tree: Path, ref: str, made: Change) -> bool | None:
+    """Whether origin's `ref` says what the commit just made in `tree` says, by the change's own `same`, in every file that
+    commit touches. None when `ref` cannot be fetched. It leaves the fetched commit in FETCH_HEAD."""
+    if not gitops.git(root, "fetch", "--quiet", "origin", ref, remote=True).ok:
+        return None
     fetched = gitops.git(root, "rev-parse", "FETCH_HEAD").out.strip()
-    return gitops.git(tree, "diff", "--quiet", fetched, "HEAD", "--", *files).ok
+    files = _done(tree, "diff-tree", "-r", "-z", "--no-commit-id", "--name-only", "HEAD").rstrip("\0").split("\0")
+    for file in files:
+        held, new = (gitops.git(tree, "show", f"{commit}:{file}") for commit in (fetched, "HEAD"))
+        if held.ok != new.ok or (held.ok and not made.same(held.out, new.out)):
+            return False
+    return True
+
+
+def _conflicts(root: Path, base: str) -> bool:
+    """Whether FETCH_HEAD no longer merges into origin's `base`: main moved on, and only a new branch helps."""
+    return gitops.git(root, "merge-tree", "--write-tree", f"origin/{base}", "FETCH_HEAD").rc == 1
 
 
 def _dispatched_and_opened(repo: Any, pull: Any, made: Change, branch: str, base: str, workflow: str) -> int:
@@ -175,12 +216,13 @@ def open_pr(file: str = "", title: str = "", dry_run: bool = False) -> int:
 
     def change(tree: Path) -> Change:
         target = tree / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(content)
+        if not target.is_file() or not says_the_same(target.read_bytes(), content):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
         if gitops.git(tree, "check-ignore", "--quiet", path).ok:
             raise TaskRefused(f"git ignores {path}, so a pull request cannot carry it")
         return Change(title, f"`{path}` as run {run_id()} wrote it. The next run writes this branch anew: commit nothing "
-                             f"to it.", f"{path} on {BASE} is as this run wrote it")
+                             f"to it.", f"{path} on {BASE} says what this run's says", says_the_same)
     return propose(ctx.root, branch, change)
 
 

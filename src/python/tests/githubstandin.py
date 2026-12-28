@@ -24,7 +24,7 @@ not its behaviour. One repository, `o/n`, and only the routes the adapters call:
                                              the workflow, and `state["runs"]` filtered by event and head_sha (si#1321)
     POST  /repos/o/n/actions/workflows/<file>/dispatches
                                              start it on a ref (si#1190): 204, kept in `state["dispatched"]` as (file, ref)
-    GET   /repos/o/n/pulls?state&head&base   `state["pulls"]`, those that match; POST opens one (422 when one is open for
+    GET   /repos/o/n/pulls?state&head&base   `state["pulls"]`, those that match, newest first; POST opens one (422 when one is open for
                                              the head, as GitHub answers), PATCH /pulls/<n> changes title and body
     POST  /repos/o/n/branches/<b>/rename     rename `b` to the body's `new_name` (si#1020): 201, 404, 422;
                                              see `_rename`
@@ -282,7 +282,7 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
             pulls = shared["pulls"]
             if method == "GET" and rest == "/pulls":
                 asked = {key: values[0] for key, values in query.items() if key in ("state", "head", "base")}
-                self._send(200, [self._pull(p) for p in pulls if all(p[key] == value for key, value in asked.items())]
+                self._send(200, [self._pull(p) for p in reversed(pulls) if all(p[key] == value for key, value in asked.items())]
                            if query.get("page", ["1"])[0] == "1" else [])
             elif method == "POST" and rest == "/pulls":
                 head = f"{REPO.split('/')[0]}:{body['head']}"
@@ -290,7 +290,7 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
                     self._send(422, {"message": "Validation Failed"})
                     return
                 number = len(pulls) + 1
-                pulls.append({**body, "head": head, "state": "open", "number": number,
+                pulls.append({**body, "head": head, "state": "open", "number": number, "merged_at": None,
                               "url": f"{self._base()}/repos/{REPO}/pulls/{number}",
                               "html_url": f"https://github.example/{REPO}/pull/{number}"})
                 self._send(201, self._pull(pulls[-1]))

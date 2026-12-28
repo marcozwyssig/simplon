@@ -3458,8 +3458,10 @@ massif-consensus = { module = "info.zwyssig.massif:consensus", version.ref = "ma
 What both do:
 
 - **One branch for each file or pin**, `renew/<artifact>` or `pin/<pin>`, always made anew from `main`. While its pull request is open, the next run
-  updates that one. Do not commit to the branch: the next run replaces it. A pull request you close without merging is
-  opened again by the next run that finds a change; take the command out if you do not want it.
+  updates that one. Do not commit to the branch: the next run may replace it.
+- **Nothing is proposed twice.** An open pull request that already says the same gets no push and no CI run, unless it conflicts with
+  `main`. One you closed without merging is not opened again with the same content: the run names it and is green. For a pin the same is
+  the same version. For a file it is the same bytes, or JSON in which only the top-level `measured` (the day) differs.
 - **CI is dispatched on the branch**, because what the run's own token pushes starts no workflow. The task needs a `ci.yml` that can be dispatched, which the
   derived one can.
 - **By hand** they run with your own login, and `--dry-run` says what they would do. `vcs:pull-request` takes the file from your checkout.

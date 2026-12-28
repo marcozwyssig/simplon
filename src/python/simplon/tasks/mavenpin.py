@@ -52,7 +52,8 @@ def bump(pin: str = "", registry: str = "", dry_run: bool = False) -> int:
         return changepr.Change(
             f"Pin {pin} {version}", f"{named}: {pinned.version} -> {version}, the newest version in {registry}, seen by "
             f"run {changepr.run_id()}. The next run writes this branch anew: commit nothing to it.",
-            f"{pin} is pinned to {pinned.version}, and the newest released version is {version}")
+            f"{pin} is pinned to {pinned.version}, and the newest released version is {version}",
+            lambda held, new: _pinned(held, pin) == _pinned(new, pin))
     if not dry_run:
         return changepr.propose(root, f"pin/{pin}", change)
     try:
@@ -86,6 +87,14 @@ def read(catalog: bytes, pin: str) -> Pinned:
         raise TaskRefused(f"no `[libraries]` entry in {CATALOG} has `version.ref = \"{pin}\"`, so nothing says which library "
                           f"it pins")
     return Pinned(held, tuple(dict.fromkeys(modules)))
+
+
+def _pinned(catalog: str, pin: str) -> object:
+    """What `pin` holds in a catalog somebody may have edited: the text itself where it cannot be read."""
+    try:
+        return tomllib.loads(catalog)["versions"][pin]
+    except (tomllib.TOMLDecodeError, KeyError, TypeError):
+        return catalog
 
 
 def _parsed(catalog: bytes) -> dict[str, object]:

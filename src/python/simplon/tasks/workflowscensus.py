@@ -77,7 +77,7 @@ from simplon.manifest import artifactsection, context, modelfiles
 from simplon.manifest.context import TaskRefused
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model import artifactschema
-from simplon.tasks import gitops, workflowgen
+from simplon.tasks import changepr, gitops, workflowgen
 
 COORDINATE = "docs:workflows-census"
 ARTIFACTS = "artifacts"
@@ -469,10 +469,10 @@ def _token() -> str:
 def _same(path: Path, data: Mapping[str, object]) -> str:
     """The day the table at `path` was measured when it holds all of `data` but the day, else ""."""
     try:
-        held = json.loads(path.read_text(encoding="utf-8"))
+        held = path.read_text(encoding="utf-8")
     except (OSError, ValueError):
         return ""
-    return str(held.get("measured")) if isinstance(held, dict) and {**held, "measured": data["measured"]} == data else ""
+    return str(json.loads(held)["measured"]) if changepr.says_the_same(held, json.dumps(data)) else ""
 
 
 def _entry(document: Mapping[str, Any], name: str) -> artifactschema.FileEntry:

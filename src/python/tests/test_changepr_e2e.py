@@ -7,6 +7,7 @@ here; `release:pin-pr` has done it in simplon's own releases, through the same f
 from __future__ import annotations
 
 import http.server
+import json
 import subprocess
 import threading
 from types import SimpleNamespace
@@ -118,7 +119,7 @@ def test_a_renewed_file_comes_in_through_one_pull_request_night_after_night(prod
     assert _git(product.origin, "diff", "--name-only", "main", "renew/table").split() == ["site/table.json"]
     assert _git(product.origin, "rev-list", "--count", "main..renew/table").strip() == "1"
     assert product.state["dispatched"] == [("ci.yml", "renew/table")] * 2
-    assert "opened" in said[0] and "updated" in said[1] and "already holds this change" in " ".join(said[2].split())
+    assert "opened" in said[0] and "updated" in said[1] and "already says this" in " ".join(said[2].split())
     assert _git(product.origin, "rev-parse", "main") == main
     assert _git(product.root, "rev-parse", "--abbrev-ref", "HEAD").strip() == "main"
     assert "/pull/1" in (product.tmp / "summary.md").read_text()
@@ -127,7 +128,7 @@ def test_a_renewed_file_comes_in_through_one_pull_request_night_after_night(prod
 def test_a_file_that_is_as_on_main_opens_nothing_and_says_so(product, capsys):
     assert changepr.open_pr(file="table") == 0
 
-    assert "is as this run wrote it, so no pull request" in " ".join("".join(capsys.readouterr()).split())
+    assert "says what this run's says, so no pull request" in " ".join("".join(capsys.readouterr()).split())
     assert product.state["pulls"] == [] and product.state["dispatched"] == []
     assert _git(product.origin, "branch", "--list").split() == ["*", "main"]
 
@@ -169,6 +170,96 @@ def test_a_pull_request_github_refuses_is_red(product, capsys, refused, pushed):
     assert "403" in "".join(capsys.readouterr())
 
 
+def _closed(product, *, merged: bool = False) -> None:
+    """Somebody closes the open pull request and GitHub keeps its commit below refs/pull/, the branch deleted or not."""
+    pull = product.state["pulls"][-1]
+    pull |= {"state": "closed", "merged_at": "2026-12-28T00:00:00Z" if merged else None}
+    branch = pull["head"].split(":")[1]
+    _git(product.origin, "update-ref", f"refs/pull/{pull['number']}/head", branch)
+    _git(product.origin, "branch", "-D", branch)
+
+
+def _said(capsys) -> str:
+    return " ".join("".join(capsys.readouterr()).split())
+
+
+def _table(day: str, rows: int) -> str:
+    return json.dumps({"measured": day, "rows": rows}) + "\n"
+
+
+def test_another_day_alone_pushes_nothing_to_an_open_pull_request(product, capsys):
+    # arrange
+    table = product.root / "site/table.json"
+    table.write_text(_table("2026-12-01", 1))
+    assert changepr.open_pr(file="table") == 0
+    capsys.readouterr()
+
+    # act: the same rows on another day, then other rows
+    table.write_text(_table("2026-12-02", 1))
+    same = changepr.open_pr(file="table"), _said(capsys), len(product.state["dispatched"])
+    held = _on(product, "renew/table", "site/table.json").decode()
+    table.write_text(_table("2026-12-03", 2))
+    other = changepr.open_pr(file="table"), len(product.state["dispatched"])
+
+    # assert
+    assert same[0] == 0 and "already says this; nothing was pushed" in same[1] and same[2] == 1
+    assert held == _table("2026-12-01", 1)
+    assert other == (0, 2) and len(product.state["pulls"]) == 1
+
+
+def test_another_day_alone_opens_nothing_against_main(product, capsys):
+    # arrange
+    table = product.root / "site/table.json"
+    table.write_text(_table("2026-12-01", 1))
+    _git(product.root, "commit", "-qam", "table")
+    _git(product.root, "push", "-q", "origin", "main")
+    table.write_text(_table("2026-12-02", 1))
+
+    # act / assert
+    assert changepr.open_pr(file="table") == 0
+    assert "so no pull request" in _said(capsys) and product.state["pulls"] == []
+
+
+def test_what_somebody_closed_is_not_opened_again_until_it_says_something_else(product, capsys):
+    # arrange
+    table = product.root / "site/table.json"
+    table.write_text(_table("2026-12-01", 1))
+    assert changepr.open_pr(file="table") == 0
+    _closed(product)
+    capsys.readouterr()
+
+    # act
+    table.write_text(_table("2026-12-02", 1))
+    same = changepr.open_pr(file="table"), _said(capsys), len(product.state["pulls"]), len(product.state["dispatched"])
+    branches = _git(product.origin, "branch", "--list").split()
+    table.write_text(_table("2026-12-03", 2))
+    other = changepr.open_pr(file="table"), len(product.state["pulls"])
+
+    # assert
+    assert same[0] == 0 and "/pull/1 was closed without merging and says this already" in same[1] and same[2:] == (1, 1)
+    assert branches == ["*", "main"] and other == (0, 2)
+
+
+def test_what_was_merged_and_taken_back_is_opened_again(product):
+    (product.root / "site/table.json").write_text("new\n")
+    assert changepr.open_pr(file="table") == 0
+    _closed(product, merged=True)
+
+    assert changepr.open_pr(file="table") == 0 and len(product.state["pulls"]) == 2
+
+
+def test_a_closed_pull_request_that_cannot_be_read_is_red_and_nothing_is_opened(product, capsys):
+    # arrange
+    (product.root / "site/table.json").write_text("new\n")
+    assert changepr.open_pr(file="table") == 0
+    _closed(product)
+    _git(product.origin, "update-ref", "-d", "refs/pull/1/head")
+
+    # act / assert
+    assert changepr.open_pr(file="table") == 1
+    assert "could not be read" in _said(capsys) and len(product.state["pulls"]) == 1
+
+
 # --- vcs:maven-pin ------------------------------------------------------------------------------------------------
 
 def test_a_newer_release_moves_one_line_and_a_yet_newer_one_moves_the_same_pull_request(product, registry):
@@ -189,6 +280,52 @@ def test_a_newer_release_moves_one_line_and_a_yet_newer_one_moves_the_same_pull_
     (pull,) = product.state["pulls"]
     assert pull["title"] == "Pin massiv 0.11.0" and "0.1.0 -> 0.11.0" in pull["body"]
     assert registry.seen[0] == ("/info/zwyssig/massiv/consensus/maven-metadata.xml", f"Bearer {TOKEN}")
+
+
+def _main_moves(product, old: bytes, new: bytes) -> None:
+    path = product.root / "gradle/libs.versions.toml"
+    assert old in path.read_bytes()
+    path.write_bytes(path.read_bytes().replace(old, new, 1))
+    _git(product.root, "commit", "-qam", "main moves")
+    _git(product.root, "push", "-q", "origin", "main")
+
+
+def test_a_pull_request_that_names_the_version_gets_no_push(product, registry, capsys):
+    # arrange
+    registry.held |= {"consensus": ["0.2.0"], "model": ["0.2.0"]}
+    assert _bump() == 0
+    capsys.readouterr()
+
+    # act: the same night again, then with another part of main's catalog changed, then with one that conflicts
+    again = _bump(), _said(capsys), len(product.state["dispatched"])
+    _main_moves(product, b"stays in this comment", b"stays here")
+    elsewhere = _bump(), _said(capsys), len(product.state["dispatched"])
+    _main_moves(product, b"# the framework", b"# our framework")
+    conflicts = _bump(), len(product.state["dispatched"])
+
+    # assert
+    for rc, said, dispatched in (again, elsewhere):
+        assert rc == 0 and "already says this; nothing was pushed" in said and dispatched == 1
+    assert conflicts == (0, 2)
+    assert b'massiv = "0.2.0"  # our framework' in _on(product, "pin/massiv", "gradle/libs.versions.toml")
+
+
+def test_a_version_somebody_closed_is_not_proposed_again_and_the_next_one_is(product, registry, capsys):
+    # arrange
+    registry.held |= {"consensus": ["0.2.0"], "model": ["0.2.0"]}
+    assert _bump() == 0
+    _closed(product)
+    _main_moves(product, b'other = "0.1.0"', b'other = "0.3.0"')
+    capsys.readouterr()
+
+    # act
+    same = _bump(), _said(capsys), len(product.state["pulls"])
+    registry.held |= {"consensus": ["0.2.0", "0.3.0"], "model": ["0.2.0", "0.3.0"]}
+    newer = _bump(), len(product.state["pulls"])
+
+    # assert
+    assert same[0] == 0 and "/pull/1 was closed without merging and says this already" in same[1] and same[2] == 1
+    assert newer == (0, 2)
 
 
 @pytest.mark.parametrize("versions", [["0.1.0"], ["0.0.9"], ["0.0.9", "0.1.0", "0.2.0-SNAPSHOT"]])
