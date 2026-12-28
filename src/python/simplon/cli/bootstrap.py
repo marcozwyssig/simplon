@@ -330,7 +330,9 @@ _REQUIREMENTS = """\
 # Host-Python deps for the @@PRODUCT@@ orchestrator.
 #
 # The kernel is an ordinary dependency now. Bump the pin to move to a new
-# kernel; nothing is vendored and nothing is included by path. Declaring the
+# kernel, then run `./@@PRODUCT@@.sh support launchers`: it writes the launchers
+# for it and requirements.lock beside this file, which holds every package
+# with its sha256 and is what the launcher installs. Declaring the
 # `test:typecheck-python` gate? Its mypy is an optional extra, so write
 # `simplon[typecheck]==...` here instead.
 #

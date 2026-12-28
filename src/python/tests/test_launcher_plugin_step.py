@@ -26,11 +26,11 @@ def test_launcher_says_so_after_a_venv_deps_refresh():
     text = _launcher()
 
     # act: the venv route's refresh block, from its condition to its `fi`
-    start = text.index('if [ ! -f "$STAMP" ] || [ "$REQ" -nt "$STAMP" ]; then')
+    start = text.index('if _install_due "$STAMP"; then')
     block = text[start:text.index("\nfi\n", start)]
 
     # assert: after the install succeeded, so a failed pip run does not ask for plugins
-    assert block.index(f"export {cli.PLUGIN_STEP_ENV}=1") > block.index('touch "$STAMP"')
+    assert block.index(f"export {cli.PLUGIN_STEP_ENV}=1") > block.index('> "$STAMP"')
 
 
 def test_launcher_container_route_has_no_plugin_step():
@@ -38,7 +38,7 @@ def test_launcher_container_route_has_no_plugin_step():
     text = _launcher()
 
     # act
-    start = text.index('if [ ! -f "$CSTAMP" ] || [ "$REQ" -nt "$CSTAMP" ]; then')
+    start = text.index('if _install_due "$CSTAMP"; then')
     block = text[start:text.index("\n    fi\n", start)]
 
     # assert
