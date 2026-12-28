@@ -29,8 +29,9 @@ from contextlib import closing, contextmanager
 import pytest
 import yaml
 
-from acmelab import PEBBLE, TEST_DNS, authority, free, with_the_test_authority
+from acmelab import PEBBLE, TEST_DNS, authority, with_the_test_authority
 from conftest import docker_is_usable
+from freeport import free
 from portainerlab import docker as _docker
 from portainerlab import load, running_portainer
 from simplon.adapters import carriernexus, carrierproxy, nexusapi, nexusclient, portainer

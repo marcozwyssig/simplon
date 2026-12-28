@@ -20,8 +20,8 @@ from contextlib import closing
 import pytest
 import yaml
 
-from acmelab import free
 from conftest import docker_is_usable
+from freeport import free
 from portainerlab import docker, load, running_portainer
 from simplon.adapters import carrierproxy, portainer
 from simplon.manifest import context, deployment, environments

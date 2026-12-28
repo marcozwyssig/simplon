@@ -23,8 +23,9 @@ from contextlib import closing
 
 import pytest
 
-from acmelab import PEBBLE, TEST_DNS, Zone, authority, free, machine, with_the_test_authority
+from acmelab import PEBBLE, TEST_DNS, Zone, authority, machine, with_the_test_authority
 from conftest import docker_is_usable
+from freeport import free
 from portainerlab import docker, load, running_portainer
 from simplon.adapters import carrierproxy, portainer
 from simplon.adapters.carrierproxy import Route

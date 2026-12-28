@@ -14,7 +14,6 @@ AAA; the name states the behaviour under test.
 from __future__ import annotations
 
 import json
-import socket
 import time
 import urllib.request
 import uuid
@@ -26,6 +25,7 @@ import typer
 from typer.testing import CliRunner
 
 from conftest import docker_is_usable
+from freeport import free
 from simplon import cli
 from simplon.kernel.product import StepFactoryContext
 from simplon.kernel.run import run
@@ -61,9 +61,7 @@ website: {{ image: "hugomods/hugo:exts-0.148.2", include: {{ p2: updatesite }} }
 
 @pytest.fixture
 def registry() -> Iterator[str]:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    port = free()
     container = f"si1163-registry-{uuid.uuid4().hex[:8]}"
     started = run(["docker", "run", "-d", "--rm", "--name", container, "-p", f"127.0.0.1:{port}:5000", REGISTRY_IMAGE])
     assert started.ok, f"registry:2 did not start: {started.err}"

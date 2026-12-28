@@ -23,6 +23,7 @@ from contextlib import closing
 import pytest
 
 from conftest import docker_is_usable
+from freeport import free
 from portainerlab import docker as _docker
 from portainerlab import load, running_portainer
 from simplon.adapters import carrierproxy, portainer
@@ -33,12 +34,6 @@ from simplon.tasks import carrier
 pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run Portainer on")
 
 WHOAMI = "traefik/whoami:v1.11.0"
-
-
-def _free() -> int:
-    with closing(socket.socket()) as probe:
-        probe.bind(("0.0.0.0", 0))
-        return int(probe.getsockname()[1])
 
 
 def _lan() -> str:
@@ -56,7 +51,7 @@ def lab(tmp_path_factory):
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-keyout", where / "k",
                     "-out", where / "c", "-subj", "/CN=safe.lan", "-addext", "subjectAltName=DNS:safe.lan"],
                    check=True, capture_output=True, timeout=60)
-    ports = {name: _free() for name in ("web", "tls", "open", "http", "https", "api")}
+    ports = {name: free() for name in ("web", "tls", "open", "http", "https", "api")}
     for image in (WHOAMI, carrierproxy.IMAGE):
         load(image)
     indented = {name: (where / name).read_text().replace("\n", "\n      ") for name in ("c", "k")}
@@ -245,7 +240,7 @@ def test_the_real_port_443_is_not_written_into_the_redirect(lab, monkeypatch) ->
     monkeypatch.setattr(carrierproxy, "HTTPS_PORT", 443)
 
     # act
-    carrierproxy.register(proxy, Route("real.lan", "p", "real", names["app"], _free(), https=True))
+    carrierproxy.register(proxy, Route("real.lan", "p", "real", names["app"], free(), https=True))
 
     # assert
     assert _ask(ports["http"], "real.lan", path="/a")[2] == "https://real.lan/a"
@@ -298,7 +293,7 @@ def test_deploy_up_and_down_of_the_shipped_backend(lab, monkeypatch, tmp_path) -
     assert up(product("two.lan", str(ports["open"]))) != 0
     assert _ask(ports["http"], "two.lan")[0] == 404
     # so is the same container port under a second number
-    assert up(product("two.lan", f"127.0.0.1:{ports['open']}", str(_free()))) != 0
+    assert up(product("two.lan", f"127.0.0.1:{ports['open']}", str(free()))) != 0
     assert _ask(ports["http"], "two.lan")[0] == 404
     # a port that a route left behind leads to is refused with the stack untouched
     carrierproxy.register(proxy, Route("left.lan", "gone", "prod", "gone-prod", ports["open"]))
@@ -327,7 +322,7 @@ def test_a_file_the_proxy_cannot_read_is_red_and_says_why(lab, monkeypatch) -> N
 
     # act / assert
     try:
-        late = Route("late.lan", "p", "late", names["app"], _free())
+        late = Route("late.lan", "p", "late", names["app"], free())
         with pytest.raises(carrierproxy.ProxyError, match="broken.yml"):
             carrierproxy.register(proxy, late)
         assert "not loaded" in carrierproxy.state(proxy, late)

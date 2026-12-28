@@ -15,17 +15,12 @@ from pathlib import Path
 
 import yaml
 
+from freeport import free
 from portainerlab import docker
 from simplon.model.carrierspec import Certificates
 
 PEBBLE = "ghcr.io/letsencrypt/pebble:2@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef"
 TEST_DNS = "ghcr.io/letsencrypt/pebble-challtestsrv:2@sha256:0152c8cb506e2ecba2900ed47d23932e27e3e6575a7d2c8ef93c7719ee3dea4c"
-
-
-def free() -> int:
-    with closing(socket.socket()) as probe:
-        probe.bind(("0.0.0.0", 0))
-        return int(probe.getsockname()[1])
 
 
 def machine() -> str:
