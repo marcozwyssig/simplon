@@ -267,14 +267,9 @@ def _temporary_directory() -> "Path | None":
     return next((Path(os.path.abspath(path)) for path in given if path and os.path.isdir(path)), Path("/tmp"))
 
 
-def _in_ci() -> bool:
-    """Whether this prints into a GitHub Actions log. There the entries are sizes and counts, without their names."""
-    return os.environ.get("GITHUB_ACTIONS") == "true"
-
-
 def _entries(found: "list[tempclean.Entry]") -> str:
     """What `found` takes, for the log: with the names on the machine itself, else with the command that shows them."""
-    if not _in_ci():
+    if not diskguard.in_ci():
         return ", ".join(map(str, found))
     return (", ".join(entry.amount for entry in found)
             + f"; `./{context.current().name}.sh {' '.join(sys.argv[1:])}` on the machine itself shows the names")
@@ -315,8 +310,8 @@ def cleanup() -> int:
     done = tempclean.clean(temporary, now=time.time())
     log.ok(f"{done.removed} left-over entries older than a day removed from {temporary} ({done.freed / 2**20:.0f} MB)")
     for which, why in done.failed:
-        log.warn(f"one entry was not removed: {why}" if _in_ci() else f"not removed: {which!r}: {why}")
-    if done.left and _in_ci():
+        log.warn(f"one entry was not removed: {why}" if diskguard.in_ci() else f"not removed: {which!r}: {why}")
+    if done.left and diskguard.in_ci():
         for why, count in Counter(why for _, why in done.left).items():
             log.info(f"{count} entries were left alone: {why}")
     elif done.left:
