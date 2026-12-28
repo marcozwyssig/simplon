@@ -27,7 +27,8 @@ it is the one section held only to existing.
 
 This is M4.7.
 
-**What a product has to do:** write the workflows again (`support github workflows`), and nothing else but for three cases:
+**What a product has to do:** write the generated files again (`support github workflows`, and `support completion` where the file is
+committed), and nothing else but for three cases:
 
 - A product whose `support runner` has a command `disk-preflight` or `disk-cleanup` that is not the kernel's is refused with the
   way out (si#1437): give it another name, or write `override: true` beside it.
