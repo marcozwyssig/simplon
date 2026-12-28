@@ -170,9 +170,9 @@ def test_a_publishing_command_nothing_plans_is_named_in_the_plans_note():
 
 
 def test_a_missing_secret_is_red_in_the_plan_before_a_cell_starts():
-    text = _text().replace(
+    text = _text().replace("\nartifacts:\n", "\nartifacts:\n  table: { kind: file, path: build/table.json }\n").replace(
         "image: { task: ship }", 'image: { task: "docs:workflows-census", token: app, unattended: true, '
-                                 'env: { pass: [FEED_KEY] }, with: { owner: o, output: census.json } }')
+                                 'env: { pass: [FEED_KEY] }, with: { owner: o }, produces: { file: table } }')
     steps = _release(text)["jobs"]["plan"]["steps"]
 
     named = [step["name"] for step in steps]

@@ -34,7 +34,7 @@ Each workflow file, and each entry of the product's `workflows:` section, is one
 {{< workflow-census.inline >}}
 {{- $census := index site.Data "workflow-census" -}}
 {{- if not $census -}}
-  {{- errorf "with-what/workflows: src/site/data/workflow-census.json is missing or empty - run `simplon support workflows-census`" -}}
+  {{- errorf "with-what/workflows: src/site/data/workflow-census.json is missing or empty - run `simplon build workflows-census`" -}}
 {{- end -}}
 {{- if not $census.products -}}
   {{- errorf "with-what/workflows: workflow-census.json lists no product - a census that measured nothing is not a table" -}}

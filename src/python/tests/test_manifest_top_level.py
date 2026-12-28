@@ -195,6 +195,8 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.wheeltest": ("artifacts",),  # si#916: its `wheel` and `results` entries
     "tasks.directorytest": ("artifacts",),  # si#1195: its `directory` and `results` entries
     "tasks.pinpr": ("artifacts",),      # si#916: the `pushed` record
+    "tasks.changepr": ("artifacts",),   # si#1022: the file it brings in
+    "tasks.workflowscensus": ("artifacts",),   # si#1022: the file it writes
     "tasks.buildfiles": ("build",),
     "tasks.claudeplugins": ("claude", "toolchains"),   # si#525: toolchains through profiles.declared_toolchains
     "tasks.claudemd": ("claude", "toolchains"),   # si#525: through claudeplugins.effective

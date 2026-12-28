@@ -82,6 +82,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from simplon.manifest import artifactsection, context, outputs
+from simplon.manifest.context import TaskRefused
 from simplon.manifest import results as results_mod
 from simplon.model import artifactschema
 from simplon.adapters import docker, githubpackages
@@ -427,6 +428,24 @@ def _get(url: str, token: str) -> tuple[int, bytes]:
         return int(refused.code), b""
     except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
         return 0, b""
+
+
+def published(registry: str, group: str, module: str, token: str) -> list[str]:
+    """The versions `registry` lists for `group:module` in its `maven-metadata.xml` (si#1190). A TaskRefused for every answer
+    that is no list: 404 is a module that is not there, or one the token may not see. GitHub writes the file itself and puts
+    no `<release>` into it, so the list is the one thing to read (measured 2026-12-28, `info.zwyssig.massif:consensus`)."""
+    status, body = _get(f"{repository_url(registry, checked=True)}/{group.replace('.', '/')}/{module}/maven-metadata.xml", token)
+    if status != 200:
+        said = {0: "no answer", 401: "401: it wants a token", 403: "403: this token may not read packages",
+                404: "404: it is not there, or this token may not see it"}.get(status, str(status))
+        raise TaskRefused(f"{registry} gives no versions of {group}:{module} ({said})")
+    try:
+        found = [node.text.strip() for node in ElementTree.fromstring(body).iterfind("versioning/versions/version") if node.text]
+    except ElementTree.ParseError as broken:
+        raise TaskRefused(f"{registry} answered no maven-metadata.xml for {group}:{module}: {broken}") from None
+    if not found:
+        raise TaskRefused(f"{registry} lists no version of {group}:{module}")
+    return found
 
 
 def _status(url: str, token: str) -> int:

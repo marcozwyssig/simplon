@@ -66,16 +66,21 @@ import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import requests
 import yaml
 
 from simplon.adapters import github, githubpackages, modelstart
 from simplon.kernel import log, secrets
-from simplon.manifest import context, modelfiles
+from simplon.manifest import artifactsection, context, modelfiles
+from simplon.manifest.context import TaskRefused
 from simplon.manifest.layout import validate_relative_dir
+from simplon.model import artifactschema
 from simplon.tasks import gitops, workflowgen
+
+COORDINATE = "docs:workflows-census"
+ARTIFACTS = "artifacts"
 
 #: One GET of the API, `path` relative to its base (`/user/repos?page=2`), answering the decoded JSON or raising
 #: `github.Unanswered`. The seam the tests stand in for.
@@ -461,14 +466,39 @@ def _token() -> str:
     return githubpackages.token()
 
 
-def census(output: str, owner: str = "") -> int:
-    """Measure every reachable product's workflows and write the dated data file to `output`.
+def _same(path: Path, data: Mapping[str, object]) -> str:
+    """The day the table at `path` was measured when it holds all of `data` but the day, else ""."""
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str(held.get("measured")) if isinstance(held, dict) and {**held, "measured": data["measured"]} == data else ""
+
+
+def _entry(document: Mapping[str, Any], name: str) -> artifactschema.FileEntry:
+    """The `artifacts:` entry the port binds, validated as a file. Handed the DOCUMENT, so the refusal census walks it
+    (si#928)."""
+    if not name:
+        raise TaskRefused(f"which file? bind `file` with `produces:` from the `{ARTIFACTS}:` section, or pass --file")
+    ctx = context.current()
+    section = document.get(ARTIFACTS) or {}
+    if name not in section:
+        raise TaskRefused(f"no artifact '{name}' in {ctx.manifest_path.name}'s `{ARTIFACTS}:` section; "
+                          f"declared are: {', '.join(sorted(section)) or '(none)'}")
+    return artifactsection.entry(section, name, artifactschema.FileEntry, ctx.manifest_path.name, COORDINATE, param="file")
+
+
+def census(file: str, owner: str = "") -> int:
+    """Measure every reachable product's workflows and write the dated data file to the artifact `file`.
+
+    A table that says what the last one said stays as it is, with its day: a nightly that writes a new day every night
+    would open a pull request every night (si#1022).
 
     `owner` is whose repositories the population is, the owner of this product's origin when unbound. A
     `token: app` leaf binds it so its token is minted owner-wide (si#1026)."""
     ctx = context.current()
     relative = validate_relative_dir(
-        output, "the census output path",
+        str(_entry(ctx.manifest_data(), file).path), "the census output path",
         "give a plain relative path under the product root, e.g. 'site/data/workflow-census.json'",
         inside="the product root")
     try:
@@ -489,6 +519,10 @@ def census(output: str, owner: str = "") -> int:
         return 1
     data = document(found, owner, datetime.datetime.now(datetime.timezone.utc).date())
     path = ctx.root / relative
+    since = _same(path, data)
+    if since:
+        log.ok(f"workflow census: {len(found.products)} product(s), and nothing changed since {since}: {relative} stays")
+        return 0
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     every = [row for product in found.products for row in product.rows]

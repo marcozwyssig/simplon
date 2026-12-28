@@ -48,6 +48,8 @@ jobs:
   #   (`test:generated`) regenerates and compares with the committed tree itself; run before it in
   #   the same job, it would leave that gate comparing the regenerated tree with itself (si#886)
   # `build maven-pack` - needs a release tag, whose version it stages; `release all` runs it
+  # `build workflows-census` - it has `cadence: nightly`, so it runs in ci-nightly.yml
+  # `build workflows-census-pr` - it has `cadence: nightly`, so it runs in ci-nightly.yml
   # `test walk` - it needs a person at the terminal (`unattended: false`)
   # `test maven-m2` - needs a release tag, as `build maven-pack` does; `release all` runs it
   # `test homebrew-formula` - needs a tagged commit: the formula refuses a wheel with a local

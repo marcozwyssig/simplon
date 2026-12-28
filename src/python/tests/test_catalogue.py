@@ -170,8 +170,8 @@ def test_the_shipped_catalogue_parses_and_offers_the_namespaces_netctl_imports()
     # the product's, through the backend it registers.
     assert cat.namespaces() == ["build", "deploy", "docs", "monitor", "release", "runner", "support", "tasks", "test",
                                 "toolchain", "vcs"]
-    assert sorted(cat.namespace("vcs")) == ["auth-scopes", "clean", "commit", "prune-branches", "push",
-                                            "submodules"]
+    assert sorted(cat.namespace("vcs")) == ["auth-scopes", "clean", "commit", "maven-pin", "prune-branches",
+                                            "pull-request", "push", "submodules"]
     # `support:install` provisions the host tooling the kernel cannot work without (oras), and
     # `vcs:auth-scopes` the gh token's package scopes - the two halves of "this machine can publish".
     assert "install" in cat.namespace("support")

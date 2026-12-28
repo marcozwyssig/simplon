@@ -1,0 +1,922 @@
+# GENERATED from simplon.firn by `simplon support github workflows`. Do not edit.
+#
+# The steps below are the product's own commands, resolved against simplon.firn's command tree, so
+# a command that is renamed or removed breaks generation instead of leaving a workflow calling
+# something that is gone. `--check` reports drift and returns 1.
+
+# si#874: the token's scopes below, and why each one:
+# packages: read - the registry step reads the firn image every start of the launcher runs, and
+#   the images the manifest pins on ghcr.io, with the run's token (si#1130, si#1334)
+name: ci-nightly
+on:
+  schedule:
+  - cron: 17 2 * * *
+  workflow_dispatch: null
+permissions:
+  contents: read
+  packages: read
+concurrency:
+  group: ci-nightly
+  cancel-in-progress: false
+
+jobs:
+
+  # A self-hosted runner that is itself an LXC container. Python and docker are reached as on a
+  # self-hosted Debian machine; emulation cannot be registered from inside a job, because
+  # `/proc/sys/fs/binfmt_misc/register` is refused there (si#358, #722), so it is registered once
+  # by hand with `runner:arm64`.
+  #
+  # si#858: derived from this product's command tree, which declares no `workflows: ci:`. This job
+  # runs every unattended leaf of `ci build` and `ci test` in manifest order, a consumer after its
+  # producer. Every leaf after the first runs unless the run is cancelled or a preparation step
+  # went red, so one red gate hides none of the others; a consumer also waits for its producer's
+  # success, so a red producer shows as one red step and its consumer as skipped. A leaf that runs
+  # after all the others (the report) runs last and always.
+  #
+  # si#860: this job runs only the leaves with `cadence: nightly`, every night at `17 2 * * *`
+  # (UTC) and when dispatched, never per push. Every leaf without a `cadence:` runs in ci.yml; an
+  # `after_all` leaf without one (the report) runs here too, so this run carries its own verdict. A
+  # run in progress is never cancelled by the next; GitHub keeps one pending run, and a newer one
+  # replaces it.
+  #
+  # Left out:
+  # `build homebrew-formula` - needs a tagged commit: the formula refuses a wheel with a local
+  #   version (si#543), measured on ghr-8 in PR #890; the release checks the formula
+  # `build maven-pack` - needs a release tag, whose version it stages; `release all` runs it
+  # `test walk` - it needs a person at the terminal (`unattended: false`)
+  # `test maven-m2` - needs a release tag, as `build maven-pack` does; `release all` runs it
+  # `test homebrew-formula` - needs a tagged commit: the formula refuses a wheel with a local
+  #   version (si#543), measured on ghr-8 in PR #890; the release checks the formula
+  ci:
+    runs-on: ghr-8
+    # si#1311: this job can publish, so the kernel's container builds run in a throwaway copy of the
+    # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
+    env:
+      DELIVERY_DOCKER_BOOTSTRAP: '1'
+      DELIVERY_BUILD_COPY: '1'
+    steps:
+      # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
+      # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
+      # handler, and on a machine that outlives the job the container runs on - into the next job's checkout,
+      # which actions/checkout is about to clean. So this runs FIRST, before the checkout.
+      #
+      # It removes a container only when BOTH hold: it carries `simplon.run=simplon`, the label the kernel puts on
+      # every container it starts for this product, and one of its bind mounts lies in this job's workspace. The
+      # runner runs one job at a time and this step runs before this job has started anything, so such a
+      # container is an orphan by definition; a container of another checkout or of a developer's gate on the
+      # same daemon mounts something else and is left alone. A mount given through a symlink is not matched.
+      #
+      # Three outcomes, kept apart: removed (each one named), nothing to remove (green, says 0), and could not
+      # look - no docker client outside the workspace, or a daemon `docker ps` cannot reach - which is a warning,
+      # because the job's own first docker step meets the same daemon and says why.
+      #
+      # si#1140: nothing in the workspace is run. Before the checkout it still holds what the last job left, a pull
+      # request's included, so the step first drops from PATH every entry that is relative or resolves into the
+      # workspace, and only then looks up docker or any other program. The static client the bootstrap fetches
+      # into the workspace (si#477, si#1141) is therefore not used here; a machine that has only that client skips
+      # the reap with the warning. An orphan that is still there after
+      # `rm --force` fails the step: it would be writing into this job's checkout.
+      - name: Remove the containers a cancelled job left running
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          if ! d="$(command -v docker)"; then
+            echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
+            exit 0
+          fi
+          err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reap.XXXXXX")"
+          if ! ids="$("$d" ps --all --quiet --no-trunc --filter label=simplon.run=simplon 2>"$err")"; then
+            echo "::warning::orphaned containers were NOT looked for: '$d ps' failed: $(tr -s '[:space:]' ' ' < "$err")"
+            rm -f "$err"
+            exit 0
+          fi
+          rm -f "$err"
+          # Gone only when docker SAYS so: a `ps` that fails is not an empty answer.
+          gone() { out="$("$d" ps --all --quiet --no-trunc --filter "id=$1" 2>/dev/null)" && [ -z "$out" ]; }
+          removed=0
+          left=0
+          for id in $ids; do
+            if ! sources="$("$d" inspect --format '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source}}{{end}}{{end}}' "$id" 2>/dev/null)"; then
+              gone "$id" && continue
+              echo "::error::could not read the mounts of container $id, so it was neither kept nor removed knowingly"
+              left=$((left + 1))
+              continue
+            fi
+            printf '%s' "$sources" | awk -v ws="$ws" '$0 == ws || index($0, ws "/") == 1 { hit = 1 } END { exit !hit }' || continue
+            echo "orphan: $("$d" inspect --format '{{.Name}} {{.Config.Image}} started {{.State.StartedAt}}' "$id" 2>/dev/null || echo "$id")"
+            "$d" rm --force "$id" >/dev/null 2>&1 || true
+            waited=0
+            until gone "$id" || [ "$waited" -ge 10 ]; do sleep 1; waited=$((waited + 1)); done
+            if gone "$id"; then
+              echo "  removed"
+              removed=$((removed + 1))
+            else
+              echo "::error::orphan $id is still there 10 s after docker rm --force"
+              left=$((left + 1))
+            fi
+          done
+          echo "$removed orphaned container(s) removed"
+          if [ "$left" -ne 0 ]; then
+            echo "::error::$left orphaned container(s) could not be removed; they would write into this job's checkout"
+            exit 1
+          fi
+      # si#991 (si#899, netctl#478): a container that ran as root leaves root-owned files in the
+      # workspace, and on a machine that outlives the job the next job's actions/checkout dies in its own
+      # cleanup with EACCES. Removing the container (the step above) does not give its files back, and a
+      # product step after the checkout comes too late. So this runs before the checkout, wherever the reap
+      # runs, and the product writes nothing.
+      #
+      # It acts only when `find` names a path in the workspace that the runner's user does not own, and then
+      # gives the whole workspace back to that user with `sudo -n chown -hR` (`-h`: a link is changed, never
+      # what it points at). Three outcomes, kept apart: nothing to reclaim (green, says so), reclaimed (green,
+      # names the first path found and its owner), and found but not reclaimed - no passwordless sudo, or a
+      # path still foreign after the chown - which fails here, naming the way out, rather than three steps
+      # later in actions/checkout. A workspace `find` cannot read is not "nothing to reclaim": it fails too.
+      #
+      # si#1140: like the reap, it drops from PATH every entry that is relative or resolves into the workspace before
+      # it runs `id`, `find` or `chown`, so a program a previous job left in the workspace is never one of them.
+      - name: Reclaim the workspace from files another user left
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          me="$(id -u):$(id -g)"
+          uid="$(id -u)"
+          if [ ! -e "$ws" ]; then
+            echo "nothing to reclaim: $ws does not exist yet"
+            exit 0
+          fi
+          # A workspace that is a link: `find` and `chown -R` look at the link alone, which would read as clean.
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
+          err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reclaim.XXXXXX")"
+          # A `find` that fails before it names anything is not an empty answer.
+          if ! first="$(find "$ws" ! -user "$uid" -print -quit 2>"$err")" && [ -z "$first" ]; then
+            echo "::error::the workspace was NOT looked through for files another user left: $(tr -s '[:space:]' ' ' < "$err")"
+            rm -f "$err"
+            exit 1
+          fi
+          if [ -z "$first" ]; then
+            rm -f "$err"
+            echo "nothing to reclaim: every path in $ws belongs to uid $uid"
+            exit 0
+          fi
+          echo "not owned by uid $uid: $(ls -ld "$first" 2>/dev/null || echo "$first")"
+          if ! sudo -n chown -hR "$me" "$ws" 2>"$err"; then
+            echo "::error::$ws holds files another user left (first: $first), and the runner's user cannot take them back: 'sudo -n chown' failed: $(tr -s '[:space:]' ' ' < "$err")"
+            echo "::error::actions/checkout would fail on them with EACCES. Way out: give the runner's user passwordless sudo for chown on this machine, or run 'sudo chown -hR $me $ws' by hand"
+            rm -f "$err"
+            exit 1
+          fi
+          rm -f "$err"
+          if left="$(find "$ws" ! -user "$uid" -print -quit 2>/dev/null)" && [ -z "$left" ]; then
+            echo "reclaimed: every path in $ws now belongs to $me"
+            exit 0
+          fi
+          echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
+          exit 1
+      # si#1311: this job can publish, and on a machine that outlives the job the workspace still holds what
+      # the last job left. actions/checkout cleans the files and keeps `.git`, its hooks and its configuration
+      # included. So the workspace is emptied here, `.git` too, and the checkout after this fetches all of it again.
+      # A GitHub-hosted machine starts empty, so the step is skipped there. It is skipped on a self-hosted Windows machine
+      # too, where bash is not a given: there this job starts from what the last one left. It is red when anything is left over.
+      #
+      # Like the two steps above it runs no program from the workspace. What the last job left outside the workspace
+      # (images, caches, the runner's home) is not looked at.
+      - name: Start from an empty workspace
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          if [ ! -e "$ws" ]; then
+            echo "nothing to empty: $ws does not exist yet"
+            exit 0
+          fi
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
+          if [ "$ws" = / ] || [ "$ws" = "${HOME:-/}" ]; then
+            echo "::error::the workspace is $ws, which this step does not empty"
+            exit 1
+          fi
+          # `-xdev`: a file system mounted in the workspace is not this job's to empty, at whatever depth it stands.
+          if ! find "$ws" -xdev -mindepth 1 -delete 2>/dev/null; then
+            # A directory its owner may not write to (a module cache) keeps what it holds until the mode is given back.
+            find "$ws" -xdev -mindepth 1 -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
+            find "$ws" -xdev -mindepth 1 -delete || true
+          fi
+          left="$(find "$ws" -mindepth 1 -print -quit)"
+          if [ -n "$left" ]; then
+            echo "::error::the workspace is not empty: $(printf '%s' "$left" | tr '\n\r' '  ') is still there"
+            exit 1
+          fi
+          echo "empty: $ws"
+      # The full history, and it is a precondition rather than an optimisation.
+      # actions/checkout defaults to a shallow clone, which carries no tags at all - so anything
+      # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
+      # by the generator rather than declared per job, so a workflow written later inherits the
+      # rule instead of somebody having to remember it.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          # si#622: the job's token is not left in .git/config for every step, build and tests
+          # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
+          persist-credentials: false
+      # si#1130: the manifest pins images on ghcr.io, and a private one pulls only with a login: anonymously
+      # ghcr.io answers `unauthorized`. So the job logs in with the run's own token (`packages: read`) before
+      # anything pulls, and asks ghcr.io for each pinned image, so a package that does not grant this repository
+      # Read is red here, named, with the way out. The token is handed to docker by a credential helper, a script
+      # of mode 0700 under RUNNER_TEMP on the job's PATH, named in a docker config under RUNNER_TEMP that
+      # DOCKER_CONFIG points at for the job's later steps only; the runner empties RUNNER_TEMP for every job,
+      # and a login left in the runner's own config outlives its token and breaks every later public pull (si#443).
+      # A second config under RUNNER_TEMP, holding that token for ghcr.io alone, is named in DELIVERY_REGISTRY_CONFIG
+      # for the launcher's container route, which mounts it as the kernel container's ~/.docker (si#1135).
+      # That script and that config WIDEN THE TOKEN'S REACH: every later step of this job can read it, where a `run:` step
+      # otherwise sees GITHUB_TOKEN only when its `env:` hands it in (si#622). The token is this job's, with
+      # the scopes its permissions grant and nothing more.
+      # si#1334: this product's pipeline is a firn model, so every start of the launcher runs the firn image. It is
+      # asked for with the others here, before the job's first start.
+      - name: Log in to ghcr.io with the run's token for the images the manifest pins there
+        id: prepare_registry
+        timeout-minutes: 5
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
+        run: |
+          set -euo pipefail
+          config="$RUNNER_TEMP/docker-config-ghcr"
+          helper="$RUNNER_TEMP/docker-credential-ghcr"
+          own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
+          mkdir -p "$config" "$helper"
+          (umask 077 && cat > "$helper/docker-credential-simplon-ghcr" <<HELPER
+          #!/bin/sh
+          case "\$1" in
+            get)
+              server="\$(cat)"
+              host="\$(printf '%s' "\$server" | tr 'A-Z' 'a-z' | sed -e 's#^[a-z]*://##' -e 's#/.*##')"
+              if [ "\$host" != ghcr.io ]; then echo "credentials not found in native keychain"; exit 1; fi
+              printf '%s\n' '{"ServerURL":"ghcr.io","Username":"$GITHUB_ACTOR","Secret":"$GITHUB_TOKEN"}' ;;
+            list) printf '%s\n' '{"ghcr.io":"$GITHUB_ACTOR"}' ;;
+            *) cat >/dev/null; echo "this job's ghcr.io login is the run's token and cannot be changed" >&2; exit 1 ;;
+          esac
+          HELPER
+          )
+          chmod 700 "$helper/docker-credential-simplon-ghcr"
+          echo "$helper" >> "$GITHUB_PATH"
+          export PATH="$helper:$PATH"
+          for kept in contexts buildx; do
+            if [ -d "$own/$kept" ] && [ ! -e "$config/$kept" ]; then
+              ln -s "$own/$kept" "$config/$kept"
+            fi
+          done
+          if command -v python3 >/dev/null 2>&1; then
+            (umask 077 && OWN="$own" python3 - > "$config/config.json.new" <<'PY'
+          import json, os, sys
+          own = os.environ["OWN"]
+          path = os.path.join(own, "config.json")
+          try:
+              with open(path, encoding="utf-8") as kept:
+                  config = json.load(kept)
+          except FileNotFoundError:
+              config = {}
+          except (OSError, ValueError) as error:
+              config = None
+              why = error
+          else:
+              why = "it is not a JSON object"
+          if not isinstance(config, dict):
+              print(f"::warning::the runner's docker config {path} could not be read ({why}), so this job's starts empty: "
+                    "docker itself reads such a file as empty. Fix or remove it on the runner", file=sys.stderr)
+              config = {}
+          helpers = config.setdefault("credHelpers", {})
+          for server in [server for server in helpers if server.lower() == "ghcr.io"]:
+              del helpers[server]
+          helpers["ghcr.io"] = "simplon-ghcr"
+          auths = config.get("auths") or {}
+          for server in [server for server in auths
+                         if server.lower().removeprefix("https://").removeprefix("http://").split("/")[0] == "ghcr.io"]:
+              del auths[server]
+          plugins = os.path.join(own, "cli-plugins")
+          extra = config.setdefault("cliPluginsExtraDirs", [])
+          if os.path.isdir(plugins) and plugins not in extra:
+              extra.append(plugins)
+          if not extra:
+              del config["cliPluginsExtraDirs"]
+          json.dump(config, sys.stdout)
+          PY
+            )
+            mv "$config/config.json.new" "$config/config.json"
+          else
+            echo "::warning::no python3 on this machine, so this job's docker config names only the ghcr.io login: the runner's own logins, credential helpers, proxies and current context in $own are not carried into it"
+            plugins=""
+            if [ -d "$own/cli-plugins" ]; then
+              plugins=",\"cliPluginsExtraDirs\":[\"$own/cli-plugins\"]"
+            fi
+            (umask 077 && printf '{"credHelpers":{"ghcr.io":"simplon-ghcr"}%s}\n' "$plugins" > "$config/config.json")
+          fi
+          echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
+          container="$RUNNER_TEMP/docker-config-container"
+          (umask 077 && mkdir -p "$container" && printf '{"auths":{"ghcr.io":{"auth":"%s"}}}\n' \
+            "$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '\n')" > "$container/config.json")
+          chmod 700 "$container"
+          echo "DELIVERY_REGISTRY_CONFIG=$container" >> "$GITHUB_ENV"
+          echo "ghcr.io login for $GITHUB_ACTOR through the credential helper in $helper, which the runner empties when the job ends"
+          if ! command -v curl >/dev/null 2>&1; then
+            echo "::warning::no curl on this machine, so whether this run may read $IMAGES was NOT asked"
+            exit 0
+          fi
+          refused=0
+          for image in $IMAGES; do
+            name="${image#*/}"
+            case "$name" in
+              *@*) ref="${name#*@}"; name="${name%%@*}"; name="${name%:*}" ;;
+              *:*) ref="${name##*:}"; name="${name%:*}" ;;
+              *) ref=latest ;;
+            esac
+            token="$(printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$GITHUB_TOKEN" \
+              | curl -sS --max-time 30 --config - "https://ghcr.io/token?service=ghcr.io&scope=repository:$name:pull" \
+              | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+            code="$(printf 'header = "Authorization: Bearer %s"\n' "$token" \
+              | curl -sS --max-time 30 --config - --head -o /dev/null -w '%{http_code}' \
+                -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+                "https://ghcr.io/v2/$name/manifests/$ref")"
+            if [ "$code" = 200 ]; then
+              echo "$image: this run may read it"
+              continue
+            fi
+            echo "::error::ghcr.io answered $code to this run's read of $image, so no step of this job can pull it. Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+            refused=1
+          done
+          exit "$refused"
+      # si#623: can the kernel start a container from where it uses docker - inside the kernel
+      # container through the mounted socket, or on the host? Measured on ghr-8 on 2026-11-11: after a runner
+      # update every docker call the kernel made was refused with `permission denied ... /var/run/docker.sock`
+      # while the disk preflight stayed green, and the run went thirty steps before it stopped. So this runs a
+      # pinned container first, and a refusal names the uid and groups, the socket's uid, gid and mode, the
+      # `--group-add` gids and the way out.
+      - id: prepare_docker
+        run: exec ./simplon.sh support runner docker-preflight
+      # si#327, and it is a fact about the MACHINE rather than about this product. A self-hosted-container runner is
+      # the same machine on the next job, so what a build leaves behind - images, stopped containers, build cache -
+      # accumulates until something fails a long way from the cause. This account's own CI lost a day to it: every
+      # gate green, then `build image` dying on `E: You don't have enough free space in /var/cache/apt/archives/`,
+      # and on a second run a step with no log at all and a runner gone offline.
+      #
+      # So the disk is measured BEFORE the product's own steps, and given back after them whatever they decided.
+      # The preflight refuses the job when the docker data filesystem is under 15% free - one second
+      # instead of eight minutes, and a message that names the disk. The cleanup carries `continue-on-error`
+      # deliberately: handing space back is not a verdict about this product's code and must not be able to fail a
+      # run that passed.
+      - id: prepare_disk
+        run: exec ./simplon.sh support runner disk-preflight
+      # v3.2.0: si#1026 - 'build workflows-census' declares `token: app` and binds `owner`, so this step mints
+      # a GitHub App token for every repository of marcozwyssig the App is installed on, with contents: read,
+      # from the secrets MARCOZWYSSIG_OWNER_CLIENT and MARCOZWYSSIG_OWNER_PEM. The leaf below reads it as $GH_APP_TOKEN from
+      # its own `env:`; no `run:` line carries the token or a secret.
+      - id: app-token-3
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ secrets.MARCOZWYSSIG_OWNER_CLIENT }}
+          private-key: ${{ secrets.MARCOZWYSSIG_OWNER_PEM }}
+          owner: marcozwyssig
+          permission-contents: read
+      - env:
+          GH_APP_TOKEN: ${{ steps.app-token-3.outputs.token }}
+        run: exec ./simplon.sh build workflows-census
+      # si#344 C.4: 'workflow-census' is produced in one job of this workflow and consumed in another, and every
+      # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
+      #
+      # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
+      # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
+      # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
+      #
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
+      - run: tar -cf "${{ runner.temp }}/simplon-handoff-workflow-census.tar" src/site/data/workflow-census.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: workflow-census
+          path: ${{ runner.temp }}/simplon-handoff-workflow-census.tar
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+      - if: always()
+        run: exec ./simplon.sh test report
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: upload_report
+        if: always()
+        continue-on-error: true
+        with:
+          name: allure-report
+          path: build/reports/*.html
+          if-no-files-found: error
+          retention-days: 90
+      - name: Say that the report was not uploaded
+        if: ${{ always() && steps.upload_report.outcome == 'failure' }}
+        shell: bash
+        env:
+          ARCHIVE: allure-report
+          NEEDED: build/reports/*.html
+        run: |
+          if [ -n "$NEEDED" ] && ! compgen -G "$NEEDED" > /dev/null; then
+            echo "::error title=There is no $ARCHIVE::Nothing was there to upload: no file matches $NEEDED. The step that writes it says why."
+            echo "There is no \`$ARCHIVE\`: no file matches \`$NEEDED\`." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "::warning title=$ARCHIVE was not uploaded::The upload failed; the step above says why. No job reads this file, so the run goes on, and the verdict of the tests is their own steps'."
+          echo "\`$ARCHIVE\` is missing: its upload failed, and the log of that step says why. The verdict of the tests is not affected." >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        continue-on-error: true
+        run: exec ./simplon.sh support runner disk-cleanup
+
+  # A self-hosted runner that is itself an LXC container. Python and docker are reached as on a
+  # self-hosted Debian machine; emulation cannot be registered from inside a job, because
+  # `/proc/sys/fs/binfmt_misc/register` is refused there (si#358, #722), so it is registered once
+  # by hand with `runner:arm64`.
+  #
+  # si#1022: `build workflows-census-pr` opens or updates a pull request and merges none. It has a
+  # job of its own, so that no other job of this file holds a token that may write to the
+  # repository. CI is dispatched on the branch, because what this token pushes starts no workflow.
+  #
+  # si#860: this job runs only the leaves with `cadence: nightly`, every night at `17 2 * * *`
+  # (UTC) and when dispatched, never per push. Every leaf without a `cadence:` runs in ci.yml; an
+  # `after_all` leaf without one (the report) runs here too, so this run carries its own verdict. A
+  # run in progress is never cancelled by the next; GitHub keeps one pending run, and a newer one
+  # replaces it.
+  build-workflows-census-pr:
+    runs-on: ghr-8
+    permissions:
+      contents: write
+      packages: read
+      pull-requests: write
+      actions: write
+    # si#1311: this job can publish, so the kernel's container builds run in a throwaway copy of the
+    # tree here (DELIVERY_BUILD_COPY), and only what their commands declare as output comes back into it.
+    env:
+      DELIVERY_DOCKER_BOOTSTRAP: '1'
+      DELIVERY_BUILD_COPY: '1'
+    needs: ci
+    steps:
+      # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops
+      # its containers on SIGINT and SIGTERM, but the runner's SIGKILL a few seconds into a cancel is seen by no
+      # handler, and on a machine that outlives the job the container runs on - into the next job's checkout,
+      # which actions/checkout is about to clean. So this runs FIRST, before the checkout.
+      #
+      # It removes a container only when BOTH hold: it carries `simplon.run=simplon`, the label the kernel puts on
+      # every container it starts for this product, and one of its bind mounts lies in this job's workspace. The
+      # runner runs one job at a time and this step runs before this job has started anything, so such a
+      # container is an orphan by definition; a container of another checkout or of a developer's gate on the
+      # same daemon mounts something else and is left alone. A mount given through a symlink is not matched.
+      #
+      # Three outcomes, kept apart: removed (each one named), nothing to remove (green, says 0), and could not
+      # look - no docker client outside the workspace, or a daemon `docker ps` cannot reach - which is a warning,
+      # because the job's own first docker step meets the same daemon and says why.
+      #
+      # si#1140: nothing in the workspace is run. Before the checkout it still holds what the last job left, a pull
+      # request's included, so the step first drops from PATH every entry that is relative or resolves into the
+      # workspace, and only then looks up docker or any other program. The static client the bootstrap fetches
+      # into the workspace (si#477, si#1141) is therefore not used here; a machine that has only that client skips
+      # the reap with the warning. An orphan that is still there after
+      # `rm --force` fails the step: it would be writing into this job's checkout.
+      - name: Remove the containers a cancelled job left running
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          if ! d="$(command -v docker)"; then
+            echo "::warning::orphaned containers were NOT looked for: no docker on PATH outside the workspace (a client in the workspace is not run before the checkout)"
+            exit 0
+          fi
+          err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reap.XXXXXX")"
+          if ! ids="$("$d" ps --all --quiet --no-trunc --filter label=simplon.run=simplon 2>"$err")"; then
+            echo "::warning::orphaned containers were NOT looked for: '$d ps' failed: $(tr -s '[:space:]' ' ' < "$err")"
+            rm -f "$err"
+            exit 0
+          fi
+          rm -f "$err"
+          # Gone only when docker SAYS so: a `ps` that fails is not an empty answer.
+          gone() { out="$("$d" ps --all --quiet --no-trunc --filter "id=$1" 2>/dev/null)" && [ -z "$out" ]; }
+          removed=0
+          left=0
+          for id in $ids; do
+            if ! sources="$("$d" inspect --format '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source}}{{end}}{{end}}' "$id" 2>/dev/null)"; then
+              gone "$id" && continue
+              echo "::error::could not read the mounts of container $id, so it was neither kept nor removed knowingly"
+              left=$((left + 1))
+              continue
+            fi
+            printf '%s' "$sources" | awk -v ws="$ws" '$0 == ws || index($0, ws "/") == 1 { hit = 1 } END { exit !hit }' || continue
+            echo "orphan: $("$d" inspect --format '{{.Name}} {{.Config.Image}} started {{.State.StartedAt}}' "$id" 2>/dev/null || echo "$id")"
+            "$d" rm --force "$id" >/dev/null 2>&1 || true
+            waited=0
+            until gone "$id" || [ "$waited" -ge 10 ]; do sleep 1; waited=$((waited + 1)); done
+            if gone "$id"; then
+              echo "  removed"
+              removed=$((removed + 1))
+            else
+              echo "::error::orphan $id is still there 10 s after docker rm --force"
+              left=$((left + 1))
+            fi
+          done
+          echo "$removed orphaned container(s) removed"
+          if [ "$left" -ne 0 ]; then
+            echo "::error::$left orphaned container(s) could not be removed; they would write into this job's checkout"
+            exit 1
+          fi
+      # si#991 (si#899, netctl#478): a container that ran as root leaves root-owned files in the
+      # workspace, and on a machine that outlives the job the next job's actions/checkout dies in its own
+      # cleanup with EACCES. Removing the container (the step above) does not give its files back, and a
+      # product step after the checkout comes too late. So this runs before the checkout, wherever the reap
+      # runs, and the product writes nothing.
+      #
+      # It acts only when `find` names a path in the workspace that the runner's user does not own, and then
+      # gives the whole workspace back to that user with `sudo -n chown -hR` (`-h`: a link is changed, never
+      # what it points at). Three outcomes, kept apart: nothing to reclaim (green, says so), reclaimed (green,
+      # names the first path found and its owner), and found but not reclaimed - no passwordless sudo, or a
+      # path still foreign after the chown - which fails here, naming the way out, rather than three steps
+      # later in actions/checkout. A workspace `find` cannot read is not "nothing to reclaim": it fails too.
+      #
+      # si#1140: like the reap, it drops from PATH every entry that is relative or resolves into the workspace before
+      # it runs `id`, `find` or `chown`, so a program a previous job left in the workspace is never one of them.
+      - name: Reclaim the workspace from files another user left
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          me="$(id -u):$(id -g)"
+          uid="$(id -u)"
+          if [ ! -e "$ws" ]; then
+            echo "nothing to reclaim: $ws does not exist yet"
+            exit 0
+          fi
+          # A workspace that is a link: `find` and `chown -R` look at the link alone, which would read as clean.
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
+          err="$(mktemp "${RUNNER_TEMP:-/tmp}/simplon-reclaim.XXXXXX")"
+          # A `find` that fails before it names anything is not an empty answer.
+          if ! first="$(find "$ws" ! -user "$uid" -print -quit 2>"$err")" && [ -z "$first" ]; then
+            echo "::error::the workspace was NOT looked through for files another user left: $(tr -s '[:space:]' ' ' < "$err")"
+            rm -f "$err"
+            exit 1
+          fi
+          if [ -z "$first" ]; then
+            rm -f "$err"
+            echo "nothing to reclaim: every path in $ws belongs to uid $uid"
+            exit 0
+          fi
+          echo "not owned by uid $uid: $(ls -ld "$first" 2>/dev/null || echo "$first")"
+          if ! sudo -n chown -hR "$me" "$ws" 2>"$err"; then
+            echo "::error::$ws holds files another user left (first: $first), and the runner's user cannot take them back: 'sudo -n chown' failed: $(tr -s '[:space:]' ' ' < "$err")"
+            echo "::error::actions/checkout would fail on them with EACCES. Way out: give the runner's user passwordless sudo for chown on this machine, or run 'sudo chown -hR $me $ws' by hand"
+            rm -f "$err"
+            exit 1
+          fi
+          rm -f "$err"
+          if left="$(find "$ws" ! -user "$uid" -print -quit 2>/dev/null)" && [ -z "$left" ]; then
+            echo "reclaimed: every path in $ws now belongs to $me"
+            exit 0
+          fi
+          echo "::error::$ws still holds a path uid $uid does not own after 'sudo chown': ${left:-find could not look}"
+          exit 1
+      # si#1311: this job can publish, and on a machine that outlives the job the workspace still holds what
+      # the last job left. actions/checkout cleans the files and keeps `.git`, its hooks and its configuration
+      # included. So the workspace is emptied here, `.git` too, and the checkout after this fetches all of it again.
+      # A GitHub-hosted machine starts empty, so the step is skipped there. It is skipped on a self-hosted Windows machine
+      # too, where bash is not a given: there this job starts from what the last one left. It is red when anything is left over.
+      #
+      # Like the two steps above it runs no program from the workspace. What the last job left outside the workspace
+      # (images, caches, the runner's home) is not looked at.
+      - name: Start from an empty workspace
+        if: runner.environment != 'github-hosted' && runner.os != 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          ws="${GITHUB_WORKSPACE:?}"
+          here="$(CDPATH= cd -P -- "$ws" 2>/dev/null && pwd)" || here="$ws"
+          trusted=""
+          IFS=: read -r -a entries <<< "$PATH" || true
+          for entry in "${entries[@]}"; do
+            case "$entry" in /*) ;; *) continue ;; esac
+            real="$(CDPATH= cd -P -- "$entry" 2>/dev/null && pwd)" || continue
+            case "$real/" in "$here/"*|"$ws/"*) continue ;; esac
+            trusted="${trusted:+$trusted:}$real"
+          done
+          # An empty PATH would make bash search the working directory, which is the workspace.
+          PATH=${trusted:-/nonexistent}
+          if [ ! -e "$ws" ]; then
+            echo "nothing to empty: $ws does not exist yet"
+            exit 0
+          fi
+          ws="$(CDPATH= cd -P -- "$ws" && pwd)"
+          if [ "$ws" = / ] || [ "$ws" = "${HOME:-/}" ]; then
+            echo "::error::the workspace is $ws, which this step does not empty"
+            exit 1
+          fi
+          # `-xdev`: a file system mounted in the workspace is not this job's to empty, at whatever depth it stands.
+          if ! find "$ws" -xdev -mindepth 1 -delete 2>/dev/null; then
+            # A directory its owner may not write to (a module cache) keeps what it holds until the mode is given back.
+            find "$ws" -xdev -mindepth 1 -type d ! -perm -u=rwx -exec chmod u+rwx {} \;
+            find "$ws" -xdev -mindepth 1 -delete || true
+          fi
+          left="$(find "$ws" -mindepth 1 -print -quit)"
+          if [ -n "$left" ]; then
+            echo "::error::the workspace is not empty: $(printf '%s' "$left" | tr '\n\r' '  ') is still there"
+            exit 1
+          fi
+          echo "empty: $ws"
+      # The full history, and it is a precondition rather than an optimisation.
+      # actions/checkout defaults to a shallow clone, which carries no tags at all - so anything
+      # that derives a version from one gets a wrong answer SILENTLY instead of an error. Emitted
+      # by the generator rather than declared per job, so a workflow written later inherits the
+      # rule instead of somebody having to remember it.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          # si#622: the job's token is not left in .git/config for every step, build and tests
+          # included, to read. A `token: github` step gets it in its own `env:` and hands it to git itself.
+          persist-credentials: false
+      # si#344 C.4: 'workflow-census' is produced in one job of this workflow and consumed in another, and every
+      # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
+      #
+      # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
+      # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
+      # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
+      #
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workflow-census
+          path: ${{ runner.temp }}/simplon-received-workflow-census
+      # si#1311: what crosses is a file another job wrote, after that job ran a build. So it is downloaded into a
+      # directory of its own, and only the one archive expected there is taken from it. The archive is unpacked in an empty directory, and only the declared path goes on into this checkout;
+      # whatever else it holds stays behind. The step is red when the download holds anything but that archive, when a part
+      # of the declared path is a link, when the path holds anything but files, directories and links, or when a link
+      # in it leads out of it. This says nothing about what the files contain: that is the consuming step's to check,
+      # against the test record it reads.
+      - name: Take workflow-census into the checkout
+        shell: bash
+        env:
+          HANDOFF_FROM: simplon-received-workflow-census
+          HANDOFF_ARCHIVE: simplon-handoff-workflow-census.tar
+          HANDOFF_PATH: src/site/data/workflow-census.json
+        run: |
+          temp="$(cd -- "${RUNNER_TEMP:?}" && pwd -P)"
+          into="$(mktemp -d "$temp/simplon-unpack.XXXXXX")"
+          trap 'rm -rf -- "$into"' EXIT
+          refuse() {
+            # One line whatever a name in the archive holds: the runner reads a line that starts with :: as a command.
+            echo "::error::the hand-off $HANDOFF_ARCHIVE is not taken into this checkout: $(printf '%s' "$1" | tr '\n\r' '  ')"
+            exit 1
+          }
+          from="$temp/$HANDOFF_FROM"
+          if [ -L "$from" ] || [ -L "$from/$HANDOFF_ARCHIVE" ] || [ ! -f "$from/$HANDOFF_ARCHIVE" ]; then
+            refuse "the download holds no such file"
+          fi
+          if [ "$(find "$from" -mindepth 1 -print0 | tr -dc '\0' | wc -c)" -ne 1 ]; then
+            refuse "the download holds more than that one file"
+          fi
+          (cd -- "$into" && tar -xf -) < "$from/$HANDOFF_ARCHIVE" || refuse "tar could not unpack it, and says why above"
+          at="$into"
+          rest="$HANDOFF_PATH/"
+          while [ -n "$rest" ]; do
+            at="$at/${rest%%/*}"
+            rest="${rest#*/}"
+            if [ -L "$at" ]; then refuse "$HANDOFF_PATH leads through a link, ${at#"$into"/}"; fi
+            if [ ! -e "$at" ]; then refuse "it holds no $HANDOFF_PATH"; fi
+          done
+          other="$(find "$at" ! -type f ! -type d ! -type l -print)"
+          if [ -n "$other" ]; then refuse "it holds something that is no file, directory or link: ${other#"$into"/}"; fi
+          if [ -d "$at" ]; then
+            while IFS= read -r -d '' link; do
+              to="$(readlink "$link")"
+              # A directory is entered; anything else is judged by the directory it would lie in, so a link to nothing is too.
+              if [ ! -d "$link" ]; then to="$(dirname -- "$to")"; fi
+              case "$to" in
+                /*) real="" ;;
+                *) real="$(cd -P -- "$(dirname -- "$link")/$to" 2>/dev/null && pwd -P)" || real="" ;;
+              esac
+              case "$real/" in
+                "$at"/*) ;;
+                *) refuse "the link ${link#"$into"/} leads out of $HANDOFF_PATH, or nowhere" ;;
+              esac
+            done < <(find "$at" -type l -print0)
+          fi
+          # A file runs as whoever starts it, never as its owner.
+          find "$at" ! -type l \( -perm -4000 -o -perm -2000 \) -exec chmod u-s,g-s {} +
+          tar -cf - -C "$into" "./$HANDOFF_PATH" | tar -xf -
+          echo "unpacked $HANDOFF_PATH"
+      # si#1130: the manifest pins images on ghcr.io, and a private one pulls only with a login: anonymously
+      # ghcr.io answers `unauthorized`. So the job logs in with the run's own token (`packages: read`) before
+      # anything pulls, and asks ghcr.io for each pinned image, so a package that does not grant this repository
+      # Read is red here, named, with the way out. The token is handed to docker by a credential helper, a script
+      # of mode 0700 under RUNNER_TEMP on the job's PATH, named in a docker config under RUNNER_TEMP that
+      # DOCKER_CONFIG points at for the job's later steps only; the runner empties RUNNER_TEMP for every job,
+      # and a login left in the runner's own config outlives its token and breaks every later public pull (si#443).
+      # A second config under RUNNER_TEMP, holding that token for ghcr.io alone, is named in DELIVERY_REGISTRY_CONFIG
+      # for the launcher's container route, which mounts it as the kernel container's ~/.docker (si#1135).
+      # That script and that config WIDEN THE TOKEN'S REACH: every later step of this job can read it, where a `run:` step
+      # otherwise sees GITHUB_TOKEN only when its `env:` hands it in (si#622). The token is this job's, with
+      # the scopes its permissions grant and nothing more.
+      # si#1334: this product's pipeline is a firn model, so every start of the launcher runs the firn image. It is
+      # asked for with the others here, before the job's first start.
+      - name: Log in to ghcr.io with the run's token for the images the manifest pins there
+        id: prepare_registry
+        timeout-minutes: 5
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
+        run: |
+          set -euo pipefail
+          config="$RUNNER_TEMP/docker-config-ghcr"
+          helper="$RUNNER_TEMP/docker-credential-ghcr"
+          own="${DOCKER_CONFIG:-${HOME:-}/.docker}"
+          mkdir -p "$config" "$helper"
+          (umask 077 && cat > "$helper/docker-credential-simplon-ghcr" <<HELPER
+          #!/bin/sh
+          case "\$1" in
+            get)
+              server="\$(cat)"
+              host="\$(printf '%s' "\$server" | tr 'A-Z' 'a-z' | sed -e 's#^[a-z]*://##' -e 's#/.*##')"
+              if [ "\$host" != ghcr.io ]; then echo "credentials not found in native keychain"; exit 1; fi
+              printf '%s\n' '{"ServerURL":"ghcr.io","Username":"$GITHUB_ACTOR","Secret":"$GITHUB_TOKEN"}' ;;
+            list) printf '%s\n' '{"ghcr.io":"$GITHUB_ACTOR"}' ;;
+            *) cat >/dev/null; echo "this job's ghcr.io login is the run's token and cannot be changed" >&2; exit 1 ;;
+          esac
+          HELPER
+          )
+          chmod 700 "$helper/docker-credential-simplon-ghcr"
+          echo "$helper" >> "$GITHUB_PATH"
+          export PATH="$helper:$PATH"
+          for kept in contexts buildx; do
+            if [ -d "$own/$kept" ] && [ ! -e "$config/$kept" ]; then
+              ln -s "$own/$kept" "$config/$kept"
+            fi
+          done
+          if command -v python3 >/dev/null 2>&1; then
+            (umask 077 && OWN="$own" python3 - > "$config/config.json.new" <<'PY'
+          import json, os, sys
+          own = os.environ["OWN"]
+          path = os.path.join(own, "config.json")
+          try:
+              with open(path, encoding="utf-8") as kept:
+                  config = json.load(kept)
+          except FileNotFoundError:
+              config = {}
+          except (OSError, ValueError) as error:
+              config = None
+              why = error
+          else:
+              why = "it is not a JSON object"
+          if not isinstance(config, dict):
+              print(f"::warning::the runner's docker config {path} could not be read ({why}), so this job's starts empty: "
+                    "docker itself reads such a file as empty. Fix or remove it on the runner", file=sys.stderr)
+              config = {}
+          helpers = config.setdefault("credHelpers", {})
+          for server in [server for server in helpers if server.lower() == "ghcr.io"]:
+              del helpers[server]
+          helpers["ghcr.io"] = "simplon-ghcr"
+          auths = config.get("auths") or {}
+          for server in [server for server in auths
+                         if server.lower().removeprefix("https://").removeprefix("http://").split("/")[0] == "ghcr.io"]:
+              del auths[server]
+          plugins = os.path.join(own, "cli-plugins")
+          extra = config.setdefault("cliPluginsExtraDirs", [])
+          if os.path.isdir(plugins) and plugins not in extra:
+              extra.append(plugins)
+          if not extra:
+              del config["cliPluginsExtraDirs"]
+          json.dump(config, sys.stdout)
+          PY
+            )
+            mv "$config/config.json.new" "$config/config.json"
+          else
+            echo "::warning::no python3 on this machine, so this job's docker config names only the ghcr.io login: the runner's own logins, credential helpers, proxies and current context in $own are not carried into it"
+            plugins=""
+            if [ -d "$own/cli-plugins" ]; then
+              plugins=",\"cliPluginsExtraDirs\":[\"$own/cli-plugins\"]"
+            fi
+            (umask 077 && printf '{"credHelpers":{"ghcr.io":"simplon-ghcr"}%s}\n' "$plugins" > "$config/config.json")
+          fi
+          echo "DOCKER_CONFIG=$config" >> "$GITHUB_ENV"
+          container="$RUNNER_TEMP/docker-config-container"
+          (umask 077 && mkdir -p "$container" && printf '{"auths":{"ghcr.io":{"auth":"%s"}}}\n' \
+            "$(printf '%s:%s' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | base64 | tr -d '\n')" > "$container/config.json")
+          chmod 700 "$container"
+          echo "DELIVERY_REGISTRY_CONFIG=$container" >> "$GITHUB_ENV"
+          echo "ghcr.io login for $GITHUB_ACTOR through the credential helper in $helper, which the runner empties when the job ends"
+          if ! command -v curl >/dev/null 2>&1; then
+            echo "::warning::no curl on this machine, so whether this run may read $IMAGES was NOT asked"
+            exit 0
+          fi
+          refused=0
+          for image in $IMAGES; do
+            name="${image#*/}"
+            case "$name" in
+              *@*) ref="${name#*@}"; name="${name%%@*}"; name="${name%:*}" ;;
+              *:*) ref="${name##*:}"; name="${name%:*}" ;;
+              *) ref=latest ;;
+            esac
+            token="$(printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$GITHUB_TOKEN" \
+              | curl -sS --max-time 30 --config - "https://ghcr.io/token?service=ghcr.io&scope=repository:$name:pull" \
+              | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+            code="$(printf 'header = "Authorization: Bearer %s"\n' "$token" \
+              | curl -sS --max-time 30 --config - --head -o /dev/null -w '%{http_code}' \
+                -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+                "https://ghcr.io/v2/$name/manifests/$ref")"
+            if [ "$code" = 200 ]; then
+              echo "$image: this run may read it"
+              continue
+            fi
+            echo "::error::ghcr.io answered $code to this run's read of $image, so no step of this job can pull it. Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+            refused=1
+          done
+          exit "$refused"
+      # si#623: can the kernel start a container from where it uses docker - inside the kernel
+      # container through the mounted socket, or on the host? Measured on ghr-8 on 2026-11-11: after a runner
+      # update every docker call the kernel made was refused with `permission denied ... /var/run/docker.sock`
+      # while the disk preflight stayed green, and the run went thirty steps before it stopped. So this runs a
+      # pinned container first, and a refusal names the uid and groups, the socket's uid, gid and mode, the
+      # `--group-add` gids and the way out.
+      - id: prepare_docker
+        run: exec ./simplon.sh support runner docker-preflight
+      # si#327, and it is a fact about the MACHINE rather than about this product. A self-hosted-container runner is
+      # the same machine on the next job, so what a build leaves behind - images, stopped containers, build cache -
+      # accumulates until something fails a long way from the cause. This account's own CI lost a day to it: every
+      # gate green, then `build image` dying on `E: You don't have enough free space in /var/cache/apt/archives/`,
+      # and on a second run a step with no log at all and a runner gone offline.
+      #
+      # So the disk is measured BEFORE the product's own steps, and given back after them whatever they decided.
+      # The preflight refuses the job when the docker data filesystem is under 15% free - one second
+      # instead of eight minutes, and a message that names the disk. The cleanup carries `continue-on-error`
+      # deliberately: handing space back is not a verdict about this product's code and must not be able to fail a
+      # run that passed.
+      - id: prepare_disk
+        run: exec ./simplon.sh support runner disk-preflight
+      - env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: exec ./simplon.sh build workflows-census-pr
+      - if: always()
+        continue-on-error: true
+        run: exec ./simplon.sh support runner disk-cleanup

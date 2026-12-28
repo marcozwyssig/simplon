@@ -311,6 +311,11 @@ def test_a_manifest_whose_workflows_cannot_be_read_is_red_not_an_empty_row(manif
         workflowscensus.classify(manifest, {}, "me/a/a.yaml")
 
 
+@pytest.fixture(autouse=True)
+def _table(tmp_path):
+    (tmp_path / "me.yaml").write_text("artifacts: { census: { kind: file, path: site/data/census.json } }\n", encoding="utf-8")
+
+
 def _run(monkeypatch, tmp_path, answers):
     monkeypatch.setattr(context, "_current", ProductContext("me", tmp_path, tmp_path / "me.yaml"))
     monkeypatch.setattr(gitops, "origin_url", lambda: "https://github.com/me/me.git")
@@ -318,7 +323,7 @@ def _run(monkeypatch, tmp_path, answers):
     monkeypatch.delenv("GH_APP_TOKEN", raising=False)
     monkeypatch.setattr(githubpackages, "token", lambda: TOKEN)
     monkeypatch.setattr(workflowscensus, "_http", lambda api, token: _api(answers))
-    return workflowscensus.census("site/data/census.json")
+    return workflowscensus.census("census")
 
 
 def test_the_task_writes_the_dated_data_file(monkeypatch, tmp_path):
@@ -331,6 +336,26 @@ def test_the_task_writes_the_dated_data_file(monkeypatch, tmp_path):
     assert data["owner"] == "me" and data["measured"]
     assert [p["repository"] for p in data["products"]] == ["me/alpha", "me/swi-repo"]
     assert TOKEN not in (tmp_path / "site/data/census.json").read_text(encoding="utf-8")
+
+
+def test_a_table_that_says_what_the_last_one_said_keeps_its_day(monkeypatch, tmp_path, capsys):
+    """si#1022: with a new day in it every night, every night would open a pull request."""
+    # arrange
+    path = tmp_path / "site/data/census.json"
+    assert _run(monkeypatch, tmp_path, _two_products()) == 0
+    before = json.dumps({**json.loads(path.read_text()), "measured": "2026-01-01"})
+    path.write_text(before)
+
+    # act
+    same = _run(monkeypatch, tmp_path, _two_products()), path.read_text()
+    said = " ".join("".join(capsys.readouterr()).split())
+    answers = _two_products()
+    answers["/repos/me/alpha/contents/alpha.yaml"] = _file("product: alpha\n")
+    other = _run(monkeypatch, tmp_path, answers), json.loads(path.read_text())
+
+    # assert
+    assert same == (0, before) and "nothing changed since 2026-01-01" in said
+    assert other[0] == 0 and other[1]["measured"] != "2026-01-01"
 
 
 def test_a_failed_fetch_is_red_and_leaves_the_last_measurement_untouched(monkeypatch, tmp_path):
@@ -573,7 +598,7 @@ def test_the_task_reads_the_minted_app_token_before_the_users(monkeypatch, tmp_p
                         lambda api, token: seen.append(token) or _api_as_app(_as_installation(_two_products())))
 
     # act
-    rc = workflowscensus.census("site/data/census.json")
+    rc = workflowscensus.census("census")
 
     # assert
     assert rc == 0 and seen == [minted]
@@ -593,7 +618,7 @@ def test_a_bound_owner_is_the_population_not_the_origins(monkeypatch, tmp_path):
     monkeypatch.setattr(workflowscensus, "_http", lambda api, token: _api(answers))
 
     # act
-    rc = workflowscensus.census("site/data/census.json", owner="you")
+    rc = workflowscensus.census("census", owner="you")
 
     # assert
     assert rc == 0
