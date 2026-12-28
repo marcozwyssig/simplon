@@ -20,7 +20,7 @@ import pytest
 
 from conftest import docker_is_usable
 from portainerlab import docker as _docker
-from portainerlab import running_portainer
+from portainerlab import load, running_portainer
 from simplon.adapters import instancerecord, portainer
 
 pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run Portainer on")
@@ -50,7 +50,7 @@ volumes:
 @pytest.fixture(scope="module")
 def target():
     stack = f"si922e2e{uuid.uuid4().hex[:6]}"
-    _docker("pull", "-q", f"alpine:{ALPINE_TAG}")
+    load(f"alpine:{ALPINE_TAG}")
     with running_portainer(f"si922-e2e-{uuid.uuid4().hex[:8]}", [stack]) as (url, token, endpoint):
         made = portainer.PortainerTarget(url=url, token=token, endpoint_id=endpoint, stack_name=stack)
         portainer.deploy(made, COMPOSE, {**RECORD.variables(), "MARK": "marked-by-the-stack"})

@@ -21,6 +21,7 @@ PLACE = "a$b$$c ${x} it's#1"
 COMPOSE = """services:
   app:
     image: alpine:3.20
+    pull_policy: missing
     command: [sleep, "100000"]
     environment: { MARK: "%s", VERSION: "${SIMPLON_VERSION:?}", PLACE: "${SHOP_PLACE:?}" }
 """

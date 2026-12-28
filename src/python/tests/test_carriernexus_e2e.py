@@ -24,7 +24,7 @@ import subprocess
 import time
 import urllib.request
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 
 import pytest
 import yaml
@@ -334,6 +334,22 @@ def _another(monkeypatch, digest: str) -> None:
     monkeypatch.setattr(carriernexus, "IMAGE", f"sonatype/nexus3:3.999.0@sha256:{digest}")
 
 
+@contextmanager
+def _pulls():
+    """What Docker asks a registry for meanwhile, as a list that is filled at the end. Docker names an image that was up to date, too.
+    Listened to and not looked up afterwards: Docker keeps its last 256 events only, and the health checks alone fill that."""
+    asked: list[str] = []
+    with subprocess.Popen(["docker", "events", "--since", f"{time.time():.3f}", "--filter", "type=image", "--filter", "event=pull",
+                           "--format", "{{.Actor.ID}}"], stdout=subprocess.PIPE, text=True) as listening:
+        try:
+            yield asked
+            time.sleep(1)
+            assert listening.poll() is None, "docker events ended by itself, so nobody listened"
+        finally:
+            listening.terminate()
+            asked += listening.stdout.read().splitlines()
+
+
 def _dumped_tables(lab) -> int:
     target, _, _ = lab
     code, said = portainer.run_inside(target, carriernexus._running(target, carriernexus.DATABASE), [
@@ -372,14 +388,16 @@ def test_a_deploy_of_another_version_that_fails_leaves_the_version_before_runnin
 
         # act: twice, because a run that finds a failed one once refused for ever
         said = []
-        for _ in range(2):
-            with pytest.raises(carriernexus.NexusError) as failed:
-                carriernexus.bring_up(target, nexus)
-            said.append(str(failed.value))
+        with _pulls() as pulled:
+            for _ in range(2):
+                with pytest.raises(carriernexus.NexusError) as failed:
+                    carriernexus.bring_up(target, nexus)
+                said.append(str(failed.value))
     monkeypatch.undo()
 
     # assert
     assert all("address already in use" in one and "The version before runs again" in one for one in said), said
+    assert pulled == [], "every image is there, so nobody may ask Docker Hub: it can be away"
     assert _dumped_tables(lab) > 50 and portainer.stack_text(target) == former
     before = _containers(lab)
     carriernexus.bring_up(target, nexus)

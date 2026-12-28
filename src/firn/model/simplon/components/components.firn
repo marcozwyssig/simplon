@@ -283,6 +283,9 @@ adapters typeOf simplon.architecture.Component {
   module m_adapters_labinstance typeOf simplon.architecture.Module {
     path = "adapters.labinstance"
   }
+  module m_adapters_askagain typeOf simplon.architecture.Module {
+    path = "adapters.askagain"
+  }
   module m_adapters_labnet typeOf simplon.architecture.Module {
     path = "adapters.labnet"
   }

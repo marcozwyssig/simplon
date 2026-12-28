@@ -377,8 +377,8 @@ def test_the_push_takes_the_record_of_the_install_test_and_no_other_package(monk
     assert _check() == 0
     monkeypatch.setenv("GITHUB_TOKEN", "placeholder")
     index = b'{"resources":[{"@id":"https://nuget.pkg.github.com/marcozwyssig","@type":"PackagePublish/2.0.0"}]}'
-    monkeypatch.setattr(maven, "_get", lambda url, token: (200, index) if url.endswith("/index.json") else
-                        (200 if "/query?" in url else 404, b""))
+    monkeypatch.setattr(maven, "_get", lambda url, token: maven.askagain.Answer(200, index) if url.endswith("/index.json")
+                        else maven.askagain.Answer(200 if "/query?" in url else 404))
     pushed: list = []
     monkeypatch.setattr(nuget, "_publish", lambda registry, address, package, version, token:
                         pushed.append(package.reference) or 0)

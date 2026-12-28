@@ -8,14 +8,17 @@ side is `test_openvsx.py`'s). The evidence is real: `vsix.check` writes the reco
 reads it, as `release:homebrew-tap`'s tests do.
 """
 import hashlib
+import http.server
 import json
 import subprocess
+import threading
 import zipfile
 from types import SimpleNamespace
 
 import pytest
 
 from simplon.adapters.openvsx import Lookup, State
+from simplon.adapters.openvsx import lookup as REAL_LOOKUP
 from simplon.manifest import context, results
 from simplon.manifest.context import ProductContext
 from simplon.tasks import vsix
@@ -187,6 +190,30 @@ def test_publish_refuses_when_the_lookup_has_no_answer(product, lines, capsys):
     assert _publish() == 1
     assert "answered HTTP 503" in _said(capsys)
     assert lines == []
+
+
+def test_a_registry_that_answers_503_once_does_not_end_the_publish(product, lines, monkeypatch):
+    """si#1434: the real lookup, against a server on this machine."""
+    answers = [503, 404]
+
+    class _Server(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(answers.pop(0))
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), _Server)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(vsix, "registry_url", lambda registry: f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setattr(vsix.openvsx, "lookup", REAL_LOOKUP)
+    try:
+        assert _publish() == 0
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert answers == [] and len(_published(lines)) == 1
 
 
 def test_a_version_already_there_with_these_bytes_is_present(product, lines, capsys):

@@ -16,6 +16,7 @@ import json
 import socket
 import ssl
 import subprocess
+import time
 import uuid
 from contextlib import closing
 
@@ -23,7 +24,7 @@ import pytest
 
 from conftest import docker_is_usable
 from portainerlab import docker as _docker
-from portainerlab import running_portainer
+from portainerlab import load, running_portainer
 from simplon.adapters import carrierproxy, portainer
 from simplon.adapters.carrierproxy import Route
 from simplon.manifest import context, deployment, environments
@@ -57,7 +58,7 @@ def lab(tmp_path_factory):
                    check=True, capture_output=True, timeout=60)
     ports = {name: _free() for name in ("web", "tls", "open", "http", "https", "api")}
     for image in (WHOAMI, carrierproxy.IMAGE):
-        _docker("pull", "-q", image)
+        load(image)
     indented = {name: (where / name).read_text().replace("\n", "\n      ") for name in ("c", "k")}
     document = f"""
 services:
@@ -87,7 +88,7 @@ configs:
         def stack(name: str) -> portainer.PortainerTarget:
             return portainer.PortainerTarget(url=url, token=token, endpoint_id=endpoint, stack_name=name)
 
-        for name, text in ((app, document), (second, f"services: {{open: {{image: '{WHOAMI}', ports: "
+        for name, text in ((app, document), (second, f"services: {{open: {{image: '{WHOAMI}', pull_policy: missing, ports: "
                                                      f"['{ports['open']}:80']}}}}")):
             portainer.deploy(stack(name), text, {})
             portainer._settled(stack(name), portainer.find_stack(stack(name)), "created", timeout=180)
@@ -267,7 +268,8 @@ def test_deploy_up_and_down_of_the_shipped_backend(lab, monkeypatch, tmp_path) -
                         "backend": "portainer", "carrier": "haus", "stack": names["second"],
                         "repository": {"url": "github.com/acme/app"}, "proxy": {"host": host, "port": ports["open"]}}}}}
         (tmp_path / "q.yaml").write_text(json.dumps(document), encoding="utf-8")
-        text = f"services: {{open: {{image: '{WHOAMI}', command: [--name, by-up], ports: {[f'{one}:80' for one in publish]}}}}}"
+        text = (f"services: {{open: {{image: '{WHOAMI}', pull_policy: missing, command: [--name, by-up], "
+                f"ports: {[f'{one}:80' for one in publish]}}}}}")
 
         def brought_up(target, repository, credential, env_vars, sends, ended):
             said = portainer.deploy(target, text, env_vars, sends=sends)
@@ -339,6 +341,50 @@ def test_a_file_the_proxy_cannot_read_is_red_and_says_why(lab, monkeypatch) -> N
     assert carrierproxy._until(lambda: carrierproxy.state(proxy, late) == late.said(), 15)
     assert carrierproxy.withdraw(proxy, "p", "late") == "late.lan"
     carrierproxy.register(proxy, Route("plain.lan", "p", "prod", names["app"], ports["web"], networks=(f"{_lan()}/32",)))
+
+
+def test_a_route_file_is_replaced_only_when_nobody_else_changed_it(lab) -> None:
+    # arrange: a name the proxy does not read
+    stack, _, names, _ = lab
+    proxy = stack(names["proxy"])
+    container = carrierproxy._running(proxy)
+    carrierproxy._write(proxy, container, "swap.txt", "one")
+
+    # act
+    try:
+        same = carrierproxy._swap(proxy, container, "swap.txt", "one", "two")
+        changed = carrierproxy._swap(proxy, container, "swap.txt", "one", "three")
+        left = carrierproxy.files(proxy, container)["swap.txt"]
+    finally:
+        carrierproxy._strike(proxy, container, "swap.txt")
+    gone = carrierproxy._swap(proxy, container, "swap.txt", "two", "four")
+
+    # assert: and nothing of it stays
+    assert (same, changed, gone, left) == (True, False, False, "two")
+    assert "swap" not in carrierproxy._inside(proxy, container, ["ls", carrierproxy.ROUTES])[1]
+
+
+@pytest.mark.parametrize("how", ["written", "replaced", "removed"])
+def test_a_route_file_changes_only_when_nobody_else_holds_the_lock(lab, how) -> None:
+    # arrange: somebody holds it for 4 s
+    stack, _, names, _ = lab
+    proxy = stack(names["proxy"])
+    container = carrierproxy._running(proxy)
+    carrierproxy._write(proxy, container, "lock.txt", "one")
+    carrierproxy._inside(proxy, container, ["sh", "-c", 'flock "$0" sleep 4 >/dev/null 2>&1 &', carrierproxy.ROUTES])
+    began = time.monotonic()
+
+    # act
+    try:
+        {"written": lambda: carrierproxy._write(proxy, container, "lock.txt", "two"),
+         "replaced": lambda: carrierproxy._swap(proxy, container, "lock.txt", "one", "two"),
+         "removed": lambda: carrierproxy._strike(proxy, container, "lock.txt")}[how]()
+        took = time.monotonic() - began
+    finally:
+        carrierproxy._strike(proxy, container, "lock.txt")
+
+    # assert
+    assert 2 < took < 10
 
 
 def test_a_teardown_frees_the_name_and_the_others_stay(lab) -> None:

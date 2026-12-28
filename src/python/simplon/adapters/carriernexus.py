@@ -325,16 +325,12 @@ def _before_another_version(target: portainer.PortainerTarget, server: str, imag
 
 
 def _load(target: portainer.PortainerTarget, image: str) -> None:
-    """Have the image on the carrier. Docker answers 200 before it loads, and a failure is a line of that answer."""
+    """Have the image on the carrier. One that is there is not asked for again: its digest says which it is, and a registry that does
+    not answer would stop a deployment that needs nothing from it."""
     try:
-        with portainer._docker(target, "POST", "/images/create?fromImage=" + urllib.parse.quote(image, safe=""), b"") as answer:
-            said = [json.loads(line) for line in answer if line.strip()]
-        failed = [str(one["error"]) for one in said if isinstance(one, dict) and one.get("error")]
-        why = failed[0] if failed else ""
-    except (urllib.error.HTTPError, OSError, ValueError) as error:
-        why = portainer._said(error)
-    if why:
-        raise NexusError(f"{image} could not be loaded, so nothing was changed and the server runs on: {why}")
+        portainer._ensure_image(target, image)
+    except portainer.PortainerError as error:
+        raise NexusError(f"{image} could not be loaded, so nothing was changed and the server runs on: {error}") from error
 
 
 def dump(target: portainer.PortainerTarget, server: str) -> None:
