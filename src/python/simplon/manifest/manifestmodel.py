@@ -285,6 +285,10 @@ class _Export:
         """`ci: trigger:` (si#1058) as written, a word `load` has held to `TRIGGERS`; nothing when unwritten."""
         return [f"trigger = {_q(self.manifest.trigger)}"] if self.manifest.trigger else []
 
+    def take_over(self) -> list[str]:
+        """`ci: take_over:` (si#1436); nothing when it is off, which is what an unwritten key says."""
+        return ["take_over = true"] if self.manifest.take_over else []
+
     def prepare(self) -> list[str]:
         """`ci: prepare:` (si#992), one reference per command in the order written. `load` resolved every entry
         against the merged tree, so each names a group `name_groups` has already given a path."""
@@ -370,6 +374,7 @@ def export(manifest: Manifest, document: Mapping[str, object], product: str,
     body += run.prepare()
     body += run.main_queue()
     body += run.trigger()
+    body += run.take_over()
     body += run.artifacts(document)
     body += run.sections(document, frozenset(kernel_sections))
     lines = [

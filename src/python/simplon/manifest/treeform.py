@@ -146,8 +146,9 @@ CD_DATA_KEYS = ("default", "environments", "estates")
 
 #: Keys under `ci:` that are product DATA rather than groups (si#992): `prepare`, the commands every derived job
 #: runs before its leaves, `main_queue` (si#1075), what the derived ci.yml does with waiting default-branch push
-#: runs, and `trigger` (si#1058), the events that start it, all read by `simplon.manifest.load`.
-CI_DATA_KEYS = ("prepare", "main_queue", "trigger")
+#: runs, `trigger` (si#1058), the events that start it, and `take_over` (si#1436), whether a push to the default branch may
+#: take over a green run for the same content, all read by `simplon.manifest.load`.
+CI_DATA_KEYS = ("prepare", "main_queue", "trigger", "take_over")
 
 #: The data keys of each area, by area.
 DATA_KEYS = {"ci": CI_DATA_KEYS, "cd": CD_DATA_KEYS}

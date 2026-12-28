@@ -10,7 +10,8 @@ template TaskKeys {
   // compositions, the ports. `key` is the coordinate, never a key inside a task's mapping. `permission` (si#916)
   // is the catalogue's alone: the token scopes a derived promotion job carries are the kernel's to grant, so a
   // product task does not declare them (`artifactschema.PERMISSIONS` holds them). Nor is `details` (si#1188) a key:
-  // the catalogue writes it into `help` as a second paragraph, and a product writes its own `help` that way too.
+  // the catalogue writes it into `help` as a second paragraph, and a product writes its own `help` that way too. Nor is
+  // `reads_history` (si#1436, `artifactschema.READS_HISTORY`): a product says it on the command, `ci: after_take_over:`.
   file "manifest/taskkeys.py" language python {
     |"""GENERATED from simplon.pipeline (src/firn/model/simplon/pipeline/pipeline.firn) by `./simplon.sh build model`.
     |
@@ -18,9 +19,9 @@ template TaskKeys {
     |firn rewrites the whole file, and `test generated` is red over a hand edit. The why is in treeform.py."""
     |
     |#: What a command inherits from the task it instantiates, where it does not say otherwise.
-    |INHERITED = (<<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CatalogueTask"].property:Attribute[.name != "key"][.name != "details"] sep ", ">>"${p.name}"<<end>>)
+    |INHERITED = (<<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CatalogueTask"].property:Attribute[.name != "key"][.name != "details"][.name != "reads_history"] sep ", ">>"${p.name}"<<end>>)
     |
     |#: What a TASK may declare.
-    |TASK_KEYS = ("impl", <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CatalogueTask"].property[.name != "key"][.name != "permission"][.name != "details"] sep ", ">>"${p.name}"<<end>>, <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.Task"].property:Composition sep ", ">>"${p.name}"<<end>>)
+    |TASK_KEYS = ("impl", <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CatalogueTask"].property[.name != "key"][.name != "permission"][.name != "details"][.name != "reads_history"] sep ", ">>"${p.name}"<<end>>, <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.Task"].property:Composition sep ", ">>"${p.name}"<<end>>)
   }
 }

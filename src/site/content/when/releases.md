@@ -51,6 +51,12 @@ committed), and nothing else but for three cases:
   ([what goes and what stays](../../how/ci-hosts/#the-two-halves-that-run-inside-a-job)). Until now it did so only when the product had placed
   two commands, and it freed one build cache. A disk with less than 15 % of its files (inodes) free now stops the job early, as one without
   space does. Where a command of the job names an image, the job also starts by asking whether docker can run a container. Run `support github workflows` after the new pin and commit what it writes.
+- **A push to the default branch need not run again what already ran green** (si#1436): with `ci: take_over: true` it takes over a green
+  run of ci.yml for exactly the same content, not older than 24 hours, and names it with its link. It is off until you write it. Only runs
+  started by a push or by hand count, not a pull request's, so it helps a product with `ci: trigger: push`. What reads the history or
+  the tags runs on every push all the same. A CI command of yours that does something on the default branch, such as publishing an
+  `edge` image, does not run after a takeover: mark it with `ci: { after_take_over: true }` or leave the switch off ([what counts, and what a takeover does not cover](../../how/manifest/#a-product-with-no-workflows-ci)).
+  Simplon itself leaves it off: its pull requests are tested by pull request runs.
 
 ## 0.97.0
 

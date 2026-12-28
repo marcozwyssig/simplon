@@ -35,7 +35,7 @@ from simplon.model import artifactschema, workflowschema
 from simplon.model.command import AggregateCommand, CiMatrix, CiVariant, Deploy, EnvValue, TaskCommand
 from simplon.model.task import body_of, class_ref, task_class
 from simplon.tasks import generated as generated_section
-from simplon.tasks import cachehandoff, handoff, runreport, workflowgen
+from simplon.tasks import cachehandoff, handoff, runreport, takeover, workflowgen
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -1931,6 +1931,108 @@ def _one_report(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[w
     return tuple(out), units
 
 
+def _after_take_over(spec: TaskCommand) -> bool:
+    """Whether the leaf runs even where another run was taken over (si#1436): it reads more than the commit's content."""
+    return bool(spec.ci.after_take_over) or spec.task in artifactschema.READS_HISTORY
+
+
+def _taking_over(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[workflowschema.Job], selection: Selection,
+                 held: Sequence[ChainRun]) -> tuple[workflowschema.Job, ...]:
+    """`jobs` behind the job that may take over a green run for the same content (si#1436), and after them the job of the
+    main job's marked leaves. A matrix job with a marked leaf always runs, so nothing is asked of the other run about it."""
+    marked = [leaf for leaf in _runs(selection) if _after_take_over(leaf.spec)]
+    always = {id(leaf.spec) for leaf in (*_cells(selection), *(member for run in held for member in run.members))
+              if _after_take_over(leaf.spec)}
+    out = [job if job.matrix is not None and any(id(step.command) in always for step in job.step)
+           else dataclasses.replace(job, on_takeover=takeover.SKIPPED) for job in jobs]
+    if marked:
+        runner, labels = runner_of(data)
+        kernel, _ = _kernel_steps(manifest, data, runner)
+        out.append(dataclasses.replace(
+            _job(manifest, data, takeover.HISTORY_JOB, Selection(tuple(marked), ()), runner, labels, kernel, PATH),
+            on_takeover=takeover.ONLY))
+    _refuse_marks_that_take_from_a_skipped_job(manifest, out)
+    planned = tuple(workflowschema.PlannedJob(job_key=job.key, cells=_cell_values(job)[1] if job.matrix else ())
+                    for job in out if job.on_takeover == takeover.SKIPPED)
+    hosted, machine = runner_of({})
+    return (workflowschema.Job(
+        key=takeover.JOB, no_checkout=True, starts_no_container=True, timeout_minutes=takeover.TIMEOUT_MINUTES,
+        condition=f"github.event_name == 'push' && github.ref == 'refs/heads/{workflowgen.DEFAULT_BRANCH}'",
+        permission=(workflowschema.Permission(scope="actions", access="read"),
+                    workflowschema.Permission(scope="contents", access="read")),
+        step=(workflowschema.Step(kernel_step=takeover.STEP),),
+        take_over=workflowschema.TakeOver(planned=planned, reported=any(
+            step.kernel_step == REPORT_UPLOAD for job in jobs for step in job.step)),
+        runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[hosted.kind], labels=machine)), *out)
+
+
+def _refuse_marks_that_take_from_a_skipped_job(manifest: Manifest, jobs: Sequence[workflowschema.Job]) -> None:
+    """si#1436: a leaf that runs after a takeover and consumes what a leaf that does not run then makes would fail on a
+    missing file, on the default branch alone. A DIAGNOSIS, naming both."""
+    words = {id(spec): _words(group, name) for group, members in manifest.commands.items() for name, spec in members.items()}
+    ran = [step.command for job in jobs if job.on_takeover != takeover.SKIPPED for step in job.step
+           if isinstance(step.command, TaskCommand)]
+    here = {artifact for spec in ran for artifact in handoff._bound(spec.produces)}
+    for spec in ran:
+        for artifact in handoff._bound(spec.consumes):
+            maker = next((step.command for job in jobs for step in job.step if isinstance(step.command, TaskCommand)
+                          and artifact in handoff._bound(step.command.produces)), None)
+            if maker is not None and artifact not in here:
+                raise ValueError(
+                    f"derived CI: '{words[id(spec)]}' runs even where a run was taken over (`ci: take_over:`), and it "
+                    f"consumes '{artifact}', which '{words[id(maker)]}' makes and does not make then, so it would fail on a "
+                    f"missing file. Mark '{words[id(maker)]}' with `ci: {{ after_take_over: true }}` too, or take the mark "
+                    f"off '{words[id(spec)]}'")
+
+
+def _refuse_marks_nobody_reads(manifest: Manifest, data: Mapping[str, object], own: Set[str],
+                               matrices: Sequence[ChainRun]) -> None:
+    """si#1436: `ci: after_take_over:` is read where the derived ci.yml may take over a run and runs the leaf in its order.
+    Anywhere else it would do nothing: a DIAGNOSIS, as a variant key nobody derives is."""
+    read: set[str] = set()
+    if manifest.take_over and KEY not in own:
+        push = select(manifest, artifacts=artifactsection.declared(data), data=data)
+        read = {leaf.words for leaf in (*_runs(push), *_cells(push), *(
+            member for run in matrices if not run.matrix.cadence for member in run.members))}
+    for group in _ci_groups(manifest):
+        for name, spec in manifest.commands[group].items():
+            if isinstance(spec, TaskCommand) and spec.ci.after_take_over and _words(group, name) not in read:
+                raise ValueError(
+                    f"'{_words(group, name)}' declares `ci: after_take_over: true`, and nothing reads it: the key is for a "
+                    f"command that the derived ci.yml runs on every push, not after all the others, in a product with "
+                    f"`ci: take_over: true`. Take the key off, or write `take_over: true` under `ci:`")
+
+
+def _take_over_job(job: workflowschema.Job) -> workflowgen.Job:
+    """The deciding job as the renderer's (si#1436): the script, and the copy of the other run's test report where there is
+    one. No checkout and no launcher: nothing here runs the product."""
+    assert job.take_over is not None
+    planned = [{"job": each.job_key, "cells": list(each.cells)} for each in job.take_over.planned]
+    took = f"steps.{takeover.STEP}.outputs"
+    steps = [workflowgen.Step(verbatim={
+        "name": takeover.NAME, "id": takeover.STEP, "shell": "bash",
+        "env": {"GH_TOKEN": "${{ github.token }}", "FORCED": "${{ github.event.forced }}", "PLANNED": json.dumps(planned)},
+        "run": takeover.SCRIPT})]
+    if job.take_over.reported:
+        name, at = workflowgen.RELEASE_ARCHIVE, "taken-over"
+        steps += [workflowgen.Step(verbatim=body) for body in (
+            {"uses": workflowgen.DOWNLOAD_ACTION, "id": "report", "if": f"{took}.run != ''", "continue-on-error": True,
+             "timeout-minutes": 1,
+             "with": {"name": name, "path": at, "run-id": f"${{{{ {took}.run }}}}", "github-token": "${{ github.token }}"}},
+            {"uses": workflowgen.UPLOAD_ACTION, "id": "copy", "if": "steps.report.outcome == 'success'",
+             "continue-on-error": True, "timeout-minutes": 1,
+             "with": {"name": name, "path": at, "if-no-files-found": "error", "retention-days": 90}},
+            {"name": takeover.LOST_NAME, "if": f"{took}.run != '' && steps.copy.outcome != 'success'", "shell": "bash",
+             "env": {"URL": f"${{{{ {took}.url }}}}"}, "run": takeover.LOST_SCRIPT})]
+    return workflowgen.Job(
+        name=job.key, runs_on=job.runner.labels[0], steps=tuple(steps), checkout=False, reap=False, prepared=True,
+        note="\n\n".join(textwrap.fill(part, width=95) for part in takeover.NOTE),
+        runner=runners.TABLE[next(name for name, known in workflowschema.RUNNER_KINDS.items() if known is job.runner.kind)],
+        extras={"if": job.condition, "continue-on-error": True, "timeout-minutes": job.timeout_minutes,
+                "permissions": {each.scope: each.access for each in job.permission},
+                "outputs": {"run": f"${{{{ {took}.run }}}}"}})
+
+
 def _hands_on(job: workflowschema.Job) -> bool:
     return any(step.kernel_step == RESULTS_UPLOAD for step in job.step)
 
@@ -2032,6 +2134,8 @@ def _derive(manifest: Manifest, data: Mapping[str, object], cadences: tuple[str,
         events = [*(workflowschema.Trigger(event="schedule", cron=cron) for cron in crons),
                   workflowschema.Trigger(event="dispatch")]
     reported, units = _one_report(manifest, data, jobs, selections, held, path)
+    if path == PATH and manifest.take_over:
+        reported = _taking_over(manifest, data, reported, selections[0], held)
     model = workflowschema.Workflow(path=path, title=_key_of(path), job=(*reported, *opening), trigger=tuple(events))
     return Derivation(model, _merged(selections), chains=tuple(held), units=units)
 
@@ -2631,7 +2735,7 @@ def _logged_in(derivation: Derivation, manifest: Manifest, data: Mapping[str, ob
     """`derivation` with the registry login first in every job that runs the product (si#1130) and pulls an image
     the manifest pins on `REGISTRY_HOST` that it does not build itself (`job_pins`, si#1153), and the workflow's
     token given `packages: read` beside the kernel's default `contents: read` where any job does; unchanged where
-    none does. A gate's decide job and the merge job run no product command and
+    none does. A gate's decide job, the merge job and the takeover job run no product command and
     are left as they are. A route job's container cell then points DOCKER_CONFIG at its empty directory (si#1018),
     since its host docker pulls only the public kernel image.
 
@@ -2645,7 +2749,7 @@ def _logged_in(derivation: Derivation, manifest: Manifest, data: Mapping[str, ob
     that pulls a private ghcr.io image none of its leaves names reopens this.
 
     si#1334: with a `start_image` every such job has the step (`_registry_step`)."""
-    steps = {job.key: None if job.gate is not None or job.merge is not None
+    steps = {job.key: None if job.gate is not None or job.merge is not None or job.take_over is not None
              else _registry_step(manifest, data, job, start_image) for job in derivation.model.job}
     jobs = tuple(job if (step := steps[job.key]) is None else
                  dataclasses.replace(job, step=(step, *job.step)) for job in derivation.model.job)
@@ -3115,7 +3219,7 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
     # those instead.
     permissions = ({p.scope: p.access for p in derivation.model.permission} if derivation.model.permission
                    else dict(workflowgen._WORKFLOW_DEFAULT_PERMISSIONS))
-    opening = {_opening_key(leaf) for leaf in _openers(derivation.selection)}
+    opening = {*(_opening_key(leaf) for leaf in _openers(derivation.selection)), takeover.JOB, takeover.HISTORY_JOB}
     mains = {job.condition for job in derivation.model.job
              if job.matrix is None and job.key != REPORT_JOB and job.key not in opening}
     orphans: set[str] = set()
@@ -3131,12 +3235,17 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
         if job.merge is not None:
             jobs.append(_merge_job(job))
             continue
+        if job.take_over is not None:
+            jobs.append(_take_over_job(job))
+            continue
         if job.key == REPORT_JOB:
-            jobs.append(_report_job(job, derivation, manifest, data, key, product, permissions))
+            jobs.append(dataclasses.replace(_report_job(job, derivation, manifest, data, key, product, permissions),
+                                            on_takeover=job.on_takeover))
             continue
         chain = next((run for run in derivation.chains if _chain_key(run) == job.key), None)
-        jobs.append(_to_job(job, derivation.selection, manifest, data, key, product, orphan=orphan, reported=bool(derivation.units),
-                            run=derivation.gate, chain=chain, workflow_permissions=permissions))
+        jobs.append(dataclasses.replace(
+            _to_job(job, derivation.selection, manifest, data, key, product, orphan=orphan, reported=bool(derivation.units),
+                    run=derivation.gate, chain=chain, workflow_permissions=permissions), on_takeover=job.on_takeover))
     # GitHub keeps one pending run per concurrency group and a newer pending run replaces it, so ci-scheduled.yml
     # keys its group on the schedule that fired: one cron's waiting run never displaces another's, and a dispatch
     # queues in a group of its own (si#860 final review).
@@ -3496,6 +3605,8 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
     elif len(leaves) == 1 and opens_pull_requests(leaves[0].spec):
         said = (textwrap.fill(OPENING_NOTE.format(words=leaves[0].words), width=95)
                 + "\n\n" + textwrap.fill(_cadence_note(leaves[0].spec.ci.cadence), width=95))
+    elif job.on_takeover == takeover.ONLY:
+        said = textwrap.fill(takeover.HISTORY_NOTE, width=95)
     else:
         said = _derived_note(selection, next((leaf.spec.ci.cadence for leaf in leaves if not leaf.spec.after_all), ""))
     if stops:
@@ -3571,7 +3682,9 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
     _refuse_variants_in_owned_gates([run for run in runs if run not in derived_gates], derived_gates)
     matrices = chains(manifest)
     _refuse_chains_nobody_derives(matrices, own)
+    _refuse_marks_nobody_reads(manifest, data, own, matrices)
     if KEY in own:
+        _refuse_a_takeover_nobody_derives(manifest)
         _refuse_a_main_queue_nobody_derives(manifest)
         _refuse_a_trigger_nobody_derives(manifest)
         _refuse_variants_nobody_derives(manifest, bool(_cadence_groups(manifest, own)),
@@ -3759,6 +3872,16 @@ def _refuse_a_trigger_nobody_derives(manifest: Manifest) -> None:
             f"`{workflowgen.SECTION}: {KEY}:`: that file is the product's own, the kernel derives none, and the key "
             f"would do nothing. Take the key off and write the `on:` in your ci.yml, or drop "
             f"`{workflowgen.SECTION}: {KEY}:` so the kernel derives ci.yml and reads it")
+
+
+def _refuse_a_takeover_nobody_derives(manifest: Manifest) -> None:
+    """si#1436: `ci: take_over:` adds jobs to the derived ci.yml and nothing else, so with `workflows: ci:` declared it
+    would do nothing: a DIAGNOSIS, as `ci: main_queue:` there is."""
+    if manifest.take_over:
+        raise ValueError(
+            f"`ci: take_over: true` shapes the derived ci.yml, and the manifest declares `{workflowgen.SECTION}: {KEY}:`: "
+            f"that file is the product's own, the kernel derives none, and the key would do nothing. Take the key off, or "
+            f"drop `{workflowgen.SECTION}: {KEY}:` so the kernel derives ci.yml and reads it")
 
 
 def _refuse_variants_nobody_derives(manifest: Manifest, cadence_files: bool, gated: Set[str] = frozenset()) -> None:

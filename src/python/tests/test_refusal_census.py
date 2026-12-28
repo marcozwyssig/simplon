@@ -1112,6 +1112,14 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_trigger", "`ci: trigger:` is"): DIAGNOSIS,
     # si#1058: the key beside a declared `workflows: ci:`, where it shapes nothing the kernel derives.
     ("cipipeline", "_refuse_a_trigger_nobody_derives", "shapes the derived ci.yml"): DIAGNOSIS,
+    # si#1436: `ci: take_over:` is a boolean. The string "false" is true to Python, and CI would skip work somebody asked
+    # for. `ci: after_take_over:` is `true` or left out: `false` would read as taking the catalogue's mark off.
+    ("load", "_ci_take_over", "`ci: take_over:` is"): DIAGNOSIS,
+    ("load", "_ci_after_take_over", "The key is `true` or left out"): DIAGNOSIS,
+    # si#1436: the two keys where nothing reads them, and a marked command whose maker does not run after a takeover.
+    ("cipipeline", "_refuse_a_takeover_nobody_derives", "shapes the derived ci.yml"): DIAGNOSIS,
+    ("cipipeline", "_refuse_marks_nobody_reads", "and nothing reads it"): DIAGNOSIS,
+    ("cipipeline", "_refuse_marks_that_take_from_a_skipped_job", "runs even where a run was taken over"): DIAGNOSIS,
     # si#1058: `ci: gate: synchronize:` that is no boolean. The string "false" is true to Python, so the gate would
     # run on the pushes it was written to stop.
     ("load", "_ci_gate", "`synchronize:` is `true`"): DIAGNOSIS,

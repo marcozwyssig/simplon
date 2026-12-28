@@ -447,6 +447,7 @@ test_release_notes typeOf simplon.pipeline.CatalogueTask {
   help = "Check the releases page against tags and merges"
   details = "Compares the product's releases page with the tags and merges its repository carries."
   unattended = true
+  reads_history = true
 }
 
 // THE STALE-BRANCH GUARD (si#678), netctl's `staleguard.py` (netctl#1737, netctl#1760) moved into the kernel
@@ -464,6 +465,7 @@ test_stale_branch typeOf simplon.pipeline.CatalogueTask {
   help = "Check that HEAD does not undo the default branch's work"
   details = "Fails if HEAD deletes a file origin's default branch changed after the fork, rewinds a submodule, or cannot be checked."
   unattended = true
+  reads_history = true
 }
 
 // THE KERNEL PIN GATE (si#682). A product reaches the kernel by two pins - the orchestrator's

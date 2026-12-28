@@ -601,6 +601,9 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_surfacediff typeOf simplon.architecture.Module {
     path = "tasks.surfacediff"
   }
+  module m_tasks_takeover typeOf simplon.architecture.Module {
+    path = "tasks.takeover"
+  }
   module m_tasks_stalebranch typeOf simplon.architecture.Module {
     path = "tasks.stalebranch"
   }

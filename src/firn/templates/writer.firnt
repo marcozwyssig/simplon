@@ -412,13 +412,16 @@ template Writer {
     |    file "manifest.yaml" language yaml {
     |      |# GENERATED from the product's delivery model by the Simplon kernel. Do not edit: change the model.
     |      |product: ${"${"}@quoted(p.key else p.name())}
-    |      if (p.ci union p.main_queue union p.trigger union p.prepare).count() > 0 {
+    |      if (p.ci union p.main_queue union p.trigger union p.take_over union p.prepare).count() > 0 {
     |        |ci:
     |        for v : p.main_queue {
     |          |  main_queue: ${"${"}@quoted(v)}
     |        }
     |        for v : p.trigger {
     |          |  trigger: ${"${"}@quoted(v)}
+    |        }
+    |        for v : p.take_over {
+    |          |  take_over: ${"${"}v}
     |        }
     |        if p.prepare {
     |          |  prepare:

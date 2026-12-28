@@ -137,6 +137,16 @@ template ArtifactSchema {
     }
     |}
     |
+    |#: si#1436: the catalogue tasks that read the history or the tags of the repository and not only the content of the
+    |#: commit. A derived ci.yml runs them even where `ci: take_over:` took over another run (`cipipeline`).
+    |READS_HISTORY: frozenset[str] = frozenset({
+    for t : `simplon.pipeline.CatalogueTask` {
+      if t.reads_history {
+        |    "${t.key}",
+      }
+    }
+    |})
+    |
     |#: Every catalogue task -> the body the model names. Since si#400 4c the one place a body is named.
     |BODIES: dict[str, str] = {
     for t : `simplon.pipeline.CatalogueTask` {
