@@ -629,7 +629,7 @@ shop typeOf Product {
   `login:`, no `networks:` and no `https:`, also when the environment's `proxy:` has them: write them again in the site's.
   `support environments` says what fell away (`no longer secret: SHOP_PASSWORD`, `without the login of prod`), and so do `deploy up` of that
   site and `build:library` when it packs it.
-- **Two sites on one carrier need a `stack:` each**; `deploy up` refuses the second one otherwise.
+- **Two sites on one machine need a `stack:` each**; `deploy up` refuses the second one otherwise.
 - **A name YAML reads as something else is quoted**, `"no":`, `"010":` or `"1.10":`; without the quotes it is refused.
 - **`prod` alone is refused** with the list of its sites, also when there is only one, so that a second site breaks no script.
   There is no line that runs on all of them.
