@@ -1020,9 +1020,6 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("environments", "_sites_of", "is both site"): DIAGNOSIS,
     ("environments", "_sites_of", "is no text"): DIAGNOSIS,
     ("environments", "parse_data", "'cd: default': {several}"): DIAGNOSIS,
-    # si#1419 (owner decision, 2026-12-28). An expression rule: two environments that share one stack in turns, one taken
-    # down before the other comes up, did work. At the same time they never did. No manifest within reach had such a pair.
-    ("environments", "_one_stack_each", "one stack is one deployment"): EXPRESSION,
     # --- manifest.py -----------------------------------------------------------------------------
     ("task", "_split_impl", "impl must be 'module:function'"): DIAGNOSIS,
     ("load", "_short_first_needs_a_short_flag_to_order", "needs a `short:` flag to put first"): DIAGNOSIS,
@@ -2604,8 +2601,6 @@ REACH: dict[tuple[str, str, str], str] = {
     # refused the same way. simplon declares no carrier, so it is a claim about the parser, not a placement.
     ("carrierspec", "_runner", "names an owner and no repository"): REACH_MERGED,
     ("environments", "_repository", "does not take"): REACH_MERGED,
-    # si#1419: simplon's own `cd:` would go through it too.
-    ("environments", "_one_stack_each", "one stack is one deployment"): REACH_MERGED,
     ("environments", "_names", "may not name"): REACH_MERGED,
     # si#782. MERGED as a claim about the parser, like si#5's: this kernel's own manifest goes through
     # `parse_data` too, and declares no `directories:` today.

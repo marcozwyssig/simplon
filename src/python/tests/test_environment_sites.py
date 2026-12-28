@@ -136,45 +136,6 @@ def test_one_site_is_refused_like_several():
         environments.parse_data({"cd": {**_document({"a": {}})["cd"], "default": "prod"}})
 
 
-# --- two environments, one stack -----------------------------------------------------------------------------------
-
-BOX = {"backend": "portainer", "carrier": "box", "stack": "shop"}
-
-
-def _on_one_box(portainer=None, **envs):
-    return {"carriers": {"box": {"portainer": portainer or {"url_from": "BOX", "endpoint": 1}}, "other": {"portainer": {"url_from": "O", "endpoint": 1}}},
-            "cd": {"default": next(iter(envs)) + ("-a" if "sites" in next(iter(envs.values())) else ""), "environments": envs}}
-
-
-@pytest.mark.parametrize("envs, first, second", [
-    ({"test": BOX, "prod": BOX}, "test", "prod"),
-    ({"prod": {**BOX, "sites": {"a": {}, "b": {}}}}, "prod-a", "prod-b"),
-    ({"prod": {**BOX, "sites": {"a": {}, "b": {"carrier": "other"}}}, "test": {**BOX, "stack": " shop "}}, "prod-a", "test"),
-])
-def test_two_environments_with_one_stack_on_one_carrier_are_refused(envs, first, second):
-    with pytest.raises(ValueError) as refused:
-        environments.parse_data(_on_one_box(**envs))
-    said = str(refused.value)
-    assert f"environments '{first}' and '{second}'" in said and "carrier 'box'" in said and "stack 'shop'" in said
-    assert "`stack:` of its own" in said
-
-
-@pytest.mark.parametrize("document", [
-    _on_one_box(test=BOX, prod={**BOX, "stack": "shop-prod"}),
-    _on_one_box(test=BOX, prod={**BOX, "carrier": "other"}),
-    _on_one_box(prod={**BOX, "sites": {"a": {}, "b": {"stack": "shop-b"}}}),
-    # no stack is named, so nothing is deployed, and `deploy up` says so
-    _on_one_box(test={"backend": "portainer", "carrier": "box"}, prod={"backend": "portainer", "carrier": "box"}),
-    # a backend that keeps no record of whose a stack is, and one of the kernel's that reads no stack
-    _on_one_box(test={**BOX, "backend": "ours"}, prod={**BOX, "backend": "ours"}),
-    _on_one_box(test={**BOX, "backend": "docker"}, prod={**BOX, "backend": "docker"}),
-    # the Portainer is the estate's, so the manifest names no machine
-    _on_one_box({"url_from": "BOX", "from_estate": True}, test=BOX, prod=BOX),
-])
-def test_what_is_not_one_stack_on_one_machine_loads(document):
-    assert len(environments.parse_data(document).environments) == 2
-
-
 def _resolved(argv, provider=None, groups=()):
     return cli.resolve_environment(argv, provider or _provider(), groups)
 

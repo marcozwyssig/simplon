@@ -628,8 +628,7 @@ shop typeOf Product {
   `required: [SHOP_NAME, SHOP_PASSWORD, SHOP_KEY]` and `secret: [SHOP_KEY]` makes `SHOP_PASSWORD` a plain value there: write `secret: [SHOP_KEY, SHOP_PASSWORD]`. And `proxy: { host: ..., port: ... }` at a site has no login, also when the
   environment's `proxy:` has one: write the `login:` again in the site's. `support environments` says what fell away (`no longer secret: SHOP_PASSWORD`,
   `without the login of prod`), and so does `deploy up` of that site.
-- **Two sites on one carrier need a `stack:` each.** Two environments of `backend: portainer`, sites or not, that are the same stack on the
-  same carrier are refused, because while one is up the other cannot be deployed. A site that has its carrier for itself can keep the environment's.
+- **Two sites on one carrier need a `stack:` each**, or both name the environment's one stack.
 - **A name YAML reads as something else is quoted**, `"no":`, `"010":` or `"1.10":`; without the quotes it is refused.
 - **`prod` alone is refused** with the list of its sites, also when there is only one, so that a second site breaks no script.
   There is no line that runs on all of them.

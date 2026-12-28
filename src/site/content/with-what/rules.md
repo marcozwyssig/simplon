@@ -72,20 +72,13 @@ an argument.
 | kind | today | what it costs a product |
 | --- | --- | --- |
 | diagnosis | 741 | nothing - the declaration had no working meaning |
-| expression rule | 108 | something it could otherwise have said |
-| **all load-time refusals** | **849** | |
+| expression rule | 107 | something it could otherwise have said |
+| **all load-time refusals** | **848** | |
 
 si#1419 added seven diagnoses around the `sites:` of an environment: nothing under it, a site that is no mapping, sites in a site, a name
 that two entries have, a name YAML reads as a number or a flag, a `default:` that names an environment with sites, and the key `cd: site:`, which nothing read. That `myctl prod`
 is refused when `prod` has one site only is a rule of the command line and not of the manifest, so it is not counted here: a script that
 says `prod` would break on the day the second site comes.
-
-It also added one expression rule: two environments, sites or not, are not the same `stack:` on the same `carrier:`. While one is up the other
-could never be deployed, because the stack's record says whose it is, and that came out only at the second `deploy up`. What the rule
-forbids and what did work is taking turns, one down before the other comes up; no manifest within reach did it. It holds for
-`backend: portainer`, the one backend of the kernel that deploys a stack. It does not hold for a backend of the product's own, nor for a carrier with
-`from_estate: true`, whose Portainer the manifest does not name. **Rejected:** comparing ports and literal directories too, because
-whether two stacks meet there is in the compose file and not in the manifest. A product that wants to take turns reopens this.
 
 si#1190 added one expression rule: a command that opens pull requests runs on a `cadence:` and nowhere else in CI. `ci.yml` and a gate run
 the code of a pull request, and what that opened would come from code nobody merged; a `ci: prepare:` command runs in every job.
@@ -778,7 +771,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 94 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 93 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 14 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
