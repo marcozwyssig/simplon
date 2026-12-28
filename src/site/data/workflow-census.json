@@ -1,5 +1,5 @@
 {
-  "measured": "2026-12-27",
+  "measured": "2026-12-28",
   "owner": "marcozwyssig",
   "population": "every repository marcozwyssig owns with a root `<stem>.sh` beside a root `<stem>.yaml` or a firn model below `src/firn/delivery/`",
   "classes": [
@@ -109,7 +109,7 @@
     },
     {
       "repository": "marcozwyssig/biz-cockpit",
-      "manifest": "biz-cockpit.yaml",
+      "manifest": "src/firn/delivery/biz-cockpit.firn",
       "counts": {
         "derived": 2,
         "declared": 0,
