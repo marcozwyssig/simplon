@@ -625,10 +625,11 @@ shop typeOf Product {
   whole: nothing is merged. A site that needs one name more writes the whole list, `required: [SHOP_NAME, SHOP_PASSWORD, SHOP_REGION]`, and one
   that does without the password states both lists, `required: [SHOP_NAME]` and `secret: []`. A site that states nothing is `a: {}`.
 - **Two keys protect, and a site that states them has to state the protection too.** A site that adds a secret with
-  `required: [SHOP_NAME, SHOP_PASSWORD, SHOP_KEY]` and `secret: [SHOP_KEY]` makes `SHOP_PASSWORD` a plain value there: write `secret: [SHOP_KEY, SHOP_PASSWORD]`. And `proxy: { host: ..., port: ... }` at a site has no login, also when the
-  environment's `proxy:` has one: write the `login:` again in the site's. `support environments` says what fell away (`no longer secret: SHOP_PASSWORD`,
-  `without the login of prod`), and so does `deploy up` of that site.
-- **Two sites on one carrier need a `stack:` each**, or both name the environment's one stack.
+  `required: [SHOP_NAME, SHOP_PASSWORD, SHOP_KEY]` and `secret: [SHOP_KEY]` makes `SHOP_PASSWORD` a plain value there: write `secret: [SHOP_KEY, SHOP_PASSWORD]`. And `proxy: { host: ..., port: ... }` at a site has no
+  `login:`, no `networks:` and no `https:`, also when the environment's `proxy:` has them: write them again in the site's.
+  `support environments` says what fell away (`no longer secret: SHOP_PASSWORD`, `without the login of prod`), and so do `deploy up` of that
+  site and `build:library` when it packs it.
+- **Two sites on one carrier need a `stack:` each**; `deploy up` refuses the second one otherwise.
 - **A name YAML reads as something else is quoted**, `"no":`, `"010":` or `"1.10":`; without the quotes it is refused.
 - **`prod` alone is refused** with the list of its sites, also when there is only one, so that a second site breaks no script.
   There is no line that runs on all of them.

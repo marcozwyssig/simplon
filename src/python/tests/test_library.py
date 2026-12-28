@@ -387,3 +387,19 @@ def test_a_derived_release_publishes_the_library_under_its_version():
     # assert: the version is handed to it, and a rehearsal does not publish
     (job, step), = [(job, step) for job in jobs.values() for step in job["steps"] if "library-push" in str(step.get("run"))]
     assert "--tag" in step["run"] and "dry_run" in str(step.get("if")) and job["permissions"]["packages"] == "write"
+
+
+def test_packing_says_what_fell_away_at_a_site_it_packs_and_at_no_other(product, capsys):
+    # arrange: both sites lose the secret, and one of them is packed
+    data = document()
+    prod = data["cd"]["environments"]["prod"]
+    own = {"secret": []}
+    data["cd"]["environments"]["prod"] = {**prod, "sites": {"a": own, "b": own}}
+    data["cd"]["default"] = "prod-a"
+    product(data)
+    # act
+    rc = build(environments=["prod-a"])
+    # assert: whoever deploys from the library cannot see it, and who packs it can change it
+    said = capsys.readouterr().err
+    assert rc == 0 and said.count("warning: prod-a states a key itself, and so it is no longer secret: SHOP_PASSWORD") == 1
+    assert "prod-b" not in said

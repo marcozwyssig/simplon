@@ -739,7 +739,7 @@ def _sites_of(declared) -> dict[str, dict[str, Mapping]]:
 
 def fell_away(document: Mapping) -> dict[str, tuple[str, ...]]:
     """Per site what protected it at its environment and no longer does, because a key it states replaces the whole
-    value (si#1419): a value sent as a secret that is now a plain one, and the login before its name."""
+    value (si#1419): a value sent as a secret that is now a plain one, and of its name the login, the networks and HTTPS."""
     declared, unfolded = document["cd"]["environments"] if sites(document) else {}, matrix_section(document)["environments"]
     found: dict[str, tuple[str, ...]] = {}
     for environment, held in sites(document).items():
@@ -749,22 +749,33 @@ def fell_away(document: Mapping) -> dict[str, tuple[str, ...]]:
             sent = _listed(spec, "required") + _listed(spec, "optional")
             plain = [one for one in _listed(common, "secret") if one in sent and one not in _listed(spec, "secret")]
             said = [f"no longer secret: {', '.join(plain)}"] if plain else []
-            if _has_login(common) and spec.get("proxy") and not _has_login(spec):
-                said.append(f"without the login of {environment}")
+            before, now = _protects(common), _protects(spec)
+            if spec.get("proxy"):       # without a name there is nothing to protect
+                said += [f"without the {what} of {environment}" for what in before if what not in now]
             if said:
                 found[full] = tuple(said)
     return found
 
 
-def _listed(spec: Mapping, key: str) -> list:
-    """A list as written; what is none is refused where the environment is read, not here."""
+def said_to_fall_away(name: str, document: Mapping) -> str:
+    """`fell_away` of one environment as a sentence, or "" where nothing did."""
+    said = fell_away(document).get(name)
+    return f"{name} states a key itself, and so it is {' and '.join(said)}" if said else ""
+
+
+def _listed(spec: Mapping, key: str) -> list[str]:
+    """The names of a list as `_names` reads them; what is no list is refused there, not here."""
     value = spec.get(key)
-    return value if isinstance(value, list) else []
+    return [str(one).strip() for one in value] if isinstance(value, list) else []
 
 
-def _has_login(spec: Mapping) -> bool:
+def _protects(spec: Mapping) -> list[str]:
+    """What stands before the name of an environment."""
     proxy = spec.get("proxy")
-    return isinstance(proxy, Mapping) and "login" in proxy
+    if not isinstance(proxy, Mapping):
+        return []
+    held = {"login": proxy.get("login"), "networks": proxy.get("networks"), "HTTPS": proxy.get("https") or proxy.get("https_port")}
+    return [what for what, value in held.items() if value]
 
 
 def one_of_its_sites(name: str, document: Mapping) -> str:
@@ -827,7 +838,7 @@ def parse_data(data: Mapping[str, object],
         unknown = [] if not taken else sorted(str(k) for k in spec if str(k) not in taken)
         if unknown:
             environment, own = stated.get(name, (name, {}))
-            common = [key for key in unknown if key not in own]     # of the environment, where no site has to look for it
+            common = [key for key in unknown if key not in {str(one) for one in own}]     # of the environment, where no site has to look for it
             where, wrong = (environment, common) if common else (name, unknown)
             raise ValueError(
                 f"environment '{where}': does not take {', '.join(wrong)} - an environment takes "

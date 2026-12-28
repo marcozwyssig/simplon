@@ -93,13 +93,15 @@ def test_an_environment_with_sites_whose_name_is_no_text_is_refused():
 
 def test_a_wrong_key_is_named_where_it_stands():
     # arrange
-    common, own = _document({"a": {}}), _document({"a": {"carier": "x"}})
+    common, own, no_text = _document({"a": {}}), _document({"a": {"carier": "x"}}), _document({"a": {1: "x"}})
     common["cd"]["environments"]["prod"]["carier"] = "x"
     # act
     with pytest.raises(ValueError) as at_the_environment:
         environments.parse_data(common)
     with pytest.raises(ValueError) as at_the_site:
         environments.parse_data(own)
+    with pytest.raises(ValueError, match="environment 'prod-a': does not take 1 "):
+        environments.parse_data(no_text)
     # assert: only an environment takes `sites:`
     assert "environment 'prod': does not take carier" in str(at_the_environment.value)
     assert "and `sites:`" in str(at_the_environment.value) and "`sites:`" not in str(at_the_site.value)
@@ -186,7 +188,8 @@ def test_a_rollout_to_the_environment_hears_its_sites():
 
 # --- what a site loses by stating a key itself ---------------------------------------------------------------------
 
-LOGIN = {"host": "shop.example.org", "port": 8080, "login": {"path": "/login"}}
+NAME = {"host": "shop.example.org", "port": 8080}
+LOGIN = {**NAME, "login": {"path": "/login"}}
 
 
 @pytest.mark.parametrize("common, own, said", [
@@ -195,6 +198,13 @@ LOGIN = {"host": "shop.example.org", "port": 8080, "login": {"path": "/login"}}
     ({"required": ["KEY", "WORD"], "secret": ["WORD"]}, {"required": ["KEY"], "secret": []}, ()),
     ({"required": ["WORD"], "secret": ["WORD"]}, {"carrier": "box"}, ()),
     ({"proxy": LOGIN}, {"proxy": {"host": "b.example.org", "port": 8080}}, ("without the login of prod",)),
+    ({"proxy": {**NAME, "networks": ["10.0.0.0/24"]}}, {"proxy": NAME}, ("without the networks of prod",)),
+    ({"proxy": {**NAME, "networks": ["10.0.0.0/24"]}}, {"proxy": {**NAME, "networks": ["10.1.0.0/24"]}}, ()),
+    ({"proxy": {**NAME, "https": True}}, {"proxy": NAME}, ("without the HTTPS of prod",)),
+    ({"proxy": {"host": "shop.example.org", "https_port": 8443}}, {"proxy": NAME}, ("without the HTTPS of prod",)),
+    ({"proxy": {**NAME, "https": True}}, {"proxy": {"host": "b.example.org", "https_port": 8443}}, ()),
+    ({"required": ["WORD "], "secret": [" WORD"]}, {"secret": ["WORD"]}, ()),
+    ({"required": ["WORD "], "secret": [" WORD"]}, {"secret": []}, ("no longer secret: WORD",)),
     ({"proxy": LOGIN}, {"proxy": {**LOGIN, "host": "b.example.org"}}, ()),
     ({"proxy": LOGIN}, {"proxy": None}, ()),
     ({"proxy": LOGIN}, {}, ()),

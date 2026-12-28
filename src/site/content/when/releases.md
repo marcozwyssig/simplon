@@ -39,7 +39,8 @@ This is M4.7.
 - **An environment may have several sites** (si#1419): `sites:` under it says what differs per place, and the rest is written once. Each
   site is an environment of its own, such as `prod-a`, and `prod` alone is refused with the list
   ([how, and the steps of the move](../../how/manifest/#an-environment-with-several-sites)). A stack that was deployed as `prod-a` before is still
-  updated by the same command. `support environments` says which keys a site states itself.
+  updated by the same command. `support environments` says which keys a site states itself,
+  and which protection of its environment it lost by that.
 
 ## 0.97.0
 
