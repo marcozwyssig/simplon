@@ -5,10 +5,9 @@ own: full of what `pytest`, `pip` and this kernel left there, it stops every lat
 
 CONSERVATIVE BY RULE, because on a machine with several runners somebody else's work lies beside this job's. An entry
 goes only when it is a DIRECTORY of this user, carries a name of a tool in `KNOWN`, and nothing at any depth in it was
-touched for a day. An entry with a git checkout in it is somebody's work whatever its name (but for
-pytest's runs, which pytest made itself), and one with a mount in it
-holds what lies elsewhere: both stay whole, and are said. Everything else stays too, and the largest of it is named, so
-a person can decide. No link is followed or removed, and no plain file: it may be a lock a run holds
+touched for a day. An entry with a git checkout in it is somebody's work whatever its name (but for `OWN_CHECKOUTS`),
+and one with a mount in it holds what lies elsewhere: both stay whole, and are said. Everything else stays too, and the
+largest of it is named, so a person can decide. No link is followed or removed, and no plain file: it may be a lock a run holds
 (`tasks.image.BUILDER_LOCK` is one), and with a second file under its name two builds would no longer wait for each
 other.
 """
@@ -29,6 +28,9 @@ KNOWN = ("pytest-of-*", "pip-*", "simplon-*", "change-pr-*", "test-wheel-*")
 #: pytest keeps all runs of a user in one directory, which every run touches, so its runs are judged one by one and the
 #: directory itself stays.
 PER_RUN, RUN = "pytest-of-*", "pytest-*"
+#: Where a git checkout is no sign of somebody's work: tests make repositories in pytest's runs, and `tasks.changepr`
+#: works in a worktree of its own.
+OWN_CHECKOUTS = (PER_RUN, "change-pr-*")
 OLDER_THAN_S = 24 * 3600
 #: How many of the entries nobody knows are named.
 NAMED = 5
@@ -92,7 +94,7 @@ def measure(path: Path) -> Entry:
             with os.scandir(where) as inside:
                 for child in inside:
                     if child.name == ".git":
-                        keep = keep or CHECKOUT   # a mount weighs more: it holds for pytest's runs too
+                        keep = keep or CHECKOUT   # a mount weighs more: it holds for `OWN_CHECKOUTS` too
                     try:
                         todo.append((child.path, child.stat(follow_symlinks=False)))
                     except FileNotFoundError:
@@ -148,8 +150,7 @@ def clean(directory: Path, *, now: float, older_than_s: float = OLDER_THAN_S) ->
             entry = _measured(old) if _own(old) and old.is_dir() else None
             if entry is None or now - entry.newest < older_than_s:
                 continue
-            # pytest made its runs itself, and a repository in one is a test's.
-            if entry.keep and not (entry.keep == CHECKOUT and fnmatch(path.name, PER_RUN)):
+            if entry.keep and not (entry.keep == CHECKOUT and any(fnmatch(path.name, own) for own in OWN_CHECKOUTS)):
                 left.append((str(old), entry.keep))
             elif reason := entry.unread or _remove(old):
                 failed.append((str(old), reason))

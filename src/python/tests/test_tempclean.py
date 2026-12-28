@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import os
+import subprocess
 import time
 from fnmatch import fnmatch
 from pathlib import Path
@@ -249,6 +250,22 @@ def test_a_pytest_run_with_a_checkout_in_it_goes(tmp_path):
     (run / "deep" / ".git").mkdir()
     done = _clean(tmp_path)
     assert not run.exists() and done.removed == 1 and done.left == []
+
+
+def test_a_left_over_worktree_of_the_kernels_own_change_goes_and_its_repository_stays(tmp_path):
+    """`changepr` works in a `git worktree add`, which always has a `.git` file."""
+    repo, temp = tmp_path / "repo", tmp_path / "temp"
+    temp.mkdir()
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", str(repo)]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "one"], check=True)
+    tree = temp / "change-pr-x"
+    subprocess.run([*git, "worktree", "add", "-q", "--detach", str(tree)], check=True)
+    assert (tree / ".git").is_file()
+    assert _clean(temp, ahead=0).removed == 0 and tree.exists()   # the age holds for it as well
+    done = _clean(temp)
+    assert not tree.exists() and done.removed == 1 and done.left == []
+    assert (repo / ".git" / "HEAD").exists()
 
 
 def test_a_pytest_run_with_a_checkout_and_another_disk_in_it_stays(tmp_path, monkeypatch):
