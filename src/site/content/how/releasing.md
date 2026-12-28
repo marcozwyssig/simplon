@@ -782,6 +782,12 @@ answer for a file, nothing is uploaded, because that file may hold other bytes: 
 different is worth a look before the next version: the message gives both sizes, and an empty body or a login page is
 not the registry's file.
 
+**A registry that does not answer once does not end the release** (si#1434). `release:maven`, `release:nuget`, `release:open-vsx`,
+`vcs:maven-pin` and the Homebrew steps that read PyPI ask again for what they read when no answer came, or a 429, 502, 503 or 504: up to three times more, after 5,
+15 and 30 seconds, each with a line of its own. A `Retry-After` is kept to, up to 60 seconds. Every other answer stands at once, a 401, 403
+or 404 above all. A registry that is down costs about three minutes, because the reading stops at the first file it gives no answer for,
+and one comparison loses about ten minutes at most over all its files. What asks through `oras`, `docker` or GitHub's API is asked as before.
+
 This works because a pack is reproducible: a re-run of the job packs again. Measured on 2026-12-22 with Gradle 9.7.1,
 two fresh checkouts each: every file the release uploads was byte-identical, for a small composite with a plugin
 marker and for firn's own modules. The module's `maven-metadata.xml` differed, by its timestamp, and is never

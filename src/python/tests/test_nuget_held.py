@@ -74,7 +74,7 @@ def feed(monkeypatch):
     def _get(url, token):
         assert token == TOKEN
         asked.append(url)
-        return answers.get(url.rsplit("/", 1)[-1], (404, b""))
+        return maven.askagain.Answer(*answers.get(url.rsplit("/", 1)[-1], (404, b"")))
     monkeypatch.setattr(maven, "_get", _get)
     return answers
 
@@ -270,7 +270,7 @@ def test_a_404_to_a_token_the_feed_does_not_know_is_red_on_a_rehearsal_and_a_war
     assert pushes == [RELATIVE]
 
 
-@pytest.mark.parametrize("answer, said", [((0, b""), "no answer to a search"), ((500, b""), "HTTP 500 to a search")])
+@pytest.mark.parametrize("answer, said", [((0, b""), "no answer in 4 attempts over 0 s to a search"), ((500, b""), "HTTP 500 to a search")])
 @pytest.mark.parametrize("dry_run", [False, True])
 def test_a_404_and_then_no_answer_about_the_token_is_red_and_pushes_nothing(pushes, feed, capsys, answer, said, dry_run):
     feed[SEARCH] = answer

@@ -98,7 +98,7 @@ def test_docker_argv_points_gradle_at_a_home_inside_the_mounted_tree(_publishabl
 
 def test_verify_reports_every_module_it_found(monkeypatch):
     # arrange: both POMs answer 200
-    monkeypatch.setattr(maven, "_status", lambda url, token: 200)
+    monkeypatch.setattr(maven, "_get", lambda url, token: maven.askagain.Answer(200))
 
     # act
     state, missing = maven.verify("maven.pkg.github.com/o/r", "g.h", ["core", "model"], "1.0", "t")
@@ -109,7 +109,7 @@ def test_verify_reports_every_module_it_found(monkeypatch):
 
 def test_verify_names_the_modules_that_are_not_there(monkeypatch):
     # arrange: one 200, one 404
-    monkeypatch.setattr(maven, "_status", lambda url, token: 404 if "model" in url else 200)
+    monkeypatch.setattr(maven, "_get", lambda url, token: maven.askagain.Answer(404 if "model" in url else 200))
 
     # act
     state, missing = maven.verify("maven.pkg.github.com/o/r", "g.h", ["core", "model"], "1.0", "t")
@@ -123,7 +123,7 @@ def test_verify_says_it_could_not_ask_rather_than_reporting_absence(monkeypatch)
     # arrange: the registry answered 401 - which is not "the jar is missing", it is "we were not allowed
     # to look". si#327's lesson: an outcome that cannot tell "nothing to do" from "failed" is a bug, and
     # here the third value is what keeps a scope problem from being reported as a failed publish.
-    monkeypatch.setattr(maven, "_status", lambda url, token: 401)
+    monkeypatch.setattr(maven, "_get", lambda url, token: maven.askagain.Answer(401))
 
     # act
     state, missing = maven.verify("maven.pkg.github.com/o/r", "g.h", ["core"], "1.0", "t")
@@ -219,7 +219,7 @@ def test_pack_refuses_a_declared_task_before_docker_is_touched(monkeypatch, tmp_
 def test_verify_refuses_to_report_on_nothing(monkeypatch):
     # arrange: si#341's measurement - a registry that holds nothing, and no modules to ask about. The loop
     # would find nothing to disagree with and say PRESENT: a read-back that checked nothing, reported green.
-    monkeypatch.setattr(maven, "_status", lambda url, token: 404)
+    monkeypatch.setattr(maven, "_get", lambda url, token: maven.askagain.Answer(404))
 
     # act / assert: the function that makes the claim refuses, rather than relying on `_modules` upstream
     with pytest.raises(ValueError, match="checked nothing"):
@@ -1038,7 +1038,7 @@ def test_a_jar_staged_beside_a_marker_after_the_test_is_refused(_publishable, tm
 def test_verify_and_staged_reach_the_marker_under_its_own_group(tmp_path, monkeypatch):
     # arrange
     asked: list = []
-    monkeypatch.setattr(maven, "_status", lambda url, token: asked.append(url) or 404)
+    monkeypatch.setattr(maven, "_get", lambda url, token: maven.askagain.Answer(asked.append(url) or 404))
 
     # act
     state, missing = maven.verify("maven.pkg.github.com/o/r", "g.h", ["core"], "1.0", "t", markers=("a.b",))
@@ -1599,7 +1599,7 @@ def test_a_comparison_cut_short_over_files_already_there_uploads_nothing(_packag
     # assert
     assert rc == 1
     assert _packages.puts == []
-    assert "core-1.0.pom (HTTP 503)" in capsys.readouterr().err
+    assert "core-1.0.pom (HTTP 503 in 4 attempts over" in capsys.readouterr().err
 
 
 def test_a_rehearsal_over_a_partial_upload_lists_only_what_is_missing(_packages, capsys):
@@ -1623,7 +1623,7 @@ def test_a_rehearsal_over_a_partial_upload_lists_only_what_is_missing(_packages,
 
 def test_the_metadata_the_registry_rewrites_is_not_compared(monkeypatch):
     # arrange: a version directory's own metadata, which the registry holds in its own words
-    monkeypatch.setattr(maven, "_get", lambda url, token: (200, b"x"))
+    monkeypatch.setattr(maven, "_get", lambda url, token: maven.askagain.Answer(200, b"x"))
     metadata = ("g/h/core/1.0/maven-metadata.xml", b"staged")
 
     # act
@@ -1643,4 +1643,4 @@ def test_an_answer_cut_short_is_no_answer(monkeypatch):
     monkeypatch.setattr(maven.urllib.request, "urlopen", lambda *a, **k: _Cut())
 
     # act / assert
-    assert maven._get("https://maven.pkg.github.com/o/r/x", "t") == (0, b"")
+    assert maven._get("https://maven.pkg.github.com/o/r/x", "t") == maven.askagain.Answer(0)

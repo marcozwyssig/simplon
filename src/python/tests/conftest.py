@@ -85,6 +85,13 @@ def _a_unit_test_runs_on_a_machine_that_needs_no_limit(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _a_registry_that_does_not_answer_costs_a_test_no_time(monkeypatch):
+    """A read without an answer is asked again after a pause (si#1434). The test that is about the pauses sets them."""
+    from simplon.adapters import askagain
+    monkeypatch.setattr(askagain, "PAUSES", (0.0, 0.0, 0.0))
+
+
+@pytest.fixture(autouse=True)
 def _no_product_context_outlives_its_test():
     """The registered product is process state too (si#1326): one a test registers decided what a later test read, so
     a test that forgot its own was green or red by its neighbours. What an import at the head of a test module

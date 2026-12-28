@@ -92,8 +92,8 @@ def sent(monkeypatch):
     """Every package handed to the upload, by its reference, with nothing sent (`test_nuget_push.py` sends)."""
     seen: list = []
     index = b'{"resources":[{"@id":"https://nuget.pkg.github.com/marcozwyssig","@type":"PackagePublish/2.0.0"}]}'
-    monkeypatch.setattr(maven, "_get", lambda url, token: (200, index) if url.endswith("/index.json") else
-                        (200 if "/query?" in url else 404, b""))
+    monkeypatch.setattr(maven, "_get", lambda url, token: maven.askagain.Answer(200, index) if url.endswith("/index.json")
+                        else maven.askagain.Answer(200 if "/query?" in url else 404))
     monkeypatch.setattr(nuget, "_publish", lambda registry, address, package, version, token:
                         seen.append(package.reference) or 0)
     return seen

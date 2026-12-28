@@ -61,6 +61,9 @@ This is M4.5 (work across repositories).
 - **A tool's container may use what its machine has, and not what the host has** (si#1428). On an LXC of 12 GB it was shown 96 GB. When
   memory runs out in it, the run usually says so and names the limit, instead of only ending with 137. A docker that cannot limit memory is named
   once, and the run goes on.
+- **A release no longer ends when a package registry does not answer once** (si#1434). What `release:maven`, `release:nuget`, `release:open-vsx`,
+  `vcs:maven-pin` and the Homebrew steps read is asked for again, up to three times, and the message says how often and for how long
+  ([how](../../how/releasing/)).
 
 ## 0.96.0
 

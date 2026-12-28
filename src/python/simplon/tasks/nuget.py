@@ -126,7 +126,7 @@ from xml.sax.saxutils import quoteattr
 from simplon.manifest import artifactsection, context, outputs
 from simplon.manifest import results as results_mod
 from simplon.model import artifactschema
-from simplon.adapters import docker, githubpackages, hostpath
+from simplon.adapters import askagain, docker, githubpackages, hostpath
 from simplon.kernel import log, secrets
 from simplon.kernel.run import stream
 from simplon.tasks import buildcopy
@@ -633,22 +633,31 @@ MAY_NOT_READ = "may-not-read"
 UNKNOWN = "unknown"
 
 
-def on_feed(registry: str, package: Package, version: str, token: str) -> tuple[str, str]:
-    """What the feed holds for `package`, as one of the five states above, and what to say about it."""
+def on_feed(registry: str, package: Package, version: str, token: str,
+            patience: askagain.Patience | None = None) -> tuple[str, str]:
+    """What the feed holds for `package`, as one of the five states above, and what to say about it. With `patience` a question
+    without an answer is asked again (si#1434); `_read_back` has waits of its own and asks once."""
     # Imported here: `tasks.maven` imports this module at its top. Its `_get` keeps the token off the redirect.
     from simplon.tasks.maven import _get
-    status, there = _get(package_url(registry, package.id, version), token)
+
+    def ask(url: str, what: str) -> tuple[int, bytes, str]:
+        if patience is not None:
+            return patience.ask(what, lambda: _get(url, token))
+        once = _get(url, token)
+        return once[0], once[1], f"HTTP {once[0]}" if once[0] else "no answer"
+
+    status, there, answered = ask(package_url(registry, package.id, version), package.reference)
     if status == 404:
         # Only an answer if the feed knows the token: an invalid one gets 404 here as well (the module head).
-        status, _ = _get(search_url(registry), token)
+        status, _, answered = ask(search_url(registry), "a search")
         if 200 <= status < 300:
             return ABSENT, ""
-        said = f"404 for the package, and {f'HTTP {status}' if status else 'no answer'} to a search with the same token"
+        said = f"404 for the package, and {answered} to a search with the same token"
         return (MAY_NOT_READ if status in (401, 403) else UNKNOWN), said
     if status in (401, 403):
         return MAY_NOT_READ, f"HTTP {status}"
     if not 200 <= status < 300:
-        return UNKNOWN, f"HTTP {status}" if status else "no answer"
+        return UNKNOWN, answered
     held = contents(there)
     if held is None:
         return UNKNOWN, f"HTTP {status} with {len(there)} bytes that are no package"
@@ -697,11 +706,12 @@ def publish_address(index: bytes, registry: str) -> tuple[str, str]:
 def _publish_address(registry: str, token: str) -> tuple[str, str]:
     """`publish_address` of the feed `registry` names, asked now."""
     from simplon.tasks.maven import _get        # as in `on_feed`
-    status, index = _get(index_url(registry), token)
+    patience = askagain.Patience()
+    status, index, _ = patience.ask("the feed's service index", lambda: _get(index_url(registry), token))
     if 200 <= status < 300:
         return publish_address(index, registry)
     advice = "\n" + githubpackages.scope_advice() if status in (401, 403) else ""
-    return "", f"its service index answered {f'HTTP {status}' if status else 'nothing'}{advice}"
+    return "", f"its service index answered {f'HTTP {status}' if status else 'nothing'}{patience.tried}{advice}"
 
 
 class _Upload(http.client.HTTPSConnection):
@@ -875,7 +885,8 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
         return 1
 
     token = githubpackages.token()
-    asked = [(package, *on_feed(registry, package, resolved, token)) for package in packages]
+    patience = askagain.Patience()
+    asked = [(package, *on_feed(registry, package, resolved, token, patience)) for package in packages]
     differ = [f"{package.reference}\n    {said}" for package, state, said in asked if state == DIFFERENT]
     if differ:
         log.error(f"{feed} already holds {resolved} with other content than the tested package, so nothing was "

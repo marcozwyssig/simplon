@@ -40,6 +40,7 @@ from urllib.parse import urljoin
 
 # si#1122: the default server and the scheme rule live with the manifest's reader of `open_vsx:`, one layer down,
 # so the load holds a manifest's URL to the same rule this module holds every fetch to.
+from simplon.adapters import askagain
 from simplon.manifest.vsixregistry import REGISTRY, scheme_fault
 
 
@@ -92,11 +93,18 @@ def _get(url: str, timeout: float) -> tuple[int, bytes]:
         raise
 
 
-def lookup(namespace: str, name: str, version: str, *, registry: str = REGISTRY, timeout: float = 20) -> Lookup:
+def lookup(namespace: str, name: str, version: str, *, registry: str = REGISTRY, timeout: float = 20,
+           patience: askagain.Patience | None = None) -> Lookup:
+    """What the registry holds. With `patience` a question without an answer is asked again (si#1434); `visible` polls and asks once."""
+    def ask(url: str) -> tuple[int, bytes]:
+        _check_scheme(url)      # a fault of the address is no missing answer
+        return _get(url, timeout) if patience is None else patience.ask_urllib(url, lambda: _get(url, timeout))
+
+    tried = patience or askagain.Patience()
     url = f"{registry.rstrip('/')}/api/{namespace}/{name}/{version}"
     digest_url = url
     try:
-        status, body = _get(url, timeout)
+        status, body = ask(url)
         if status == 404:
             return Lookup(State.ABSENT)
         if status != 200:
@@ -107,7 +115,7 @@ def lookup(namespace: str, name: str, version: str, *, registry: str = REGISTRY,
         if not isinstance(named, str) or not named:
             return _unknown(f"{url} answered 200 but its JSON names no files.sha256 URL")
         digest_url = named
-        status, body = _get(digest_url, timeout)
+        status, body = ask(digest_url)
         if status != 200:
             return _unknown(f"{digest_url} (files.sha256 of {url}) answered HTTP {status}, expected 200")
         text = body.decode("ascii", errors="replace").strip()
@@ -117,11 +125,11 @@ def lookup(namespace: str, name: str, version: str, *, registry: str = REGISTRY,
         return Lookup(State.PRESENT, sha256=text.lower())
     except urllib.error.HTTPError as err:
         if digest_url != url:  # the digest hop: a 404 there is no "absent", only the metadata URL's is
-            return _unknown(f"{digest_url} (files.sha256 of {url}) answered HTTP {err.code}, expected 200")
-        return _unknown(f"{digest_url} answered HTTP {err.code}, expected 200 or 404")
+            return _unknown(f"{digest_url} (files.sha256 of {url}) answered HTTP {err.code}{tried.tried}, expected 200")
+        return _unknown(f"{digest_url} answered HTTP {err.code}{tried.tried}, expected 200 or 404")
     except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError, AttributeError) as err:
         # URLError and timeouts are OSError; json errors and bad bytes are ValueError.
-        return _unknown(f"{digest_url} could not be read: {type(err).__name__}: {err}")
+        return _unknown(f"{digest_url} could not be read{tried.tried}: {type(err).__name__}: {err}")
 
 
 def visible(
