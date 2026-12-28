@@ -44,7 +44,7 @@ This is M4.5 (work across repositories).
 - **The launcher installs the Python packages by checksum** (si#1403). `requirements.lock` names every package of the orchestrator with its version
   and sha256, for Linux, macOS and Windows with Python 3.11 to 3.15. So two machines with one checkout get the same packages, and one
   with other bytes stops the run, also when it comes from the network's Nexus. A product without the file goes on as before, and the launcher says
-  so when it installs ([how](../../how/what-init-wrote/#the-python-packages-by-checksum)).
+  so when it installs ([how](../../how/what-init-wrote/#the-python-packages-by-checksum)). Its messages show an address without its login.
 - **The newest version of a library comes in through a pull request** (si#1190): `vcs:maven-pin` changes one line of
   `gradle/libs.versions.toml`, by hand or every night
   ([how](../../how/manifest/#a-change-that-comes-in-through-a-pull-request)). The product that uses the library declares it. Only the

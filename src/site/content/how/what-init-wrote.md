@@ -126,6 +126,9 @@ the lock and run the command.
   version, since it is what writes the lock. The next command installs again, by checksum. A comment or an empty line is no change.
 - **Without a lock it installs by version, as before**, and says so in one line when it installs.
 
+An index in `requirements.txt` whose address holds a login or a query is not locked, since the lock would repeat it. Name the login
+as `${NAME}` there (`https://bot:${NAME}@...`), which pip reads from the environment.
+
 Two launchers started at once in one checkout, when an install is due, can get in each other's way, and one of them then fails with
 an error; the next run is right.
 

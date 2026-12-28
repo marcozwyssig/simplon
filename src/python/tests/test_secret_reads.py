@@ -736,8 +736,10 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.modelmigrate", "_shortened"): _GENERATED,
     ("simplon.tasks.modelmigrate", "_write"): _GENERATED,
     ("simplon.tasks.maven", "pack"): _GENERATED,
-    # si#1403: the lines of the product's own requirements.txt, package names, checksums and pip's answer about them
+    # si#1403: package names, checksums, pip's answer without a login, and the index lines of requirements.txt, which are
+    # refused when an address in them holds a login or a query
     ("simplon.tasks.pythonlock", "bring_up_to_date"): _GENERATED,
+    # what pip reads for one run, in a directory of its own that is removed: the lines of the product's own files
     ("simplon.tasks.pythonlock", "render"): _GENERATED,
     ("simplon.tasks.migrate", "migrate"): _GENERATED,
     ("simplon.tasks.nuget", "_env_file"): _HANDOVER,

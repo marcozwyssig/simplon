@@ -203,6 +203,62 @@ def test_what_has_no_checksum_leaves_a_product_as_it_was(index, few, product, li
     assert (product / BLOCK / "requirements.lock").exists() is there
 
 
+@pytest.mark.parametrize(("line", "shown"), [
+    ("aa @ https://bot:s3cret@example.org/aa-1.0.whl", "`aa @ https://example.org/aa-1.0.whl`"),
+    ("aa @ https://s3cret@example.org/aa-1.0.whl", "`aa @ https://example.org/aa-1.0.whl`"),
+    ("aa @ https://bot:s3/cret@example.org/aa-1.0.whl", "`aa @ https://example.org/aa-1.0.whl`"),
+    ("aa @ https://bot:s3@cret@example.org/aa-1.0.whl", "`aa @ https://example.org/aa-1.0.whl`"),
+    ("aa @ https://example.org/aa-1.0.whl?a=b&token=s3cret", "`aa @ https://example.org/aa-1.0.whl?...`"),
+    ("git+https://bot:s3cret@example.org/x.git@v1", "`git+https://example.org/x.git@v1`"),
+    ("-e git+https://bot:s3cret@example.org/x.git@v1#egg=x", "`-e git+https://example.org/x.git@v1#egg=x`"),
+    ("-r https://bot:s3cret@example.org/r.txt", "`-r https://example.org/r.txt`"),
+    ("-c https://bot:s3cret@example.org:8443/c.txt", "`-c https://example.org:8443/c.txt`"),
+    ("--find-links https://example.org/l?sig=s3cret", "`--find-links https://example.org/l?...`"),
+    ("--index-url https://bot:s3cret@example.org/simple", "`--index-url https://example.org/simple`"),
+    ("--extra-index-url=https://s3cret@example.org/simple", "`--extra-index-url=https://example.org/simple`"),
+    ("-i https://example.org/simple?key=s3cret", "`-i https://example.org/simple?...`")])
+def test_a_message_shows_an_address_without_its_login(product, line, shown, capsys):
+    # arrange
+    _ask(product, f"{line}\n")
+
+    # act
+    rc = _run(product)
+
+    # assert
+    said = _said(capsys)
+    assert rc == 0 and shown in said, said
+    assert "s3" not in said and "cret" not in said and "bot" not in said
+    assert not (product / BLOCK / "requirements.lock").exists()
+
+
+def test_what_pip_says_is_shown_without_a_login(index, few, product, monkeypatch, capsys):
+    # arrange: pip hides a password itself, and not a login that is one word
+    index.add("aa", "1.0")
+    monkeypatch.setenv("PIP_INDEX_URL", index.url.replace("//", "//s3cret@").replace("/simple", "/nowhere?key=s3cret"))
+    index.down = True
+
+    # act
+    rc = _run(product)
+
+    # assert
+    said = _said(capsys)
+    assert rc == 1 and "is not written" in said and "s3cret" not in said, said
+
+
+def test_an_index_whose_login_is_named_and_not_written_is_locked(index, few, product, monkeypatch):
+    # arrange: pip fills such a name in from the environment
+    index.add("aa", "1.0")
+    monkeypatch.setenv("MY_TOKEN", "s3cret")
+    line = f"--index-url {index.url.replace('//', '//bot:${MY_TOKEN}@')}"
+    _ask(product, f"{line}\naa==1.0\n")
+
+    # act
+    rc = _run(product)
+
+    # assert
+    assert rc == 0 and f"\n{line}\n" in _lock(product) and "s3cret" not in _lock(product)
+
+
 @pytest.mark.parametrize("there", [False, True])
 @pytest.mark.parametrize(("line", "page"), [("nowhere==1.0", b""), ("aa==1.0", b'<a href="/forgot">Please sign in</a>'),
                                             ("cc", b"")])

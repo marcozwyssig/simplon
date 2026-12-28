@@ -110,11 +110,31 @@ sys.exit(code)
 """
 
 
-class CannotBeLocked(Exception):
+#: What stands before an address's host: up to the last @ before a slash, or, when a password holds a slash, up to the last @.
+_LOGIN = re.compile(r"(?<=//)(?:[^\s/]*@|[^\s/:]*:(?!\d*/)\S*@)")
+#: The query of an address, also of one without its host, up to what closes a quotation after it.
+_QUERY = re.compile(r"(/[^\s?]*\?)\S+?(?=[`'\",;:)>\]]*(?:\s|$))")
+#: A login pip fills in from the environment: `${TOKEN}@` or `name:${TOKEN}@`. It is written nowhere.
+_NAMED = re.compile(r"(?<=//)(?:[^\s/:@]*:)?\$\{[A-Z0-9_]+\}@")
+
+
+def without_login(text: str) -> str:
+    """`text` with every address in it as it may be shown: a login goes, and so does a query, which can hold one."""
+    return _QUERY.sub(r"\1...", _LOGIN.sub("", text))
+
+
+class _Shown(Exception):
+    """Its text quotes requirements.txt or pip, and is shown."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(without_login(text))
+
+
+class CannotBeLocked(_Shown):
     """These requirements have no such file. The product goes on by version."""
 
 
-class NotResolved(Exception):
+class NotResolved(_Shown):
     """pip gave no answer: the network, or pip itself. It says nothing about the requirements."""
 
 
@@ -178,6 +198,10 @@ def _read(root: Path, path: Path, asked: Asked) -> None:
             # as pip has it: a name with a slash is a path, and one without is asked of the index
             _add_tree(root, value if option.startswith("-") else line, line, asked)
         elif option in _OPTIONS:
+            named = _NAMED.sub("", line)
+            if without_login(named) != named:
+                raise CannotBeLocked(f"{path.name} says `{line}` with a login or a query in the address, which the lock would "
+                                     f"repeat. Name it there as `${{NAME}}`, which pip reads from the environment")
             asked.options.append(line)
         elif option == "--only-binary":
             continue
@@ -234,7 +258,7 @@ def _pip(arguments: list[str], root: Path, environment: Mapping[str, str], into:
         done = subprocess.run(argv, cwd=root, capture_output=True, text=True, errors="replace", timeout=TIMEOUT_S)
     except subprocess.TimeoutExpired:
         raise NotResolved(f"pip gave no answer within {TIMEOUT_S} s") from None
-    said = done.stderr.strip()
+    said = without_login(done.stderr.strip())
     if not into.is_file():
         raise NotResolved(f"pip did not run as it should (exit code {done.returncode}):\n{said}")
     return done.returncode, said, json.loads(into.read_text(encoding="utf-8"))
