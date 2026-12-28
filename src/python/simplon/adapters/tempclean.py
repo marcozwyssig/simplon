@@ -110,7 +110,7 @@ def clean(directory: Path, *, now: float, older_than_s: float = OLDER_THAN_S) ->
         if not _own(path):
             continue
         try:
-            ours = sorted(path.glob(RUN)) if fnmatch(path.name, PER_RUN) else [path]
+            ours = sorted(run for run in path.iterdir() if fnmatch(run.name, RUN)) if fnmatch(path.name, PER_RUN) else [path]
         except OSError as refused:
             failed.append(f"{str(path)!r}: {refused.strerror or refused}")
             continue
