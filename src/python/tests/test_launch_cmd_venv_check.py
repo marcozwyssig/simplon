@@ -21,6 +21,7 @@ WHAT IS MEASURED HERE AND WHAT IS NOT. There is no Windows and no cmd.exe on the
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -312,3 +313,38 @@ def test_the_stamp_the_batch_launcher_writes(tmp_path, how, there):
 
     # assert
     assert {path.name: path.read_text(encoding="utf-8") for path in tmp_path.iterdir()} == there
+
+
+#: cmd.exe cuts a command off at this many characters, after it filled the variables in.
+_CMD_LIMIT = 8191
+
+
+def test_no_line_of_the_batch_launcher_grows_past_what_cmd_takes():
+    """Text only, with every variable filled in: a long checkout path, a long block dir, and every name the container route
+    forwards set on the machine, with a few of the product's own."""
+    # arrange
+    own = tuple(f"DEMO_A_RATHER_LONG_NAME_{n}" for n in range(8))
+    text = bootstrap._render_launcher("a-product-with-a-long-name", "launch.cmd.j2", "deploy/provision/orchestrator", own)
+    values = {"LAUNCH_ROOT": "C:\\" + "d" * 177, "KERNEL_IMAGE": "ghcr.io/" + "i" * 60 + "@sha256:" + "0" * 64}
+
+    def filled(line: str) -> str:
+        return re.sub(r"%(\w+)%", lambda name: values.get(name[1], ""), line)
+
+    # act: the sets in their order, and what `:forward` and `:pass` add to them
+    longest = 0
+    for line in (line.strip() for line in text.splitlines()):
+        if line.startswith("rem "):
+            continue
+        longest = max(longest, len(filled(line)))
+        called = re.fullmatch(r"for %%N in \((.*)\) do call :(forward|pass) %%N", line)
+        if called:
+            to = {"forward": "DOCKER_ENV", "pass": "DOCKER_PASS"}[called[2]]
+            values[to] += "".join(f" -e {name}" for name in filled(called[1]).split())
+        said = re.fullmatch(r'(?:if .*? )?set "(\w+)=(.*)"', line)
+        if said and "%~" not in line and said[1] not in ("LAUNCH_ROOT", "KERNEL_IMAGE"):
+            values[said[1]] = filled(said[2])
+
+    # assert: the variables were filled in, and there is room left
+    assert values["DOCKER_ENV"].count(" -e ") > 20 and values["DOCKER_PASS"].count(" -e ") == len(own)
+    assert longest > max(map(len, text.splitlines())) + 500
+    assert longest <= _CMD_LIMIT, f"the longest line is {longest} characters"
