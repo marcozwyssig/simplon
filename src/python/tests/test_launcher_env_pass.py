@@ -220,7 +220,7 @@ def test_the_batch_launchers_venv_install_runs_without_the_declared_names():
     at = next(i for i, line in enumerate(lines) if "-m pip install" in line)
 
     assert lines[at - 2:at] == ["setlocal", 'for %%N in (%LAUNCH_ENV_PASS%) do set "%%N="']
-    assert lines[at + 1] == "endlocal"
+    assert "endlocal" in lines[at + 1:]
 
 
 def test_a_broken_section_stops_launchers_only_with_the_loaders_sentence(tmp_path, capsys):

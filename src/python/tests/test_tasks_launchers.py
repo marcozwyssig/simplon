@@ -13,7 +13,7 @@ import pytest
 
 from simplon.cli import bootstrap
 from simplon.manifest import context
-from simplon.tasks import launchers
+from simplon.tasks import launchers, pythonlock
 
 
 @pytest.fixture
@@ -23,6 +23,8 @@ def product(tmp_path, monkeypatch):
     assert bootstrap.main(["init", "fooctl", "--dir", str(target)]) == 0
     ctx = context.ProductContext(name="fooctl", root=target, manifest_path=target / "fooctl.yaml")
     monkeypatch.setattr(context, "_current", ctx)
+    monkeypatch.setattr(pythonlock, "render", lambda *_: pytest.fail("asked the network"))
+    monkeypatch.setattr(pythonlock, "fits", lambda *_: True)   # the lock has its own tests, test_tasks_pythonlock
     return ctx
 
 
