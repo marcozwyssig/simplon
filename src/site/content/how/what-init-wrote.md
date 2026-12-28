@@ -112,8 +112,12 @@ the lock and run the command.
 
 **What the launcher does with it**, on both routes, whenever it has something to install:
 
-- **It installs exactly what the lock names.** One package with other bytes, from PyPI, from a `PIP_INDEX_URL` or from the
-  [network's package server](../manifest/#nexus-on-a-carrier---the-networks-package-server), stops the run before anything is installed. pip
+- **It installs exactly what the lock names**, into an empty environment: when the lock is new or changed, the venv is made again,
+  which takes some seconds, and a package the lock no longer names is gone. On the container route that is
+  `build/container/python`. What the kernel image brings itself stays there under it: a package it has in the version the lock names is taken
+  from the image and not loaded, so its checksum is the image's and not the lock's.
+- **It checks each package it loads.** One package with other bytes, from PyPI, from a `PIP_INDEX_URL` or from the
+  [network's package server](../manifest/#nexus-on-a-carrier---the-networks-package-server), stops the run, and none of them is installed. pip
   names the package and both checksums. Do not write the lock again to get past that: find out first where those bytes come from.
 - **A `requirements.txt` that changed without its lock installs nothing**, and the launcher names the command above. So a bot
   that only moves the pin gets a red build and not packages nobody looked at. That command alone still runs then, with packages installed by
@@ -131,6 +135,8 @@ What to know:
 
 - **Wheels only.** pip checks a source package, too, but loads the tools that build it without any checksum. A package that has no
   wheel at all, a `git+https://` line or a direct address leaves a product without a lock, and the command says which line it was.
+- **A name no index lists a file of** is an error and changes nothing: it is misspelled, or what answered was no package index, such as
+  a login page. Two indexes that list one file with different checksums leave a product without a lock.
 - **A platform that lacks a wheel is left out**, and the head of the lock names it. simplon itself has one: Windows on ARM with Python 3.11,
   for which PyYAML has no wheel. Take a newer Python there.
 - **A tree of the checkout** (`-e .`) has no checksum. Its files are in the checkout; what it needs to run and to be built is in the lock.
