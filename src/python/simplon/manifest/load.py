@@ -92,6 +92,9 @@ class Manifest(NamedTuple):
     main_queue: str = ""
     # `ci: trigger:` (si#1058): one of `TRIGGERS`, "" when unwritten, which is `pull_request`.
     trigger: str = ""
+    # si#1437: whether a job on a machine that outlives it starts with the docker probe, which the kernel places in every
+    # product. It installs docker or turns red, so only where the product placed it itself or its CI runs containers.
+    probes_docker: bool = False
 
     def area_of(self, group: str) -> str | None:
         """`ci` or `cd` for a phase group and everything nested under it; None for `support` and its
@@ -832,6 +835,16 @@ def _validation_message(error: ValidationError) -> str:
     return f"{location}: {message}" if location else message
 
 
+def _ci_names_an_image(manifest: Manifest) -> bool:
+    """Whether a command CI runs says it uses docker: an image it runs in (`with: image:`), or an image artifact it
+    makes or takes. What a product's own body does cannot be seen here, so a product whose bodies start containers
+    without saying so places the probe itself."""
+    return any(isinstance(spec, TaskCommand) and spec.unattended is not False and not (spec.ci and spec.ci.skip)
+               and ("image" in spec.with_ or any(port.accepts == "image" for port in spec.ports))
+               for group, members in manifest.commands.items() if manifest.area_of(group) == "ci"
+               for spec in members.values())
+
+
 def load(text: str, *, validate_with: bool = False, catalogue: object = None,
          manifest_path: str | None = None) -> Manifest:
     """Parse a product manifest YAML into a validated Manifest (pure: no import of the impls, no Typer).
@@ -1001,6 +1014,8 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # reject every group any manifest could possibly declare, which is a rule about nothing enforced over
     # everything. The kernel's own catalogue declares all six, so every real product is locked.
     catalogue_tasks = getattr(catalogue, "tasks", {}) or {}
+    asks_for_the_probe = (task.body_identity(runners.DOCKER_PREFLIGHT[1])
+                          in treeform.placed_bodies({"groups": tree}, product_tasks, catalogue_tasks))
     kernel_tree = treeform.yield_shelves(kernel_tree, tree, product_tasks=product_tasks, catalogue_tasks=catalogue_tasks)
     merged = treeform.merge(kernel_tree, tree,
                             product_tasks=product_tasks,
@@ -1116,6 +1131,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
                       generate=generate, areas=areas, sources=declared_sources,
                       prepare=_ci_prepare(data.get("ci"), commands), main_queue=_ci_main_queue(data.get("ci")),
                       trigger=_ci_trigger(data.get("ci")))
+    loaded = loaded._replace(probes_docker=asks_for_the_probe or _ci_names_an_image(loaded))
     ports.check(loaded, artifactsection.declared(data),
                 getattr(catalogue, "kinds", {}) or artifactsection.REFINES,
                 _release_commands(loaded))

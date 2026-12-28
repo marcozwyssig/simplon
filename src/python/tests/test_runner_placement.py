@@ -1,4 +1,4 @@
-"""The two in-job disk commands are the kernel's to place (si#1437): every product has them, a product that placed one
+"""The three in-job commands are the kernel's to place (si#1437): every product has them, a product that placed one
 under a name of its own keeps that name alone, and a name taken by something else is said at load."""
 from __future__ import annotations
 
@@ -47,8 +47,8 @@ def _steps(manifest) -> list[dict]:
     return yaml.safe_load(text)["jobs"]["build"]["steps"]
 
 
-def test_a_product_that_wrote_nothing_has_both_commands():
-    assert _shelf(_load()) == ["disk-cleanup", "disk-preflight"]
+def test_a_product_that_wrote_nothing_has_all_three_commands():
+    assert _shelf(_load()) == ["disk-cleanup", "disk-preflight", "docker-probe"]
 
 
 def test_a_product_that_wrote_nothing_gets_both_steps_on_a_machine_that_outlives_the_job():
@@ -62,12 +62,12 @@ def test_a_product_that_wrote_nothing_gets_both_steps_on_a_machine_that_outlives
 def test_a_product_that_wrote_the_kernels_own_names_has_each_once():
     manifest = _load('        disk-preflight: { task: "runner:disk-preflight" }\n'
                      '        disk-cleanup: { task: "runner:disk-cleanup" }\n')
-    assert _shelf(manifest) == ["disk-cleanup", "disk-preflight"]
+    assert _shelf(manifest) == ["disk-cleanup", "disk-preflight", "docker-probe"]
 
 
 def test_a_product_that_named_one_itself_keeps_its_name_and_gets_no_second_command():
     manifest = _load('        room: { task: "runner:disk-preflight" }\n')
-    assert _shelf(manifest) == ["disk-cleanup", "room"]
+    assert _shelf(manifest) == ["disk-cleanup", "docker-probe", "room"]
     runs = [step.get("run", "") for step in _steps(manifest)]
     assert "exec ./sample.sh support runner room" in runs
     assert not any("disk-preflight" in run for run in runs)
@@ -76,7 +76,7 @@ def test_a_product_that_named_one_itself_keeps_its_name_and_gets_no_second_comma
 def test_a_task_of_the_products_own_over_the_kernels_body_counts_as_its_name():
     manifest = _load("        room: { task: my-room }\n",
                      tasks='  my-room: { impl: "simplon.tasks.cidisk:preflight", help: "Is there room?" }')
-    assert _shelf(manifest) == ["disk-cleanup", "room"]
+    assert _shelf(manifest) == ["disk-cleanup", "docker-probe", "room"]
 
 
 def test_the_name_taken_by_another_body_is_said_at_load():
@@ -87,11 +87,58 @@ def test_the_name_taken_by_another_body_is_said_at_load():
 
 def test_the_name_is_free_once_the_product_placed_the_kernels_task_under_another():
     manifest = _load('        disk-cleanup: { task: suite }\n        give-back: { task: "runner:disk-cleanup" }\n')
-    assert _shelf(manifest) == ["disk-cleanup", "disk-preflight", "give-back"]
+    assert _shelf(manifest) == ["disk-cleanup", "disk-preflight", "docker-probe", "give-back"]
     assert _steps(manifest)[-1]["run"] == "exec ./sample.sh support runner give-back"
+
+
+def _probes(manifest) -> bool:
+    return any("runner docker-" in step.get("run", "") for step in _steps(manifest))
+
+
+_IMAGE = '''    commands:
+      all: { task: suite }
+      lint: { task: "toolchain:run", with: { image: "docker.io/library/busybox:1.36", argv: ["true"] }%s }
+'''
+
+
+def _with_a_container(more: str = "", support: str = ""):
+    text = _PRODUCT.format(support=support, tasks="").replace("    commands:\n      all: { task: suite }\n", _IMAGE % more)
+    return manifest_mod.load(text, catalogue=catalogue_mod.load())
+
+
+def test_a_product_whose_ci_runs_a_container_gets_the_docker_probe_first():
+    runs = [step["run"] for step in _steps(_with_a_container()) if step.get("run", "").startswith("exec")]
+    assert runs[:2] == ["exec ./sample.sh support runner docker-probe", "exec ./sample.sh support runner disk-preflight"]
+
+
+def test_a_product_that_names_no_image_gets_no_probe_so_a_machine_without_docker_stays_green():
+    """The probe installs docker or turns red, and a job that needs none must meet neither."""
+    manifest = _load()
+    assert "docker-probe" in _shelf(manifest)
+    assert not _probes(manifest)
+
+
+def test_a_command_ci_does_not_run_is_no_reason_for_the_probe():
+    assert not _probes(_with_a_container(', ci: { skip: "docker on this machine is not measured" }'))
+
+
+def test_a_product_that_wrote_the_probe_itself_keeps_it_whatever_it_runs():
+    assert _probes(_load('        docker-preflight: { task: "runner:docker-preflight" }\n'))
+
+
+def test_a_bare_docker_preflight_in_a_plan_still_means_the_products_editor_check():
+    support = """support:
+  commands:
+    docker-preflight: { task: "support:docker-preflight" }
+"""
+    text = _PRODUCT.format(support=support, tasks="").replace(
+        "all: { task: suite }", 'one: { task: suite }\n      all: { depends_on: [docker-preflight, one], help: "All" }')
+    manifest = manifest_mod.load(text, catalogue=catalogue_mod.load())
+    assert [node.spec.task for node in manifest.plan_tree_for("all", group="test").leaves()] == [
+        "support:docker-preflight", "suite"]
 
 
 def test_a_refined_help_line_beside_a_second_name_keeps_both():
     """`disk-cleanup: { help: ... }` refines the kernel's command, so taking that away would leave it without a body."""
     manifest = _load('        disk-cleanup: { help: "Tidy up" }\n        tidy: { task: "runner:disk-cleanup" }\n')
-    assert _shelf(manifest) == ["disk-cleanup", "disk-preflight", "tidy"]
+    assert _shelf(manifest) == ["disk-cleanup", "disk-preflight", "docker-probe", "tidy"]

@@ -41,6 +41,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -263,6 +264,19 @@ def _temporary_directory() -> "Path | None":
     return Path(tempfile.gettempdir())
 
 
+def _in_ci() -> bool:
+    """Whether this prints into a GitHub Actions log. There the entries are sizes and counts, without their names."""
+    return os.environ.get("GITHUB_ACTIONS") == "true"
+
+
+def _entries(found: "list[tempclean.Entry]") -> str:
+    """What `found` takes, for the log: with the names on the machine itself, else with the command that shows them."""
+    if not _in_ci():
+        return ", ".join(map(str, found))
+    return (", ".join(entry.amount for entry in found)
+            + f"; `./{context.current().name}.sh {' '.join(sys.argv[1:])}` on the machine itself shows the names")
+
+
 def preflight() -> int:
     """Refuse to start a job on a runner that is too full to finish one: docker's disk, the temporary directory and
     the workspace. Non-zero when one is low."""
@@ -277,7 +291,7 @@ def preflight() -> int:
             log.info(f"what docker holds:\n{(used.out if used.ok else used.err).strip()}")
         for directory in filter(None, (temporary, context.current().root)):
             if found := tempclean.largest(directory):
-                log.info(f"the largest in {directory}: {', '.join(map(str, found))}")
+                log.info(f"the largest in {directory}: {_entries(found)}")
     return rc
 
 
@@ -290,9 +304,9 @@ def cleanup() -> int:
         return rc
     done = tempclean.clean(temporary, now=time.time())
     log.ok(f"{done.removed} left-over entries older than a day removed from {temporary} ({done.freed / 2**20:.0f} MB)")
-    for failed in done.failed:
-        log.warn(f"not removed: {failed}")
+    for which, why in done.failed:
+        log.warn(f"one entry was not removed: {why}" if _in_ci() else f"not removed: {which!r}: {why}")
     if done.unknown:
         log.info(f"the largest entries of {temporary} this command does not know and leaves alone: "
-                 f"{', '.join(map(str, done.unknown))}")
+                 f"{_entries(done.unknown)}")
     return 1 if done.failed else rc

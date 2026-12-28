@@ -2411,22 +2411,29 @@ while the disk preflight stayed green, and the run went thirty steps before it s
 pinned container first, and a refusal names the uid and groups, the socket's uid, gid and mode, the
 `--group-add` gids and the way out."""
 
-#: What the file says INSTEAD when the product has not placed the probe - `DISK_UNPLACED`'s reason.
-DOCKER_UNPLACED = """si#623: a {kind} runner is updated by this account, and an update can take docker
-access away; this job would start with a probe that runs a container - except that this product has not
-placed the command. To get it, place the coordinate (under `support runner`, say) and regenerate:
+#: What the file says INSTEAD where a product put a body of its own under the name - `DISK_UNPLACED`'s reason.
+DOCKER_UNPLACED = """si#623: this job on a {kind} runner would start with a probe that runs a container - except
+that this product runs a body of its own under the name the kernel places it at. To get it, place it under a name
+of its own beside the override and regenerate:
 
-    docker-preflight: {{ task: "{coordinate}" }}"""
+    <name>: {{ task: "{coordinate}" }}"""
+
+#: What the file says where nothing in the manifest says CI uses docker (si#1437, `Manifest.probes_docker`).
+DOCKER_UNUSED = """si#1437: no command CI runs names an image, so this job does not start with the docker probe: it
+would install docker, or turn a job red that needs none."""
 
 
 def _docker_step(job: Job, manifest: Manifest) -> "tuple[Step | None, str]":
-    """`(the probe, the note for the file)` for one job: on the machines the disk steps go to, and on no other."""
+    """`(the probe, the note for the file)` for one job: on the machines the disk steps go to, and on no other, and
+    only for a product that uses docker in CI (`Manifest.probes_docker`)."""
     runner = job.runner
     if runner is None or not runner.disk_persists:
         return None, ""
     placed = _placed(manifest, runners.DOCKER_PREFLIGHT[1])
     if not placed:
         return None, DOCKER_UNPLACED.format(kind=runner.kind, coordinate=runners.DOCKER_PREFLIGHT[0])
+    if not manifest.probes_docker:
+        return None, DOCKER_UNUSED
     return Step(command=placed, note=DOCKER_NOTE), ""
 
 

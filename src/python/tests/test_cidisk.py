@@ -225,7 +225,8 @@ def job(monkeypatch, tmp_path):
     root, temp, said = tmp_path / "work", tmp_path / "temp", []
     root.mkdir(), temp.mkdir()
     monkeypatch.delenv("DELIVERY_ROUTE", raising=False)
-    monkeypatch.setattr(cidisk.context, "current", lambda: SimpleNamespace(root=root))
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(cidisk.context, "current", lambda: SimpleNamespace(root=root, name="sample"))
     monkeypatch.setattr(cidisk.tempfile, "gettempdir", lambda: str(temp))
     monkeypatch.setattr(cidisk.shutil, "which", lambda _: None)
     for level in ("info", "ok", "warn", "error"):
@@ -258,7 +259,7 @@ def test_inside_the_kernel_container_its_own_temporary_directory_is_not_taken_fo
     assert sum("cannot be seen" in line for line in job.said) == 2
 
 
-@pytest.mark.parametrize("docker_rc, failed, rc", [(0, [], 0), (1, [], 1), (0, ["'pip-x': no"], 1)])
+@pytest.mark.parametrize("docker_rc, failed, rc", [(0, [], 0), (1, [], 1), (0, [("pip-x", "no")], 1)])
 def test_the_cleanup_does_both_halves_and_is_red_when_either_was_refused(monkeypatch, job, docker_rc, failed, rc):
     cleaned = []
     monkeypatch.setattr(cidisk.diskguard, "cleanup", lambda: docker_rc)
@@ -266,4 +267,22 @@ def test_the_cleanup_does_both_halves_and_is_red_when_either_was_refused(monkeyp
                         or tempclean.Cleaned(0, 0, failed, []))
     assert cidisk.cleanup() == rc
     assert cleaned == [job.temp]
-    assert [line for line in job.said if line.startswith("warn")] == [f"warn: not removed: {name}" for name in failed]
+    assert [line for line in job.said if line.startswith("warn")] == [f"warn: not removed: {name!r}: {why}" for name, why in failed]
+
+
+def test_in_ci_the_log_holds_sizes_and_counts_and_the_command_that_shows_the_names(monkeypatch, job):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setattr(cidisk.sys, "argv", ["simplon", "support", "runner", "room"])
+    monkeypatch.setattr(cidisk.diskguard, "preflight", lambda *, also: 1)
+    monkeypatch.setattr(cidisk.diskguard, "cleanup", lambda: 0)
+    (job.temp / "a-lot").write_bytes(b"x" * 3 * 2**20)
+    (job.root / "in-the-tree").write_bytes(b"x")
+    cleaned = tempclean.Cleaned(0, 0, [("pytest-of-somebody", "Permission denied")], [tempclean.measure(job.temp / "a-lot")])
+    monkeypatch.setattr(cidisk.tempclean, "clean", lambda directory, *, now: cleaned)
+
+    assert cidisk.preflight() == 1 and cidisk.cleanup() == 1
+
+    printed = "\n".join(job.said)
+    assert not any(name in printed for name in ("a-lot", "in-the-tree", "somebody"))
+    assert printed.count("3 MB, 1 files") == 2 and "Permission denied" in printed
+    assert "`./sample.sh support runner room`" in printed

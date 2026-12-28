@@ -43,13 +43,18 @@ class Entry(NamedTuple):
 
     def __str__(self) -> str:
         # repr: anybody may name a file there, and a line break in the name would write a line of its own into the log
-        return f"{self.name!r} ({self.size / 2**20:.0f} MB, {self.files} files)"
+        return f"{self.name!r} ({self.amount})"
+
+    @property
+    def amount(self) -> str:
+        return f"{self.size / 2**20:.0f} MB, {self.files} files"
 
 
 class Cleaned(NamedTuple):
     removed: int
     freed: int
-    failed: list[str]
+    #: (which, why)
+    failed: list[tuple[str, str]]
     unknown: list[Entry]
 
 
@@ -96,9 +101,9 @@ def clean(directory: Path, *, now: float, older_than_s: float = OLDER_THAN_S) ->
     try:
         paths = sorted(directory.iterdir())
     except OSError as refused:
-        return Cleaned(0, 0, [f"{directory}: {refused.strerror or refused}"], [])
+        return Cleaned(0, 0, [(str(directory), refused.strerror or str(refused))], [])
     removed, freed = 0, 0
-    failed: list[str] = []
+    failed: list[tuple[str, str]] = []
     unknown: list[Entry] = []
     for path in paths:
         if path.is_symlink():
@@ -112,7 +117,7 @@ def clean(directory: Path, *, now: float, older_than_s: float = OLDER_THAN_S) ->
         try:
             ours = sorted(run for run in path.iterdir() if fnmatch(run.name, RUN)) if fnmatch(path.name, PER_RUN) else [path]
         except OSError as refused:
-            failed.append(f"{str(path)!r}: {refused.strerror or refused}")
+            failed.append((str(path), refused.strerror or str(refused)))
             continue
         for old in ours:
             entry = _measured(old) if _own(old) and old.is_dir() else None
@@ -120,7 +125,7 @@ def clean(directory: Path, *, now: float, older_than_s: float = OLDER_THAN_S) ->
                 continue
             reason = entry.unread or _remove(old)
             if reason:
-                failed.append(f"{str(old)!r}: {reason}")
+                failed.append((str(old), reason))
             else:
                 removed, freed = removed + 1, freed + entry.size
     return Cleaned(removed, freed, failed, _largest(unknown))

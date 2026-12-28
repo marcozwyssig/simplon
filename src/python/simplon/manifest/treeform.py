@@ -1219,27 +1219,29 @@ def namespace_shelves(tree: dict) -> dict[str, str]:
     return {namespace: path for namespace, path in NAMESPACE_SHELVES.items() if path in declared}
 
 
+def placed_bodies(node: object, product_tasks: dict, catalogue_tasks: dict) -> "set[str]":
+    """The bodies the commands of a tree node and its subgroups run, as the node itself writes them."""
+    if not isinstance(node, dict):
+        return set()
+    found: set[str] = set()
+    commands, groups = node.get("commands"), node.get("groups")
+    for spec in (commands.values() if isinstance(commands, dict) else ()):
+        if isinstance(spec, dict) and spec.get("task") is not None:
+            found.add(_impl_of(str(spec["task"]), product_tasks, catalogue_tasks))
+    for child in (groups.values() if isinstance(groups, dict) else ()):
+        found |= placed_bodies(child, product_tasks, catalogue_tasks)
+    return found
+
+
 def yield_shelves(kernel: dict, product: dict, *, product_tasks: dict, catalogue_tasks: dict) -> dict:
     """The kernel's tree without the shelf commands (`NAMESPACE_SHELVES`) the product placed under a name of its own.
 
-    si#1437: the kernel places the two in-job disk commands in every product, and products placed them before, under
+    si#1437: the kernel places the in-job commands in every product, and products placed them before, under
     names they chose. Such a product keeps its name and gets no second command. By BODY, not by coordinate, because that
     is how a derived workflow finds the command (`workflowgen._placed`). A command the product only refines (no `task:`)
     stays, or the refinement would have no body.
     """
-    def bodies(node: object) -> "set[str]":
-        if not isinstance(node, dict):
-            return set()
-        found: set[str] = set()
-        commands, groups = node.get("commands"), node.get("groups")
-        for spec in (commands.values() if isinstance(commands, dict) else ()):
-            if isinstance(spec, dict) and spec.get("task") is not None:
-                found.add(_impl_of(str(spec["task"]), product_tasks, catalogue_tasks))
-        for child in (groups.values() if isinstance(groups, dict) else ()):
-            found |= bodies(child)
-        return found
-
-    placed = bodies({"groups": product})
+    placed = placed_bodies({"groups": product}, product_tasks, catalogue_tasks)
     out = dict(kernel)
     for shelf in NAMESPACE_SHELVES.values():
         first, *rest = shelf.split(".")

@@ -199,9 +199,10 @@ support typeOf simplon.pipeline.CatalogueGroup {
   // grant sudo, restart the docker engine or register an emulator are NOT PLACED, and that is si#327's reasoning one
   // level up: no command that changes the host appears in a CLI that did not ask for it. A product that runs CI on
   // its own hosts places the members it needs here (`support runner disk-hygiene`).
-  // THE TWO IN-JOB HALVES ARE PLACED (si#1437): they need no privilege, and the workflows are the kernel's, so the
+  // THE THREE IN-JOB COMMANDS ARE PLACED (si#1437): they need no privilege, and the workflows are the kernel's, so the
   // cleanup around their jobs must not wait for a product to write two lines. Unplaced, a machine ran full with the
-  // comment naming both lines in its workflows. A product that placed one under a name of its own keeps that name
+  // comment naming both lines in its workflows. The docker probe is written only into the jobs of a product whose CI
+  // names an image or that placed it itself (`Manifest.probes_docker`): it installs docker or turns red. A product that placed one under a name of its own keeps that name
   // alone (`treeform.yield_shelves`), and the derived workflows call it by the words the product chose. Not `support ci`: `ci` is already the
   // transparent area over build, test and release. The one nested group a namespace is bound to: a `runner:`
   // task placed outside it is refused (`treeform.NAMESPACE_SHELVES`, the PLACEMENT OR FAMILY rule above).
@@ -213,6 +214,11 @@ support typeOf simplon.pipeline.CatalogueGroup {
     }
     command disk_cleanup typeOf simplon.pipeline.CatalogueCommand {
       task = simplon.catalogue.runner_disk_cleanup
+    }
+    // Not `docker-preflight`: `support docker-preflight` is the editor's check, and a product that places it and names
+    // it bare in a `depends_on:` (firn does) would find the word ambiguous after the kernel bump and not load.
+    command docker_probe typeOf simplon.pipeline.CatalogueCommand {
+      task = simplon.catalogue.runner_docker_preflight
     }
   }
   group git typeOf simplon.pipeline.CatalogueGroup {

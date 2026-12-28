@@ -30,7 +30,7 @@ This is M4.7.
 **What a product has to do:** write the generated files again (`support github workflows`, and `support completion` where the file is
 committed), and nothing else but for three cases:
 
-- A product whose `support runner` has a command `disk-preflight` or `disk-cleanup` that is not the kernel's is refused with the
+- A product whose `support runner` has a command `disk-preflight`, `disk-cleanup` or `docker-probe` that is not the kernel's is refused with the
   way out (si#1437): give it another name, or write `override: true` beside it.
 - `cd: site:` is refused (si#1419). Nothing ever read it: strike it, or write the sites under the environment's `sites:`.
 - A product with a firn model that has a website among its artifacts runs `firn fmt` once: `typeOf simplon.vocabulary.Site` is now
@@ -47,7 +47,8 @@ committed), and nothing else but for three cases:
 - **Every generated workflow cleans up its machine** (si#1437), and the product writes nothing for it. A job on a machine that outlives it
   starts by looking at docker's disk, the temporary directory and the workspace, and ends by giving back what nobody touched for a day
   ([what goes and what stays](../../how/ci-hosts/#the-two-halves-that-run-inside-a-job)). Until now it did so only when the product had placed
-  two commands, and it freed one build cache. Run `support github workflows` after the new pin and commit what it writes.
+  two commands, and it freed one build cache. A disk with less than 15 % of its files (inodes) free now stops the job early, as one without
+  space does. Where a command CI runs names an image, the job also starts by asking whether docker can run a container. Run `support github workflows` after the new pin and commit what it writes.
 
 ## 0.97.0
 

@@ -140,7 +140,7 @@ def test_what_could_not_be_removed_is_named(tmp_path, monkeypatch):
     monkeypatch.setattr(tempclean.shutil, "rmtree", refuse)
     done = _clean(tmp_path)
     assert done.removed == 0
-    assert len(done.failed) == 1 and "pip-unpack-abc" in done.failed[0] and "Permission denied" in done.failed[0]
+    assert len(done.failed) == 1 and "pip-unpack-abc" in done.failed[0][0] and done.failed[0][1] == "Permission denied"
 
 
 def test_an_entry_that_vanishes_meanwhile_is_no_failure(tmp_path, monkeypatch):

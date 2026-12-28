@@ -2366,15 +2366,16 @@ def test_a_github_hosted_job_gets_no_docker_probe(docker_manifest):
     assert runs == ["exec ./sample.sh test all"]
 
 
-def test_a_product_without_the_probe_keeps_its_disk_steps_and_is_told(disk_manifest):
-    # arrange / act: the probe is a separate placement, so a product that placed only the disk pair loses
-    # nothing at the kernel bump - and is told, in the file, what it is not getting
-    text = _render(disk_manifest, _SELF_HOSTED)
+def test_a_product_that_put_its_own_body_under_the_probes_name_keeps_its_disk_steps_and_is_told():
+    # arrange / act: the kernel places the probe too (si#1437), and this product replaced it on purpose
+    manifest = manifest_mod.load(_WITH_DISK_COMMANDS + "        docker-probe: { task: suite, override: true }\n",
+                                 catalogue=catalogue_mod.load())
+    text = _render(manifest, _SELF_HOSTED)
     runs = [s.get("run") for s in yaml.safe_load(text)["jobs"]["build"]["steps"] if "run" in s and not _reaps(s)]
 
     # assert
     assert runs[0] == "exec ./sample.sh support runner disk-preflight"
-    assert 'docker-preflight: { task: "runner:docker-preflight" }' in text
+    assert 'task: "runner:docker-preflight"' in text
 
 
 # --- a manifest step's params: (si#368) ------------------------------------------------------------------

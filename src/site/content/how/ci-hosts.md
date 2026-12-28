@@ -20,9 +20,9 @@ not find commands in its CLI that change who may become root or restart a docker
 
 ## Where they live: `runner:*` under `support runner`
 
-The six tasks on this page are the `runner:*` coordinates (si#1194). Every product has two of them without writing
-anything (si#1437): `support runner disk-preflight` and `support runner disk-cleanup`. A product places the others its
-hosts need beside them:
+The six tasks on this page are the `runner:*` coordinates (si#1194). Every product has three of them without writing
+anything (si#1437): `support runner disk-preflight`, `support runner disk-cleanup` and `support runner docker-probe`.
+A product places the others its hosts need beside them:
 
 ```yaml
 support:
@@ -32,14 +32,13 @@ support:
         privileges: { task: "runner:privileges" }
         disk-hygiene: { task: "runner:disk-hygiene" }
         arm64: { task: "runner:arm64" }
-        docker-preflight: { task: "runner:docker-preflight" }
 ```
 
 A `runner:` task placed anywhere else (under `test`, say) is refused at load, naming this group as the way out.
 The command lines on this page assume these words; a product that places a task under another name runs it under that
-name, and a derived workflow calls it by the name placed. A product that placed one of the two disk commands before
+name, and a derived workflow calls it by the name placed. A product that placed one of the three before
 keeps what it wrote, and gets no second command when the name was its own. Where something else already has one of the
-two names, the load stops and says so: give yours another name, or write `override: true` beside it to keep it.
+three names, the load stops and says so: give yours another name, or write `override: true` beside it to keep it.
 
 Until si#1194 the six were `support:ci-privileges`, `support:ci-disk-hygiene`, `support:ci-arm64`,
 `support:ci-disk-preflight`, `support:ci-disk-cleanup` and `support:ci-docker-preflight`. There is no
@@ -135,9 +134,12 @@ output would cost more than the defect it guards.
 | --- | --- | --- |
 | docker's build cache | of every buildx builder the user has, the engine's own included | a builder on another machine, and one that does not run; both are named |
 | docker's images | dangling ones, so without any tag | every tagged image, every image a container uses, every volume |
-| the temporary directory | directories of the job's user called `pip-*`, `simplon-*`, `change-pr-*` or `test-wheel-*`, and pytest's runs (`pytest-of-*/pytest-*`), when nothing at any depth in them changed for a day | everything else; the largest are named, so you can decide |
+| the temporary directory | directories of the job's user called `pip-*`, `simplon-*`, `change-pr-*` or `test-wheel-*`, and pytest's runs (`pytest-of-*/pytest-*`), when nothing at any depth in them changed for a day | everything else; the sizes of the largest are printed, so you can decide |
 
 A link is neither followed nor removed, and neither is a plain file: it may be a lock that a run holds. What could not be freed is a warning, and the job keeps its result.
+
+A CI log shows the largest entries only as sizes and counts, with the command that shows their names on the machine
+itself. This holds for the preflight's list too.
 
 **Several runners on one machine share its docker and its temporary directory.** Only the age keeps their work apart:
 a job that runs now made its cache, its images and its files less than a day ago. So a single job that runs for more
@@ -167,7 +169,7 @@ preflight buys is every step after it.
 ### Can the kernel run a container at all (si#623)
 
 ```bash
-./<product>.sh support runner docker-preflight   # first, before the disk preflight
+./<product>.sh support runner docker-probe   # first, before the disk preflight
 ```
 
 It runs the kernel's pinned busybox with `docker run --rm` from where the kernel uses docker: inside the
@@ -199,9 +201,15 @@ runs as, the socket's uid, gid and mode, the gids `--group-add` handed the kerne
 the venv route), and the way out - the docker group and a runner restart for a host runner, `0660` for a
 socket no group can write, the launcher's `--group-add` for a container that did not get the socket's gid.
 
-A generated workflow places it on the same jobs as the disk pair, as their first step, when the product has
-placed `runner:docker-preflight`; otherwise the file says what to place. It is placed on its own, so a
-product that placed only the disk pair keeps both of those.
+A generated workflow writes it into the same jobs as the disk pair, as their first step, when CI uses docker: a command
+that CI runs names an image, in `with: image:` or as an artifact (si#1437). Otherwise the file says why it is not there,
+because the probe installs docker or turns red, and a job that needs none must meet neither. The kernel cannot see
+what your own code does. If that starts a container, write the command under `support runner` yourself, and every
+such job starts with it:
+
+```yaml
+docker-probe: { task: "runner:docker-preflight" }
+```
 
 ### What a cancelled job left running (si#756)
 
