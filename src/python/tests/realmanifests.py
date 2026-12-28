@@ -65,11 +65,14 @@ SHELF = "support.runner"
 
 def shelve_back(surface: dict, golden: dict) -> None:
     """Fold `support runner <x>` back to the golden's `support ci-<x>`, at the golden's position, in place: the
-    move is the products' own edit (`HAND_EDITS`), and the rest of the surface is still held to the golden."""
+    move is the products' own edit (`HAND_EDITS`), and the rest of the surface is still held to the golden. The two
+    disk commands the kernel places in every product (si#1437) are left out where the golden's product had none."""
     names = surface["groups"].pop(SHELF, [])
     specs = surface["commands"].pop(SHELF, {})
     for name in names:
         old = f"ci-{name}"
+        if name in ("disk-preflight", "disk-cleanup") and old not in golden["groups"]["support"]:
+            continue
         members = surface["groups"]["support"]
         members.insert(golden["groups"]["support"].index(old), old)
         surface["commands"]["support"][old] = specs[name]
