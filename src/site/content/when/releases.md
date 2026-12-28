@@ -23,6 +23,22 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.97.0
+
+This is M4.5 (work across repositories).
+
+**What a product has to do:** after the new pin, run `./<product>.sh support launchers` and commit what it writes: both launchers and, new,
+`requirements.lock` beside `requirements.txt` (si#1403). From then on run it after every change to `requirements.txt`. With a lock that does not fit,
+the launcher installs nothing and names that command, so a bot that moves only the pin gets a red build. A product that does not want the lock
+deletes it, and `support launchers` writes it again the next time.
+
+**What a product can use now:**
+
+- **The launcher installs the Python packages by checksum** (si#1403). `requirements.lock` names every package of the orchestrator with its version
+  and sha256, for Linux, macOS and Windows with Python 3.11 to 3.15. So two machines with one checkout get the same packages, and one
+  with other bytes stops the run, also when it comes from the network's Nexus. A product without the file goes on as before, and the launcher says
+  so when it installs ([how](../../how/what-init-wrote/#the-python-packages-by-checksum)).
+
 ## 0.96.0
 
 This is M4.4 (packages through the Nexus, and clear messages).

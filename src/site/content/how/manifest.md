@@ -4251,7 +4251,8 @@ simplon init --dir . --launchers-only
 
 `./<product>.sh support launchers` does the same through the launcher, and `support launchers --check`
 writes nothing and exits 1 with the diff when either launcher differs from what that re-render would
-write (si#690), so it can stand in a pre-commit hook or a CI step.
+write (si#690), so it can stand in a pre-commit hook or a CI step. Both look after
+[`requirements.lock`](../what-init-wrote/#the-python-packages-by-checksum), too (si#1403).
 
 A launcher you forgot to re-render is **refused, not silent**. The launcher also exports the list it was
 rendered with (`DELIVERY_ENV_PASS`), and on the container route the kernel compares that with the union
@@ -5159,10 +5160,12 @@ named and stays.
 **On each machine that should use it**, set `DELIVERY_NEXUS_URL` to its address, `https://<name>`. Without it a machine loads from the
 internet, as before. The first thing that uses it is pip (si#1053): the launcher on both routes, and the venvs of the test
 suites. Each asks for one file first. When the server gives none, one line says why, and pip loads from the internet. When pip
-fails although that file came, a line names the server and pip runs once more without it. A `PIP_INDEX_URL` of your own wins. Then come
+fails although that file came, a line names the server and pip runs once more without it. It does not when the launcher installs
+[by checksum](../what-init-wrote/#the-python-packages-by-checksum) and the server gave other bytes: that stops the run (si#1403).
+A `PIP_INDEX_URL` of your own wins. Then come
 npm, Maven, Gradle and NuGet, [below](#npm-maven-gradle-and-nuget-through-the-server).
 
-**Over plain `http://` nothing that is not checked is loaded from a server.** That is for a server simplon did not set up. pip installs
+**Over plain `http://` nothing that is not checked is loaded from a server.** That is for a server simplon did not set up. pip may install
 without hashes, so with such an address it loads from the internet and says "needs HTTPS or hashes". With an authority of your own,
 `SSL_CERT_FILE` names its certificate. Use a name in the address, not a number: pip cannot do HTTPS on a number. An address with a
 login in it is refused and not shown.
