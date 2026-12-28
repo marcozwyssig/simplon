@@ -51,6 +51,8 @@ This is M4.5 (work across repositories).
   job that opens the pull request may write to the repository.
 - **The [table of workflows](../../with-what/workflows/) is renewed before each release** (si#1022), and its date is the day something in it
   last changed, not the day somebody looked.
+- **A newer Nexus no longer needs Docker Hub when its image is on the carrier** (si#1393): `deploy carrier` asks for it only when it is missing. Before,
+  a Docker Hub that did not answer stopped the change although nothing had to be loaded.
 - **A tool's container may use what its machine has, and not what the host has** (si#1428). On an LXC of 12 GB it was shown 96 GB. When
   memory runs out in it, the run usually says so and names the limit, instead of only ending with 137. A docker that cannot limit memory is named
   once, and the run goes on.
