@@ -235,8 +235,9 @@ def test_the_venv_route_starts_no_container_at_all(tmp_path):
     # default is `auto`, which prefers the venv - so nothing above may have leaked into it
     root = _product(tmp_path)
 
-    # act: `auto` on this host, which has a python3
-    done = _run(root, "--help", env={"DELIVERY_ROUTE": "auto"})
+    # act: `auto` on this host, which has a python3. The fresh venv also installs the Claude Code plugins, so the home is its own
+    done = _run(root, "--help", env={"DELIVERY_ROUTE": "auto", "HOME": str(root / "home"),
+                                     "CLAUDE_CONFIG_DIR": str(root / "home" / ".claude")})
 
     # assert
     assert done.docker == [], f"the venv route started a container: {done.docker}"

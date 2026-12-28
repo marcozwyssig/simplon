@@ -112,7 +112,7 @@ def test_suite() -> int:
     # A passed test's directory goes at once, and one earlier run is kept: a runner whose /tmp is memory was full after a few runs.
     kept = ["-o", "tmp_path_retention_policy=failed", "-o", "tmp_path_retention_count=1"]
     workers = suiteworkers.count()
-    spread = ["-n", str(workers), "--dist", "loadfile", "--no-loadscope-reorder"] if workers > 1 else []
+    spread = ["-n", str(workers), "--dist", "loadfile", "--no-loadscope-reorder", "--max-worker-restart=1"] if workers > 1 else []
     # The tests are about the kernel's own default, not about the number this run was given.
     env = {steps.MAX_PARALLEL_ENV: ""} if steps.MAX_PARALLEL_ENV in os.environ else {}
     return run([sys.executable, "-m", "pytest", "-q", *spread, *kept, f"--alluredir={ALLURE_RESULTS}"], capture=False,

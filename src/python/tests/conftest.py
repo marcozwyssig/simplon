@@ -68,6 +68,10 @@ def pytest_sessionfinish(session) -> None:
 def pytest_terminal_summary(terminalreporter) -> None:
     for one in _died:
         terminalreporter.write_line(f"a process of this run died, so the run is red: {one}", red=True)
+    if _died:
+        from xdist.dsession import get_default_max_worker_restart   # only a run with xdist gets here
+        if len(_died) > (get_default_max_worker_restart(terminalreporter.config) or 0):
+            terminalreporter.write_line("no new process took over from the last one, so the rest of its file did not run", red=True)
 
 
 @pytest.fixture(autouse=True)

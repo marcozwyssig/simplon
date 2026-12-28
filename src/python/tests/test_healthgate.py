@@ -330,15 +330,15 @@ def test_an_inspect_that_does_not_answer_is_unknown_within_its_limit(monkeypatch
 
 
 def test_a_slow_probe_does_not_stretch_the_budget(monkeypatch, tmp_path):
-    # arrange: every inspect takes 1 s and the subject never leaves `starting`; budget 3 s, 1 s per round.
-    # Counting rounds, that was 3 probes and 2 sleeps, 5 s; the budget plus one probe is 4 s.
+    # arrange: every inspect takes 1 s and the subject never leaves `starting`; budget 3 s, 0.2 s per round.
+    # Counting rounds, that is 15 probes, over 15 s; the budget plus one probe is 4 s. The limit lies far from both.
     monkeypatch.setenv("PATH", _docker_answering(tmp_path, "sleep 1\necho starting\n"))
 
     # act
     started = time.monotonic()
-    rc = healthgate.settle(_spec(("c-zh",), budget_s=3, interval_s=1))
+    rc = healthgate.settle(_spec(("c-zh",), budget_s=3, interval_s=0.2))
     took = time.monotonic() - started
 
     # assert
     assert rc != 0
-    assert took < 4.5, f"the gate took {took:.1f} s on a 3 s budget with 1 s probes"
+    assert took < 10, f"the gate took {took:.1f} s on a 3 s budget with 1 s probes"

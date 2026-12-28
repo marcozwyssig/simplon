@@ -69,11 +69,13 @@ def free_mb(root: Path = Path("/")) -> "int | None":
 
 def count(root: Path = Path("/")) -> int:
     """The processes for this run, and a line that says why so many. `SIMPLON_MAX_PARALLEL` is the switch: 1 runs the tests one
-    after another in one process, and a larger number is taken as it is."""
-    if os.environ.get(steps.MAX_PARALLEL_ENV, "").strip():
-        asked = steps.max_parallel()
-        log.info(f"the suite runs in {asked} process(es), as {steps.MAX_PARALLEL_ENV} says")
-        return asked
+    after another in one process, and a larger number is taken as it is. A value that is no such number is said, and not used."""
+    asked = os.environ.get(steps.MAX_PARALLEL_ENV, "").strip()
+    if asked.isdecimal() and int(asked) >= 1:
+        log.info(f"the suite runs in {int(asked)} process(es), as {steps.MAX_PARALLEL_ENV} says")
+        return int(asked)
+    if asked:
+        log.warn(f"{steps.MAX_PARALLEL_ENV}={asked!r} is not a number of 1 or more; the suite takes the number measured here")
     has, free = cores(root), free_mb(root)
     if free is None:
         log.info(f"the suite runs in one process: how much memory is free cannot be read here. {steps.MAX_PARALLEL_ENV}=<n> sets more")
