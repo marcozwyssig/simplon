@@ -219,7 +219,7 @@ python -c "{{ deps_due }}" "%CDEPS%" "%REQ%" "%LOCK%" 2>nul || (
     rem newer, so nothing is to do; 0 means make room; all else said why nothing is touched.
     set "LAUNCH_ROOM=1"
     if exist "%LOCK%" if exist "%CDEPS%" (
-        docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "{{ locked }}" /src/build/container/python "{{ product }}" "%ORCH_IN_SRC%/requirements.txt" "%ORCH_IN_SRC%/{{ lock }}" "%WRITES_LOCK%" || (
+        docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "{{ locked }}" "" "{{ product }}" "%ORCH_IN_SRC%/requirements.txt" "%ORCH_IN_SRC%/{{ lock }}" "%WRITES_LOCK%" /src/build/container/python || (
             if errorlevel {{ hashed_and_one }} exit /b 1
             if not errorlevel {{ hashed }} exit /b 1
             set "LAUNCH_ROOM="
@@ -237,14 +237,14 @@ python -c "{{ deps_due }}" "%CDEPS%" "%REQ%" "%LOCK%" 2>nul || (
         del /q "%CDEPS%\.deps-stamp" "%CDEPS%\.deps-hashed" 2>nul
         set "LAUNCH_HOW=.deps-stamp"
         if not exist "%CDEPS%" mkdir "%CDEPS%"
-        docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "{{ locked }}" "{{ pip_index }}" "{{ product }}" "%ORCH_IN_SRC%/requirements.txt" "%ORCH_IN_SRC%/{{ lock }}" "%WRITES_LOCK%" pip install --user -q --disable-pip-version-check --root-user-action=ignore --no-warn-script-location || (
+        docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "{{ locked }}" "{{ pip_index }}" "{{ product }}" "%ORCH_IN_SRC%/requirements.txt" "%ORCH_IN_SRC%/{{ lock }}" "%WRITES_LOCK%" /src/build/container/python pip install --user -q --disable-pip-version-check --root-user-action=ignore --no-warn-script-location || (
             if errorlevel {{ hashed_and_one }} exit /b 1
             if not errorlevel {{ hashed }} exit /b 1
             set "LAUNCH_HOW=.deps-hashed"
         )
         rem si#366: a simplon the install put over the image's own would run instead of it, silently.
         docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "{{ userbase_check }}" /src/build/container/python "{{ orch_dir_win }}\requirements.txt" "deploy\image\image.pin" "{{ product }}" || exit /b 2
-        docker run %DOCKER_ARGS% %DOCKER_ENV% -e LAUNCH_HOW "%KERNEL_IMAGE%" python -c "import pathlib,os,sys; k=pathlib.Path(sys.argv[1]); pathlib.Path('/src/build/container/python',os.environ['LAUNCH_HOW']).write_bytes(k.read_bytes() if k.is_file() else b'')" "%ORCH_IN_SRC%/{{ lock }}" || exit /b 1
+        docker run %DOCKER_ARGS% %DOCKER_ENV% -e LAUNCH_HOW "%KERNEL_IMAGE%" python -c "{{ stamp }}" /src/build/container/python || exit /b 1
     )
 )
 
@@ -293,7 +293,7 @@ rem first, as on the container route above: {{ hashed }} keeps the venv, 0 makes
 if exist "%LOCK%" (
     python -c "{{ deps_due }}" "%VENV%" "%REQ%" "%LOCK%" || (
         set "LAUNCH_ROOM=1"
-        python -I -c "{{ locked }}" "%VENV%" "{{ product }}" "%REQ%" "%LOCK%" "%WRITES_LOCK%" || (
+        python -I -c "{{ locked }}" "" "{{ product }}" "%REQ%" "%LOCK%" "%WRITES_LOCK%" "%VENV%" || (
             if errorlevel {{ hashed_and_one }} exit /b 1
             if not errorlevel {{ hashed }} exit /b 1
             set "LAUNCH_ROOM="
@@ -379,12 +379,12 @@ python -c "{{ deps_due }}" "%VENV%" "%REQ%" "%LOCK%" || (
     rem si#757: without the declared names, which reach the kernel's process only, as in the container.
     setlocal
     for %%N in (%LAUNCH_ENV_PASS%) do set "%%N="
-    python -I -c "{{ locked }}" "{{ pip_index }}" "{{ product }}" "%REQ%" "%LOCK%" "%WRITES_LOCK%" "%VPY%" -m pip install -q --disable-pip-version-check || (
+    python -I -c "{{ locked }}" "{{ pip_index }}" "{{ product }}" "%REQ%" "%LOCK%" "%WRITES_LOCK%" "%VENV%" "%VPY%" -m pip install -q --disable-pip-version-check || (
         if errorlevel {{ hashed_and_one }} exit /b 1
         if not errorlevel {{ hashed }} exit /b 1
         set "LAUNCH_HOW=.deps-hashed"
     )
-    python -c "import os,pathlib,sys; k=pathlib.Path(sys.argv[2]); pathlib.Path(sys.argv[1],os.environ['LAUNCH_HOW']).write_bytes(k.read_bytes() if k.is_file() else b'')" "%VENV%" "%LOCK%" || exit /b 1
+    python -c "{{ stamp }}" "%VENV%" || exit /b 1
     endlocal
 )
 

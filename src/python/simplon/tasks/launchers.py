@@ -268,6 +268,17 @@ DEPS_DUE = (
 #: What `LOCKED` ends with when every package was installed by checksum; 0 is an install by version.
 HASHED = 10
 
+#: The copy of the lock an install goes by, in the place it fills. Renamed to `.deps-hashed` when the install is good, so the
+#: stamp names what was installed, also when the lock became another one meanwhile; and it is as old as the start of the install,
+#: so such a lock is newer.
+INSTALLING = ".installing.lock"
+
+#: What the .cmd writes the stamp with, which the .sh does itself: the copy renamed, or an empty stamp for an install by version.
+STAMP = (
+    "import os,pathlib,sys; d=pathlib.Path(sys.argv[1]); h=d/os.environ['LAUNCH_HOW']; "
+    f"h.touch() if h.name=='.deps-stamp' else (d/'{INSTALLING}').replace(h)"
+)
+
 #: The oldest Python a lock is for, which is the oldest simplon runs under.
 OLDEST = tuple(int(part) for part in pythonlock.PYTHONS[0].split("."))
 
@@ -279,26 +290,26 @@ OLDEST = tuple(int(part) for part in pythonlock.PYTHONS[0].split("."))
 #: a stamp of its own, both go before either starts, and one by version, by an older launcher too, makes the next one due. The
 #: second pip puts in what has no checksum, a tree of the checkout; `--no-index` holds it to that, so a package the lock
 #: forgot is red. Same constraints as USERBASE_CHECK. argv: `PIP_INDEX`, product, requirements.txt, the lock, '1' for `support
-#: launchers`, and pip's own command as far as its options. WITHOUT A COMMAND IT IS ASKED BEFORE THE PLACE IS EMPTIED, and the
-#: first argument is that place: HASHED when the lock fits and is, byte for byte, the one in the place's `.deps-hashed`, whose
+#: launchers`, the place the packages go to, and pip's own command as far as its options. WITHOUT A COMMAND IT IS ASKED BEFORE
+#: THE PLACE IS EMPTIED: HASHED when the lock fits and is, byte for byte, the one in the place's `.deps-hashed`, whose
 #: time it renews; 0 when the place has to be made new; 1, with the reason, for a lock that does not fit or a Python too old.
 LOCKED = (
     "import hashlib,os,signal,subprocess,sys; from pathlib import Path as P; signal.signal(2,signal.SIG_DFL); "
-    "through,prod,req,lock,writes=sys.argv[1:6]; cmd=sys.argv[6:]; again='./'+prod+'.sh support launchers'; "
-    "tell=lambda s: print(prod+': '+s,file=sys.stderr); there=os.path.isfile(lock); "
+    "through,prod,req,lock,writes,place=sys.argv[1:7]; cmd=sys.argv[7:]; again='./'+prod+'.sh support launchers'; "
+    "tell=lambda s: print(prod+': '+s,file=sys.stderr); there=os.path.isfile(lock); raw=P(lock).read_bytes() if there else b''; "
     "heard=[]; hear=lambda p: ([(sys.stderr.write(l),heard.append(l)) for l in p.stderr],p.wait())[1]; "
     "pip=lambda *a: hear(subprocess.Popen([sys.executable,'-I','-c',through,prod,*cmd,*a],stderr=subprocess.PIPE,"
     "text=True,errors='replace')); "
     "at=lambda p: os.path.normpath(os.path.join(os.path.dirname(lock),p)); "
     "own=lambda p: hashlib.sha256(chr(10).join(s for s in (l.strip() for l in P(p).read_text('utf-8','replace')"
     ".splitlines()) if s and s[0] not in '#').encode()).hexdigest() if os.path.isfile(p) else ''; "
-    "read=[l.split(None,3)[2:] for l in P(lock).read_text('utf-8','replace').splitlines() if l.startswith('# read ')] "
-    "if there else []; off=[at(p) for s,p in read if not own(at(p))==s] if read else [req]; "
+    "read=[l.split(None,3)[2:] for l in raw.decode('utf-8','replace').splitlines() if l.startswith('# read ')]; "
+    "off=[at(p) for s,p in read if not own(at(p))==s] if read else [req]; "
     "there and off and not writes and (tell(lock+' was not written for '+off[0]+' as it is now, so nothing is installed. Run '"
     "+again+', which writes it again, look at what changed, and commit both'),sys.exit(1)); "
-    "mark=lambda n: os.path.join(through,n); "
+    "mark=lambda n: os.path.join(place,n); "
     "cmd or off or os.path.isfile(mark('.deps-stamp')) or not os.path.isfile(mark('.deps-hashed')) "
-    "or not P(mark('.deps-hashed')).read_bytes()==P(lock).read_bytes() "
+    "or not P(mark('.deps-hashed')).read_bytes()==raw "
     f"or (os.utime(mark('.deps-hashed')),sys.exit({HASHED})); "
     f"cmd or min(sys.version_info[:2],{OLDEST})=={OLDEST} or (tell(sys.executable+' is '"
     "+'.'.join(str(n) for n in sys.version_info[:2])+', and simplon needs Python "
@@ -309,7 +320,7 @@ LOCKED = (
     "there and off and tell(lock+' was not written for '+off[0]+' as it is now, so this one command runs with packages "
     "installed by version, and writes it again'); "
     "there and not off or sys.exit(pip('-r',req)); "
-    "code=pip('--require-hashes','-r',lock); "
+    f"P(mark('{INSTALLING}')).write_bytes(raw); code=pip('--require-hashes','-r',mark('{INSTALLING}')); "
     f"code and not code=={BAD_ADDRESS} and tell('nothing was installed: a package named above has other bytes than '+lock+' "
     "says. Do not write that file again to get past it: find out first where those bytes come from' if "
     "'DO NOT MATCH THE HASHES' in ''.join(heard) else 'pip did not install what '+lock+' names, for the reason above. The head "
@@ -432,6 +443,8 @@ def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[st
                .replace("{{ bad_address }}", str(BAD_ADDRESS))
                .replace("{{ locked }}", LOCKED)
                .replace("{{ hashed }}", str(HASHED))
+               .replace("{{ installing }}", INSTALLING)
+               .replace("{{ stamp }}", STAMP)
                .replace("{{ deps_due }}", DEPS_DUE)
                .replace("{{ hashed_and_one }}", str(HASHED + 1))
                .replace("{{ lock }}", pythonlock.LOCK)

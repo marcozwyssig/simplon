@@ -455,8 +455,8 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     if [ -f "$LOCK" ] && [ -e "$CDEPS" ] && _install_due "$CDEPS"; then
         # What the image itself brings is there either way.
         _make_room "$CDEPS" "${DOCKER_RUN[@]}" --name "$(_launch_name)" "$KERNEL_IMAGE" \
-            python -I -c "{{ locked }}" /src/build/container/python "$LAUNCH_PRODUCT" \
-            "$ORCH_IN_SRC/requirements.txt" "$ORCH_IN_SRC/{{ lock }}" "$WRITES_LOCK"
+            python -I -c "{{ locked }}" "" "$LAUNCH_PRODUCT" \
+            "$ORCH_IN_SRC/requirements.txt" "$ORCH_IN_SRC/{{ lock }}" "$WRITES_LOCK" /src/build/container/python
     fi
     if _install_due "$CDEPS"; then
         rm -f "$CDEPS/.deps-stamp" "$CDEPS/.deps-hashed"
@@ -471,7 +471,7 @@ if [ "$DELIVERY_ROUTE" = container ]; then
         _stop=
         "${DOCKER_RUN[@]}" --name "$(_launch_name)" "$KERNEL_IMAGE" \
             python -I -c "{{ locked }}" "{{ pip_index }}" "$LAUNCH_PRODUCT" \
-            "$ORCH_IN_SRC/requirements.txt" "$ORCH_IN_SRC/{{ lock }}" "$WRITES_LOCK" \
+            "$ORCH_IN_SRC/requirements.txt" "$ORCH_IN_SRC/{{ lock }}" "$WRITES_LOCK" /src/build/container/python \
             pip install --user -q --disable-pip-version-check --root-user-action=ignore \
                 --no-warn-script-location &
         _install=$!
@@ -490,8 +490,12 @@ if [ "$DELIVERY_ROUTE" = container ]; then
         "${DOCKER_RUN[@]}" --name "$(_launch_name)" "$KERNEL_IMAGE" \
             python -I -c "{{ userbase_check }}" /src/build/container/python \
                 "${REQ#"$ROOT/"}" "${LAUNCH_IMAGE_PIN#"$ROOT/"}" "$LAUNCH_PRODUCT" || exit 2
-        touch "$CDEPS/$_how"
-        [ "$_how" = .deps-stamp ] || cp "$LOCK" "$CDEPS/$_how"
+        if [ "$_how" = .deps-stamp ]; then
+            touch "$CDEPS/.deps-stamp"
+        else
+            # The copy the install went by, not the lock as it is by now.
+            mv -f "$CDEPS/{{ installing }}" "$CDEPS/.deps-hashed"
+        fi
     fi
 
     # -u for the reason the venv route gives: unbuffered, so streamed output stays live and correctly
@@ -545,7 +549,7 @@ _venv_is_whole() {
 }
 
 if [ -f "$LOCK" ] && _install_due "$VENV"; then
-    _make_room "$VENV" "${PIP_ENV[@]}" python3 -I -c "{{ locked }}" "$VENV" "$LAUNCH_PRODUCT" "$REQ" "$LOCK" "$WRITES_LOCK"
+    _make_room "$VENV" "${PIP_ENV[@]}" python3 -I -c "{{ locked }}" "" "$LAUNCH_PRODUCT" "$REQ" "$LOCK" "$WRITES_LOCK" "$VENV"
 fi
 
 # Create the venv on first use, and REBUILD it when it is broken. The condition is
@@ -648,13 +652,17 @@ if _install_due "$VENV"; then
     # BY CHECKSUM when there is a lock (si#1403); the name of the stamp says which of the two it was.
     _how=.deps-stamp
     "${PIP_ENV[@]}" python3 -I -c "{{ locked }}" "{{ pip_index }}" "$LAUNCH_PRODUCT" \
-        "$REQ" "$LOCK" "$WRITES_LOCK" "$PIP" install -q --disable-pip-version-check || {
+        "$REQ" "$LOCK" "$WRITES_LOCK" "$VENV" "$PIP" install -q --disable-pip-version-check || {
         _rc=$?
         [ "$_rc" -eq {{ hashed }} ] || exit "$_rc"
         _how=.deps-hashed
     }
-    touch "$VENV/$_how"
-    [ "$_how" = .deps-stamp ] || cp "$LOCK" "$VENV/$_how"
+    if [ "$_how" = .deps-stamp ]; then
+        touch "$VENV/.deps-stamp"
+    else
+        # The copy the install went by, not the lock as it is by now.
+        mv -f "$VENV/{{ installing }}" "$VENV/.deps-hashed"
+    fi
     # The environment was just set up, so the kernel installs the Claude Code plugins of the
     # `claude` toolchain before it runs the command (si#525), unless the manifest says
     # `claude: { auto_install: false }` (si#583). Only here, not on every launch (+1.4 s,

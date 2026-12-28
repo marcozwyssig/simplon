@@ -254,6 +254,39 @@ exec {shutil.which("rm")} "$@"
     assert not (product / BLOCK / ".venv/mine").exists()
 
 
+class _Asked(list):
+    """What the index was asked for; the first package it sends has `then` called, once."""
+
+    def __init__(self, then):
+        super().__init__()
+        self.then = [then]
+
+    def append(self, path):
+        super().append(path)
+        if path.endswith(".whl") and self.then:
+            self.then.pop()()
+
+
+def test_the_stamp_names_the_lock_that_was_installed_and_not_one_that_came_meanwhile(index, few, product):
+    # arrange: while pip loads, the lock becomes another one
+    _write_lock(product)
+    lock = product / BLOCK / "requirements.lock"
+    before = lock.read_bytes()
+    index.asked = _Asked(lambda: lock.write_bytes(before + b"# another\n"))
+
+    # act
+    first = _run(product, "help")
+    stamp = (product / BLOCK / ".venv/.deps-hashed").read_bytes()
+    (product / BLOCK / ".venv/mine").touch()
+    second = _run(product, "help")
+
+    # assert: so the next run installs the other one
+    assert index.asked.then == [] and lock.read_bytes() != before
+    assert first.returncode == 0 and stamp == before, first.stderr
+    assert second.returncode == 0 and not (product / BLOCK / ".venv/mine").exists(), second.stderr
+    assert (product / BLOCK / ".venv/.deps-hashed").read_bytes() == lock.read_bytes()
+
+
 @pytest.mark.parametrize("ends", ["whole", "half way"])
 def test_after_an_install_by_version_the_next_one_with_a_lock_is_by_checksum(index, few, product, ends):
     # arrange: by checksum; then the lock is away for one install by version, which brings another aa; then it is back as it was
@@ -391,9 +424,16 @@ def test_the_container_route_installs_by_the_same_file(tmp_path, few):
     (tmp_path / BLOCK / "requirements.txt").write_text("iniconfig==2.1.0\n", encoding="utf-8")
     lock, block = tmp_path / BLOCK / "requirements.lock", tmp_path / "build/container/python"
 
-    def launch():
+    # a docker that gives the lock another line as soon as the install ended
+    meanwhile = _with(tmp_path / "tools", "docker", f"""#!/bin/bash
+{shutil.which("docker")} "$@"; rc=$?
+case " $* " in *" --no-warn-script-location "*) echo "# another" >> "{lock}" ;; esac
+exit $rc
+""")
+
+    def launch(path=os.environ["PATH"]):
         return subprocess.run(["bash", str(tmp_path / f"{name}.sh")], capture_output=True, text=True, timeout=110,
-                              stdin=subprocess.DEVNULL, env={**os.environ, "DELIVERY_ROUTE": "container",
+                              stdin=subprocess.DEVNULL, env={**os.environ, "PATH": path, "DELIVERY_ROUTE": "container",
                                                              "DELIVERY_DIST_CACHE": "off", nexusclient.VARIABLE: ""})
 
     # act: by version, by checksum, and by a checksum that is another one
@@ -407,6 +447,10 @@ def test_the_container_route_installs_by_the_same_file(tmp_path, few):
     (block / "kept").touch()
     os.utime(block / ".deps-hashed", (1, 1))
     again, kept = launch(), (block / "kept").exists()
+    before = lock.read_bytes()
+    os.utime(block / ".deps-hashed", (1, 1))
+    lock.write_bytes(before + b"# one\n")
+    changed, stamp = launch(meanwhile), (block / ".deps-hashed").read_bytes()
     text = lock.read_text(encoding="utf-8")
     start = text.index("sha256:") + len("sha256:")
     lock.write_text(text[:start] + "0" * 64 + text[start + 64:], encoding="utf-8")
@@ -418,6 +462,7 @@ def test_the_container_route_installs_by_the_same_file(tmp_path, few):
     assert "ran with /src/build/container/python/" in plain.stdout and hashed.stdout == plain.stdout
     assert (plain_stamps, hashed_stamps, left) == ([".deps-stamp"], [".deps-hashed"], False)
     assert again.returncode == 0 and again.stdout == plain.stdout and kept
+    assert changed.returncode == 0 and stamp == before + b"# one\n" and text.endswith("# one\n# another\n"), changed.stderr
     assert stopped.returncode == 1 and stopped.stdout == "" and "iniconfig==2.1.0 from" in stopped.stderr
     assert "has other bytes than" in stopped.stderr and stamps() == []
 

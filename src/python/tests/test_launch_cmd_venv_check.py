@@ -287,3 +287,28 @@ def test_the_stamp_goes_before_the_directory_on_every_route():
     for at in removed:
         place = lines[at].removeprefix("rm -rf ").strip('"')
         assert lines[at - 1] == f'rm -f "{place}/.deps-hashed"'
+
+
+def test_every_stamp_of_an_install_by_checksum_is_the_copy_made_before_it(tmp_path):
+    # act
+    batch = _cmd(tmp_path)
+    shell = [line.strip() for line in bootstrap._render_launcher("demo", "launch.sh.j2", "deploy/orchestrator").splitlines()]
+
+    # assert: nothing but a rename writes it, on both routes
+    assert len([line for line in batch if launchers.STAMP in line]) == 2 and not [line for line in batch if "copy " in line]
+    assert [line for line in shell if line.startswith("mv ")] == [
+        f'mv -f "${place}/{launchers.INSTALLING}" "${place}/.deps-hashed"' for place in ("CDEPS", "VENV")]
+    assert not [line for line in shell if line.startswith("cp ") or "|| cp " in line]
+
+
+@pytest.mark.parametrize(("how", "there"), [(".deps-hashed", {".deps-hashed": "one"}),
+                                            (".deps-stamp", {".deps-stamp": "", launchers.INSTALLING: "one"})])
+def test_the_stamp_the_batch_launcher_writes(tmp_path, how, there):
+    # arrange
+    (tmp_path / launchers.INSTALLING).write_text("one", encoding="utf-8")
+
+    # act
+    subprocess.run([sys.executable, "-c", launchers.STAMP, str(tmp_path)], env={**os.environ, "LAUNCH_HOW": how}, check=True, timeout=60)
+
+    # assert
+    assert {path.name: path.read_text(encoding="utf-8") for path in tmp_path.iterdir()} == there

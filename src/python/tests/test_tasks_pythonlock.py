@@ -362,7 +362,7 @@ def test_the_launcher_computes_the_same_digest(tmp_path):
     for named in (own, hashlib.sha256(b"").hexdigest()):
         lock.write_text(f"# read {named} requirements.txt\n", encoding="utf-8")
         codes.append(subprocess.run([sys.executable, "-I", "-c", launchers.LOCKED, "pass", "democtl",
-                                     str(tmp_path / "requirements.txt"), str(lock), "", sys.executable, "-c", "pass"],
+                                     str(tmp_path / "requirements.txt"), str(lock), "", str(tmp_path), sys.executable, "-c", "pass"],
                                     capture_output=True, timeout=60).returncode)
 
     # assert

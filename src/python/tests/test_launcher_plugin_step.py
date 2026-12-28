@@ -30,7 +30,7 @@ def test_launcher_says_so_after_a_venv_deps_refresh():
     block = text[start:text.index("\nfi\n", start)]
 
     # assert: after the install succeeded, so a failed pip run does not ask for plugins
-    assert block.index(f"export {cli.PLUGIN_STEP_ENV}=1") > block.index('touch "$VENV/$_how"')
+    assert block.index(f"export {cli.PLUGIN_STEP_ENV}=1") > block.index('"$VENV/.deps-hashed"\n    fi')
 
 
 def test_launcher_container_route_has_no_plugin_step():
