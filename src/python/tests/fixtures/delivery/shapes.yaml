@@ -40,6 +40,26 @@ ci:
           # above an element
           - test pack   # behind an element
         stop_on_failure: true
+cd:
+  default: dev
+  environments:
+    dev: { backend: local }
+    # the common half of the sites
+    prod:
+      backend: portainer
+      stack: shapes
+      required: [NAME, PASSWORD]
+      secret: [PASSWORD]
+      sites:
+        a: { carrier: box-a }
+        # another version
+        b-2:
+          carrier: box-b
+          deploys: v1.3.0   # stays behind
+          required: [NAME, PASSWORD, REGION]
+          proxy: { host: b.example.org, port: 8081 }
+          directories: [{ path: /srv/b, owner: "1000" }]
+        "on": {}
 support:
   commands:
     ready: { task: ready, help: 'Get ready: "now".' }

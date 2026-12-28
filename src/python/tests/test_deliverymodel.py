@@ -225,7 +225,6 @@ def test_a_lost_comment_is_refused(monkeypatch):
     ("theme: { on: 1 }\n", r"theme: the key True is no text"),
     ("1: x\n", r"top-level key 1 is no text"),
     ('theme: ["a\\u0007"]\n', r"theme\[0\]: the text holds a control character"),
-    ("cd: { site: { a: 1 } }\n", r"cd\.site: the model has no place"),
     ("ci: { build: 3 }\n", r"ci\.build: is neither a group"),
     ("ci: { trigger: [push] }\n", r"ci\.trigger: is not of the shape"),
     ("artifacts: { app: { kind: imag } }\n", r"artifacts\.app\.kind: 'imag' is no artifact kind"),
@@ -359,8 +358,8 @@ def test_a_model_imports_the_kernels_packages_it_names_and_no_other():
 
 
 def test_no_further_name_stands_in_two_packages_a_model_imports():
-    """A short name two imported packages hold is an error in firn. `fmt` writes the two below in full, so no model has
-    them short; one more would turn a product red with a kernel bump that has written it short until then."""
+    """A short name two imported packages hold is an error in firn. `fmt` writes the one below in full, so no model has
+    it short; one more would turn a product red with a kernel bump that has written it short until then."""
     declared: dict[str, set[str]] = {}
     for path, content in modelfiles.kernel_files().files.items():
         package = Path(path).parent.name
@@ -369,4 +368,4 @@ def test_no_further_name_stands_in_two_packages_a_model_imports():
                 declared.setdefault(name, set()).add(package)
 
     assert len(declared) > 100 and {"Product", "TaskCommand", "Image", "build_image"} <= set(declared)
-    assert {name for name, packages in declared.items() if len(packages) > 1} == {"Deploy", "Site"}
+    assert {name for name, packages in declared.items() if len(packages) > 1} == {"Deploy"}

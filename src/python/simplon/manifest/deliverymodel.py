@@ -179,8 +179,6 @@ class _Export:
         for name, group in node.items():
             if name in beside:
                 continue
-            if name == "site":
-                raise ModelExportError("cd.site: the model has no place for a site in the manifest")
             if not isinstance(group, Mapping):
                 raise ModelExportError(f"{area}.{name}: is neither a group nor a key the model knows below `{area}:`")
             found.append((name, group, (area, name)))
