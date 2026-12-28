@@ -16,7 +16,7 @@ import ownmanifest
 from conftest import ROOT, docker_is_usable
 from firnrun import firn_result, said
 from simplon.cli import bootstrap
-from simplon.manifest import catalogue, context, deliverymodel, load, modelfiles, modelschema, yamlkeys
+from simplon.manifest import catalogue, context, deliverymodel, environments, load, modelfiles, modelschema, yamlkeys
 from simplon.model import artifactschema
 from simplon.tasks import modelmigrate
 from test_deliverymodel import SHAPES
@@ -24,8 +24,8 @@ from test_deliverymodel import SHAPES
 needs_docker = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run firn in")
 
 
-#: Two products that need one import less than their names say: `Site` stands in two of the packages and is written in
-#: full, and a product called `Product` hides the class of that name.
+#: Two small products: one whose artifact is a website, and one called `Product`, which hides the class of that name, so
+#: that it is written in full and needs one import less.
 _COMMAND = """ci:
   build:
     commands:
@@ -33,7 +33,7 @@ _COMMAND = """ci:
 tasks:
   pack: { impl: "simplon.cli.placeholder:build", help: "Pack" }
 """
-ONE_IMPORT_LESS = {
+SMALL = {
     "web": f"product: web\nartifacts:\n  page: {{ kind: site, path: build/site }}\n{_COMMAND}",
     "Product": "product: Product\n" + _COMMAND,
 }
@@ -66,10 +66,10 @@ def _generated(root: Path, model: str) -> str:
 
 
 @needs_docker
-@pytest.mark.parametrize("name", ["simplon", "shapes", *ONE_IMPORT_LESS])
+@pytest.mark.parametrize("name", ["simplon", "shapes", *SMALL])
 def test_a_manifest_becomes_a_model_that_gives_it_back(tmp_path, monkeypatch, name):
     # arrange
-    text = {"shapes": SHAPES, **ONE_IMPORT_LESS}.get(name) or ownmanifest.FROZEN.read_text(encoding="utf-8")
+    text = {"shapes": SHAPES, **SMALL}.get(name) or ownmanifest.FROZEN.read_text(encoding="utf-8")
     source = _product(monkeypatch, tmp_path, name, text)
 
     # act
@@ -83,9 +83,8 @@ def test_a_manifest_becomes_a_model_that_gives_it_back(tmp_path, monkeypatch, na
     assert opened.rc == 0, said(opened)
     # short names (si#1363), and no import that firn warns about at every start
     written = model.read_text(encoding="utf-8")
-    if name in ONE_IMPORT_LESS:
-        assert re.findall(r" typeOf (simplon\.\S+)", written) == [
-            {"web": "simplon.vocabulary.Site", "Product": "simplon.manifest.Product"}[name]]
+    if name == "Product":
+        assert re.findall(r" typeOf (simplon\.\S+)", written) == ["simplon.manifest.Product"]
     else:
         assert f"{name} typeOf Product {{" in written and " typeOf simplon." not in written
     assert "warning" not in said(opened)
@@ -362,6 +361,23 @@ def test_the_pages_example_is_a_manifest(tmp_path):
 
     # assert
     assert manifest.spec_by_name("wheel").task == "pack" and manifest.plan_for("all", group="build") == ("wheel",)
+
+
+@needs_docker
+def test_the_pages_sites_say_the_same_in_both_forms(tmp_path):
+    # arrange
+    page = (ROOT / "src" / "site" / "content" / "how" / "manifest.md").read_text(encoding="utf-8")
+    text = re.search(r"^```yaml\n(product: shop\n.*?)^```$", page, re.MULTILINE | re.DOTALL).group(1)
+    model = re.search(r"^```firn\n(package product\.shop\n.*?)^```$", page, re.MULTILINE | re.DOTALL).group(1)
+
+    # act
+    generated = _generated(tmp_path, model)
+
+    # assert
+    assert yaml.safe_load(generated) == yaml.safe_load(text)
+    known = environments.parse_data(yaml.safe_load(text)).environments
+    assert list(known) == ["dev", "prod-a", "prod-b"] and known["prod-b"].deploys == "v1.3.0"
+    assert load.load(generated, catalogue=catalogue.load()) == load.load(text, catalogue=catalogue.load())
 
 
 # --- the scaffold's words -------------------------------------------------------------------------------------

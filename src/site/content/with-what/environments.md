@@ -27,6 +27,9 @@ name a real environment, checked the same way.
 This lives in the one manifest, under `cd:` beside the commands that deploy into it. There is no separate
 `environments.yml` to keep in step.
 
+An environment that stands in several places has `sites:`, and each site is an environment of its own, `prod-a` and `prod-b`:
+[how to write it, and how to move to it](../../how/manifest/#an-environment-with-several-sites).
+
 ## Env-first groups
 
 ```yaml

@@ -547,6 +547,97 @@ under `ci:` that declares `env_first:` is refused - a build, a test and a releas
 environment. Everything not gated refuses the token. See [Environments](../../with-what/environments/) for
 what the dispatch does with it.
 
+### An environment with several sites
+
+An environment that stands in several places says so with `sites:` (si#1419). What the places share is written once:
+
+```yaml
+product: shop
+carriers:
+  box-a: { portainer: { url_from: BOX_A, endpoint: 1 } }
+  box-b: { portainer: { url_from: BOX_B, endpoint: 1 } }
+cd:
+  default: dev
+  environments:
+    dev: { backend: devcontainer }
+    prod:
+      backend: portainer
+      stack: shop-prod
+      compose: deploy/compose.yml
+      required: [SHOP_NAME, SHOP_PASSWORD]
+      secret: [SHOP_PASSWORD]
+      sites:
+        a: { carrier: box-a }
+        b: { carrier: box-b, deploys: v1.3.0 }
+```
+
+The same in a model:
+
+```firn
+package product.shop
+import simplon.manifest.*
+import simplon.pipeline.*
+
+shop typeOf Product {
+  default = "dev"
+  environments dev typeOf Environment {
+    backend = "devcontainer"
+  }
+  environments prod typeOf Environment {
+    backend = "portainer"
+    stack = "shop-prod"
+    required = "SHOP_NAME", "SHOP_PASSWORD"
+    secret = "SHOP_PASSWORD"
+    compose = "deploy/compose.yml"
+    sites a typeOf Environment {
+      carrier = "box-a"
+    }
+    sites b typeOf Environment {
+      carrier = "box-b"
+      deploys = "v1.3.0"
+    }
+  }
+  carriers typeOf Carriers {
+    entry box-a typeOf Carrier {
+      portainer typeOf CarrierPortainer {
+        url_from = "BOX_A"
+        entry endpoint typeOf Value {
+          number = 1
+        }
+      }
+    }
+    entry box-b typeOf Carrier {
+      portainer typeOf CarrierPortainer {
+        url_from = "BOX_B"
+        entry endpoint typeOf Value {
+          number = 1
+        }
+      }
+    }
+  }
+}
+```
+
+- **A site is an environment.** Its name is `<environment>-<site>`, here `prod-a` and `prod-b`, and it is used wherever an
+  environment is named: `./shop.sh prod-a deploy up`, `DELIVERY_ENVIRONMENT=prod-a`, `to: prod-a` in a rollout's `flow:`,
+  `default:`, completion.
+- **A site may state everything an environment may**, except `sites:`. What it states replaces the environment's value as a
+  whole: a site with `required: [SHOP_NAME]` requires that one name and not `SHOP_PASSWORD`. A site that states nothing is `a: {}`.
+- **`prod` alone is refused** with the list of its sites, also when there is only one, so that a second site breaks no script.
+  There is no line that runs on all of them.
+- `support environments` lists the sites and says which keys each one states itself.
+
+**Moving environments that are written out today.** Where `prod-a` and `prod-b` stand as two environments:
+
+1. Write `prod:` with the keys that are the same in both, and under `sites:` what differs. Keep the names: `prod-a` becomes site `a`
+   of `prod`. If the stacks are called differently today, `stack:` stands in each site.
+2. Run `support environments`. It has to list the same names as before, each with its backend and with the keys that differ.
+3. Run `support workflows` and `support completion`. With the same names in the same order the files stay as they are.
+4. Deploy as before, `prod-a deploy up`. It updates the stack that is there, and no `deploy down` is needed.
+
+An environment whose name is not `<environment>-<site>` gets a new name by the move, and `deploy up` refuses a stack that is recorded for
+the old one. Leave it as it is, or remove the stack under the old name first.
+
 ## Product data sections
 
 Beyond the command tree, a manifest carries the **data** its tasks read. This is the seam that makes a
@@ -5539,7 +5630,7 @@ declares itself needs no import. The migration writes the imports the model need
 TaskCommand {`. Three things to know:
 
 - The nearest thing of a name wins. Inside a command `wheel` the task `wheel` is `myctl.wheel`.
-- `Deploy` and `Site` stand in two of the packages and are written in full, `simplon.manifest.Deploy`.
+- `Deploy` stands in two of the packages and is written in full, `simplon.manifest.Deploy`.
 - firn warns about an import nothing needs (W011) and about a name something else in reach has too (W012); `firn fmt`
   settles the second.
 

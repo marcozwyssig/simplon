@@ -23,6 +23,23 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.98.0
+
+This is M4.7.
+
+**What a product has to do:** nothing, but for two cases:
+
+- `cd: site:` is refused (si#1419). Nothing ever read it: strike it, or write the sites under the environment's `sites:`.
+- A product with a firn model that has a website among its artifacts runs `firn fmt` once: `typeOf simplon.vocabulary.Site` is now
+  written `typeOf Site`. The old spelling still builds, but the check of the form is red until then.
+
+**What a product can use now:**
+
+- **An environment may have several sites** (si#1419): `sites:` under it says what differs per place, and the rest is written once. Each
+  site is an environment of its own, such as `prod-a`, and `prod` alone is refused with the list
+  ([how, and the steps of the move](../../how/manifest/#an-environment-with-several-sites)). A stack that was deployed as `prod-a` before is still
+  updated by the same command. `support environments` says which keys a site states itself.
+
 ## 0.97.0
 
 This is M4.5.
