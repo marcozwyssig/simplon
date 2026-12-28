@@ -153,7 +153,6 @@ def test_preflight_falls_back_to_the_root_filesystem_when_the_data_dir_is_absent
 
     # assert: it did not give up on the first miss, and the fallback verdict stands
     assert rc == 1
-    assert len(host.calls) == 2
     assert host.calls[0].startswith("df -P /var/lib/docker")
     assert host.calls[1].startswith("df -P / ")
 
@@ -185,32 +184,82 @@ def test_preflight_honours_a_custom_threshold():
 # --- the cleanup, which runs after the verdict is already known -----------------------------------------
 
 
-def test_cleanup_prunes_the_build_cache_with_an_age_filter(monkeypatch):
-    # arrange
-    ran: list[list[str]] = []
-    monkeypatch.setattr(diskguard.shutil, "which", lambda _: "/usr/bin/docker")
-    monkeypatch.setattr(diskguard, "run", lambda argv, **kw: ran.append(argv) or Result(0, "", ""))
-
-    # act
-    rc = diskguard.cleanup()
-
-    # assert: the age filter is what keeps a warm cache warm - an unfiltered -af on every job would
-    # trade a full disk for a cold build every time.
-    assert rc == 0
-    assert ran == [["docker", "builder", "prune", "-af", "--filter", "until=24h"]]
+_LISTED = "\n".join((
+    '{"Name":"simplon","Driver":"docker-container","Current":false,"Nodes":[{"Endpoint":"unix:///var/run/docker.sock","Status":"running"}]}',
+    '{"Name":"simplon","Driver":"docker-container","Current":false,"Nodes":[{"Endpoint":"unix:///var/run/docker.sock","Status":"running"}]}',
+    '{"Name":"default","Driver":"docker","Current":true,"Nodes":[{"Endpoint":"default","Status":"running"}]}'))
 
 
-def test_cleanup_does_not_touch_volumes(monkeypatch):
-    # arrange: a runner with persistent volumes would lose them - so the flag is asserted ABSENT
-    ran: list[list[str]] = []
-    monkeypatch.setattr(diskguard.shutil, "which", lambda _: "/usr/bin/docker")
-    monkeypatch.setattr(diskguard, "run", lambda argv, **kw: ran.append(argv) or Result(0, "", ""))
+class _Docker:
+    """A stand-in for docker: answers `buildx ls` with `listed`, refuses what `refuses` names, records the rest."""
 
-    # act
+    def __init__(self, monkeypatch, listed: Result = Result(0, _LISTED, ""), refuses: str = "") -> None:
+        self.ran: list[list[str]] = []
+        self.said: list[str] = []
+        self._listed, self._refuses = listed, refuses
+        monkeypatch.setattr(diskguard.shutil, "which", lambda _: "/usr/bin/docker")
+        monkeypatch.setattr(diskguard, "run", self._run)
+        for level in ("info", "ok", "warn"):
+            monkeypatch.setattr(diskguard.log, level, lambda msg, level=level: self.said.append(f"{level}: {msg}"))
+
+    def _run(self, argv, **kw):
+        if argv[1:3] == ["buildx", "ls"]:
+            return self._listed
+        self.ran.append(argv)
+        assert kw.get("timeout"), "a prune without a limit can hang the job's last step"
+        return Result(1, "", "permission denied") if self._refuses and self._refuses in argv else Result(0, "", "")
+
+
+def test_cleanup_prunes_every_builder_and_the_dangling_images_with_an_age_filter(monkeypatch):
+    docker = _Docker(monkeypatch)
+
+    assert diskguard.cleanup() == 0
+
+    # the age filter keeps a warm cache warm and leaves alone what another runner on this docker builds now
+    assert docker.ran == [
+        ["docker", "buildx", "prune", "--builder", "simplon", "-af", "--filter", "until=24h"],
+        ["docker", "buildx", "prune", "--builder", "default", "-af", "--filter", "until=24h"],
+        ["docker", "image", "prune", "-f", "--filter", "until=24h"]]
+
+
+def test_cleanup_touches_no_volume_and_no_tagged_image(monkeypatch):
+    docker = _Docker(monkeypatch)
+
     diskguard.cleanup()
 
-    # assert
-    assert not any("--volumes" in arg for argv in ran for arg in argv)
+    assert docker.ran
+    for argv in docker.ran:
+        assert "--volumes" not in argv and "volume" not in argv and "system" not in argv
+        assert not (argv[1] == "image" and {"-a", "-af", "--all"} & set(argv)), "-a takes tagged images too"
+
+
+def test_cleanup_without_buildx_prunes_the_engines_own_cache(monkeypatch):
+    docker = _Docker(monkeypatch, listed=Result(1, "", "'buildx' is not a docker command"))
+
+    assert diskguard.cleanup() == 0
+
+    assert docker.ran[0] == ["docker", "builder", "prune", "-af", "--filter", "until=24h"]
+
+
+def test_cleanup_leaves_a_builder_on_another_machine_alone_and_says_so(monkeypatch):
+    docker = _Docker(monkeypatch, listed=Result(0, "\n".join((
+        '{"Name":"far","Driver":"docker-container","Nodes":[{"Endpoint":"ssh://ci@build","Status":"running"}]}',
+        '{"Name":"other","Driver":"docker","Current":false,"Nodes":[{"Endpoint":"other","Status":"running"}]}')), ""))
+
+    assert diskguard.cleanup() == 0
+
+    assert not any("far" in argv or "other" in argv for argv in docker.ran)
+    assert any("far" in line for line in docker.said) and any("other" in line for line in docker.said)
+
+
+def test_cleanup_says_that_a_stopped_builder_keeps_its_cache(monkeypatch):
+    docker = _Docker(monkeypatch, listed=Result(
+        0, '{"Name":"old","Driver":"docker-container","Nodes":[{"Endpoint":"unix:///var/run/docker.sock","Status":"stopped"}]}', ""))
+
+    assert diskguard.cleanup() == 0
+
+    assert not any("old" in argv for argv in docker.ran)
+    assert any(line.startswith("warn") and "old" in line for line in docker.said)
 
 
 def test_cleanup_is_a_noop_without_docker(monkeypatch):
@@ -223,14 +272,91 @@ def test_cleanup_is_a_noop_without_docker(monkeypatch):
     assert diskguard.cleanup() == 0
 
 
-def test_cleanup_reports_a_refusing_docker_instead_of_swallowing_it(monkeypatch):
-    # arrange: docker is there and the prune fails
-    monkeypatch.setattr(diskguard.shutil, "which", lambda _: "/usr/bin/docker")
-    monkeypatch.setattr(diskguard, "run", lambda argv, **kw: Result(1, "", "permission denied"))
+def test_cleanup_reports_a_refusing_docker_and_still_does_the_rest(monkeypatch):
+    docker = _Docker(monkeypatch, refuses="simplon")
 
-    # act
-    rc = diskguard.cleanup()
+    # non-zero. The WORKFLOW decides this is not fatal (`continue-on-error`); the command does not decide it by
+    # returning 0 for a prune that did not happen.
+    assert diskguard.cleanup() == 1
 
-    # assert: non-zero. The WORKFLOW decides this is not fatal (`continue-on-error`); the command does
-    # not decide it by returning 0 for a prune that did not happen.
-    assert rc == 1
+    assert len(docker.ran) == 3
+    assert any(line.startswith("warn") and "simplon" in line and "permission denied" in line for line in docker.said)
+
+
+# --- the other disks of a job (si#1437) -----------------------------------------------------------------
+
+
+def _said(monkeypatch) -> list[str]:
+    said: list[str] = []
+    for level in ("info", "ok", "warn", "error"):
+        monkeypatch.setattr(diskguard.log, level, lambda msg, level=level: said.append(f"{level}: {msg}"))
+    return said
+
+
+class _Disks:
+    """`df` for paths on named disks: path -> (disk, used %, files used %)."""
+
+    def __init__(self, disks: dict[str, tuple[str, str, str]]) -> None:
+        self._disks = disks
+
+    def sh(self, script: str, *, capture: bool = True) -> Result:
+        _, flags, path, _ = script.split()
+        if path not in self._disks:
+            return Result(1, f"df: {path}: No such file or directory", "")
+        name, used, files = self._disks[path]
+        return Result(0, f"Filesystem x x x x Mounted on\n{name} 100 1 1 {files if 'i' in flags else used} /mnt/{name}", "")
+
+
+ALSO = (("the temporary directory", "/tmp"), ("the workspace", "/work"))
+
+
+def test_preflight_says_one_line_per_disk(monkeypatch):
+    said = _said(monkeypatch)
+    host = _Disks({"/var/lib/docker": ("a", "20%", "5%"), "/tmp": ("tmpfs", "30%", "6%"), "/work": ("a", "20%", "5%")})
+
+    assert diskguard.preflight(host, also=ALSO) == 0
+
+    assert len(said) == 2 and all(line.startswith("ok") for line in said)
+    assert "docker" in said[0] and "the workspace" in said[0] and "80%" in said[0] and "95%" in said[0]
+    assert "the temporary directory" in said[1] and "70%" in said[1]
+
+
+def test_preflight_refuses_a_full_temporary_directory(monkeypatch):
+    said = _said(monkeypatch)
+    host = _Disks({"/var/lib/docker": ("a", "20%", "5%"), "/tmp": ("tmpfs", "90%", "6%"), "/work": ("a", "20%", "5%")})
+
+    assert diskguard.preflight(host, also=ALSO) == 1
+
+    assert any(line.startswith("error") and "/tmp" in line and "10%" in line for line in said)
+
+
+def test_preflight_refuses_a_directory_that_can_take_no_more_files(monkeypatch):
+    said = _said(monkeypatch)
+    host = _Disks({"/var/lib/docker": ("a", "20%", "5%"), "/tmp": ("tmpfs", "2%", "99%"), "/work": ("a", "20%", "5%")})
+
+    assert diskguard.preflight(host, also=ALSO) == 1
+
+    assert any(line.startswith("error") and "/tmp" in line and "1%" in line and "files" in line for line in said)
+
+
+def test_a_disk_without_a_fixed_number_of_files_is_no_unknown_one(monkeypatch):
+    said = _said(monkeypatch)
+
+    assert diskguard.preflight(_Disks({"/var/lib/docker": ("btrfs", "20%", "-")})) == 0
+
+    assert len(said) == 1 and said[0].startswith("ok") and "files" not in said[0]
+
+
+def test_a_disk_that_cannot_be_measured_is_said_and_does_not_fail(monkeypatch):
+    said = _said(monkeypatch)
+
+    assert diskguard.preflight(_Disks({"/var/lib/docker": ("a", "20%", "5%"), "/work": ("a", "20%", "5%")}), also=ALSO) == 0
+
+    assert any(line.startswith("warn") and "/tmp" in line for line in said)
+
+
+def test_a_path_with_a_space_reaches_df_as_one(monkeypatch):
+    _said(monkeypatch)
+    host = _FakeHost()
+    diskguard.preflight(host, also=(("the workspace", "/my work"),))
+    assert any("'/my work'" in call for call in host.calls)

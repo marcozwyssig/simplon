@@ -40,11 +40,15 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import tempfile
+import time
 from pathlib import Path
 
-from simplon.adapters import disk, diskguard
+from simplon.adapters import disk, diskguard, hostinstall, tempclean
 from simplon.kernel import log
 from simplon.kernel.run import run
+from simplon.manifest import context
 
 #: The files this touches. Module-level so a test can point them somewhere harmless.
 DAEMON_JSON = Path("/etc/docker/daemon.json")
@@ -243,17 +247,52 @@ def _report(when: str) -> None:
 
 
 # --- the two in-job halves, which are the library's and only placed here ---------------------------------
-# Thin on purpose. `simplon.adapters.diskguard` is LIBRARY (`surface.py`): a product may call it directly, and two
-# of them do. What belongs in a task body is the COORDINATE - the name a manifest places and a workflow
-# step calls - and nothing else. A body with logic in it would be a second implementation of a decision
-# that is already tested where it lives.
+# Thin on purpose. `simplon.adapters.diskguard` and `simplon.adapters.tempclean` decide and are tested where they
+# live; what belongs in a task body is which directories a job has.
+
+
+def _temporary_directory() -> "Path | None":
+    """The machine's temporary directory, or None, said, where this cannot look after it: on Windows, which knows no
+    owner by uid, and inside the kernel container, which has a /tmp of its own that goes with it."""
+    if os.name == "nt":
+        log.info("on Windows the temporary directory is neither measured nor cleaned")
+        return None
+    if hostinstall.container_route(os.environ):
+        log.info("inside the kernel container the machine's temporary directory cannot be seen, so nothing is said about it")
+        return None
+    return Path(tempfile.gettempdir())
 
 
 def preflight() -> int:
-    """Refuse to start a job on a runner that is too full to finish one. Non-zero when the disk is low."""
-    return diskguard.preflight()
+    """Refuse to start a job on a runner that is too full to finish one: docker's disk, the temporary directory and
+    the workspace. Non-zero when one is low."""
+    temporary = _temporary_directory()
+    also = [("the workspace", str(context.current().root))]
+    if temporary is not None:
+        also.insert(0, ("the temporary directory", str(temporary)))
+    rc = diskguard.preflight(also=also)
+    if rc:
+        if shutil.which("docker") is not None:
+            used = run(["docker", "system", "df"], timeout=60)
+            log.info(f"what docker holds:\n{(used.out if used.ok else used.err).strip()}")
+        for directory in filter(None, (temporary, context.current().root)):
+            if found := tempclean.largest(directory):
+                log.info(f"the largest in {directory}: {', '.join(map(str, found))}")
+    return rc
 
 
 def cleanup() -> int:
-    """Give back what this run took: prune build cache older than `diskguard.CLEANUP_UNTIL`."""
-    return diskguard.cleanup()
+    """Give back what this machine's jobs left and nobody touched for a day: build cache, dangling images, and the
+    known names in the temporary directory. Non-zero when some of it was refused."""
+    rc = diskguard.cleanup()
+    temporary = _temporary_directory()
+    if temporary is None:
+        return rc
+    done = tempclean.clean(temporary, now=time.time())
+    log.ok(f"{done.removed} left-over entries older than a day removed from {temporary} ({done.freed / 2**20:.0f} MB)")
+    for failed in done.failed:
+        log.warn(f"not removed: {failed}")
+    if done.unknown:
+        log.info(f"the largest entries of {temporary} this command does not know and leaves alone: "
+                 f"{', '.join(map(str, done.unknown))}")
+    return 1 if done.failed else rc
