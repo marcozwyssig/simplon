@@ -17,6 +17,7 @@ today, and the pair is measured rather than assumed (#51): netctl (`orchestrator
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import platform
@@ -27,6 +28,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import uuid
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -685,6 +687,32 @@ def container_name(product: str) -> str:
     return f"simplon-{safe}-{uuid.uuid4().hex[:12]}"
 
 
+@functools.cache
+def machine_memory() -> int:
+    """The bytes a kernel-started container may use, or 0 for no limit (si#1428). Asked once per process.
+
+    A machine that is itself a container (LXC) has less memory than its host, and a docker container on it is shown the host's: 96 GB on
+    a machine of 12. Java then takes a quarter of that for its heap.
+
+    DOCKER'S OWN `MemTotal` IS THE NUMBER: it is what the machine the daemon runs on has, so it stays right for a kernel in a container on
+    the daemon's socket, where `/proc/meminfo` shows the host's too. The cgroup does not say it (`memory.max` is `max` there).
+
+    `sysconf` asks Linux itself, past the file LXC puts in place of `/proc/meminfo`. When it knows of more memory than docker's machine
+    has, a container would be shown more; when both are equal (an ordinary machine, a CI runner), nothing is set. The comparison means
+    something only on one and the same Linux, so a docker on another one (Docker Desktop's VM, a remote docker) gets no limit."""
+    if sys.platform != "linux":
+        return 0
+    asked = run(["docker", "info", "--format", "{{.MemTotal}} {{.MemoryLimit}} {{.KernelVersion}}"], timeout=_LOCAL_LIMIT)
+    has, can, kernel = (*asked.out.split(), "", "", "")[:3] if asked.ok else ("", "", "")
+    if not has.isdecimal() or not 0 < int(has) < os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") or kernel != platform.release():
+        return 0
+    if can != "true":
+        log.warn(f"docker cannot limit a container's memory here, so a container sees more than the {int(has) // 2**20} MiB this machine "
+                 f"has; give a Java tool its own `-Xmx`")
+        return 0
+    return int(has)
+
+
 def lifecycle_args(name: str, product: str, instance: str = "") -> list[str]:
     """The `docker run` flags that make a kernel-started container STOPPABLE and FINDABLE (si#409).
 
@@ -701,8 +729,13 @@ def lifecycle_args(name: str, product: str, instance: str = "") -> list[str]:
     label=simplon.run=<product>` is what still finds it. The instance joins as a second label only when
     the caller resolved one - `toolchain:run` resolves it only for a cache volume (si#105), and inventing
     it here would refuse every fresh product on an `instance:` section it does not have.
+
+    `--memory` is `machine_memory`'s, where it has one (si#1428). Alone, so a container may swap as much again: without a limit it could
+    swap as well, and a run that needs it stays green.
     """
+    memory = machine_memory()
     return ["--init",
+            *(["--memory", str(memory)] if memory else []),
             *(["--name", name] if name else []),
             "--label", f"{RUN_LABEL}={product}",
             *(["--label", f"{INSTANCE_LABEL}={instance}"] if instance else [])]
@@ -893,6 +926,22 @@ def image_not_loaded(result: Result) -> bool:
     return result.rc == 125 and _NOT_LOCAL.search(result.err) is not None and "Status: Downloaded" not in result.err
 
 
+def _say_out_of_memory(name: str, started: float) -> None:
+    """Say that a process in the container `name` was ended because memory ran out (si#1428), where the kernel set a limit.
+
+    ASKED OF DOCKER'S EVENTS and not read off the exit code: 137 is every SIGKILL, and a tool whose child was ended exits with a code of
+    its own. The container is gone by now (`--rm`), and the event stays. Linux counts the machine's own memory running out the same way,
+    so the sentence names the limit and claims no more. A docker that does not answer leaves it unsaid."""
+    limit = machine_memory()
+    if not limit:
+        return
+    asked = run(["docker", "events", "--since", f"{started:.3f}", "--until", f"{time.time():.3f}", "--filter", f"container={name}",
+                 "--filter", "event=oom", "--format", "{{.Action}}"], timeout=_LOCAL_LIMIT)
+    if asked.ok and "oom" in asked.out:
+        log.warn(f"memory ran out in the container {name}, and Linux ended a process in it. The container may use {limit // 2**20} MiB, "
+                 f"what this machine has. Give the tool less (Java: `-Xmx`), run less beside it, or give the machine more")
+
+
 @contextmanager
 def stopped_on_interrupt(name: str) -> Iterator[None]:
     """STOP the container called `name` if this process is interrupted while the block runs (si#409).
@@ -938,8 +987,10 @@ def stopped_on_interrupt(name: str) -> Iterator[None]:
                   and (previous == signal.SIG_DFL or getattr(previous, "ends_the_process", False)))
     if catch_term:
         signal.signal(signal.SIGTERM, _terminate)
+    started = time.time()
     try:
         yield
+        _say_out_of_memory(name, started)
     except BaseException as abandoned:
         remove(name)
         if isinstance(abandoned, _Terminated):

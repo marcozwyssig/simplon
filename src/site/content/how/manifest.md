@@ -4316,6 +4316,33 @@ secret. Every product with a `release tag` re-renders its launchers once (`simpl
 after the kernel that derives them:
 an older launcher is refused on the container route with the names it does not forward.
 
+### The memory of a tool's container
+
+A machine that is itself a container (an LXC, for example) has less memory than its host, and a docker container on it is
+shown the host's. Measured: 96 GB on a machine of 12 GB, and Java took a quarter of that, 24 GB, as its largest heap. So the
+kernel starts its containers with `--memory`, set to what docker's machine has (`docker info` says it). On a machine
+where both numbers are the same, a CI runner for example, nothing is set (si#1428).
+
+When memory runs out in such a container, Linux ends a process in it, and the run says so with the limit. A smaller heap
+often avoids it, because Java then collects instead. A product sets one per command, and there is no key of the kernel's for it:
+
+| the tool | what sets its heap |
+| --- | --- |
+| Java, Maven | `env: { JAVA_TOOL_OPTIONS: "-Xmx2g" }` on the `toolchain:run` command |
+| a tool that starts Java with an `-Xmx` of its own, as Gradle does | the tool's own setting; it wins over `JAVA_TOOL_OPTIONS`. For Gradle, `org.gradle.jvmargs` |
+| GraalVM's `native-image` | `-J-Xmx4g` among its arguments. It does not take `JAVA_TOOL_OPTIONS`; version 25 also takes `env: { NATIVE_IMAGE_OPTIONS: "-J-Xmx4g" }`, and version 21.0.2 does not |
+
+**An old Java does not see the limit** on a new Linux: with 4 GB allowed, 11.0.5 and GraalVM 21.0.2 still took a quarter of the host's
+memory, and Temurin 21.0.12 a quarter of the 4 GB. Give an old one its `-Xmx`, or take a newer image.
+
+Not limited:
+
+- **An image build.** A limit on the kernel's builder does not reach what a `RUN` step sees: with 1 GB on the builder, Java in a step still took
+  24 GB as its largest heap. Write the `-Xmx` into the Dockerfile's step.
+- **What a product deploys.** The kernel sets nothing there. A Java service that runs on such a machine needs its own `-Xmx`, or a `mem_limit:` in its compose
+  file.
+- **Several containers at once.** Each may use what the machine has, and not their sum.
+
 ### `carriers:` - what an environment is realised on
 
 An environment says *where* it deploys with `backend:`. It says *onto what* by naming a **carrier** - and

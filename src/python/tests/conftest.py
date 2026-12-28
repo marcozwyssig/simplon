@@ -74,6 +74,24 @@ def _a_run_has_the_host_the_cli_registers():
 
 
 @pytest.fixture(autouse=True)
+def _a_unit_test_runs_on_a_machine_that_needs_no_limit(request, monkeypatch):
+    """On a machine that is itself a container every `docker run` line carries `--memory` (si#1428), and elsewhere none does. A unit test
+    sees the second everywhere. An e2e test starts real containers and keeps the real answer, as its machine has to survive them."""
+    if not request.module.__name__.endswith("_e2e") and "real_machine_memory" not in request.fixturenames:
+        from simplon.adapters import docker
+        monkeypatch.setattr(docker, "machine_memory", lambda: 0)
+
+
+@pytest.fixture
+def real_machine_memory():
+    """The function itself, asked afresh, for the test that is about it."""
+    from simplon.adapters import docker
+    docker.machine_memory.cache_clear()
+    yield
+    docker.machine_memory.cache_clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_product_context_outlives_its_test():
     """The registered product is process state too (si#1326): one a test registers decided what a later test read, so
     a test that forgot its own was green or red by its neighbours. What an import at the head of a test module
