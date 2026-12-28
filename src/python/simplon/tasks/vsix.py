@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
-from simplon.adapters import checksum, docker, openvsx
+from simplon.adapters import askagain, checksum, docker, openvsx
 from simplon.kernel import log, secrets
 from simplon.manifest import artifactsection, context, outputs, vsixregistry
 from simplon.manifest import results as results_mod
@@ -685,7 +685,7 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     if not _checked(reference, digest):
         return 1
 
-    held = openvsx.lookup(namespace, extension, version, registry=url)
+    held = openvsx.lookup(namespace, extension, version, registry=url, patience=askagain.Patience())
     if held.state is openvsx.State.UNKNOWN:
         log.error(f"{server} did not say whether it holds {label}, so nothing was published: {held.reason}. "
                   f"Rerun when the registry answers")

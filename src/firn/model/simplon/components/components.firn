@@ -283,6 +283,9 @@ adapters typeOf simplon.architecture.Component {
   module m_adapters_labinstance typeOf simplon.architecture.Module {
     path = "adapters.labinstance"
   }
+  module m_adapters_askagain typeOf simplon.architecture.Module {
+    path = "adapters.askagain"
+  }
   module m_adapters_labnet typeOf simplon.architecture.Module {
     path = "adapters.labnet"
   }
@@ -411,6 +414,9 @@ tasks typeOf simplon.architecture.Component {
   }
   module m_tasks_launchers typeOf simplon.architecture.Module {
     path = "tasks.launchers"
+  }
+  module m_tasks_pythonlock typeOf simplon.architecture.Module {
+    path = "tasks.pythonlock"
   }
   module m_tasks_conan typeOf simplon.architecture.Module {
     path = "tasks.conan"
@@ -579,6 +585,12 @@ tasks typeOf simplon.architecture.Component {
   }
   module m_tasks_pinpr typeOf simplon.architecture.Module {
     path = "tasks.pinpr"
+  }
+  module m_tasks_changepr typeOf simplon.architecture.Module {
+    path = "tasks.changepr"
+  }
+  module m_tasks_mavenpin typeOf simplon.architecture.Module {
+    path = "tasks.mavenpin"
   }
   module m_tasks_releasenotes typeOf simplon.architecture.Module {
     path = "tasks.releasenotes"

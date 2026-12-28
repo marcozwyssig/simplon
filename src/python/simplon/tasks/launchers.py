@@ -31,6 +31,7 @@ from simplon.kernel import log, secrets
 from simplon.manifest import context, launcherenv, layout, yamlkeys
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model import layouttemplate
+from simplon.tasks import pythonlock
 
 #: Who a refusal below speaks for when the caller does not say: the route that existed first (si#407).
 INIT_ROUTE = "simplon init --launchers-only"
@@ -216,8 +217,9 @@ BAD_ADDRESS = 78
 #: kernel to import: with DELIVERY_NEXUS_URL set and no PIP_INDEX_URL it loads one file as pip would, and starts the
 #: command given to it with that index. Any other answer is one sentence and the command as it is. A file and not a list,
 #: because a server whose licence nobody accepted gives lists and no file. THE FILE MAY BE AN OLD COPY of a server that takes
-#: in nothing new, so a command that fails with that index runs once more without it. OVER HTTPS ONLY, since pip installs
-#: without hashes here, and no host is ever named to pip as trusted. An address with a login, or that is none, stops the run
+#: in nothing new, so a command that fails with that index runs once more without it - but not one that installs by checksum
+#: and got other bytes (si#1403): that is the server's answer, and a second try would hide it. OVER HTTPS ONLY, since pip
+#: may install without hashes here, and no host is ever named to pip as trusted. An address with a login, or that is none, stops the run
 #: and is not shown; any other is built again from its parts. A DAEMON THREAD ASKS, and what it says or dies of lands in
 #: `said`: the timeout of a socket counts from byte to byte, and a server that drips would hold the launcher for minutes.
 #: Same constraints as USERBASE_CHECK. argv: product, the command.
@@ -245,9 +247,90 @@ PIP_INDEX = (
     "str(root) if isinstance(root,OSError) else type(got).__name__; good=want and tls and code==200; "
     "want and not good and tell(base+' gives no Python package ('+why+'), so pip loads from the internet'); "
     "ours=dict(env,PIP_INDEX_URL=repo+'simple'); ours.get('SSL_CERT_FILE') and ours.setdefault('PIP_CERT',ours['SSL_CERT_FILE']); "
-    "good and (subprocess.call(cmd,env=ours)==0 and sys.exit(0) or "
+    "heard=[]; hear=lambda p: ([(sys.stderr.write(l),heard.append(l)) for l in p.stderr],p.wait())[1]; "
+    "good and (hear(subprocess.Popen(cmd,env=ours,stderr=subprocess.PIPE,text=True,errors='replace'))==0 and sys.exit(0),"
+    "'--require-hashes' in cmd and 'DO NOT MATCH THE HASHES' in ''.join(heard) and (tell(base+' gives other bytes than the "
+    "checkout names, so pip does not run again. See what that server holds; with "
+    f"{nexusclient.VARIABLE}= in front the packages come from the internet'),sys.exit(1)), "
     "tell('pip failed with the packages of '+base+' (its own words are above). It runs once more, from the internet')); "
     "os.name=='nt' and sys.exit(subprocess.call(cmd,env=env)); os.execvpe(cmd[0],cmd,env)"
+)
+
+
+#: WHETHER AN INSTALL IS DUE, for cmd.exe, which cannot compare file times: `_install_due` of the shell launcher, which has the
+#: reasons. 0 is no. argv: the directory with the stamps, requirements.txt, the lock.
+DEPS_DUE = (
+    "import os,sys; j=os.path.join; t=os.path.getmtime; d,r,k=sys.argv[1:4]; "
+    "v,h=j(d,'.deps-stamp'),j(d,'.deps-hashed'); l=os.path.isfile(k); "
+    "s=h if l else v; sys.exit(0 if os.path.isfile(s) and t(s)>=t(r) and not (l and (os.path.isfile(v) or t(k)>t(s))) else 1)"
+)
+
+#: What `LOCKED` ends with when every package was installed by checksum; 0 is an install by version.
+HASHED = 10
+
+#: The copy of the lock an install goes by, in the place it fills. Renamed to `.deps-hashed` when the install is good, so the
+#: stamp names what was installed, also when the lock became another one meanwhile; and it is as old as the start of the install,
+#: so such a lock is newer.
+INSTALLING = ".installing.lock"
+
+#: What the .cmd writes the stamp with, which the .sh does itself: the copy renamed, or an empty stamp for an install by version.
+STAMP = (
+    "import os,pathlib,sys; d=pathlib.Path(sys.argv[1]); h=d/os.environ['LAUNCH_HOW']; "
+    f"h.touch() if h.name=='.deps-stamp' else (d/'{INSTALLING}').replace(h)"
+)
+
+#: The oldest Python a lock is for, which is the oldest simplon runs under.
+OLDEST = tuple(int(part) for part in pythonlock.PYTHONS[0].split("."))
+
+#: THE PRODUCT'S PACKAGES, BY CHECKSUM WHEN THE CHECKOUT NAMES THEM (si#1403), on both routes and before there is a kernel.
+#: No lock: one sentence and pip as before, and only here, where something is installed, so not in every command. A lock whose
+#: `# read` lines (`pythonlock.digest`) are not the files of this checkout installs nothing. `support launchers` alone gets
+#: past that, by version, because it is what writes the lock and needs a kernel to run. pip asks for no checksum of a package
+#: that is there already, and takes none away, so A LAUNCHER WITH A LOCK INSTALLS INTO AN EMPTY PLACE. Each kind of install has
+#: a stamp of its own, both go before pip starts, and one by version, by an older launcher too, makes the next one due. The
+#: second pip puts in what has no checksum, a tree of the checkout; `--no-index` holds it to that, so a package the lock
+#: forgot is red. Same constraints as USERBASE_CHECK. argv: `PIP_INDEX`, product, requirements.txt, the lock, '1' for `support
+#: launchers`, the place the packages go to, and pip's own command as far as its options. WITHOUT A COMMAND IT IS ASKED BEFORE
+#: THE PLACE IS EMPTIED: HASHED when the lock fits and is, byte for byte, the one in the place's `.deps-hashed`, so the place
+#: is kept. The lock knows a tree of the checkout by its project files alone and not by its code, so with a tree the stamp stays
+#: old, and the call with pip that follows runs the second pip only; without one the stamp has its new time and nothing follows; 0 when the place has to be made new; 1, with the reason, for a lock that does not fit or a Python too old.
+LOCKED = (
+    "import hashlib,os,signal,subprocess,sys; from pathlib import Path as P; signal.signal(2,signal.SIG_DFL); "
+    "through,prod,req,lock,writes,place=sys.argv[1:7]; cmd=sys.argv[7:]; again='./'+prod+'.sh support launchers'; "
+    "tell=lambda s: print(prod+': '+s,file=sys.stderr); there=os.path.isfile(lock); raw=P(lock).read_bytes() if there else b''; "
+    "heard=[]; hear=lambda p: ([(sys.stderr.write(l),heard.append(l)) for l in p.stderr],p.wait())[1]; "
+    "pip=lambda *a: hear(subprocess.Popen([sys.executable,'-I','-c',through,prod,*cmd,*a],stderr=subprocess.PIPE,"
+    "text=True,errors='replace')); "
+    "at=lambda p: os.path.normpath(os.path.join(os.path.dirname(lock),p)); "
+    "own=lambda p: hashlib.sha256(chr(10).join(s for s in (l.strip() for l in P(p).read_text('utf-8','replace')"
+    ".splitlines()) if s and s[0] not in '#').encode()).hexdigest() if os.path.isfile(p) else ''; "
+    "read=[l.split(None,3)[2:] for l in raw.decode('utf-8','replace').splitlines() if l.startswith('# read ')]; "
+    "off=[at(p) for s,p in read if not own(at(p))==s] if read else [req]; "
+    "there and off and not writes and (tell(lock+' was not written for '+off[0]+' as it is now, so nothing is installed. Run '"
+    "+again+', which writes it again, look at what changed, and commit both'),sys.exit(1)); "
+    "mark=lambda n: os.path.join(place,n); "
+    "stamps=[n for n in map(mark,('.deps-stamp','.deps-hashed')) if os.path.isfile(n)]; "
+    "keep=there and not off and stamps==[mark('.deps-hashed')] and P(stamps[0]).read_bytes()==raw; "
+    "trees=[p for s,p in read if os.path.basename(p) in ('pyproject.toml','setup.py')]; "
+    f"keep and not cmd and (trees or os.utime(stamps[0]),sys.exit({HASHED})); "
+    f"cmd or min(sys.version_info[:2],{OLDEST})=={OLDEST} or (tell(sys.executable+' is '"
+    "+'.'.join(str(n) for n in sys.version_info[:2])+', and simplon needs Python "
+    f"{'.'.join(map(str, OLDEST))} or newer, so no new environment is made and nothing was removed. Put a newer one first on "
+    "PATH'),sys.exit(1)); "
+    "cmd or sys.exit(0); keep or [os.remove(n) for n in stamps]; "
+    "there or tell('there is no '+lock+', so pip installs by version and not by checksum. '+again+' writes it; commit it'); "
+    "there and off and tell(lock+' was not written for '+off[0]+' as it is now, so this one command runs with packages "
+    "installed by version, and writes it again'); "
+    "there and not off or sys.exit(pip('-r',req)); "
+    f"P(mark('{INSTALLING}')).write_bytes(raw); code=0 if keep else pip('--require-hashes','-r',mark('{INSTALLING}')); "
+    f"code and not code=={BAD_ADDRESS} and tell('nothing was installed: a package named above has other bytes than '+lock+' "
+    "says. Do not write that file again to get past it: find out first where those bytes come from' if "
+    "'DO NOT MATCH THE HASHES' in ''.join(heard) else 'pip did not install what '+lock+' names, for the reason above. The head "
+    "of that file says which platforms and versions of Python it is for'); "
+    "code and sys.exit(code); "
+    "code=0 if keep and not trees else subprocess.call([*cmd,'--no-index','--no-deps','--no-build-isolation','-r',req]); "
+    "code and tell('a package of the checkout was not installed, for the reason above' if keep else lock+' does not hold everything '+req+' asks for. Run '+again+', which writes it again'); "
+    f"sys.exit(code or {HASHED})"
 )
 
 
@@ -360,6 +443,13 @@ def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[st
                .replace("{{ venv_check }}", VENV_CHECK)
                .replace("{{ get_pip }}", GET_PIP)
                .replace("{{ bad_address }}", str(BAD_ADDRESS))
+               .replace("{{ locked }}", LOCKED)
+               .replace("{{ hashed }}", str(HASHED))
+               .replace("{{ installing }}", INSTALLING)
+               .replace("{{ stamp }}", STAMP)
+               .replace("{{ deps_due }}", DEPS_DUE)
+               .replace("{{ hashed_and_one }}", str(HASHED + 1))
+               .replace("{{ lock }}", pythonlock.LOCK)
                .replace("{{ pip_index }}", PIP_INDEX)
                .replace("{{ python_roots_sh }}", "".join(f":$ROOT/{root}" for root in python_roots))
                .replace("{{ python_roots_src }}", "".join(f":/src/{root}" for root in python_roots))
@@ -612,7 +702,8 @@ def launcher_bytes(name: str, target: Path, orch_dir: str, *, who: str = INIT_RO
 
 
 def generate(check: bool = False) -> int:
-    """Re-render the product's two launchers from the kernel's templates; `--check` reports drift, writes nothing.
+    """Re-render the product's two launchers from the kernel's templates, and write the lock they install by when it does not
+    fit (`pythonlock`, si#1403); `--check` reports drift, writes nothing.
 
     `--check` returns 1 when a launcher differs from what `simplon init --launchers-only` would render,
     with the diff, and ALSO when one is missing: a launcher nobody committed is drift, not nothing to check.
@@ -629,7 +720,7 @@ def generate(check: bool = False) -> int:
             # si#824, as `--launchers-only` says it: a derived name off the list is said at the render.
             for name in launcher_left_out(ctx.name, ctx.root, who=typed):
                 log.warn(launcherenv.cannot_carry(name))
-            return 0
+            return pythonlock.bring_up_to_date(ctx.name, ctx.root, orch_dir, check=False, typed=typed)
         expected = launcher_bytes(ctx.name, ctx.root, orch_dir, who=typed)
     except ValueError as exc:
         log.error(str(exc))
@@ -657,4 +748,5 @@ def generate(check: bool = False) -> int:
             have.decode("utf-8", "replace").replace("\r\n", "\n").splitlines(keepends=True),
             want.decode("utf-8").replace("\r\n", "\n").splitlines(keepends=True),
             fromfile=f"{rel} (in the tree)", tofile=f"{rel} (rendered)")))
-    return 1 if drifted else 0
+    stale = pythonlock.bring_up_to_date(ctx.name, ctx.root, orch_dir, check=True, typed=f"{context.launcher(ctx.name)} support launchers")
+    return 1 if drifted else stale

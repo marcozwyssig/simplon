@@ -22,6 +22,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from freeport import free
+
 _CHILD = """
 import sys
 from pathlib import Path
@@ -78,12 +80,6 @@ cd:
 """
 
 
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
 def _gone(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -93,7 +89,7 @@ def _gone(pid: int) -> bool:
 
 
 def test_deploy_dev_up_serves_from_source_and_ctrl_c_stops_it(tmp_path: Path) -> None:
-    port = _free_port()
+    port = free()
     (tmp_path / "democtl.yaml").write_text(_MANIFEST.format(port=port))
     (tmp_path / "server.py").write_text(textwrap.dedent(_SERVER))
     (tmp_path / "requirements.txt").write_text("# the server needs nothing beyond the standard library\n")

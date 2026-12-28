@@ -33,6 +33,7 @@ import tarfile
 import time
 import urllib.error
 import urllib.parse
+import uuid
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable, Mapping, NamedTuple
 
@@ -308,7 +309,8 @@ def _services(route: Route) -> dict[str, object]:
 
 
 def _shut(route: Route) -> str:
-    """The route's file while nobody may pass: the claim, and a name that leads nowhere. It asks for no certificate."""
+    """The route's file while nobody may pass: the claim, and a name that leads nowhere. It asks for no certificate. No two are the
+    same, so a run knows its own again."""
     name = f"{route.router}-shut"
     config = {"http": {
         "routers": {f"{name}-{entry}": {
@@ -316,7 +318,7 @@ def _shut(route: Route) -> str:
             **({"tls": {"options": name}} if entry == "websecure" else {})} for entry in ("web", "websecure")},
         "middlewares": {name: {"ipAllowList": {"sourceRange": ["255.255.255.255/32"]}}}},
         "tls": {"options": {name: {"sniStrict": True, "minVersion": "VersionTLS12"}}}}
-    return f"{_CLAIM}{json.dumps({**route._asdict(), 'shut': True})}\n{json.dumps(config, indent=2)}\n"
+    return f"{_CLAIM}{json.dumps({**route._asdict(), 'shut': True, 'by': uuid.uuid4().hex})}\n{json.dumps(config, indent=2)}\n"
 
 
 def _both(route: Route, old: Route) -> str:
@@ -482,16 +484,36 @@ def _write(proxy: portainer.PortainerTarget, container: str, file: str, text: st
         portainer.write_inside(proxy, container, ROUTES, f"{file}{_NEW}", text)
     except portainer.PortainerError as error:
         raise ProxyError(f"the route could not be written: {error}") from error
-    code, said = _inside(proxy, container, ["mv", "-f", f"{ROUTES}/{file}{_NEW}", f"{ROUTES}/{file}"])
+    code, said = _inside(proxy, container, ["flock", ROUTES, "mv", "-f", f"{ROUTES}/{file}{_NEW}", f"{ROUTES}/{file}"])
     if code != 0:
         raise ProxyError(f"the route {file} could not be put in place: {said.strip() or f'mv exited {code}'}")
 
 
 _NEW = ".new"
+#: Moves $1 to $2 if the checksum of $2 is still $3, and ends with 3 if not. Every change of a route file holds the lock of the directory.
+_IF_SAME = """[ "$(sha256sum "$2" 2>/dev/null | cut -d ' ' -f 1)" = "$3" ] || { rm -f "$1"; exit 3; }; mv -f "$1" "$2\""""
+
+#: Removes $1 and every new text for it.
+_ALL_OF = f'rm -f "$1" "$1{_NEW}" "$1".*{_NEW}'
+
+
+def _swap(proxy: portainer.PortainerTarget, container: str, file: str, was: str, text: str) -> bool:
+    """`_write`, only if `was` still stands there. Looking and writing are one step on the carrier. Whether it was written."""
+    new = f"{ROUTES}/{file}.{uuid.uuid4().hex}{_NEW}"
+    try:
+        portainer.write_inside(proxy, container, ROUTES, new.rsplit("/", 1)[-1], text)
+    except portainer.PortainerError as error:
+        raise ProxyError(f"the route could not be written: {error}") from error
+    code, said = _inside(proxy, container, ["flock", ROUTES, "sh", "-c", _IF_SAME, "sh", new, f"{ROUTES}/{file}",
+                                            hashlib.sha256(was.encode()).hexdigest()])
+    if code not in (0, 3):
+        raise ProxyError(f"the route {file} could not be put in place: {said.strip() or f'the shell exited {code}'}")
+    return code == 0
 
 
 def _strike(proxy: portainer.PortainerTarget, container: str, file: str) -> None:
-    code, said = _inside(proxy, container, ["rm", "-f", f"{ROUTES}/{file}{_NEW}", f"{ROUTES}/{file}"])
+    """Remove a route file, and what a run that lost the connection may have left beside it."""
+    code, said = _inside(proxy, container, ["flock", ROUTES, "sh", "-c", _ALL_OF, "sh", f"{ROUTES}/{file}"])
     if code != 0:
         raise ProxyError(f"the route {file} could not be removed: {said.strip() or f'rm exited {code}'}")
 
@@ -701,7 +723,7 @@ def tighten(proxy: portainer.PortainerTarget, route: Route) -> bool:
     | nothing               | nothing                                   | open                                             |
     | open                  | shut, or narrower, or as it is (`_first`) | open; another name: both, until it is certified  |
     | both, a killed run    | as if the name before stood alone         | the same                                         |
-    | shut                  | shut                                      | open                                             |
+    | shut                  | shut, by this run from now on             | open                                             |
 
     `register` shuts what has a login that was not seen refusing, and opens nothing that somebody else holds. A deployment that ends
     red before it does so asks the login too (`after_red`). An open name whose login did not change stays open until then: shutting it
@@ -712,6 +734,7 @@ def tighten(proxy: portainer.PortainerTarget, route: Route) -> bool:
         return False
     there, shut = _stands(text)
     if shut:
+        _put(proxy, container, _shut(route))
         return True
     first = _first(route, there)
     if first == "shut":
@@ -723,8 +746,12 @@ def tighten(proxy: portainer.PortainerTarget, route: Route) -> bool:
 
 def _put(proxy: portainer.PortainerTarget, container: str, text: str) -> None:
     """Put this environment's file in place and wait until the proxy serves what it says, and nothing it said before."""
+    _write(proxy, container, claims(text)[0].file, text)
+    _taken_over(proxy, container, text)
+
+
+def _taken_over(proxy: portainer.PortainerTarget, container: str, text: str) -> None:
     names = claims(text)
-    _write(proxy, container, names[0].file, text)
     # two runs can both have found the name and the port free, so what stands there now decides
     there = files(proxy, container)
     held = next((said for one in names if (said := conflict(there, one))), "")
@@ -739,15 +766,19 @@ def _put(proxy: portainer.PortainerTarget, container: str, text: str) -> None:
 
 #: How long the product may take to start until its login is asked for the last time.
 LOGIN_S = 300.0
+#: And after a deployment that ended red, with the name shut meanwhile.
+RED_LOGIN_S = 30.0
 #: What a login says to somebody it does not know: go and sign in, or no.
 _REFUSED = (*range(300, 400), 401, 403)
 #: Asks 127.0.0.1 and prints the first line of the answer. Not `wget`, which would follow the login to wherever it sends; and the
 #: line stays open until the answer is there, because some servers end their work when the caller has nothing more to say.
-_FIRST_LINE = """trap '' PIPE; f=$(mktemp -u) && mkfifo "$f" || exit 9
-nc -w 10 127.0.0.1 "$1" < "$f" > "$f.said" 2>/dev/null & p=$!
+#: The file for the answer is there before `nc` starts, `read` succeeds only on a whole line, and `wait` leaves no dead process to Traefik.
+#: `ulimit` ends `nc` at 8 KB, and without its signal, which would leave a core file.
+_FIRST_LINE = """trap '' PIPE XFSZ; f=$(mktemp -u) && mkfifo "$f" && : > "$f.said" || exit 9
+(ulimit -f 16; exec nc -w 10 127.0.0.1 "$1") < "$f" > "$f.said" 2>/dev/null & p=$!
 exec 3> "$f"; printf '%s\\r\\n' "$2" 'Connection: close' '' >&3 2>/dev/null; i=0
-while kill -0 $p 2>/dev/null && ! grep -q . "$f.said" && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
-head -n 1 "$f.said"; kill $p 2>/dev/null; rm -f "$f" "$f.said"
+while kill -0 $p 2>/dev/null && ! read -r _ < "$f.said" && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
+head -n 1 "$f.said"; kill $p 2>/dev/null; wait $p 2>/dev/null; rm -f "$f" "$f.said"
 """
 
 
@@ -781,6 +812,11 @@ def _login_stands(route: Route, status: int) -> "tuple[str, bool]":
     return "", True
 
 
+def _decided(status: int) -> bool:
+    """Whether a login gave an answer that stands. Any other, or none, can be that of one that is still starting."""
+    return status in _REFUSED or 200 <= status < 300
+
+
 def _ask_login(proxy: portainer.PortainerTarget, container: str, route: Route) -> None:
     """The name is opened only after the login was seen refusing somebody who has not signed in: one that is not there yet could come
     up later and say yes to everybody. Otherwise the name is shut."""
@@ -789,7 +825,7 @@ def _ask_login(proxy: portainer.PortainerTarget, container: str, route: Route) -
     def answered() -> bool:
         nonlocal status
         status = _login_says(proxy, container, route)
-        return status in _REFUSED or 200 <= status < 300
+        return _decided(status)
 
     if not answered():
         log.info(f"waiting for the login of {route.host} to answer; this can take {LOGIN_S:.0f}s")
@@ -828,29 +864,93 @@ def register(proxy: portainer.PortainerTarget, route: Route) -> None:
 
 def after_red(proxy: portainer.PortainerTarget, route: Route, *, touched: bool, ended: bool) -> str:
     """What the name does after a deployment that ended red, for its message. Once the stack was `touched`, another version may answer
-    behind an open name, so its login is asked once, and the name is shut unless it refuses. `ended` is that this run saw the deployment
-    end, or saw that Portainer refused it and the stack has the same containers. Without it the one that answers may be the version before, so
-    nobody is asked and the name is shut."""
+    behind an open name, so the name is shut unless its login refuses. `ended` is that this run saw the deployment end, or saw that
+    Portainer refused it and the stack has the same containers. Without it the one that answers may be the version before, so nobody is
+    asked and the name is shut."""
     if touched and route.login is not None:
         try:
             container = _running(proxy)
             text = files(proxy, container).get(route.file)
             if text is not None and not _stands(text)[1]:
-                wrong, may_open = ("this run did not see Portainer end the deployment, so the login that answers may still be that of the "
-                                   "version before"), route.login.may_be_off
                 if ended:
-                    try:
-                        status = _login_says(proxy, container, route)
-                    except ProxyError:
-                        status = 0
-                    wrong, may_open = _login_stands(route, status)
-                if not may_open:
-                    _put(proxy, container, _shut(route))
-                    return f"{route.url}: SHUT, nobody passes: {wrong}. `deploy:up` opens it when it is green"
+                    return _red_login(proxy, container, route)
+                if not route.login.may_be_off:
+                    return _said_shut(route, "this run did not see Portainer end the deployment, so the login that answers may still be "
+                                             "that of the version before") if _close(proxy, container, route) else _others(proxy, route)
         except portainer.PortainerError as error:
             return (f"{route.url}: it may be OPEN with a login nobody has checked, because it could not be shut: {error}. Run "
                     f"`deploy:up` again once the proxy and Portainer answer; until then look at it with `monitor:status`")
     return state(proxy, route)
+
+
+def _red_login(proxy: portainer.PortainerTarget, container: str, route: Route) -> str:
+    """Leave an open name open only while its login refuses. One that does not answer may still be starting: it is asked again while the
+    name is shut, and what stood there comes back when it refuses. A name that stays open was asked about once more while it was
+    open. A name that another run took over is left to that run."""
+    status = 0
+
+    def answered() -> bool:
+        nonlocal status
+        try:
+            status = _login_says(proxy, container, route)
+        except ProxyError:
+            status = 0
+        return _decided(status)
+
+    answered()
+    if _login_stands(route, status)[1]:
+        answered()
+        if _login_stands(route, status)[1]:
+            return standing(proxy, route, status)[0]
+    deadline, held = time.monotonic() + RED_LOGIN_S, None
+    while True:
+        held = _close(proxy, container, route, held)
+        if held is None:
+            return _others(proxy, route)
+        if not _decided(status) and (left := deadline - time.monotonic()) > 0:
+            log.info(f"{route.host} is shut and its login is asked again; this can take {left:.0f}s")
+            _until(answered, left)
+        wrong, may_open = _login_stands(route, status)
+        if not may_open:
+            return _said_shut(route, wrong)
+        slow, (stood, shut) = "", held
+        try:
+            if not _swap(proxy, container, route.file, shut, stood):
+                return _others(proxy, route)
+            _taken_over(proxy, container, stood)
+        except portainer.PortainerError as error:
+            slow = (f"{route.url}: its login refuses, and it is not known whether the name is open again, so it may be OPEN: {error}. "
+                    f"Look at it with `monitor:status`")
+        answered()
+        if _login_stands(route, status)[1]:
+            return slow or standing(proxy, route, status)[0]
+
+
+def _said_shut(route: Route, wrong: str) -> str:
+    return f"{route.url}: SHUT, nobody passes: {wrong}. `deploy:up` opens it when it is green"
+
+
+def _others(proxy: portainer.PortainerTarget, route: Route) -> str:
+    return f"another run changed the name meanwhile, and this one left that as it is. {state(proxy, route)}"
+
+
+def _close(proxy: portainer.PortainerTarget, container: str, route: Route,
+           held: "tuple[str, str] | None" = None) -> "tuple[str, str] | None":
+    """Shut the name if it stands open with the login of this route: what stood there, and what stands there now. None when it is gone,
+    shut, or has another login: then another run did that, and what this one was told says nothing about it. `held` is what this run
+    was given here before: its own shut file is still its own."""
+    for _ in range(5):
+        text = files(proxy, container).get(route.file)
+        if held is not None and text == held[1]:
+            return held
+        there, shut = _stands(text or "")
+        if text is None or shut or (there is not None and _first(route, there) == "shut"):
+            return None
+        now = _shut(route)
+        if _swap(proxy, container, route.file, text, now):
+            _taken_over(proxy, container, now)
+            return text, now
+    raise ProxyError(f"{route.file} changed each time it was to be shut")
 
 
 def _staying(text: str, route: Route) -> "Route | None":
@@ -1008,8 +1108,9 @@ def state(proxy: portainer.PortainerTarget, route: Route) -> str:
     return standing(proxy, route)[0]
 
 
-def standing(proxy: portainer.PortainerTarget, route: Route) -> "tuple[str, bool]":
-    """`state`, and whether that is well: the declared route is loaded, and a certificate it needs is there and good for a while."""
+def standing(proxy: portainer.PortainerTarget, route: Route, status: "int | None" = None) -> "tuple[str, bool]":
+    """`state`, and whether that is well: the declared route is loaded, and a certificate it needs is there and good for a while.
+    `status` is what the login just said, if it was asked."""
     try:
         container = _running(proxy)
         text = files(proxy, container).get(route.file)
@@ -1031,8 +1132,7 @@ def standing(proxy: portainer.PortainerTarget, route: Route) -> "tuple[str, bool
             shown = certificate(proxy, container, route.host)
             said, well = f"{said}, {shown.said()}", shown.well
         if route.login is not None:
-            status = _login_says(proxy, container, route)
-            wrong, may_open = _login_stands(route, status)
+            wrong, may_open = _login_stands(route, _login_says(proxy, container, route) if status is None else status)
             said = f"{said}; {wrong}" if wrong else said
             well = well and may_open
         return said, well

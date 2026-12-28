@@ -2361,8 +2361,8 @@ written here only with `exception: "<why no datum expresses this yet, with the t
 it the entry is refused where the workflows are generated (`support github workflows`, and every
 derivation that reads `workflows:`; `manifest.load` does not parse the section), naming the two ways out: the reason, or taking `jobs:` and `on:` out so the
 kernel derives the file. An empty `exception:` is refused too. The reason is printed on every
-`support github workflows` run, and `docs:workflows-census` counts the Exceptions of every reachable product,
-with the sum on [the rules page](../../with-what/rules/). An entry with `exception:` and no `jobs:` declines
+`support github workflows` run, and `docs:workflows-census` counts the Exceptions of every reachable
+product. An entry with `exception:` and no `jobs:` declines
 the file altogether: it is the product's own and is never written (the [file nobody owns](#--check-and-the-file-nobody-owns)).
 `handwritten:`, the word that declined a file before si#864, is refused by name: write `exception:` in its
 place.
@@ -2702,9 +2702,12 @@ declared on the task, so a catalogue task brings its own and a task of your own 
         workflows-census:
           task: "docs:workflows-census"
           token: app
-          with: { owner: marcozwyssig, output: src/site/data/workflow-census.json }
+          with: { owner: marcozwyssig, output: build/workflow-census.json }
           ci: { cadence: nightly }
   ```
+
+  simplon itself runs this one by hand, because its table names private repositories. In a public repository a run's log is public too, so
+  place a task that reads private repositories in a job only where its output may be read by everybody.
 
 Refused in `workflows: release:` beside the derived release:
 
@@ -3386,6 +3389,76 @@ on a leaf of their own), `routes:` with `platforms:` or `python:` (the same cros
 machine against hosted ones) and `platforms:` with `emulates:` (a macOS or Windows cell has no binfmt; name the
 native cell instead). All would have rendered, so all are expression rules on
 [the rules page](../../with-what/rules/), each reopening when a product asks for that combination.
+
+#### A change that comes in through a pull request
+
+**`vcs:maven-pin`** moves the version of a library you use to the newest one released (si#1190):
+
+```yaml
+ci:
+  build:
+    commands:
+      massif-pin:
+        task: "vcs:maven-pin"
+        with: { pin: massif, registry: maven.pkg.github.com/marcozwyssig/massif }
+        ci: { cadence: nightly }
+```
+
+In a firn model the same command is:
+
+```firn
+run massif-pin typeOf TaskCommand {
+  task = vcs_maven_pin
+  with pin typeOf Value {
+    text = "massif"
+  }
+  with registry typeOf Value {
+    text = "maven.pkg.github.com/marcozwyssig/massif"
+  }
+  ci typeOf CiVariant {
+    cadence = "nightly"
+  }
+}
+```
+
+`pin` is a key below `[versions]` in `gradle/libs.versions.toml`, and the libraries it stands for are the `[libraries]` entries whose
+`version.ref` names it:
+
+```toml
+[versions]
+massif = "0.1.0"
+
+[libraries]
+massif-consensus = { module = "info.zwyssig.massif:consensus", version.ref = "massif" }
+```
+
+- **One line changes**, and every other byte of the file stays, comments included.
+- **Only a released version is taken**: X.Y.Z, the highest that the registry has for every library of the pin. A snapshot, a pre-release
+  and an older version are not. When nothing is newer, the run is green and says so.
+- **Red, with the reason:** a pin that is missing or there twice, one that is no X.Y.Z, one no library names, and a registry that
+  does not answer or refuses the token.
+- **The registry is GitHub's**, asked with the run's token. That token reads public packages and those of its own repository.
+  A private Maven package of another repository it cannot read, because GitHub gives such a package the rights of its repository: the run is red then.
+- `[plugins]` entries are not looked at.
+
+- **It opens a pull request and never merges.** The branch is `pin/<pin>`, made from `main`. While the pull request is open, a newer
+  release updates it.
+- **Its CI runs with the new version before anybody has looked at it.** So place this for a library whose publisher you trust.
+- **Nothing is proposed twice.** A pull request that is open for this version is left alone, also when `main` moved on: no push and no CI
+  run. The branch is made anew when it no longer merges into `main` or holds more than this change, so do not commit to it. (With a git
+  older than 2.38 that cannot be told, and every run pushes.)
+- **What a failed run left undone, the next one does**: the push, the CI run, the title.
+- **A pull request you closed without merging** is not opened again for the same version. The run names it and is green.
+- **One that is open and out of date**, because `main` already has the version or the release was withdrawn, is named with its link. Close it.
+- **CI is dispatched on the branch**, because what the run's own token pushes starts no workflow. That needs a `ci.yml` that can be
+  dispatched, which the derived one can.
+- **By hand** it runs with your own login, and `--dry-run` says what it would do.
+- **A job of its own.** In the derived workflow only that job gets `contents: write`, `pull-requests: write` and `actions: write`. Every
+  other job keeps what it had, and a product that does not place the task gets none of it.
+- **It needs a `cadence:`** (`nightly`, `manual` or a cron), and is refused without one, behind a `gate:` and in `ci: prepare:`: those run
+  the code of a pull request, and that must not open another one.
+- Once for each repository: **Settings, Actions, General, Allow GitHub Actions to create and approve pull requests**. Without it the
+  branch is pushed and the run is red, with the link to open the pull request by hand.
 
 #### A job that can publish
 
@@ -4251,7 +4324,8 @@ simplon init --dir . --launchers-only
 
 `./<product>.sh support launchers` does the same through the launcher, and `support launchers --check`
 writes nothing and exits 1 with the diff when either launcher differs from what that re-render would
-write (si#690), so it can stand in a pre-commit hook or a CI step.
+write (si#690), so it can stand in a pre-commit hook or a CI step. Both look after
+[`requirements.lock`](../what-init-wrote/#the-python-packages-by-checksum), too (si#1403).
 
 A launcher you forgot to re-render is **refused, not silent**. The launcher also exports the list it was
 rendered with (`DELIVERY_ENV_PASS`), and on the container route the kernel compares that with the union
@@ -4315,6 +4389,37 @@ join the launcher's list, and a command bound to `release:tag` keeps them; no ot
 secret. Every product with a `release tag` re-renders its launchers once (`simplon init --dir . --launchers-only`)
 after the kernel that derives them:
 an older launcher is refused on the container route with the names it does not forward.
+
+### The memory of a tool's container
+
+A machine that is itself a container (an LXC, for example) has less memory than its host, and a docker container on it is
+shown the host's. Measured: 96 GB on a machine of 12 GB, and Java took a quarter of that, 24 GB, as its largest heap. So the
+kernel starts its containers with `--memory`, set to what docker's machine has (`docker info` says it). On a machine
+where both numbers are the same, a CI runner for example, nothing is set (si#1428).
+
+When memory runs out, Linux ends a process in such a container, and the run usually says so with the limit. Docker does not
+always record it: a container that ended with 137 is then named with memory as a possible reason. After a long run docker may know neither, and
+`deploy carrier` does not ask. A smaller heap often avoids it, because Java then collects instead. A product sets one per command, and there is no key of the kernel's for it:
+
+| the tool | what sets its heap |
+| --- | --- |
+| Java, Maven | `env: { JAVA_TOOL_OPTIONS: "-Xmx2g" }` on the `toolchain:run` command |
+| a tool that starts Java with an `-Xmx` of its own, as Gradle does | the tool's own setting; it wins over `JAVA_TOOL_OPTIONS`. For Gradle, `org.gradle.jvmargs` |
+| Node | `env: { NODE_OPTIONS: "--max-old-space-size=4096" }`. Node 20 and 26 take about 4 GB where they see 96 GB, and about 2 GB where they see 12 |
+| GraalVM's `native-image` | `-J-Xmx4g` among its arguments. It does not take `JAVA_TOOL_OPTIONS`; version 25 also takes `env: { NATIVE_IMAGE_OPTIONS: "-J-Xmx4g" }`, and version 21.0.2 does not |
+
+.NET needs nothing: it takes up to three quarters of the limit by itself (9 GB of 12, measured with 9.0).
+
+**An old Java does not see the limit** on a new Linux: with 4 GB allowed, 11.0.5 and GraalVM 21.0.2 still took a quarter of the host's
+memory, and Temurin 21.0.12 a quarter of the 4 GB. Give an old one its `-Xmx`, or take a newer image.
+
+Not limited:
+
+- **An image build.** A limit on the kernel's builder does not reach what a `RUN` step sees: with 1 GB on the builder, Java in a step still took
+  24 GB as its largest heap. Write the `-Xmx` into the Dockerfile's step.
+- **What a product deploys.** The kernel sets nothing there. A Java service that runs on such a machine needs its own `-Xmx`, or a `mem_limit:` in its compose
+  file.
+- **Several containers at once.** Each may use what the machine has, and not their sum.
 
 ### `carriers:` - what an environment is realised on
 
@@ -5013,14 +5118,16 @@ The proxy can ask the product before each request whether it may pass (si#1408).
 - **A login that is new or changed shuts the name while the stack is deployed**, with a 403 for everybody, and narrower `networks:` hold from before the stack is
   touched. Another `port:` or other `paths:` on a name with a login count as a changed one. When the deployment ends red, that stays, and the message says what the name does. The next green one opens it.
 - **A name that is open with the same login stays open while the stack is deployed**, since every deployment would be an outage otherwise. The login is
-  asked at the end, also when the deployment ends red, and the name is shut unless it refuses. When the run did not see Portainer end the deployment (it is still deploying, the request timed out, the stack is not there or has no known status), the login
+  asked at the end, also when the deployment ends red, and the name is shut unless it refuses. A login without a usable answer after a red end may
+  still be starting: the name is shut, the login is asked for up to 30 seconds more, and what stood there before comes back when it refuses. When the run did not see Portainer end the deployment (it is still deploying, the request timed out, the stack is not there or has no known status), the login
   that answers may be that of the version before, so the name is shut without asking it. A deployment that Portainer refused, for example because the branch
   does not exist, takes no working product away: when the stack still has the same containers, the login is asked. Until then a new version whose login says yes to everybody
   lets everybody in. A run that is killed in between, or a CI job that is cancelled, can leave it so until the next one; `monitor status` shows it.
 - **A login needs a Portainer that says how a deployment ended.** Measured with 2.45.0, the version `deploy carrier` installs. When the status of the stack is
   neither up nor failed at the end, the run is red, the message names the status and the version, and the name is shut (`may_be_off: true`: a warning).
   Deployments without a login do not ask for that.
-- **Do not deploy one environment twice at the same time.** The run that ends later can open a name for a moment that the other one shut.
+- **Do not deploy one environment twice at the same time.** The run that ends later can open a name for a moment that the other one shut. A run that
+  ended red brings no name back that another run has changed or freed meanwhile; its message says so.
 - **`headers:` are taken from the answer of the login only.** What a caller sends under such a name reaches the product on no path, the open ones
   included, and neither does the same name with `_` in place of `-`. A header the product relies on and that does not stand here comes from the caller. `Authorization` and `Cookie` may stand here: the login
   still gets the caller's, and the product what the login sets.
@@ -5159,10 +5266,12 @@ named and stays.
 **On each machine that should use it**, set `DELIVERY_NEXUS_URL` to its address, `https://<name>`. Without it a machine loads from the
 internet, as before. The first thing that uses it is pip (si#1053): the launcher on both routes, and the venvs of the test
 suites. Each asks for one file first. When the server gives none, one line says why, and pip loads from the internet. When pip
-fails although that file came, a line names the server and pip runs once more without it. A `PIP_INDEX_URL` of your own wins. Then come
+fails although that file came, a line names the server and pip runs once more without it. It does not when the launcher installs
+[by checksum](../what-init-wrote/#the-python-packages-by-checksum) and the server gave other bytes: that stops the run (si#1403).
+A `PIP_INDEX_URL` of your own wins. Then come
 npm, Maven, Gradle and NuGet, [below](#npm-maven-gradle-and-nuget-through-the-server).
 
-**Over plain `http://` nothing that is not checked is loaded from a server.** That is for a server simplon did not set up. pip installs
+**Over plain `http://` nothing that is not checked is loaded from a server.** That is for a server simplon did not set up. pip may install
 without hashes, so with such an address it loads from the internet and says "needs HTTPS or hashes". With an authority of your own,
 `SSL_CERT_FILE` names its certificate. Use a name in the address, not a number: pip cannot do HTTPS on a number. An address with a
 login in it is refused and not shown.

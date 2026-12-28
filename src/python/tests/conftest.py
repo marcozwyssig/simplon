@@ -74,6 +74,24 @@ def _a_run_has_the_host_the_cli_registers():
 
 
 @pytest.fixture(autouse=True)
+def _a_unit_test_runs_on_a_machine_that_needs_no_limit(request, monkeypatch):
+    """On a machine that is itself a container every `docker run` line carries `--memory` (si#1428), and elsewhere none does. Outside the
+    e2e files a test sees the second everywhere, so that a line it compares is the same on both. A few of those files start real
+    containers too; they are small, and run without the limit. An e2e file asks the machine afresh and keeps its answer."""
+    from simplon.adapters import docker
+    monkeypatch.setattr(docker, "_memory", None if request.module.__name__.endswith("_e2e") else 0)
+    monkeypatch.setattr(docker, "_memory_said", False)
+    monkeypatch.setattr(docker, "_memory_again", 0.0, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _a_registry_that_does_not_answer_costs_a_test_no_time(monkeypatch):
+    """A read without an answer is asked again after a pause (si#1434). The test that is about the pauses sets them."""
+    from simplon.adapters import askagain
+    monkeypatch.setattr(askagain, "PAUSES", (0.0, 0.0, 0.0))
+
+
+@pytest.fixture(autouse=True)
 def _no_product_context_outlives_its_test():
     """The registered product is process state too (si#1326): one a test registers decided what a later test read, so
     a test that forgot its own was green or red by its neighbours. What an import at the head of a test module

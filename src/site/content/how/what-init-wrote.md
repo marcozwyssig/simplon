@@ -93,6 +93,64 @@ route forwards by name (si#467, si#492, si#810, si#812, si#1057, see
 [the manifest](../manifest/#a-commands-env-pass---the-variables-that-cross-to-its-toolchain)). Run it
 again after editing one of those lists, a carrier or an environment. On the container route the kernel refuses a launcher whose list no longer matches.
 
+`./<product>.sh support launchers` does the same through the launcher, and writes the file of the next section, too.
+
+## The Python packages, by checksum
+
+`requirements.txt` says which simplon you want and which packages of your own. `requirements.lock` beside it says what
+is installed: every package below them with its version and its sha256 (si#1403). You edit the first and the kernel
+writes the second:
+
+```sh
+./<product>.sh support launchers
+```
+
+Run it after every change to `requirements.txt`, a new simplon pin or a package of your own alike, and commit both files. It takes about a
+minute, because pip is asked for six platforms (Linux, macOS and Windows, each on x86-64 and ARM) with Python 3.11 to
+3.15. A lock that still fits is left alone, without the network. To take newer versions of everything below your pins, delete
+the lock and run the command.
+
+**What the launcher does with it**, on both routes, whenever it has something to install:
+
+- **It installs exactly what the lock names**, into an empty environment: when the lock is new or changed, the venv is made again,
+  which takes some seconds, and a package the lock no longer names is gone. When only the files are newer, after a `git switch`
+  and back or with a venv from a cache, it is kept, and no network is needed. A package of the checkout (`./libs/own`) is then installed again, since its code may be
+  another. On the container route that is
+  `build/container/python`. What the kernel image brings itself stays there under it: a package it has in the version the lock names is taken
+  from the image and not loaded, so its checksum is the image's and not the lock's.
+- **It checks each package it loads.** One package with other bytes, from PyPI, from a `PIP_INDEX_URL` or from the
+  [network's package server](../manifest/#nexus-on-a-carrier---the-networks-package-server), stops the run, and none of them is installed. pip
+  names the package and both checksums. Do not write the lock again to get past that: find out first where those bytes come from.
+- **A `requirements.txt` that changed without its lock installs nothing**, and the launcher names the command above. So a bot
+  that only moves the pin gets a red build and not packages nobody looked at. That command alone still runs then, with packages installed by
+  version, since it is what writes the lock. The next command installs again, by checksum. A comment or an empty line is no change.
+- **Without a lock it installs by version, as before**, and says so in one line when it installs.
+
+An index in `requirements.txt` whose address holds a login or a query is not locked, since the lock would repeat it. Name the login
+as `${NAME}` there (`https://bot:${NAME}@...`), which pip reads from the environment.
+
+Two launchers started at once in one checkout, when an install is due, can get in each other's way, and one of them then fails with
+an error; the next run is right.
+
+`support launchers --check` is red when the lock does not fit, and so is `test generated` when the manifest names the file:
+
+```yaml
+generated:
+  python-lock: { path: src/python/orchestrator/requirements.lock, by: support launchers }
+```
+
+What to know:
+
+- **Wheels only.** pip checks a source package, too, but loads the tools that build it without any checksum. A package that has no
+  wheel at all, a `git+https://` line or a direct address leaves a product without a lock, and the command says which line it was.
+- **A name no index lists a file of** is an error and changes nothing: it is misspelled, or what answered was no package index, such as
+  a login page. Two indexes that list one file with different checksums leave a product without a lock.
+- **A platform that lacks a wheel is left out**, and the head of the lock names it. simplon itself has one: Windows on ARM with Python 3.11,
+  for which PyYAML has no wheel. Take a newer Python there.
+- **A tree of the checkout** (`-e .`) has no checksum. Its files are in the checkout; what it needs to run and to be built is in the lock.
+- **The checksums come from the index pip asks**: PyPI, or your `PIP_INDEX_URL`. `DELIVERY_NEXUS_URL` is not asked for them.
+- **The venvs of the test suites** (`test:unit`, `test:gate`) go on installing by version.
+
 ## A product with a package of its own
 
 `simplon init` wrote five Python modules into every product until si#671: `orchestrator/__init__.py`,
@@ -111,7 +169,7 @@ To give the package up:
    with it if the product has a container route.
 2. Delete the five modules. Keep a module an `impl:` names, and move into it what it used from the five:
    `context.current()` (from `simplon.manifest`) is the product's root and manifest.
-3. Run `simplon init <product> --dir . --launchers-only`.
+3. Run `simplon init <product> --dir . --launchers-only`, and `./<product>.sh support launchers` for the lock.
 
 A product **needs** the package for what no manifest line says: an alias map for retired command words,
 commands assembled outside the manifest, a gate before dispatch. A deployment backend of its own is not one of

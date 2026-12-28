@@ -77,14 +77,16 @@ import urllib.request
 import xml.etree.ElementTree as ElementTree
 import zipfile
 from fnmatch import fnmatchcase
+from functools import partial
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from simplon.manifest import artifactsection, context, outputs
+from simplon.manifest.context import TaskRefused
 from simplon.manifest import results as results_mod
 from simplon.model import artifactschema
-from simplon.adapters import docker, githubpackages
+from simplon.adapters import askagain, docker, githubpackages
 from simplon.kernel import log, secrets
 from simplon.kernel.run import stream
 from simplon.tasks import buildcopy
@@ -125,7 +127,7 @@ TIMEOUT = 30.0
 
 #: How long `upload` waits before each further attempt at a file whose PUT got no answer (si#1355), in seconds: as
 #: many attempts more as there are entries. firn's release lost one connection in 215 files.
-PAUSES = (5.0, 15.0, 30.0)
+PAUSES = askagain.PAUSES
 
 #: The two ways an upload ends that are no HTTP status, so neither can be read as one (si#1355): a file whose PUT
 #: got no answer in any attempt, and a file the registry holds with other bytes after such a PUT.
@@ -344,7 +346,8 @@ class Held(NamedTuple):
     missing: list[tuple[str, bytes]]
     same: list[str]
     different: list[str]
-    #: The first file the registry answered with neither its bytes nor 404, as `<path> (HTTP <status>)`, or "".
+    #: The first file the registry answered with neither its bytes nor 404, as `<path> (HTTP <status>)` with how often and
+    #: how long it was asked where that was more than once, or "".
     unread: str
     #: Whether that was the FIRST file asked for and the answer 401 or 403: a token that may not read (si#330), the
     #: one unread answer a real run may upload after.
@@ -369,8 +372,8 @@ def held(registry: str, sent: Sequence[tuple[str, bytes]], token: str) -> Held:
     `maven-metadata.xml` IS NOT COMPARED, because the registry writes its own (si#436): one inside a version
     directory goes up with whatever is missing, and alone it is no reason to upload.
 
-    THE READING STOPS AT THE FIRST FILE THE REGISTRY WILL NOT ANSWER FOR: asking for the rest, each up to `TIMEOUT`,
-    would answer nothing more. `may_not_read` tells the one harmless case apart: 401 or 403 to the very first
+    THE READING STOPS AT THE FIRST FILE THE REGISTRY WILL NOT ANSWER FOR, once it was asked again for that one (si#1434,
+    `askagain`): asking for the rest, each as long, would answer nothing more. `may_not_read` tells the one harmless case apart: 401 or 403 to the very first
     question. A 5xx, no answer, or any refusal after a file was answered says nothing about the files not yet read,
     and one of them may hold other bytes; uploading beside it would leave a version of two origins.
 
@@ -379,17 +382,17 @@ def held(registry: str, sent: Sequence[tuple[str, bytes]], token: str) -> Held:
         raise ValueError("held was handed no file to compare, so it would report a registry that already holds "
                          "everything. This is a caller's fault, not the registry's")
     base = repository_url(registry)
+    patience = askagain.Patience()
     missing: list[tuple[str, bytes]] = []
     same: list[str] = []
     different: list[str] = []
     metadata = [body for body in sent if _is_metadata(body[0])]
     for relative, data in (body for body in sent if not _is_metadata(body[0])):
-        status, there = _get(f"{base}/{relative}", token)
+        status, there, said = patience.ask(relative, partial(_get, f"{base}/{relative}", token))
         if status == 404:
             missing.append((relative, data))
         elif not 200 <= status < 300:
-            answered = f"HTTP {status}" if status else "no answer"
-            return Held(missing, same, different, f"{relative} ({answered})",
+            return Held(missing, same, different, f"{relative} ({said})",
                         status in (401, 403) and not (missing or same or different))
         elif _sha256_of(there) == _sha256_of(data):
             same.append(relative)
@@ -404,8 +407,8 @@ def _is_metadata(relative: str) -> bool:
     return relative.rsplit("/", 1)[-1].startswith("maven-metadata.xml")
 
 
-def _get(url: str, token: str) -> tuple[int, bytes]:
-    """The HTTP status and the body of a GET against `url`; `(0, b"")` when it got no whole answer.
+def _get(url: str, token: str) -> askagain.Answer:
+    """The answer to one GET against `url`; a status of 0 when it got no whole answer. Asked once: `Patience.ask` repeats it.
 
     NOT `simplon.adapters.fetch`, and that is a decision rather than a missed reuse: `fetch` downloads a file with
     a progress bar and a resume, and this asks a question about one object. Widening `fetch` to
@@ -422,16 +425,30 @@ def _get(url: str, token: str) -> tuple[int, bytes]:
     request.add_unredirected_header("Authorization", f"Bearer {token}")
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT) as answer:
-            return int(answer.status), answer.read()
+            return askagain.Answer(int(answer.status), answer.read())
     except urllib.error.HTTPError as refused:
-        return int(refused.code), b""
+        return askagain.Answer(int(refused.code), retry_after=askagain.retry_after(refused.headers))
     except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
-        return 0, b""
+        return askagain.Answer(0)
 
 
-def _status(url: str, token: str) -> int:
-    """The HTTP status of a GET against `url`, or 0 when the request could not be made at all (`_get`)."""
-    return _get(url, token)[0]
+def published(registry: str, group: str, module: str, token: str) -> list[str]:
+    """The versions `registry` lists for `group:module` in its `maven-metadata.xml` (si#1190). A TaskRefused for every answer
+    that is no list: 404 is a module that is not there, or one the token may not see. GitHub writes the file itself and puts
+    no `<release>` into it, so the list is the one thing to read (measured 2026-12-28, `info.zwyssig.massif:consensus`)."""
+    url = f"{repository_url(registry, checked=True)}/{group.replace('.', '/')}/{module}/maven-metadata.xml"
+    status, body, answered = askagain.Patience().ask(f"the versions of {group}:{module}", lambda: _get(url, token))
+    if status != 200:
+        said = {401: "401: it wants a token", 403: "403: this token may not read packages",
+                404: "404: it is not there, or this token may not see it"}.get(status, answered)
+        raise TaskRefused(f"{registry} gives no versions of {group}:{module} ({said})")
+    try:
+        found = [node.text.strip() for node in ElementTree.fromstring(body).iterfind("versioning/versions/version") if node.text]
+    except ElementTree.ParseError as broken:
+        raise TaskRefused(f"{registry} answered no maven-metadata.xml for {group}:{module}: {broken}") from None
+    if not found:
+        raise TaskRefused(f"{registry} lists no version of {group}:{module}")
+    return found
 
 
 def verify(registry: str, group: str, modules: Sequence[str], version: str,
@@ -456,13 +473,18 @@ def verify(registry: str, group: str, modules: Sequence[str], version: str,
             f"checked nothing. This is a caller's fault, not the registry's: `_modules` refuses an empty "
             f"`modules:` before any caller should get here")
     missing: list[str] = []
+    patience = askagain.Patience()
+    base = repository_url(registry)
     for coordinate in pairs(group, modules, markers):
-        status = _status(pom_url(registry, *coordinate, version), token)
+        url = pom_url(registry, *coordinate, version)
+        relative = url.removeprefix(f"{base}/")
+        status, _, said = patience.ask(relative, partial(_get, url, token))
         if 200 <= status < 300:
             continue
         if status == 404:
             missing.append(_shown(group, coordinate))
             continue
+        log.warn(f"{relative}: {said}")
         return UNKNOWN, []
     return (ABSENT, missing) if missing else (PRESENT, [])
 
@@ -475,7 +497,7 @@ def unstaged(staging: Path, group: str, modules: Sequence[str], version: str,
 
 
 def _put(url: str, data: bytes, token: str) -> int:
-    """The HTTP status of one PUT, or 0 when it could not be made - `_status`'s three-way shape."""
+    """The HTTP status of one PUT, or 0 when it could not be made - `_get`'s three-way shape."""
     request = urllib.request.Request(url, data=data, method="PUT")
     request.add_header("Authorization", f"Bearer {token}")
     request.add_header("Content-Type", "application/octet-stream")
@@ -514,7 +536,7 @@ def _again(url: str, relative: str, data: bytes, token: str) -> int:
     for attempt, pause in enumerate(PAUSES, start=2):
         log.warn(f"no answer to the upload of {relative}; attempt {attempt} of {len(PAUSES) + 1} in {pause:g} s")
         time.sleep(pause)
-        status, there = (0, b"") if _is_metadata(relative) else _get(url, token)
+        status, there, _ = askagain.Answer(0) if _is_metadata(relative) else _get(url, token)
         if 200 <= status < 300:
             return status if there == data else OTHER_BYTES
         status = _put(url, data, token)

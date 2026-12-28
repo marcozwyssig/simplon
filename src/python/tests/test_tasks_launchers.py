@@ -9,11 +9,13 @@ What is asserted is the SEAM, as in test_tasks_completion.py: the product's root
 `simplon.manifest.context`, and drift is a NON-ZERO EXIT with the diff, so one command serves a pre-commit
 hook and a CI step. AAA throughout.
 """
+from pathlib import Path
+
 import pytest
 
 from simplon.cli import bootstrap
 from simplon.manifest import context
-from simplon.tasks import launchers
+from simplon.tasks import launchers, pythonlock
 
 
 @pytest.fixture
@@ -23,6 +25,8 @@ def product(tmp_path, monkeypatch):
     assert bootstrap.main(["init", "fooctl", "--dir", str(target)]) == 0
     ctx = context.ProductContext(name="fooctl", root=target, manifest_path=target / "fooctl.yaml")
     monkeypatch.setattr(context, "_current", ctx)
+    monkeypatch.setattr(pythonlock, "render", lambda *_: pytest.fail("asked the network"))
+    monkeypatch.setattr(pythonlock, "fits", lambda *_: True)   # the lock has its own tests, test_tasks_pythonlock
     return ctx
 
 
@@ -137,3 +141,12 @@ def test_a_re_render_names_a_derived_name_the_launcher_cannot_forward(product, c
     assert rc == 0
     said = capsys.readouterr()
     assert "HOME does not reach the kernel on the container route" in said.out + said.err
+
+
+@pytest.mark.parametrize("name", ["launch.sh.j2", "estate.sh.j2"])
+def test_an_emptied_cdpath_is_spelled_as_shellcheck_wants_it(name) -> None:
+    # arrange / act: `CDPATH= cd` is the same to a shell, and SC1007 to a product that checks its launcher (si#1431)
+    text = (Path(launchers.__file__).parents[1] / "templates" / name).read_text(encoding="utf-8")
+
+    # assert
+    assert "CDPATH='' cd" in text and "CDPATH= " not in text

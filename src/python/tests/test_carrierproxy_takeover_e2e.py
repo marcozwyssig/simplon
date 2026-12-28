@@ -20,9 +20,9 @@ from contextlib import closing
 import pytest
 import yaml
 
-from acmelab import free
 from conftest import docker_is_usable
-from portainerlab import load, running_portainer
+from freeport import free
+from portainerlab import docker, load, running_portainer
 from simplon.adapters import carrierproxy, portainer
 from simplon.manifest import context, deployment, environments
 
@@ -33,8 +33,9 @@ PYTHON = "python:3.14-slim"
 CADDY = "caddy:2-alpine"
 #: One program for the three. A front end answers every path with its page, the login's own path too, as many do.
 PRODUCT = """
-import http.server, os
+import http.server, os, time
 KIND = os.environ["KIND"]
+time.sleep(float(os.environ.get("LATE", "0")))
 class Answer(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         signed_in = "session=good" in (self.headers.get("Cookie") or "")
@@ -222,23 +223,81 @@ def test_a_deployment_that_changed_nothing_takes_no_working_product_away(lab, co
     assert {status for status, _ in somebody.got} == {401} and _ask(cookie="session=good") == (200, "front for somebody")
 
 
-@pytest.mark.parametrize("login", ["refuses", "says yes"])
+@pytest.mark.parametrize("login", ["refuses", "refuses after 4 s", "says yes"])
 def test_a_red_deployment_with_the_same_login_leaves_the_name_open_only_when_the_login_refuses(lab, capfd, login) -> None:
     # arrange: the name is open, and the new version's back end is open past the proxy
     up, ports = lab
     opened = _stack({**_local(ports), "back": str(ports["back"])})
+    if login == "refuses after 4 s":
+        opened = opened.replace("KIND: login", "KIND: login\n      LATE: '4'")
     if login == "says yes":
         opened = opened.replace("KIND: login", "KIND: anybody")
     before = _ask()[0], _ask(cookie="session=good")[0]
 
     # act
-    with pytest.raises(portainer.PortainerError, match="is open on"):
+    with Watched() as somebody, pytest.raises(portainer.PortainerError, match="is open on"):
         up(_moved(ports), opened)
 
     # assert
     said = "".join(capfd.readouterr())
     assert before == (401, 200) and "what the name does now" in said
-    if login == "refuses":
+    if login != "says yes":
+        assert 200 not in {status for status, _ in somebody.got}
         assert (_ask()[0], _ask(cookie="session=good")[0]) == (401, 200)
     else:
         assert (_ask()[0], _ask(cookie="session=good")[0]) == (403, 403) and "says yes to somebody who has not signed in" in said
+
+
+#: A login that answers at once, after 3 s, in pieces, with a line that never ends, or with one that goes on and on (1 MB a second).
+ANSWERS = """
+import socketserver, time
+class Answer(socketserver.StreamRequestHandler):
+    def handle(self):
+        path = self.rfile.readline().split()[1].decode()
+        time.sleep(3 * (path == "/late"))
+        for piece in {"/pieces": (b"HT", b"TP/1.1 4", b"01 No\\r", b"\\n\\r\\n"), "/endless": (b"HTTP/1.1 4",), "/flood": ()}.get(path, (b"HTTP/1.1 401 No\\r\\n\\r\\n",)):
+            self.wfile.write(piece)
+            time.sleep(0.5 * (path == "/pieces") + 30 * (path == "/endless"))
+        for _ in range(400 * (path == "/flood")):
+            self.wfile.write(b"x" * 100_000)
+            time.sleep(0.1)
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address, request_queue_size = True, 64
+Server(("0.0.0.0", 80), Answer).serve_forever()
+""".replace("\\\\", "\\")
+
+
+def test_a_question_to_a_login_gets_its_answer_and_leaves_nothing_behind() -> None:
+    # arrange: the shell of the proxy's own image beside the login, under a first process that collects no dead ones, as Traefik
+    name = f"si1408ask{uuid.uuid4().hex[:6]}"
+    many = 'for _ in $(seq 10); do (for _ in $(seq 40); do sh -c "$0" sh 80 "GET / HTTP/1.1" 2>&1; done) & done; wait'
+    for image in (PYTHON, carrierproxy.IMAGE):
+        load(image)
+
+    def ask(path: str) -> str:
+        return docker("exec", f"{name}-asks", "sh", "-c", carrierproxy._FIRST_LINE, "sh", "80", f"GET {path} HTTP/1.1").strip()
+
+    try:
+        docker("run", "-d", "--name", name, PYTHON, "python", "-u", "-c", ANSWERS)
+        docker("run", "-d", "--name", f"{name}-asks", "--network", f"container:{name}", "--ulimit", "fsize=20000000",
+               "--entrypoint", "sleep", carrierproxy.IMAGE, "300")
+        assert carrierproxy._until(lambda: "401" in ask("/"), 60)
+
+        # act: many at once, so that the shell's two halves do not always run in the same order
+        said = docker("exec", f"{name}-asks", "sh", "-c", many, carrierproxy._FIRST_LINE).splitlines()
+        late, pieces = ask("/late"), ask("/pieces")
+        began = time.monotonic()
+        endless, took = ask("/endless"), time.monotonic() - began
+        began = time.monotonic()
+        flood, stopped = ask("/flood"), time.monotonic() - began
+        left = docker("exec", f"{name}-asks", "sh", "-c", "cat /proc/[0-9]*/stat 2>/dev/null | grep -c '(nc)'; ls /tmp | wc -l; "
+                      "ls -d /core* 2>/dev/null | wc -l; true").split()
+    finally:
+        docker("rm", "-f", name, f"{name}-asks")
+
+    # assert
+    assert len(said) == 400 and {line.strip() for line in said} == {"HTTP/1.1 401 No"}
+    assert (late, pieces) == ("HTTP/1.1 401 No", "HTTP/1.1 401 No")
+    assert endless == "HTTP/1.1 4" and 9 < took < 20
+    assert set(flood) == {"x"} and len(flood) < 20_000 and stopped < 5, "the container's own limit ends it after 20 s"
+    assert left == ["0", "0", "0"], "dead processes, files, and the core of one that was ended at its limit"

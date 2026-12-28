@@ -104,7 +104,9 @@ def test_suite() -> int:
     breaks four others that must run OUTSIDE a git repository (`init` outside a repo, the two
     self-ignoring caches, the unreadable-checkout guard), which is a worse trade on both routes at once.
     """
-    return run([sys.executable, "-m", "pytest", "-q", f"--alluredir={ALLURE_RESULTS}"], capture=False,
+    # A passed test's directory goes at once, and one earlier run is kept: a runner whose /tmp is memory was full after a few runs.
+    kept = ["-o", "tmp_path_retention_policy=failed", "-o", "tmp_path_retention_count=1"]
+    return run([sys.executable, "-m", "pytest", "-q", *kept, f"--alluredir={ALLURE_RESULTS}"], capture=False,
                cwd=str(ROOT / "src" / "python" / "tests")).rc
 
 

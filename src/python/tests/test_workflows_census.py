@@ -333,6 +333,26 @@ def test_the_task_writes_the_dated_data_file(monkeypatch, tmp_path):
     assert TOKEN not in (tmp_path / "site/data/census.json").read_text(encoding="utf-8")
 
 
+def test_a_table_that_says_what_the_last_one_said_keeps_its_day(monkeypatch, tmp_path, capsys):
+    """si#1022: the file changes when something changed, and not with every look."""
+    # arrange
+    path = tmp_path / "site/data/census.json"
+    assert _run(monkeypatch, tmp_path, _two_products()) == 0
+    before = json.dumps({**json.loads(path.read_text()), "measured": "2026-01-01"})
+    path.write_text(before)
+
+    # act
+    same = _run(monkeypatch, tmp_path, _two_products()), path.read_text()
+    said = " ".join("".join(capsys.readouterr()).split())
+    answers = _two_products()
+    answers["/repos/me/alpha/contents/alpha.yaml"] = _file("product: alpha\n")
+    other = _run(monkeypatch, tmp_path, answers), json.loads(path.read_text())
+
+    # assert
+    assert same == (0, before) and "nothing changed since 2026-01-01" in said
+    assert other[0] == 0 and other[1]["measured"] != "2026-01-01"
+
+
 def test_a_failed_fetch_is_red_and_leaves_the_last_measurement_untouched(monkeypatch, tmp_path):
     # arrange
     answers = _two_products()

@@ -42,6 +42,7 @@ case "$1" in
   version) . "$FAKE/version" ;;
   image) . "$FAKE/image" ;;
   pull) . "$FAKE/pull" ;;
+  info|events) [ ! -f "$FAKE/$1" ] || . "$FAKE/$1" ;;
 esac
 exit 0
 """
@@ -550,6 +551,20 @@ def test_show_prints_the_manifest_and_nothing_else(client, product, monkeypatch,
     monkeypatch.setattr(context, "_current", product)
     assert manifestmodel.show() == 0
     assert capsys.readouterr().out == MANIFEST
+
+
+@pytest.mark.parametrize("limit, verb, answer, said", [
+    (None, "info", f'echo "1048576 false {os.uname().release}"', "cannot limit"),
+    (48 * 1024 * 1024, "events", "echo oom; echo die 137", "48 MiB")], ids=["docker cannot limit", "memory ran out"])
+def test_show_prints_the_manifest_alone_when_the_memory_is_spoken_of(client, product, monkeypatch, capsys, limit, verb, answer, said):
+    """si#1428: firn's container is started by every command of such a product, and both warnings came before the YAML."""
+    from simplon.tasks import manifestmodel
+    monkeypatch.setattr(context, "_current", product)
+    monkeypatch.setattr(docker, "_memory", limit)
+    client.says(verb, answer)
+    assert manifestmodel.show() == 0
+    printed = capsys.readouterr()
+    assert printed.out == MANIFEST and said in printed.err
 
 
 def test_a_model_whose_carrier_is_a_virtual_machine_is_refused(client, product):

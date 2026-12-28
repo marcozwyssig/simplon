@@ -17,6 +17,7 @@ import subprocess
 from conftest import ROOT
 
 from simplon.cli import bootstrap
+from simplon.tasks import pythonlock
 
 #: Simplon's own block dir, as a POSIX-relative path -- the value `--orch-dir` was given.
 OWN_ORCH_DIR = "src/python/orchestrator"
@@ -188,4 +189,5 @@ def test_the_kernels_block_is_what_its_scaffolder_would_have_written_there(tmp_p
                  if p.is_file() and ".venv" not in p.parts and "__pycache__" not in p.parts)
 
     # assert
-    assert scaffolded == [rel for rel in own if rel not in package]
+    # the lock is written by `support launchers`, with the network, and not by a scaffold (si#1403)
+    assert scaffolded == [rel for rel in own if rel not in package and rel != pythonlock.LOCK]

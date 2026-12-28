@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import functools
 import io
+import hashlib
+import subprocess
 import json
 from datetime import datetime, timedelta, timezone
 import urllib.error
@@ -281,6 +283,9 @@ class Proxy:
         monkeypatch.setattr(carrierproxy, "_container", lambda target: ("c", "running"))
         monkeypatch.setattr(carrierproxy, "files", lambda target, container: dict(self.files))
         monkeypatch.setattr(carrierproxy, "_write", self._write)
+        self.brought: "dict[str, str]" = {}
+        monkeypatch.setattr(portainer, "write_inside", lambda target, container, directory, name, text:
+                            self.brought.__setitem__(f"{directory}/{name}", text))
         monkeypatch.setattr(carrierproxy, "_inside", self._inside)
         monkeypatch.setattr(carrierproxy, "LOAD_S", 0.0)
         monkeypatch.setattr(portainer, "stack_text", lambda target: carrierproxy.compose())
@@ -296,6 +301,17 @@ class Proxy:
             self.loaded = dict(self.files)
 
     def _inside(self, target, container, argv) -> "tuple[int, str]":
+        if argv[0] == "flock":
+            argv = argv[2:]
+        if argv[0] == "sh" and argv[2] == carrierproxy._ALL_OF:
+            argv = ["rm", argv[-1]]
+        if argv[0] == "sh":  # `_swap`; its real script runs in the test below and in the e2e
+            new, file, was = argv[4], argv[5].rsplit("/", 1)[-1], argv[6]
+            text = self.brought.pop(new)
+            if file not in self.files or hashlib.sha256(self.files[file].encode()).hexdigest() != was:
+                return 3, ""
+            self._write(target, container, file, text)
+            return 0, ""
         if argv[0] == "rm":
             self.files.pop(argv[-1].rsplit("/", 1)[-1], None)
             self._take_over()
@@ -1013,13 +1029,200 @@ def test_a_red_deployment_leaves_an_open_name_only_when_its_login_refuses(monkey
     proxy = Proxy(monkeypatch, [route])
     asked: "list[int]" = []
     monkeypatch.setattr(carrierproxy, "_login_says", lambda *_: asked.append(1) or status)
+    monkeypatch.setattr(carrierproxy, "RED_LOGIN_S", 0.0)
 
     # act
     said = carrierproxy.after_red(TARGET, route, touched=touched, ended=touched)
 
-    # assert: asked once, and `state` asks for its own line where nothing was shut
+    # assert: with no time left nobody asks again, and a name that stays open is asked about twice
     assert _shut(proxy.loaded[ROUTE.file]) is shut and ("SHUT, nobody passes" in said) is shut
     assert len(asked) == (1 if shut or not touched else 2)
+
+
+#: What stands is not what the manifest declares: another name and other networks, with the same login.
+STANDS = ROUTE._replace(login=LOGIN, host="before.lan", networks=("10.9.0.0/16",))
+
+
+def _login_answers(monkeypatch, proxy: Proxy, answers: "list[int | None]", when: "dict[int, object] | None" = None) -> "list[bool]":
+    """The login gives these answers, the last one for ever; None is a proxy that could not be asked. `when` is what happens
+    elsewhere just before an answer. What it returns fills up with whether the name was open at each question."""
+    opened: "list[bool]" = []
+
+    def says(*_) -> int:
+        number = len(opened)
+        opened.append(ROUTE.file in proxy.loaded and not _shut(proxy.loaded[ROUTE.file]))
+        if when and number in when:
+            when[number]()  # type: ignore[operator]
+        status = answers[min(number, len(answers) - 1)]
+        if status is None:
+            raise carrierproxy.ProxyError("the proxy could not be asked")
+        return status
+    monkeypatch.setattr(carrierproxy, "_login_says", says)
+    monkeypatch.setattr(carrierproxy, "_POLL_S", 0.0)
+    return opened
+
+
+@pytest.mark.parametrize(("answers", "opened", "shut"), [
+    ([0, 503, 401, 401], [True, False, False, True], False), ([None, 302, 302], [True, False, True], False),
+    ([0, 0, 200], [True, False, False], True), ([0, 401, 200], [True, False, True], True), ([401, 200], [True, True], True),
+    ([401, 0, 401, 401], [True, True, False, True], False),
+    ([0, 401, 0, 401, None, 0, 401, 401], [True, False, True, False, True, False, False, True], False),
+    ([0, 401, 0, 200], [True, False, True, False], True)])
+def test_after_a_red_deployment_a_name_is_open_only_while_its_login_refuses(monkeypatch, answers, opened, shut) -> None:
+    # arrange
+    proxy = Proxy(monkeypatch, [STANDS])
+    before, route = proxy.loaded[ROUTE.file], ROUTE._replace(login=LOGIN, networks=())
+    seen = _login_answers(monkeypatch, proxy, answers)
+
+    # act
+    said = carrierproxy.after_red(TARGET, route, touched=True, ended=True)
+
+    # assert: what comes back is what stood there, not what is declared
+    assert seen == opened and _shut(proxy.loaded[ROUTE.file]) is shut and ("SHUT, nobody passes" in said) is shut
+    assert shut or proxy.loaded[ROUTE.file] == before
+
+
+@pytest.mark.parametrize("answers", [[0, 401], [0, 401, 200]], ids=["while it is shut", "after it came back"])
+@pytest.mark.parametrize("other", ["another login", "other networks", "the same again", "taken down"])
+def test_a_name_that_another_run_took_over_is_left_to_it(monkeypatch, answers, other) -> None:
+    # arrange: the other run comes while this one asks its last question
+    route = ROUTE._replace(login=LOGIN)
+    proxy = Proxy(monkeypatch, [route])
+    if other == "taken down":
+        def there() -> None:
+            proxy.files.pop(ROUTE.file)
+            proxy._take_over()
+    else:
+        declared = {"another login": route._replace(login=LOGIN._replace(path="/other")), "the same again": route,
+                    "other networks": route._replace(networks=("10.1.0.0/16",))}[other]
+
+        def there() -> None:
+            carrierproxy.tighten(TARGET, declared)
+    left: "list[str | None]" = []
+
+    def comes() -> None:
+        there()
+        left.append(proxy.files.get(ROUTE.file))
+    _login_answers(monkeypatch, proxy, answers, {len(answers) - 1: comes})
+
+    # act
+    said = carrierproxy.after_red(TARGET, route, touched=True, ended=True)
+
+    # assert: with the same login the name was open and nobody shut it, so this run does
+    if len(answers) == 3 and other in ("other networks", "the same again"):
+        assert _shut(proxy.files[ROUTE.file]) and "SHUT, nobody passes" in said
+    else:
+        assert proxy.files.get(ROUTE.file) == left[0] and "another run changed the name" in said
+        assert left[0] is None or _shut(left[0])
+
+
+@pytest.mark.parametrize("answers", [[200], [0, 401, 200]], ids=["at once", "after it came back"])
+def test_a_name_that_another_run_opened_with_another_login_is_left_open(monkeypatch, answers) -> None:
+    # arrange
+    route = ROUTE._replace(login=LOGIN)
+    proxy, theirs = Proxy(monkeypatch, [route]), carrierproxy.rendered(route._replace(login=LOGIN._replace(path="/other")))
+    _login_answers(monkeypatch, proxy, answers, {len(answers) - 1: lambda: proxy._write(TARGET, "c", ROUTE.file, theirs)})
+
+    # act
+    said = carrierproxy.after_red(TARGET, route, touched=True, ended=True)
+
+    # assert
+    assert proxy.files[ROUTE.file] == theirs and "another run changed the name" in said
+
+
+def test_a_login_that_comes_and_goes_is_asked_until_the_time_is_over_and_then_the_name_is_shut(monkeypatch) -> None:
+    # arrange: each question takes a second
+    route, clock = ROUTE._replace(login=LOGIN), [0.0]
+    proxy = Proxy(monkeypatch, [route])
+    monkeypatch.setattr(carrierproxy.time, "monotonic", lambda: clock[0])
+    asked = _login_answers(monkeypatch, proxy, [0, 401] * 50)
+    says = carrierproxy._login_says
+
+    def slowly(*_) -> int:
+        clock[0] += 1
+        return says(*_)
+    monkeypatch.setattr(carrierproxy, "_login_says", slowly)
+
+    # act
+    said = carrierproxy.after_red(TARGET, route, touched=True, ended=True)
+
+    # assert
+    assert _shut(proxy.files[ROUTE.file]) and "SHUT, nobody passes" in said and 30 <= len(asked) <= 33
+
+
+@pytest.mark.parametrize("last", [0, 200])
+def test_a_connection_lost_before_the_name_came_back_is_not_another_run(monkeypatch, last) -> None:
+    # arrange: the shut file is written, and the next text never arrives
+    route = ROUTE._replace(login=LOGIN)
+    proxy, swap = Proxy(monkeypatch, [route]), carrierproxy._swap
+
+    def lost(target, container, file, was, text) -> bool:
+        if not _shut(text):
+            raise carrierproxy.ProxyError("the connection was lost")
+        return swap(target, container, file, was, text)
+    monkeypatch.setattr(carrierproxy, "_swap", lost)
+    _login_answers(monkeypatch, proxy, [0, 401, last, 200])
+
+    # act
+    said = carrierproxy.after_red(TARGET, route, touched=True, ended=True)
+
+    # assert
+    assert _shut(proxy.files[ROUTE.file]) and "SHUT, nobody passes: the login" in said and "another run" not in said
+
+
+def test_a_name_whose_way_back_is_not_confirmed_may_be_open_and_is_shut_when_its_login_no_longer_refuses(monkeypatch) -> None:
+    # arrange
+    route = ROUTE._replace(login=LOGIN)
+    taken = carrierproxy._taken_over
+
+    def slow(target, container, text) -> None:
+        if not _shut(text):
+            raise carrierproxy.ProxyError("the proxy did not take app.lan over")
+        taken(target, container, text)
+    monkeypatch.setattr(carrierproxy, "_taken_over", slow)
+
+    # act
+    said, shut = [], []
+    for last in (401, 200):
+        proxy = Proxy(monkeypatch, [route])
+        _login_answers(monkeypatch, proxy, [0, 401, last])
+        said.append(carrierproxy.after_red(TARGET, route, touched=True, ended=True))
+        shut.append(_shut(proxy.files[ROUTE.file]))
+
+    # assert
+    assert shut == [False, True] and "SHUT, nobody passes" in said[1]
+    assert "it may be OPEN: the proxy did not take app.lan over" in said[0] and "`monitor:status`" in said[0]
+
+
+def test_no_two_shut_names_are_the_same_file() -> None:
+    assert carrierproxy._shut(ROUTE) != carrierproxy._shut(ROUTE) and carrierproxy.claimed(carrierproxy._shut(ROUTE)) == ROUTE
+
+
+def test_a_route_file_goes_with_every_text_left_beside_it_and_no_other(tmp_path) -> None:
+    # arrange: the real script
+    for name in ("a.yml", "a.yml.new", "a.yml.0f.new", "b.yml", "b.yml.0f.new"):
+        (tmp_path / name).touch()
+
+    # act
+    subprocess.run(["sh", "-c", carrierproxy._ALL_OF, "sh", str(tmp_path / "a.yml")], check=True)
+
+    # assert
+    assert sorted(one.name for one in tmp_path.iterdir()) == ["b.yml", "b.yml.0f.new"]
+
+
+@pytest.mark.parametrize(("stands", "code", "after"), [("was", 0, "new"), ("other", 3, "other"), (None, 3, None)])
+def test_a_route_file_is_replaced_only_when_it_is_still_the_same(tmp_path, stands, code, after) -> None:
+    # arrange: the real script
+    new, file = tmp_path / "a.new", tmp_path / "a.yml"
+    new.write_text("new")
+    if stands is not None:
+        file.write_text(stands)
+
+    # act
+    ended = subprocess.run(["sh", "-c", carrierproxy._IF_SAME, "sh", str(new), str(file), hashlib.sha256(b"was").hexdigest()], check=False)
+
+    # assert
+    assert ended.returncode == code and (file.read_text() if file.exists() else None) == after and not new.exists()
 
 
 def test_a_name_that_could_not_be_shut_is_said_to_be_open(monkeypatch) -> None:
@@ -1030,9 +1233,10 @@ def test_a_name_that_could_not_be_shut_is_said_to_be_open(monkeypatch) -> None:
     def silent(*_) -> None:
         raise carrierproxy.ProxyError("the proxy could not be asked")
     monkeypatch.setattr(carrierproxy, "_login_says", silent)
+    monkeypatch.setattr(carrierproxy, "RED_LOGIN_S", 0.0)
     shut = carrierproxy.after_red(TARGET, route, touched=True, ended=True)
     proxy.files[ROUTE.file] = carrierproxy.rendered(route)
-    monkeypatch.setattr(carrierproxy, "_write", silent)
+    monkeypatch.setattr(portainer, "write_inside", silent)
 
     # act
     said = carrierproxy.after_red(TARGET, route, touched=True, ended=True)

@@ -23,8 +23,9 @@ from contextlib import closing
 
 import pytest
 
-from acmelab import PEBBLE, TEST_DNS, Zone, authority, free, machine, with_the_test_authority
+from acmelab import PEBBLE, TEST_DNS, Zone, authority, machine, with_the_test_authority
 from conftest import docker_is_usable
+from freeport import free
 from portainerlab import docker, load, running_portainer
 from simplon.adapters import carrierproxy, portainer
 from simplon.adapters.carrierproxy import Route
@@ -535,7 +536,8 @@ def test_the_old_name_serves_until_the_new_one_has_its_certificate(lab) -> None:
 
     def watch() -> None:
         while not ended.is_set():
-            seen.append(ask(lab)[0])
+            before = ask(lab)[0]
+            seen.append((before, 200 if before == 200 else ask(lab, host="next.example.org")[0]))
             time.sleep(0.2)
     watcher = threading.Thread(target=watch)
     watcher.start()
@@ -547,8 +549,8 @@ def test_the_old_name_serves_until_the_new_one_has_its_certificate(lab) -> None:
     watcher.join()
     served = ask(lab, host="next.example.org")[0]
 
-    # assert: the last look can already have met its end
-    assert served == 200 and len(seen) > 10 and set(seen[:-3]) == {200}
+    # assert: whenever the old name was gone, the new one served
+    assert served == 200 and len(seen) > 10 and seen[0][0] == 200 and {after for _, after in seen} == {200}, seen
     assert carrierproxy._until(lambda: carrierproxy.claimed(carrierproxy.files(proxy, carrierproxy._running(proxy))[route.file]) == renamed, 5)
     assert ask(lab)[0] == 404
     carrierproxy.register(proxy, route)

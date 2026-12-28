@@ -123,7 +123,7 @@ def test_a_release_is_pushed_once_done_on_a_second_pack_and_red_for_other_conten
     assert f"lib/net9.0/{id_}.dll: other bytes" in capfd.readouterr().err
 
     # act / assert: where the feed may not be read, its 409 is red (it was exit code 0 with --skip-duplicate)
-    monkeypatch.setattr(maven, "_get", lambda url, token: (401, b""))
+    monkeypatch.setattr(maven, "_get", lambda url, token: maven.askagain.Answer(401))
     assert _release() != 0
     said = capfd.readouterr()
     assert "409" in said.out + said.err

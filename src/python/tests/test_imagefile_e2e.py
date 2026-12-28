@@ -25,7 +25,6 @@ import hashlib
 import json
 import os
 import shutil
-import socket
 import threading
 import time
 import urllib.request
@@ -38,6 +37,7 @@ from pathlib import Path
 import pytest
 
 from conftest import docker_is_usable
+from freeport import free
 from simplon.adapters import docker as docker_adapter
 from simplon.kernel import run as kernel_run
 from simplon.kernel.run import run
@@ -140,12 +140,6 @@ def product(built, monkeypatch) -> ProductContext:
         run(["docker", "rm", "-f", cid])
 
 
-def _free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
 def _push(root: Path, ref: str, platforms: str, *extra: str) -> None:
     pushed = run(["docker", "buildx", "build", "--builder", image.BUILDER, "--platform", platforms,
                   "--build-arg", f"VERSION={VERSION}", "--tag", ref, "--push", *extra, str(root)])
@@ -158,7 +152,7 @@ def published(built, tmp_path_factory) -> Iterator[tuple[ProductContext, str]]:
     of both platforms), `amd64-only` (an index without arm64) and `single` (one manifest, no index).
 
     Depends on `built` only so the builder exists and the layers are cached."""
-    port = _free_port()
+    port = free()
     registry = f"localhost:{port}/si552e2e-{RUN}"
     ctx = _product(tmp_path_factory.mktemp("published"), registry)
     repository = f"{registry}/hello"

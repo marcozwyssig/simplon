@@ -402,6 +402,7 @@ class _Docker:
         self.stack: dict = {"Id": 1, "Status": portainer.STATUS_UP,
                             "Env": [{"name": carriernexus.DATABASE_PASSWORD, "value": "kept"}]}
         self.text, self.pull = "the document before", b'{"status":"Pulling"}\n'
+        self.images: "set[str]" = set()
         for name, stand_in in (("_docker", self._call), ("find_stack", lambda target: self.stack),
                                ("stack_text", lambda target: self.text), ("run_inside", lambda *_: (0, "no space left"))):
             monkeypatch.setattr(portainer, name, stand_in)
@@ -418,6 +419,10 @@ class _Docker:
         if path.startswith("/containers/json"):
             one = "s1" if "server" in path else "d1" if "database" in path else "g1"
             return answer([{"Id": one, "State": self.state[one]}] if one in self.state else [])
+        if path.startswith("/images/") and path.endswith("/json"):
+            if path.removeprefix("/images/").removesuffix("/json") not in self.images:
+                raise urllib.error.HTTPError(path, 404, "no such image", {}, io.BytesIO(b""))
+            return answer({})
         if path.startswith("/images/create"):
             self.orders.append("load")
             return io.BytesIO(self.pull)
@@ -498,6 +503,18 @@ def test_an_image_that_does_not_come_changes_nothing(monkeypatch) -> None:
     with pytest.raises(carriernexus.NexusError, match="nothing was changed.*manifest unknown"):
         carriernexus.bring_up(TARGET, NEXUS)
     assert docker.orders == ["load"] and deployed == []
+
+
+def test_an_image_the_carrier_has_needs_no_registry(monkeypatch) -> None:
+    # arrange: Docker Hub is away
+    docker = _Docker(monkeypatch)
+    docker.images, docker.pull = {carriernexus.IMAGE}, b'{"error":"failed to fetch anonymous token"}\n'
+
+    # act
+    followed = carriernexus._before_another_version(TARGET, "s1", docker.image["s1"])
+
+    # assert
+    assert followed and "load" not in docker.orders and "dump" in docker.orders
 
 
 def test_a_deploy_that_fails_after_the_dump_puts_the_version_before_back(monkeypatch) -> None:
