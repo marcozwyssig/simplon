@@ -51,6 +51,8 @@ This is M4.5 (work across repositories).
   job that opens the pull request may write to the repository.
 - **The [table of workflows](../../with-what/workflows/) is renewed before each release** (si#1022), and its date is the day something in it
   last changed, not the day somebody looked.
+- **A login that answers within ten seconds is no longer taken for a silent one** (si#1408), also when the answer arrives in pieces, and the question
+  leaves no process behind in the proxy's container.
 - **A newer Nexus no longer needs Docker Hub when its image is on the carrier** (si#1393): `deploy carrier` asks for it only when it is missing. Before,
   a Docker Hub that did not answer stopped the change although nothing had to be loaded.
 - **shellcheck says nothing about the launcher any more** (si#1431), at `--severity=warning` with version 0.12.0.

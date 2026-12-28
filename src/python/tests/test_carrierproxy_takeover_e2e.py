@@ -22,7 +22,7 @@ import yaml
 
 from acmelab import free
 from conftest import docker_is_usable
-from portainerlab import load, running_portainer
+from portainerlab import docker, load, running_portainer
 from simplon.adapters import carrierproxy, portainer
 from simplon.manifest import context, deployment, environments
 
@@ -242,3 +242,57 @@ def test_a_red_deployment_with_the_same_login_leaves_the_name_open_only_when_the
         assert (_ask()[0], _ask(cookie="session=good")[0]) == (401, 200)
     else:
         assert (_ask()[0], _ask(cookie="session=good")[0]) == (403, 403) and "says yes to somebody who has not signed in" in said
+
+
+#: A login that answers at once, after 3 s, in pieces, with a line that never ends, or with one that goes on and on (1 MB a second).
+ANSWERS = """
+import socketserver, time
+class Answer(socketserver.StreamRequestHandler):
+    def handle(self):
+        path = self.rfile.readline().split()[1].decode()
+        time.sleep(3 * (path == "/late"))
+        for piece in {"/pieces": (b"HT", b"TP/1.1 4", b"01 No\\r", b"\\n\\r\\n"), "/endless": (b"HTTP/1.1 4",), "/flood": ()}.get(path, (b"HTTP/1.1 401 No\\r\\n\\r\\n",)):
+            self.wfile.write(piece)
+            time.sleep(0.5 * (path == "/pieces") + 30 * (path == "/endless"))
+        for _ in range(400 * (path == "/flood")):
+            self.wfile.write(b"x" * 100_000)
+            time.sleep(0.1)
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address, request_queue_size = True, 64
+Server(("0.0.0.0", 80), Answer).serve_forever()
+""".replace("\\\\", "\\")
+
+
+def test_a_question_to_a_login_gets_its_answer_and_leaves_nothing_behind() -> None:
+    # arrange: the shell of the proxy's own image beside the login, under a first process that collects no dead ones, as Traefik
+    name = f"si1408ask{uuid.uuid4().hex[:6]}"
+    many = 'for _ in $(seq 10); do (for _ in $(seq 40); do sh -c "$0" sh 80 "GET / HTTP/1.1" 2>&1; done) & done; wait'
+    for image in (PYTHON, carrierproxy.IMAGE):
+        load(image)
+
+    def ask(path: str) -> str:
+        return docker("exec", f"{name}-asks", "sh", "-c", carrierproxy._FIRST_LINE, "sh", "80", f"GET {path} HTTP/1.1").strip()
+
+    try:
+        docker("run", "-d", "--name", name, PYTHON, "python", "-u", "-c", ANSWERS)
+        docker("run", "-d", "--name", f"{name}-asks", "--network", f"container:{name}", "--ulimit", "fsize=20000000",
+               "--entrypoint", "sleep", carrierproxy.IMAGE, "300")
+        assert carrierproxy._until(lambda: "401" in ask("/"), 60)
+
+        # act: many at once, so that the shell's two halves do not always run in the same order
+        said = docker("exec", f"{name}-asks", "sh", "-c", many, carrierproxy._FIRST_LINE).splitlines()
+        late, pieces = ask("/late"), ask("/pieces")
+        began = time.monotonic()
+        endless, took = ask("/endless"), time.monotonic() - began
+        began = time.monotonic()
+        flood, stopped = ask("/flood"), time.monotonic() - began
+        left = docker("exec", f"{name}-asks", "sh", "-c", "cat /proc/[0-9]*/stat 2>/dev/null | grep -c '(nc)'; ls /tmp | wc -l; true").split()
+    finally:
+        docker("rm", "-f", name, f"{name}-asks")
+
+    # assert
+    assert len(said) == 400 and {line.strip() for line in said} == {"HTTP/1.1 401 No"}
+    assert (late, pieces) == ("HTTP/1.1 401 No", "HTTP/1.1 401 No")
+    assert endless == "HTTP/1.1 4" and 9 < took < 20
+    assert set(flood) == {"x"} and len(flood) < 20_000 and stopped < 5, "the container's own limit ends it after 20 s"
+    assert left == ["0", "0"]
