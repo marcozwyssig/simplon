@@ -58,7 +58,6 @@ LOCK="$LAUNCH_ORCH_DIR/{{ lock }}"
 # The one command that may run while that file does not fit: it writes it.
 WRITES_LOCK=""
 [ "$*" != "support launchers" ] || WRITES_LOCK=1
-STAMP="$VENV/.deps-stamp"
 PY="$VENV/bin/python"
 PIP="$VENV/bin/pip"
 # A DECLARED NAME REACHES THE KERNEL'S PROCESS ONLY (si#757), on the venv route as in the container: pip is
@@ -66,10 +65,15 @@ PIP="$VENV/bin/pip"
 PIP_ENV=(env)
 for _name in $LAUNCH_ENV_PASS; do PIP_ENV+=(-u "$_name"); done
 
-# Whether an install is due: none is recorded in the stamp $1, a file it went by is newer, or there is a lock and the stamp
-# is empty, which is an install by version (si#1403).
+# Whether an install into $1 is due: none is recorded there, or a file it went by is newer. Two stamps (si#1403): .deps-hashed for
+# one by the lock, and .deps-stamp for one by version, which is also all an older launcher knows. So with a lock
+# .deps-stamp says that something came in without a checksum.
 _install_due() {
-    [ ! -f "$1" ] || [ "$REQ" -nt "$1" ] || { [ -f "$LOCK" ] && { [ "$LOCK" -nt "$1" ] || [ ! -s "$1" ]; }; }
+    if [ -f "$LOCK" ]; then
+        [ ! -f "$1/.deps-hashed" ] || [ -f "$1/.deps-stamp" ] || [ "$REQ" -nt "$1/.deps-hashed" ] || [ "$LOCK" -nt "$1/.deps-hashed" ]
+    else
+        [ ! -f "$1/.deps-stamp" ] || [ "$REQ" -nt "$1/.deps-stamp" ]
+    fi
 }
 
 # WHERE THE ORCHESTRATOR IS EXPECTED, checked before anything is provisioned. LAUNCH_ORCH_DIR is a
@@ -204,7 +208,6 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     # into $LAUNCH_ORCH_DIR/.venv, because the two routes' interpreters differ and a venv built by one
     # is a broken interpreter symlink to the other.
     CDEPS="$ROOT/build/container/python"
-    CSTAMP="$CDEPS/.deps-stamp"
 
     # docker run arguments that depend on the caller, assembled before the run so each can carry its own
     # reason.
@@ -436,9 +439,10 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     # THE PRODUCT'S DEPENDENCIES, installed on the same condition the venv route uses: only when
     # requirements.txt or its lock is newer than the last successful install. The stamp is on the host side of
     # the mount, so this comparison costs no container at all on the normal run.
-    if _install_due "$CSTAMP"; then
-        # What an install by version left has no checksum anybody asked for (si#1403).
-        if [ -f "$LOCK" ] && [ ! -s "$CSTAMP" ]; then rm -rf "$CDEPS"; fi
+    if _install_due "$CDEPS"; then
+        # Into an empty directory when there is a lock (si#1403). What the image itself brings is there either way.
+        if [ -f "$LOCK" ]; then rm -rf "$CDEPS"; fi
+        rm -f "$CDEPS/.deps-stamp" "$CDEPS/.deps-hashed"
         mkdir -p "$CDEPS"
         # IN THE BACKGROUND, WITH A TRAP THAT HANDS THE SIGNAL ON (si#416). In the foreground, measured: a
         # SIGTERM to this shell killed the shell alone and left the install's client and container running
@@ -450,7 +454,7 @@ if [ "$DELIVERY_ROUTE" = container ]; then
         _stop=
         "${DOCKER_RUN[@]}" --name "$(_launch_name)" "$KERNEL_IMAGE" \
             python -I -c "{{ locked }}" "{{ pip_index }}" "$LAUNCH_PRODUCT" \
-            "$ORCH_IN_SRC/requirements.txt" "$ORCH_IN_SRC/{{ lock }}" "" "$WRITES_LOCK" \
+            "$ORCH_IN_SRC/requirements.txt" "$ORCH_IN_SRC/{{ lock }}" "$WRITES_LOCK" \
             pip install --user -q --disable-pip-version-check --root-user-action=ignore \
                 --no-warn-script-location &
         _install=$!
@@ -461,15 +465,15 @@ if [ "$DELIVERY_ROUTE" = container ]; then
         while [ -n "$_stop" ] && kill -0 "$_install" 2>/dev/null; do wait "$_install" || true; done
         trap - INT TERM
         [ -z "$_stop" ] || exit "$_stop"
-        _how=""
-        if [ "$_rc" -eq {{ hashed }} ]; then _how=hashed; elif [ "$_rc" -ne 0 ]; then exit "$_rc"; fi
+        _how=.deps-stamp
+        if [ "$_rc" -eq {{ hashed }} ]; then _how=.deps-hashed; elif [ "$_rc" -ne 0 ]; then exit "$_rc"; fi
         # A simplon the install put over the image's own would run instead of it, silently (si#366). The
         # check is the image's interpreter in isolated mode; on a refusal the stamp is not written, so the
         # next run installs and checks again.
         "${DOCKER_RUN[@]}" --name "$(_launch_name)" "$KERNEL_IMAGE" \
             python -I -c "{{ userbase_check }}" /src/build/container/python \
                 "${REQ#"$ROOT/"}" "${LAUNCH_IMAGE_PIN#"$ROOT/"}" "$LAUNCH_PRODUCT" || exit 2
-        printf '%s' "$_how" > "$CSTAMP"
+        touch "$CDEPS/$_how"
     fi
 
     # -u for the reason the venv route gives: unbuffered, so streamed output stays live and correctly
@@ -521,6 +525,13 @@ _venv_is_whole() {
     interpreter="$(_pip_interpreter)"
     [ -n "$interpreter" ] && [ -x "$interpreter" ] && [ "${interpreter%/*}" -ef "$VENV/bin" ]
 }
+
+# WITH A LOCK THE INSTALL STARTS FROM NO VENV (si#1403), so that what stands in it is what the lock names. First the lock is
+# asked whether it fits: when it does not, the run ends here and the venv stays as it is.
+if [ -f "$LOCK" ] && _install_due "$VENV"; then
+    "${PIP_ENV[@]}" python3 -I -c "{{ locked }}" "" "$LAUNCH_PRODUCT" "$REQ" "$LOCK" "$WRITES_LOCK" || exit 1
+    rm -rf "$VENV"
+fi
 
 # Create the venv on first use, and REBUILD it when it is broken. The condition is
 # pip and the interpreter it names, not the directory: an interrupted first run leaves a
@@ -613,19 +624,20 @@ fi
 
 # Reinstall only when requirements.txt or its lock is newer than the last successful
 # install. Without the stamp every invocation pays a pip resolve.
-if _install_due "$STAMP"; then
+if _install_due "$VENV"; then
+    rm -f "$VENV/.deps-stamp" "$VENV/.deps-hashed"
     # THE NETWORK'S PACKAGE SERVER FIRST (si#1053), when this machine names one in DELIVERY_NEXUS_URL: the
     # wrapper loads one file from it as pip would, and starts pip with that index, or says why not and starts
     # it as it is. A PIP_INDEX_URL of the caller's own wins and is not asked about.
-    # BY CHECKSUM when there is a lock (si#1403); the stamp says which of the two it was.
-    _how=""
+    # BY CHECKSUM when there is a lock (si#1403); the name of the stamp says which of the two it was.
+    _how=.deps-stamp
     "${PIP_ENV[@]}" python3 -I -c "{{ locked }}" "{{ pip_index }}" "$LAUNCH_PRODUCT" \
-        "$REQ" "$LOCK" "$STAMP" "$WRITES_LOCK" "$PIP" install -q --disable-pip-version-check || {
+        "$REQ" "$LOCK" "$WRITES_LOCK" "$PIP" install -q --disable-pip-version-check || {
         _rc=$?
         [ "$_rc" -eq {{ hashed }} ] || exit "$_rc"
-        _how=hashed
+        _how=.deps-hashed
     }
-    printf '%s' "$_how" > "$STAMP"
+    touch "$VENV/$_how"
     # The environment was just set up, so the kernel installs the Claude Code plugins of the
     # `claude` toolchain before it runs the command (si#525), unless the manifest says
     # `claude: { auto_install: false }` (si#583). Only here, not on every launch (+1.4 s,

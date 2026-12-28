@@ -68,24 +68,31 @@ PLATFORMS = (_linux("x86_64"), _linux("aarch64"),
 Target = tuple[Platform, str]
 Package = tuple[str, str]
 
-#: pip, with the environment of the target under it. Beside pip's report it writes every wheel the index listed and every
-#: list that could not be read: pip says "from versions: none" for a server that is down, too. argv: environment, where to
+#: pip, with the environment of the target under it. Beside pip's report it writes every wheel the index listed, every
+#: list that could not be read, and every name no index listed a file of: pip says "from versions: none" for a server that is
+#: down or answers with a page of its own, too, or takes an older version that needs no such name. argv: environment, where to
 #: write, pip's arguments. It reaches into pip, so a pip that moved one of these names fails here by that name.
 _RESOLVE = """
 import json, sys
 from pip._internal.cli.main import main
 from pip._internal.index import collector, package_finder
 from pip._vendor.packaging import markers
-from pip._vendor.packaging.utils import parse_wheel_filename
+from pip._vendor.packaging.utils import canonicalize_name, parse_wheel_filename
 target, out, arguments = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3:]
 real, evaluate, fail = markers.default_environment, package_finder.LinkEvaluator.evaluate_link, collector._handle_get_simple_fail
-wheels, unread = [], []
+find, wheels, unread, asked, listed_names = package_finder.PackageFinder.find_all_candidates, [], [], set(), set()
+def found(self, name):
+    asked.add(canonicalize_name(name))
+    return find(self, name)
 def listed(self, link):
+    own = canonicalize_name(self.project_name)
+    if canonicalize_name(link.filename).startswith(own + "-") and link.filename.endswith((".whl", ".gz", ".zip", ".bz2", ".xz", ".tgz")):
+        listed_names.add(own)
     if link.filename.endswith(".whl"):
         try:
             name, version = parse_wheel_filename(link.filename)[:2]
             sha256 = link._hashes.get("sha256") or (link.hash if link.hash_name == "sha256" else None)
-            wheels.append([name, str(version), sha256])
+            wheels.append([name, str(version), link.filename, sha256])
         except ValueError:
             pass
     return evaluate(self, link)
@@ -94,10 +101,11 @@ def failed(link, reason, *rest, **more):
     return fail(link, reason, *rest, **more)
 markers.default_environment = lambda: {**real(), **target}
 package_finder.LinkEvaluator.evaluate_link = listed
+package_finder.PackageFinder.find_all_candidates = found
 collector._handle_get_simple_fail = failed
 code = main(arguments)
 with open(out, "w", encoding="utf-8") as stream:
-    json.dump({"wheels": wheels, "unread": unread}, stream)
+    json.dump({"wheels": wheels, "unread": unread, "unlisted": sorted(asked - listed_names)}, stream)
 sys.exit(code)
 """
 
@@ -113,6 +121,7 @@ class NotResolved(Exception):
 class Tree(NamedTuple):
     path: str
     extras: str
+    editable: bool
 
 
 class Asked(NamedTuple):
@@ -154,13 +163,19 @@ def _read(root: Path, path: Path, asked: Asked) -> None:
         if not line:
             continue
         option, _, value = (part.strip() for part in re.sub(r"^(-[rce]|--\w[\w-]*)[ =]*", r"\1 ", line).partition(" "))
+        if option in ("-r", "--requirement", "-c", "--constraint") and "://" in value:
+            raise CannotBeLocked(f"{path.name} says `{line}`, which may be another file tomorrow")
         if option in ("-r", "--requirement"):
             _read(root, path.parent / value, asked)
         elif option in ("-c", "--constraint"):
             constraint = path.parent / value
+            if not constraint.is_file():
+                raise CannotBeLocked(f"{path.name} says `{line}`, and {constraint} does not exist")
             asked.files.append(constraint)
             asked.lines.append(f"-c {constraint.resolve()}")
-        elif option in ("-e", "--editable") or line.startswith((".", "/")):
+        elif option in ("-e", "--editable") or line.startswith((".", "/")) or (
+                "/" in line.partition(";")[0] and "://" not in line and not line.startswith("-")):
+            # as pip has it: a name with a slash is a path, and one without is asked of the index
             _add_tree(root, value if option.startswith("-") else line, line, asked)
         elif option in _OPTIONS:
             asked.options.append(line)
@@ -177,7 +192,7 @@ def _add_tree(root: Path, value: str, line: str, asked: Asked) -> None:
     if found is None or "://" in value or not (root / found["path"]).is_dir():
         raise CannotBeLocked(f"`{line}` names no directory of this checkout, and pip can check no sha256 for it")
     tree = root / found["path"]
-    asked.trees.append(Tree(found["path"], found["extras"] or ""))
+    asked.trees.append(Tree(found["path"], found["extras"] or "", line.startswith("-e") or line.startswith("--editable")))
     asked.files.extend(file for name in ("pyproject.toml", "setup.cfg", "setup.py") if (file := tree / name).is_file())
     project = tree / "pyproject.toml"
     build = tomllib.loads(project.read_text(encoding="utf-8")).get("build-system", {}) if project.is_file() else {}
@@ -228,8 +243,9 @@ def _pip(arguments: list[str], root: Path, environment: Mapping[str, str], into:
 def _stand_in(tree: Tree, root: Path, scratch: Path) -> str:
     """A wheel that holds only what `tree` needs. pip would build the tree's metadata again for every target, all of
     them at once and in the tree itself."""
+    scratch = Path(tempfile.mkdtemp(dir=scratch))
     report = scratch / "tree.json"
-    code, said, _ = _pip(["--no-deps", "--report", str(report), "-e", tree.path], root, {}, scratch / "tree.wheels")
+    code, said, _ = _pip(["--no-deps", "--report", str(report), *(["-e"] if tree.editable else []), tree.path], root, {}, scratch / "tree.wheels")
     if code:
         raise NotResolved(f"pip could not read what {tree.path} needs:\n{said}")
     meta = json.loads(report.read_text(encoding="utf-8"))["install"][0]["metadata"]
@@ -247,7 +263,7 @@ def _stand_in(tree: Tree, root: Path, scratch: Path) -> str:
 
 class Resolved(NamedTuple):
     packages: set[Package]
-    wheels: list[tuple[str, str, str | None]]
+    wheels: list[tuple[str, str, str, str | None]]
     refused: str
 
 
@@ -267,9 +283,12 @@ def _resolve(target: Target, wanted: Path, root: Path, scratch: Path) -> Resolve
     unread = [reason for reason in seen["unread"] if not reason.startswith("404 ")]
     if unread:
         raise NotResolved(f"an index could not be read: {unread[0]}")
+    if seen["unlisted"]:
+        raise NotResolved(f"no index lists a file of {', '.join(seen['unlisted'])}: the name is wrong, or what answered is "
+                          f"no package index")
     if code:
         why = [line for line in said.splitlines() if line.startswith("ERROR: ")]
-        if not re.search("No matching distribution found|conflicting dependencies", said):
+        if not why or not re.search("No matching distribution found|conflicting dependencies", said):
             raise NotResolved(f"pip failed (exit code {code}):\n{said}")
         return Resolved(set(), [], why[-1].removeprefix("ERROR: "))
     answer = json.loads(report.read_text(encoding="utf-8"))
@@ -321,12 +340,16 @@ def render(product: str, root: Path, block: Path) -> str:
     body = [f"# not for {platform.sys_platform} {platform.machine} with python {python}: {answer.refused}"
             for (platform, python), answer in answers.items() if answer.refused]
     body += [*asked.options, "--require-hashes", "--only-binary :all:", ""]
-    known: dict[Package, set[str | None]] = {}
+    known: dict[Package, dict[str, set[str | None]]] = {}
     for answer in answers.values():
-        for name, version, sha256 in answer.wheels:
-            known.setdefault((name, version), set()).add(sha256)
+        for name, version, file, sha256 in answer.wheels:
+            known.setdefault((name, version), {}).setdefault(file, set()).add(sha256)
     for package in sorted({package for answer in answers.values() for package in answer.packages}):
-        sums = known.get(package, set())
+        files = known.get(package, {})
+        for file, several in files.items():
+            if len(several) > 1:
+                raise CannotBeLocked(f"the indexes list {file} with different sha256, so which one is meant is a guess")
+        sums = set().union(*files.values())
         if not sums or None in sums:
             raise CannotBeLocked(f"the index gives no sha256 for a wheel of {package[0]} {package[1]}")
         only = marker({target for target in covered if package in answers[target].packages}, covered)

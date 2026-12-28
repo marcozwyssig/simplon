@@ -34,6 +34,7 @@ class Index:
         self.sent: dict[str, bytes] = {}   # other bytes than the list promises
         self.sums = True
         self.down = False
+        self.pages: dict[str, bytes] = {}  # what a list answers instead of its own
         self.asked: list[str] = []
         self.url = ""
 
@@ -48,6 +49,8 @@ class Index:
         last = path.rstrip("/").rpartition("/")[2]
         if "/simple/" not in path:
             return (200, self.sent.get(last, self.files[last])) if last in self.files else (404, b"")
+        if last in self.pages:
+            return 200, self.pages[last]
         mine = {name: content for name, content in self.files.items()
                 if name.partition("-")[0].replace("_", "-").lower() == last}
         rows = (f'<a href="/files/{name}{"#sha256=" + hashlib.sha256(content).hexdigest() if self.sums else ""}">{name}</a>'

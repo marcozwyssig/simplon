@@ -257,21 +257,30 @@ PIP_INDEX = (
 )
 
 
+#: WHETHER AN INSTALL IS DUE, for cmd.exe, which cannot compare file times: `_install_due` of the shell launcher, which has the
+#: reasons. 0 is no. argv: the directory with the stamps, requirements.txt, the lock.
+DEPS_DUE = (
+    "import os,sys; j=os.path.join; t=os.path.getmtime; d,r,k=sys.argv[1:4]; "
+    "v,h=j(d,'.deps-stamp'),j(d,'.deps-hashed'); l=os.path.isfile(k); "
+    "s=h if l else v; sys.exit(0 if os.path.isfile(s) and t(s)>=t(r) and not (l and (os.path.isfile(v) or t(k)>t(s))) else 1)"
+)
+
 #: What `LOCKED` ends with when every package was installed by checksum; 0 is an install by version.
 HASHED = 10
 
 #: THE PRODUCT'S PACKAGES, BY CHECKSUM WHEN THE CHECKOUT NAMES THEM (si#1403), on both routes and before there is a kernel.
 #: No lock: one sentence and pip as before, and only here, where something is installed, so not in every command. A lock whose
 #: `# read` lines (`pythonlock.digest`) are not the files of this checkout installs nothing. `support launchers` alone gets
-#: past that, by version, because it is what writes the lock and needs a kernel to run. After it the stamp is empty, and THE
-#: NEXT RUN INSTALLS AGAIN, with `--force-reinstall`: pip asks for no checksum of a package that is there already. The
+#: past that, by version, because it is what writes the lock and needs a kernel to run. pip asks for no checksum of a package
+#: that is there already, and takes none away, so A LAUNCHER WITH A LOCK INSTALLS INTO AN EMPTY PLACE. Each kind of install has
+#: a stamp of its own, both go before either starts, and one by version, by an older launcher too, makes the next one due. The
 #: second pip puts in what has no checksum, a tree of the checkout; `--no-index` holds it to that, so a package the lock
-#: forgot is red. Same constraints as USERBASE_CHECK. argv: `PIP_INDEX`, product, requirements.txt, the lock, the stamp ('' on
-#: the container route, whose directory is new instead, so that the image's own packages stay), '1' for `support launchers`,
-#: and pip's own command as far as its options.
+#: forgot is red. Same constraints as USERBASE_CHECK. argv: `PIP_INDEX`, product, requirements.txt, the lock, '1' for `support
+#: launchers`, and pip's own command as far as its options; without a command it only says whether the lock fits, so that the
+#: place is emptied after that and not before.
 LOCKED = (
     "import hashlib,os,signal,subprocess,sys; from pathlib import Path as P; signal.signal(2,signal.SIG_DFL); "
-    "through,prod,req,lock,stamp,writes=sys.argv[1:7]; cmd=sys.argv[7:]; again='./'+prod+'.sh support launchers'; "
+    "through,prod,req,lock,writes=sys.argv[1:6]; cmd=sys.argv[6:]; again='./'+prod+'.sh support launchers'; "
     "tell=lambda s: print(prod+': '+s,file=sys.stderr); there=os.path.isfile(lock); "
     "heard=[]; hear=lambda p: ([(sys.stderr.write(l),heard.append(l)) for l in p.stderr],p.wait())[1]; "
     "pip=lambda *a: hear(subprocess.Popen([sys.executable,'-I','-c',through,prod,*cmd,*a],stderr=subprocess.PIPE,"
@@ -281,14 +290,14 @@ LOCKED = (
     ".splitlines()) if s and s[0] not in '#').encode()).hexdigest() if os.path.isfile(p) else ''; "
     "read=[l.split(None,3)[2:] for l in P(lock).read_text('utf-8','replace').splitlines() if l.startswith('# read ')] "
     "if there else []; off=[at(p) for s,p in read if not own(at(p))==s] if read else [req]; "
+    "there and off and not writes and (tell(lock+' was not written for '+off[0]+' as it is now, so nothing is installed. Run '"
+    "+again+', which writes it again, look at what changed, and commit both'),sys.exit(1)); "
+    "cmd or sys.exit(0); "
     "there or tell('there is no '+lock+', so pip installs by version and not by checksum. '+again+' writes it; commit it'); "
-    "there and off and tell(lock+' was not written for '+off[0]+' as it is now, so '+('this one command runs with packages "
-    "installed by version, and writes it again' if writes else 'nothing is installed. Run '+again+', which writes it "
-    "again, look at what changed, and commit both')); "
-    "there and off and not writes and sys.exit(1); "
+    "there and off and tell(lock+' was not written for '+off[0]+' as it is now, so this one command runs with packages "
+    "installed by version, and writes it again'); "
     "there and not off or sys.exit(pip('-r',req)); "
-    "new=stamp and not (os.path.isfile(stamp) and os.path.getsize(stamp)); "
-    "code=pip('--require-hashes','-r',lock,*(['--force-reinstall'] if new else [])); "
+    "code=pip('--require-hashes','-r',lock); "
     f"code and not code=={BAD_ADDRESS} and tell('nothing was installed: a package named above has other bytes than '+lock+' "
     "says. Do not write that file again to get past it: find out first where those bytes come from' if "
     "'DO NOT MATCH THE HASHES' in ''.join(heard) else 'pip did not install what '+lock+' names, for the reason above. The head "
@@ -411,6 +420,7 @@ def _render_launcher(name: str, template: str, orch_dir: str, env_pass: tuple[st
                .replace("{{ bad_address }}", str(BAD_ADDRESS))
                .replace("{{ locked }}", LOCKED)
                .replace("{{ hashed }}", str(HASHED))
+               .replace("{{ deps_due }}", DEPS_DUE)
                .replace("{{ hashed_and_one }}", str(HASHED + 1))
                .replace("{{ lock }}", pythonlock.LOCK)
                .replace("{{ pip_index }}", PIP_INDEX)

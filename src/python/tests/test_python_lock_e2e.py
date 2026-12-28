@@ -59,9 +59,9 @@ def _ask(root, text):
 
 def _newer(root, name):
     """Newer than the stamp for certain, also where two writes fall into one tick of the file system."""
-    stamp, file = root / BLOCK / ".venv/.deps-stamp", root / BLOCK / name
-    if stamp.is_file():
-        os.utime(file, (stamp.stat().st_mtime + 0.01,) * 2)
+    file = root / BLOCK / name
+    for stamp in (root / BLOCK / ".venv").glob(".deps-*"):
+        os.utime(file, (max(stamp.stat().st_mtime + 0.01, file.stat().st_mtime),) * 2)
 
 
 def _write_lock(root):
@@ -73,6 +73,10 @@ def _run(root, *args, **environ):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("DELIVERY_", "GITHUB_")) and "proxy" not in k.lower()}
     return subprocess.run(["bash", str(root / "democtl.sh"), *args], capture_output=True, text=True, timeout=110,
                           env={**env, "DELIVERY_ROUTE": "venv", "PYTHONPATH": "", **environ})
+
+
+def _stamps(root) -> "list[str]":
+    return sorted(path.name for path in (root / BLOCK / ".venv").glob(".deps-*"))
 
 
 def _aa(root) -> Path:
@@ -91,7 +95,7 @@ def test_the_packages_are_installed_by_checksum_and_only_once(index, few, produc
     # assert
     assert (first.returncode, first.stdout, first.stderr) == (0, "ran help with aa 1.0\n", "")
     assert (second.returncode, second.stdout, index.asked) == (0, "ran help with aa 1.0\n", [])
-    assert (product / BLOCK / ".venv/.deps-stamp").read_text() == "hashed"
+    assert _stamps(product) == [".deps-hashed"]
 
 
 def test_one_other_byte_stops_the_install_with_the_package_and_what_to_do(index, few, product):
@@ -167,6 +171,96 @@ def test_a_pin_that_moved_alone_installs_nothing_and_support_launchers_is_the_wa
     assert (after.returncode, after.stdout, after.stderr) == (0, "ran help with aa 2.0\n", "")
 
 
+@pytest.mark.parametrize("ends", ["whole", "half way"])
+def test_after_an_install_by_version_the_next_one_with_a_lock_is_by_checksum(index, few, product, ends):
+    # arrange: by checksum; then the lock is away for one install by version, which brings another aa; then it is back as it was
+    _write_lock(product)
+    assert _run(product, "help").returncode == 0
+    lock, away = product / BLOCK / "requirements.lock", product / "away"
+    lock.rename(away)
+    index.sums = False
+    index.sent["aa-1.0-py3-none-any.whl"] = wheelindex.wheel("aa", "1.0", "HERE = 'other'\n")[1]
+    index.add("aa", "0.9", "HERE = 'other'\n")
+    index.add("zz", "1.0", needs=("aa",), files={"zz.py": "", "../zz.py": ""} if ends == "half way" else None)
+    text = (product / BLOCK / "requirements.txt").read_text(encoding="utf-8")
+    before = (product / BLOCK / "requirements.txt").stat().st_mtime
+    _ask(product, "simplon==9.0\naa==0.9\nzz==1.0\n")
+    middle = _run(product, "help")
+    assert (middle.returncode == 0) is (ends == "whole") and "other" in _aa(product).read_text(encoding="utf-8"), middle.stderr
+    index.sent.clear()
+    away.rename(lock)
+    (product / BLOCK / "requirements.txt").write_text(text, encoding="utf-8")
+    os.utime(product / BLOCK / "requirements.txt", (before, before))
+
+    # act
+    done = _run(product, "help")
+
+    # assert
+    assert (done.returncode, done.stdout, done.stderr) == (0, "ran help with aa 1.0\n", "")
+    assert _stamps(product) == [".deps-hashed"]
+
+
+def test_an_install_by_a_launcher_that_knows_no_lock_does_not_count(index, few, product):
+    # arrange: such a launcher installs by version and touches the one stamp it knows
+    _write_lock(product)
+    assert _run(product, "help").returncode == 0
+    _aa(product).write_text("HERE = 'other'\n", encoding="utf-8")
+    (product / BLOCK / ".venv/.deps-stamp").touch()
+
+    # act
+    done = _run(product, "help")
+
+    # assert
+    assert (done.returncode, done.stdout) == (0, "ran help with aa 1.0\n") and _stamps(product) == [".deps-hashed"]
+
+
+def test_a_package_the_lock_dropped_is_gone(index, few, product):
+    # arrange
+    index.add("cc", "1.0")
+    _ask(product, "simplon==9.0\naa==1.0\ncc\n")
+    _write_lock(product)
+    assert _run(product, "help").returncode == 0 and list((product / BLOCK / ".venv").rglob("cc.py"))
+    _ask(product, "simplon==9.0\naa==1.0\n")
+    _write_lock(product)
+
+    # act
+    done = _run(product, "help")
+
+    # assert
+    assert done.returncode == 0 and not list((product / BLOCK / ".venv").rglob("cc.py"))
+
+
+def test_a_lock_that_does_not_fit_leaves_the_environment_as_it_is(index, few, product):
+    # arrange
+    _write_lock(product)
+    _run(product, "help")
+    _ask(product, "simplon==9.0\naa==2.0\n")
+
+    # act
+    done = _run(product, "help")
+
+    # assert
+    assert done.returncode == 1 and _aa(product).is_file() and _stamps(product) == [".deps-hashed"]
+
+
+def test_a_package_only_requirements_txt_names_is_red_and_is_not_loaded(index, few, product):
+    # arrange: nothing needs cc, so only the second pip can miss it
+    index.add("cc", "1.0")
+    _ask(product, "simplon==9.0\naa==1.0\ncc\n")
+    _write_lock(product)
+    lock = product / BLOCK / "requirements.lock"
+    head, _, rest = lock.read_text(encoding="utf-8").partition("cc==1.0")
+    lock.write_text(head + rest[rest.index("simplon=="):], encoding="utf-8")
+    index.asked.clear()
+
+    # act
+    done = _run(product, "help")
+
+    # assert
+    assert done.returncode == 1 and done.stdout == "" and "does not hold everything" in done.stderr
+    assert not [path for path in index.asked if "cc" in path] and _stamps(product) == []
+
+
 def test_a_lock_that_forgot_a_package_is_red_and_loads_nothing(index, few, product):
     # arrange: as a merge can leave it
     _write_lock(product)
@@ -196,7 +290,7 @@ def test_the_container_route_installs_by_the_same_file(tmp_path, few):
     (tmp_path / "deploy/image").mkdir(parents=True, exist_ok=True)
     (tmp_path / "deploy/image/image.pin").write_text(f"{KERNEL}\n", encoding="utf-8")
     (tmp_path / BLOCK / "requirements.txt").write_text("iniconfig==2.1.0\n", encoding="utf-8")
-    lock, stamp = tmp_path / BLOCK / "requirements.lock", tmp_path / "build/container/python/.deps-stamp"
+    lock, block = tmp_path / BLOCK / "requirements.lock", tmp_path / "build/container/python"
 
     def launch():
         return subprocess.run(["bash", str(tmp_path / f"{name}.sh")], capture_output=True, text=True, timeout=110,
@@ -204,22 +298,25 @@ def test_the_container_route_installs_by_the_same_file(tmp_path, few):
                                                              "DELIVERY_DIST_CACHE": "off", nexusclient.VARIABLE: ""})
 
     # act: by version, by checksum, and by a checksum that is another one
-    plain, plain_stamp = launch(), stamp.read_bytes()
+    def stamps():
+        return sorted(path.name for path in block.glob(".deps-*"))
+
+    plain, plain_stamps = launch(), stamps()
+    (block / "left").touch()
     assert pythonlock.bring_up_to_date(name, tmp_path, BLOCK, check=False, typed="x") == 0
-    hashed, hashed_stamp = launch(), stamp.read_bytes()
+    hashed, hashed_stamps, left = launch(), stamps(), (block / "left").exists()
     text = lock.read_text(encoding="utf-8")
     start = text.index("sha256:") + len("sha256:")
     lock.write_text(text[:start] + "0" * 64 + text[start + 64:], encoding="utf-8")
-    shutil.rmtree(tmp_path / "build/container")
     stopped = launch()
 
     # assert
     assert plain.returncode == 0 and "by version and not by checksum" in plain.stderr, plain.stderr
     assert hashed.returncode == 0 and hashed.stderr == "", hashed.stderr
     assert "ran with /src/build/container/python/" in plain.stdout and hashed.stdout == plain.stdout
-    assert (plain_stamp, hashed_stamp) == (b"", b"hashed")
+    assert (plain_stamps, hashed_stamps, left) == ([".deps-stamp"], [".deps-hashed"], False)
     assert stopped.returncode == 1 and stopped.stdout == "" and "iniconfig==2.1.0 from" in stopped.stderr
-    assert "has other bytes than" in stopped.stderr and not stamp.exists()
+    assert "has other bytes than" in stopped.stderr and stamps() == []
 
 
 def test_the_code_of_a_checked_install_is_none_of_pips():

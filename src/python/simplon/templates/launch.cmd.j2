@@ -45,7 +45,6 @@ rem and the one command that may run while that file does not fit, because it wr
 set "LOCK=%LAUNCH_ORCH_DIR%\{{ lock }}"
 set "WRITES_LOCK="
 if "%~1 %~2"=="support launchers" if "%~3"=="" set "WRITES_LOCK=1"
-set "STAMP=%VENV%\.deps-stamp"
 set "VPY=%VENV%\Scripts\python.exe"
 set "VPIP=%VENV%\Scripts\pip.exe"
 
@@ -210,20 +209,24 @@ rem THE PRODUCT'S OWN ORCHESTRATOR DEPENDENCIES, on the same condition the venv 
 rem carries the KERNEL and nothing of any product (si#200/si#121), so this checkout still provides its
 rem own - into the mount under build/, never into the venv, because the two routes' interpreters differ
 rem and a venv built by one is a broken interpreter symlink to the other.
-set "CSTAMP=%LAUNCH_ROOT%\build\container\python\.deps-stamp"
-python -c "import os,sys; s,r,k=sys.argv[1:4]; t=os.path.getmtime; sys.exit(0 if os.path.exists(s) and t(s)>=t(r) and (not os.path.exists(k) or t(s)>=t(k) and os.path.getsize(s)) else 1)" "%CSTAMP%" "%REQ%" "%LOCK%" 2>nul
-if errorlevel 1 (
-    rem si#1403: what an install by version left has no checksum anybody asked for. Its stamp is empty or missing, and
-    rem a size with a 0 behind it is 0 for both.
-    if exist "%LOCK%" for %%S in ("%CSTAMP%") do if %%~zS0 EQU 0 if exist "%%~dpS" rmdir /s /q "%LAUNCH_ROOT%\build\container\python"
-    set "LAUNCH_HOW="
-    if not exist "%LAUNCH_ROOT%\build\container\python" mkdir "%LAUNCH_ROOT%\build\container\python"
-    docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "{{ locked }}" "{{ pip_index }}" "{{ product }}" "%ORCH_IN_SRC%/requirements.txt" "%ORCH_IN_SRC%/{{ lock }}" "" "%WRITES_LOCK%" pip install --user -q --disable-pip-version-check --root-user-action=ignore --no-warn-script-location
-    if errorlevel {{ hashed_and_one }} exit /b 1
-    if errorlevel {{ hashed }} (set "LAUNCH_HOW=hashed") else if errorlevel 1 exit /b 1
+set "CDEPS=%LAUNCH_ROOT%\build\container\python"
+rem Two stamps, si#1403: .deps-hashed for an install by the lock, .deps-stamp for one by version, which is also all an older
+rem launcher knows. The two bars after the check mean "not 0": `if errorlevel 1` would let the negative code of a crash
+rem pass for an install that is not due.
+python -c "{{ deps_due }}" "%CDEPS%" "%REQ%" "%LOCK%" 2>nul || (
+    rem si#1403: into an empty directory when there is a lock. What the image itself brings is there either way.
+    if exist "%LOCK%" if exist "%CDEPS%" rmdir /s /q "%CDEPS%"
+    del /q "%CDEPS%\.deps-stamp" "%CDEPS%\.deps-hashed" 2>nul
+    set "LAUNCH_HOW=.deps-stamp"
+    if not exist "%CDEPS%" mkdir "%CDEPS%"
+    docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "{{ locked }}" "{{ pip_index }}" "{{ product }}" "%ORCH_IN_SRC%/requirements.txt" "%ORCH_IN_SRC%/{{ lock }}" "%WRITES_LOCK%" pip install --user -q --disable-pip-version-check --root-user-action=ignore --no-warn-script-location || (
+        if errorlevel {{ hashed_and_one }} exit /b 1
+        if not errorlevel {{ hashed }} exit /b 1
+        set "LAUNCH_HOW=.deps-hashed"
+    )
     rem si#366: a simplon the install put over the image's own would run instead of it, silently.
     docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "{{ userbase_check }}" /src/build/container/python "{{ orch_dir_win }}\requirements.txt" "deploy\image\image.pin" "{{ product }}" || exit /b 2
-    docker run %DOCKER_ARGS% %DOCKER_ENV% -e LAUNCH_HOW "%KERNEL_IMAGE%" python -c "import pathlib,os; p=pathlib.Path('/src/build/container/python/.deps-stamp'); p.write_text(os.environ.get('LAUNCH_HOW',''))" || exit /b 1
+    docker run %DOCKER_ARGS% %DOCKER_ENV% -e LAUNCH_HOW "%KERNEL_IMAGE%" python -c "import pathlib,os; pathlib.Path('/src/build/container/python',os.environ['LAUNCH_HOW']).touch()" || exit /b 1
 )
 
 docker run %DOCKER_ARGS% %DOCKER_ENV% %DOCKER_PASS% "%KERNEL_IMAGE%" python -u -m %LAUNCH_MODULE% %* & exit /b
@@ -264,6 +267,15 @@ where python >nul 2>&1
 if errorlevel 1 (
     >&2 echo {{ product }}: python is required ^(the orchestrator is host-Python^)
     exit /b 1
+)
+
+rem WITH A LOCK THE INSTALL STARTS FROM NO VENV (si#1403), so that what stands in it is what the lock names. First the
+rem lock is asked whether it fits: when it does not, the run ends here and the venv stays as it is.
+if exist "%LOCK%" (
+    python -c "{{ deps_due }}" "%VENV%" "%REQ%" "%LOCK%" || (
+        python -I -c "{{ locked }}" "" "{{ product }}" "%REQ%" "%LOCK%" "%WRITES_LOCK%" || exit /b 1
+        if exist "%VENV%" rmdir /s /q "%VENV%"
+    )
 )
 
 rem Create the venv on first use, and REBUILD it when it is broken. The first gate is
@@ -323,18 +335,20 @@ rem above asked, not pip.exe: pip.exe names its interpreter inside the binary, w
 rem reads, and a venv copied with its checkout keeps naming the original's - whose site-packages the
 rem install would then go into.
 rem It goes through the network's package server when DELIVERY_NEXUS_URL names one that gives a file (si#1053).
-rem Due, too, when the lock is newer, or is there and the stamp is empty, which is an install by version (si#1403).
-python -c "import os,sys; s,r,k=sys.argv[1:4]; t=os.path.getmtime; sys.exit(0 if os.path.exists(s) and t(s)>=t(r) and (not os.path.exists(k) or t(s)>=t(k) and os.path.getsize(s)) else 1)" "%STAMP%" "%REQ%" "%LOCK%"
-if errorlevel 1 (
+rem Due, too, when the lock is newer, or is there and something came in by version (si#1403).
+python -c "{{ deps_due }}" "%VENV%" "%REQ%" "%LOCK%" || (
+    del /q "%VENV%\.deps-stamp" "%VENV%\.deps-hashed" 2>nul
     rem Set before the install: in a .cmd file `set` itself puts ERRORLEVEL back to 0.
-    set "LAUNCH_HOW="
+    set "LAUNCH_HOW=.deps-stamp"
     rem si#757: without the declared names, which reach the kernel's process only, as in the container.
     setlocal
     for %%N in (%LAUNCH_ENV_PASS%) do set "%%N="
-    python -I -c "{{ locked }}" "{{ pip_index }}" "{{ product }}" "%REQ%" "%LOCK%" "%STAMP%" "%WRITES_LOCK%" "%VPY%" -m pip install -q --disable-pip-version-check
-    if errorlevel {{ hashed_and_one }} exit /b 1
-    if errorlevel {{ hashed }} (set "LAUNCH_HOW=hashed") else if errorlevel 1 exit /b 1
-    python -c "import os,pathlib,sys; pathlib.Path(sys.argv[1]).write_text(os.environ.get('LAUNCH_HOW',''))" "%STAMP%"
+    python -I -c "{{ locked }}" "{{ pip_index }}" "{{ product }}" "%REQ%" "%LOCK%" "%WRITES_LOCK%" "%VPY%" -m pip install -q --disable-pip-version-check || (
+        if errorlevel {{ hashed_and_one }} exit /b 1
+        if not errorlevel {{ hashed }} exit /b 1
+        set "LAUNCH_HOW=.deps-hashed"
+    )
+    python -c "import os,pathlib,sys; pathlib.Path(sys.argv[1],os.environ['LAUNCH_HOW']).touch()" "%VENV%" || exit /b 1
     endlocal
 )
 

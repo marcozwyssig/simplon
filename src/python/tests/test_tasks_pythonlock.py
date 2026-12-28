@@ -105,9 +105,14 @@ def test_includes_and_a_tree_of_the_checkout_are_read_in(index, few, product):
         "                                   'Requires-Dist: aa\\nRequires-Dist: extra; extra == \"x\"\\n')\n"
         "    return info.name\n"
         "def build_editable(*a, **k): raise SystemExit(1)\n", encoding="utf-8")
-    _ask(product, "-e .[x]\n-r more.txt\n")
+    _ask(product, "-e .[x]\n-r more.txt\nlibs/own\n")
+    (product / "libs/own").mkdir(parents=True)
+    for name in ("pyproject.toml", "backend.py"):
+        text = (product / name).read_text(encoding="utf-8")
+        (product / "libs/own" / name).write_text(text.replace("mine", "own").replace("build_editable", "build_wheel")
+                                                 .replace("Requires-Dist: aa", "Requires-Dist: dd"), encoding="utf-8")
     (product / BLOCK / "more.txt").write_text("cc  # a comment\n", encoding="utf-8")
-    for name in ("aa", "extra", "tool", "cc"):
+    for name in ("aa", "extra", "tool", "cc", "dd"):
         index.add(name, "1.0")
 
     # act
@@ -115,8 +120,9 @@ def test_includes_and_a_tree_of_the_checkout_are_read_in(index, few, product):
 
     # assert: what the tree needs to run, by its extra and to be built, and not the tree
     assert rc == 0
-    assert re.findall(r"^(\w+)==", _lock(product), re.M) == ["aa", "cc", "extra", "tool"]
-    assert re.findall(r"^# read \w+ (.*)$", _lock(product), re.M) == ["requirements.txt", "../../../pyproject.toml", "more.txt"]
+    assert re.findall(r"^(\w+)==", _lock(product), re.M) == ["aa", "cc", "dd", "extra", "tool"]
+    assert re.findall(r"^# read \w+ (.*)$", _lock(product), re.M) == [
+        "requirements.txt", "../../../pyproject.toml", "more.txt", "../../../libs/own/pyproject.toml"]
 
 
 # --- when it is written -----------------------------------------------------------------------------------------
@@ -180,7 +186,7 @@ def test_a_product_without_one_passes_the_check_and_is_told(product, capsys):
 
 @pytest.mark.parametrize("there", [False, True])
 @pytest.mark.parametrize("line", ["git+https://example.org/x.git@abc", "aa @ https://example.org/aa-1.0.whl", "-e ./gone",
-                                  "--no-binary aa", "nowhere==1.0"])
+                                  "--no-binary aa", "-c https://example.org/c.txt", "-c gone.txt", "libs/gone"])
 def test_what_has_no_checksum_leaves_a_product_as_it_was(index, few, product, line, there, capsys):
     # arrange
     if there:
@@ -195,6 +201,86 @@ def test_what_has_no_checksum_leaves_a_product_as_it_was(index, few, product, li
     assert rc == int(there) and (line in said)
     assert (f"delete {BLOCK}/requirements.lock" in said) is there
     assert (product / BLOCK / "requirements.lock").exists() is there
+
+
+@pytest.mark.parametrize("there", [False, True])
+@pytest.mark.parametrize(("line", "page"), [("nowhere==1.0", b""), ("aa==1.0", b'<a href="/forgot">Please sign in</a>'),
+                                            ("cc", b"")])
+def test_a_name_no_index_lists_a_file_of_is_a_question_without_an_answer(index, few, product, line, page, there, capsys):
+    # arrange: the last one is a dependency of the newer cc, and pip would take the older one instead
+    index.add("aa", "1.0")
+    index.add("cc", "1.0")
+    index.add("cc", "2.0", needs=("nowhere",))
+    if page:
+        index.pages["aa"] = page
+    if there:
+        (product / BLOCK / "requirements.lock").write_text("old\n", encoding="utf-8")
+    _ask(product, f"{line}\n")
+
+    # act
+    rc = _run(product)
+
+    # assert
+    said = _said(capsys)
+    assert rc == 1 and f"no index lists a file of {'aa' if page else 'nowhere'}" in said and "delete" not in said
+    assert (product / BLOCK / "requirements.lock").exists() is there
+
+
+def test_two_indexes_with_different_sums_for_one_file_give_no_lock(index, few, product, capsys):
+    # arrange
+    index.add("aa", "1.0")
+    with wheelindex.serving() as other:
+        other.add("aa", "1.0", "HERE = 'other'\n")
+        _ask(product, f"--extra-index-url {other.url}\naa==1.0\n")
+
+        # act
+        rc = _run(product)
+
+    # assert
+    assert rc == 0 and "aa-1.0-py3-none-any.whl with different sha256" in _said(capsys)
+    assert not (product / BLOCK / "requirements.lock").exists()
+
+
+def test_a_pip_that_keeps_the_markers_of_this_machine_gives_no_lock(index, few, product, monkeypatch, capsys):
+    # arrange
+    index.add("aa", "1.0")
+    own = "markers.default_environment = lambda: {**real(), **target}\n"
+    assert own in pythonlock._RESOLVE
+    monkeypatch.setattr(pythonlock, "_RESOLVE", pythonlock._RESOLVE.replace(own, ""))
+
+    # act
+    rc = _run(product)
+
+    # assert
+    assert rc == 1 and "reads the markers of this machine" in _said(capsys)
+    assert not (product / BLOCK / "requirements.lock").exists()
+
+
+def test_a_refusal_of_pip_without_a_reason_is_no_answer(index, few, product, monkeypatch, capsys):
+    # arrange
+    monkeypatch.setattr(pythonlock, "_pip", lambda *_: (1, "conflicting dependencies", {
+        "wheels": [], "unread": [], "unlisted": []}))
+
+    # act / assert
+    assert _run(product) == 1 and "pip failed (exit code 1)" in _said(capsys)
+
+
+@pytest.mark.parametrize("gone", ["more.txt", "less.txt"])
+def test_an_included_file_that_is_gone_is_named_by_the_check(index, few, product, gone, capsys):
+    # arrange
+    index.add("aa", "1.0")
+    _ask(product, "aa==1.0\n-r more.txt\n-c less.txt\n")
+    for name in ("more.txt", "less.txt"):
+        (product / BLOCK / name).write_text("aa==1.0\n", encoding="utf-8")
+    assert _run(product) == 0
+    (product / BLOCK / gone).unlink()
+    capsys.readouterr()
+
+    # act
+    rc = _run(product, check=True)
+
+    # assert
+    assert rc == 1 and f"{gone} does not exist" in _said(capsys)
 
 
 @pytest.mark.parametrize("how", ["down", "no pip", "no sums"])
@@ -276,7 +362,7 @@ def test_the_launcher_computes_the_same_digest(tmp_path):
     for named in (own, hashlib.sha256(b"").hexdigest()):
         lock.write_text(f"# read {named} requirements.txt\n", encoding="utf-8")
         codes.append(subprocess.run([sys.executable, "-I", "-c", launchers.LOCKED, "pass", "democtl",
-                                     str(tmp_path / "requirements.txt"), str(lock), "", "", sys.executable, "-c", "pass"],
+                                     str(tmp_path / "requirements.txt"), str(lock), "", sys.executable, "-c", "pass"],
                                     capture_output=True, timeout=60).returncode)
 
     # assert

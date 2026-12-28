@@ -29,6 +29,7 @@ from pathlib import Path
 import pytest
 
 from simplon.cli import bootstrap
+from simplon.tasks import launchers
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32" or shutil.which("python3") is None,
                                 reason="the probe is run with a host python3 against POSIX venvs")
@@ -213,6 +214,49 @@ def test_the_cmd_launcher_installs_under_the_python_it_checked(tmp_path):
     # arrange: pip.exe names its interpreter inside the binary, which the probe does not read
     lines = _route(_cmd(tmp_path))
     # assert
-    assert any(line.endswith(' "%VPY%" -m pip install -q --disable-pip-version-check') and '"%REQ%" "%LOCK%"' in line
+    assert any(line.endswith(' "%VPY%" -m pip install -q --disable-pip-version-check || (') and '"%REQ%" "%LOCK%"' in line
                for line in lines)
     assert not any(line.startswith('"%VPIP%"') for line in lines)
+
+
+def test_an_install_that_ended_with_anything_but_its_two_good_codes_does_not_count(tmp_path):
+    """Text only: there is no Windows here. `if errorlevel N` is "N or more", which a negative code (a crash, Ctrl-C) is not;
+    `||` is "not 0"."""
+    # arrange
+    lines = _cmd(tmp_path)
+    installs = [i for i, line in enumerate(lines) if "--disable-pip-version-check" in line]
+
+    # assert: 11 and up, then all below 10, the negative ones too, end the run; what is left is 10
+    assert len(installs) == 2
+    for at in installs:
+        assert lines[at].endswith("|| (")
+        assert lines[at + 1:at + 5] == ["if errorlevel 11 exit /b 1", "if not errorlevel 10 exit /b 1",
+                                        'set "LAUNCH_HOW=.deps-hashed"', ")"]
+        assert 'set "LAUNCH_HOW=.deps-stamp"' in lines[at - 6:at]
+    # and a check that crashed means that an install is due
+    due = [line for line in lines if "getmtime" in line]
+    assert len(due) == 3 and all(line.endswith("|| (") for line in due)
+
+
+@pytest.mark.parametrize(("lock", "stamps", "due"), [
+    (None, {}, True), (None, {".deps-stamp": 2}, False), (None, {".deps-stamp": 0}, True), (None, {".deps-hashed": 2}, True),
+    (1, {}, True), (1, {".deps-hashed": 2}, False), (1, {".deps-hashed": 0}, True), (1, {".deps-stamp": 2}, True),
+    (3, {".deps-hashed": 2}, True), (1, {".deps-hashed": 2, ".deps-stamp": 2}, True)])
+def test_both_launchers_agree_on_when_an_install_is_due(tmp_path, lock, stamps, due):
+    # arrange: requirements.txt is from second 1
+    for name, at in {"requirements.txt": 1, "requirements.lock": lock, **stamps}.items():
+        if at is not None:
+            (tmp_path / name).touch()
+            os.utime(tmp_path / name, (at, at))
+    paths = [str(tmp_path), str(tmp_path / "requirements.txt"), str(tmp_path / "requirements.lock")]
+    shell = bootstrap._render_launcher("demo", "launch.sh.j2", "deploy/orchestrator")
+    start = shell.index("_install_due() {")
+    function = shell[start:shell.index("\n}\n", start) + 3]
+
+    # act
+    batch = subprocess.run([sys.executable, "-c", launchers.DEPS_DUE, *paths], timeout=60).returncode
+    bash = subprocess.run(["bash", "-euc", function + 'REQ=$2; LOCK=$3; if _install_due "$1"; then exit 1; fi', "x", *paths],
+                          timeout=60).returncode
+
+    # assert
+    assert (batch, bash) == (int(due), int(due))
