@@ -40,7 +40,7 @@ PRODUCT = "simplon"
 
 #: The workflow files this repository has: ci.yml derived from the command tree (si#863), and the release, whose
 #: entry under `workflows:` gives it a name and a note. The hand-off canary's own file went with si#1119.
-WORKFLOW_PATHS = (".github/workflows/ci.yml", ".github/workflows/release.yml")
+WORKFLOW_PATHS = (".github/workflows/ci.yml", ".github/workflows/ci-nightly.yml", ".github/workflows/release.yml")
 
 #: Why `build model` stays out of ci.yml (si#863 final review), as the derivation states it since si#886: `test
 #: generated` (si#746) regenerates every `generated:` entry and diffs it, so a `generated:` producer run before it
@@ -270,12 +270,16 @@ def test_the_derived_pipeline_over_this_manifest_is_the_unattended_build_and_tes
 
     si#1272 added `build m2-library`, run bare on 2026-12-23: exits 0 and writes only under the ignored `build/`. Its
     neighbours `build maven-pack` and `test maven-m2` refuse without a release tag, so ci.yml leaves both out.
+
+    si#1022 added `build workflows-census` and `build workflows-census-pr`, which run every night and not in ci.yml. Neither was
+    run for real here: the first needs a token for every repository, and the second opens a pull request.
     """
     derived = workflowgen.derive(_loaded(), ["build", "test"], where="measurement")
 
     assert [step.command for step in derived.steps] == [
         "build wheel", "build reference", "build acceptance", "build site", "build image",
-        "build homebrew-formula", "build model", "build m2-library", "build maven-pack", "test suite", "test typecheck-python",
+        "build homebrew-formula", "build model", "build m2-library", "build maven-pack",
+        "build workflows-census", "build workflows-census-pr", "test suite", "test typecheck-python",
         "test release-notes",
         "test report", "test model-verify", "test generated", "test image", "test wheel", "test maven-m2", "test homebrew-formula",
         "test model", "test manifest-model"]
@@ -291,7 +295,8 @@ def test_ci_runs_every_unattended_leaf_but_the_stated_ones():
     The differences left are choices, and each is stated where it is made.
     `build model` stays out for the next test's reason, which the derivation decides (si#886), and both homebrew
     leaves say `ci: { skip: }`, for the reason of test_ci_leaves_the_homebrew_leaves_out. So do the two that stage and
-    check the metamodel for Maven (si#1272), which refuse without a release tag.
+    check the metamodel for Maven (si#1272), which refuse without a release tag. The two of the nightly table have a
+    `cadence:` (si#1022).
     """
     derived = [step.command for step in workflowgen.derive(_loaded(), ["build", "test"],
                                                            where="measurement").steps]
@@ -300,7 +305,20 @@ def test_ci_runs_every_unattended_leaf_but_the_stated_ones():
            for step in job.steps if step.command.split(" ", 1)[0] in cipipeline.CI_PHASES}
 
     assert ran == set(derived) - {"build model", "build homebrew-formula", "test homebrew-formula",
-                                   "build maven-pack", "test maven-m2"}
+                                   "build maven-pack", "test maven-m2",
+                                   "build workflows-census", "build workflows-census-pr"}
+
+
+def test_one_job_of_the_nightly_may_write_and_it_runs_the_pull_request_alone():
+    """si#1022, the maintainer's decision: only the job that opens the pull request writes to the repository."""
+    jobs = _committed("ci-nightly.yml")["jobs"]
+
+    writing = [key for key, job in jobs.items() if "write" in job.get("permissions", {}).values()]
+    ran = [step["run"] for step in jobs["build-workflows-census-pr"]["steps"] if " build " in str(step.get("run"))
+           and step["run"].startswith("exec ")]
+
+    assert writing == ["build-workflows-census-pr"] and ran == ["exec ./simplon.sh build workflows-census-pr"]
+    assert "write" not in _committed("ci-nightly.yml")["permissions"].values()
 
 
 def test_ci_does_not_regenerate_before_the_staleness_gate():

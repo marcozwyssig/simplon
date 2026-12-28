@@ -379,7 +379,7 @@ reason and not because anything is missing.
 
 **A library is different: its jar goes to a Maven registry.** `build:maven-pack`, `test:maven` and `release:maven` do that.
 javademo is a program and no library, so it has none of them. They came late, and why is in
-[Handing a package over](../handing-a-package-over/#why-there-is-no-maven-task-and-why-the-pypi-task-came-late).
+[Handing a package over](../handing-a-package-over/#why-the-maven-and-pypi-tasks-came-late).
 
 ## deploy
 

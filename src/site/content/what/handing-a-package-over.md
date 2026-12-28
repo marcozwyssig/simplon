@@ -354,7 +354,7 @@ gh auth refresh -h github.com -s read:packages,write:packages
 `read:packages` is the one a **consumer** needs, which is worth knowing because the first person to hit
 it is usually not the person who published.
 
-## Why the Maven and PyPI tasks came late {#why-there-is-no-maven-task-and-why-the-pypi-task-came-late}
+## Why the Maven and PyPI tasks came late
 
 .NET and C++ had a task each while Java and Python had none, which was filed as a gap (si#234). It was measured before it was
 filled. On 2026-09-14 no product that installed this kernel published a language package: not a wheel, not a jar, not a
