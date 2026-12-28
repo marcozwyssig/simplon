@@ -290,7 +290,8 @@ def test_a_question_to_a_login_gets_its_answer_and_leaves_nothing_behind() -> No
         endless, took = ask("/endless"), time.monotonic() - began
         began = time.monotonic()
         flood, stopped = ask("/flood"), time.monotonic() - began
-        left = docker("exec", f"{name}-asks", "sh", "-c", "cat /proc/[0-9]*/stat 2>/dev/null | grep -c '(nc)'; ls /tmp | wc -l; true").split()
+        left = docker("exec", f"{name}-asks", "sh", "-c", "cat /proc/[0-9]*/stat 2>/dev/null | grep -c '(nc)'; ls /tmp | wc -l; "
+                      "ls -d /core* 2>/dev/null | wc -l; true").split()
     finally:
         docker("rm", "-f", name, f"{name}-asks")
 
@@ -299,4 +300,4 @@ def test_a_question_to_a_login_gets_its_answer_and_leaves_nothing_behind() -> No
     assert (late, pieces) == ("HTTP/1.1 401 No", "HTTP/1.1 401 No")
     assert endless == "HTTP/1.1 4" and 9 < took < 20
     assert set(flood) == {"x"} and len(flood) < 20_000 and stopped < 5, "the container's own limit ends it after 20 s"
-    assert left == ["0", "0"]
+    assert left == ["0", "0", "0"], "dead processes, files, and the core of one that was ended at its limit"

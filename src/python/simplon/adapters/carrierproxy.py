@@ -773,8 +773,8 @@ _REFUSED = (*range(300, 400), 401, 403)
 #: Asks 127.0.0.1 and prints the first line of the answer. Not `wget`, which would follow the login to wherever it sends; and the
 #: line stays open until the answer is there, because some servers end their work when the caller has nothing more to say.
 #: The file for the answer is there before `nc` starts, `read` succeeds only on a whole line, and `wait` leaves no dead process to Traefik.
-#: `ulimit` ends `nc` at 8 KB.
-_FIRST_LINE = """trap '' PIPE; f=$(mktemp -u) && mkfifo "$f" && : > "$f.said" || exit 9
+#: `ulimit` ends `nc` at 8 KB, and without its signal, which would leave a core file.
+_FIRST_LINE = """trap '' PIPE XFSZ; f=$(mktemp -u) && mkfifo "$f" && : > "$f.said" || exit 9
 (ulimit -f 16; exec nc -w 10 127.0.0.1 "$1") < "$f" > "$f.said" 2>/dev/null & p=$!
 exec 3> "$f"; printf '%s\\r\\n' "$2" 'Connection: close' '' >&3 2>/dev/null; i=0
 while kill -0 $p 2>/dev/null && ! read -r _ < "$f.said" && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
