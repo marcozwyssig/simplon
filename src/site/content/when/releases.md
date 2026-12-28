@@ -23,6 +23,21 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.97.0
+
+This is M4.5.
+
+**What a product has to do:** nothing.
+
+**What a product can use now:**
+
+- **The newest version of a library comes in through a pull request** (si#1190): `vcs:maven-pin` changes one line of
+  `gradle/libs.versions.toml`, by hand or every night
+  ([how](../../how/manifest/#a-change-that-comes-in-through-a-pull-request)). The product that uses the library declares it. Only the
+  job that opens the pull request may write to the repository.
+- **The [table of workflows](../../with-what/workflows/) is renewed before each release** (si#1022), and its date is the day something in it
+  last changed, not the day somebody looked.
+
 ## 0.96.0
 
 This is M4.4 (packages through the Nexus, and clear messages).
@@ -6926,7 +6941,7 @@ jar, no nupkg, no Conan package. The two tasks that do exist are placed by nobod
 what it moves. The asymmetry runs the other way: two languages have two *extra* tasks nothing uses.
 
 The reasoning is now on the site rather than in a ticket:
-[Handing a package over](../../what/handing-a-package-over/#why-there-is-no-maven-task-and-why-the-pypi-task-came-late).
+[Handing a package over](../../what/handing-a-package-over/#why-the-maven-and-pypi-tasks-came-late).
 
 **Nothing to do.** No coordinate was added or removed.
 

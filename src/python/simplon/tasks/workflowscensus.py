@@ -461,8 +461,18 @@ def _token() -> str:
     return githubpackages.token()
 
 
+def _measured_before(path: Path, data: Mapping[str, object]) -> str:
+    """The day of the table at `path` when it says all that `data` says but the day, else ""."""
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str(held.get("measured")) if isinstance(held, dict) and {**held, "measured": data["measured"]} == data else ""
+
+
 def census(output: str, owner: str = "") -> int:
-    """Measure every reachable product's workflows and write the dated data file to `output`.
+    """Measure every reachable product's workflows and write the dated data file to `output`. A table that says
+    what the last one said stays as it is, with its day (si#1022).
 
     `owner` is whose repositories the population is, the owner of this product's origin when unbound. A
     `token: app` leaf binds it so its token is minted owner-wide (si#1026)."""
@@ -489,6 +499,10 @@ def census(output: str, owner: str = "") -> int:
         return 1
     data = document(found, owner, datetime.datetime.now(datetime.timezone.utc).date())
     path = ctx.root / relative
+    since = _measured_before(path, data)
+    if since:
+        log.ok(f"workflow census: {len(found.products)} product(s), and nothing changed since {since}: {relative} stays")
+        return 0
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     every = [row for product in found.products for row in product.rows]
