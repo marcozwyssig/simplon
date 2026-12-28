@@ -14,6 +14,7 @@ which turns out to be a different act entirely, for a reason that has nothing to
 | you have | you publish with | a consumer gets it with |
 |---|---|---|
 | a .NET library | `build:nuget-pack`, `test:nuget`, then `release:nuget` | `build:nuget-config`, then an ordinary restore |
+| a jar | `build:maven-pack`, `test:maven`, then `release:maven` | a Maven repository in its Gradle build; `vcs:maven-pin` [moves the version](../../how/manifest/#a-change-that-comes-in-through-a-pull-request) |
 | a Conan package | `release:conan` | `build:conan-cache`, then `conan cache restore` |
 | a VS Code extension | `build:vsix-pack`, `test:vsix`, then `release:open-vsx` | the editor, from Open VSX |
 | the product's own deployment | `build:library`, `test:directory`, then `release:library` | [two files and docker](../../how/library/) |
@@ -353,33 +354,15 @@ gh auth refresh -h github.com -s read:packages,write:packages
 `read:packages` is the one a **consumer** needs, which is worth knowing because the first person to hit
 it is usually not the person who published.
 
-## Why there is no Maven task, and why the PyPI task came late
+## Why the Maven and PyPI tasks came late {#why-there-is-no-maven-task-and-why-the-pypi-task-came-late}
 
-The obvious next question about this chapter is why it has two rows and not four. .NET gets a task, C++
-gets a task, and the two languages with the biggest package ecosystems on earth get nothing - which
-reads as a gap, and was filed as one.
+.NET and C++ had a task each while Java and Python had none, which was filed as a gap (si#234). It was measured before it was
+filled. On 2026-09-14 no product that installed this kernel published a language package: not a wheel, not a jar, not a
+nupkg, not a Conan package. So nothing was built.
 
-It was measured before it was filled. On 2026-09-14, over the six products that install this kernel -
-their manifests, their build files and all **fifteen** of their CI workflows, read through the GitHub
-API:
-
-| looked for | found |
-|---|---|
-| `twine` or a PyPI publish action | none |
-| a Gradle or Maven publish | none |
-| `dotnet nuget push` | none |
-| `conan upload` | none |
-| a manifest placing `build:nuget-pack`, `release:nuget` or `release:conan` | none |
-
-**Not one product in the family publishes a language package.** Not a wheel, not a jar, not a nupkg, not
-a Conan package. The two tasks this chapter documents are placed by nobody, and the demos they were
-shown on are throwaway trees.
-
-The candidate the ticket named did not survive the measurement either. cleon is the family's Java
-product that publishes, so it was the one to ask what a Maven publishing task would be worth - and cleon has
-no Maven build at all: it is an Eclipse/p2 project that publishes an **update site**. netctl's Gradle
-build names `mavenCentral()` once, to *read* dependencies. The count of reachable products that could
-place a Maven publishing task is zero.
+**That measurement is no longer true, and the tasks followed the products.** firn, massif and simplon itself publish jars today,
+to GitHub's Maven registry: `build:maven-pack` stages them, `test:maven` checks what was staged, and `release:maven` uploads exactly
+that ([`kind: maven`](../../how/manifest/#kind-maven---the-jar)). simplon publishes its wheel through `release:pypi`.
 
 ### What every product does publish, and it is already the same for all four languages
 
@@ -389,13 +372,9 @@ place a Maven publishing task is zero.
 
 None of the three knows what language built what it moves, and all twelve publishing commands across the
 family bind one of them or the product's own body. **That is where the symmetry is**: Python and Java
-hand things over exactly the way .NET and C++ do. The asymmetry runs the other way - two languages have
-*two extra* tasks that nothing uses.
+hand things over exactly the way .NET and C++ do.
 
 ### Python's answer: the task checks, the derived job uploads
-
-The measurement above stands for the family; simplon itself is the exception it did not count, and si#916
-moved its hand-written publish job into the kernel when every release job became derived.
 
 simplon publishes its own wheel through `release:pypi` (si#916), and the task still holds no credential. Its
 body checks that every file in `dist/` was built as the tag's version and is the one `test:wheel` installed in a

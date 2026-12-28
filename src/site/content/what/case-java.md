@@ -377,10 +377,8 @@ $ ./javademo.sh release tag v0.1.0
 same for both, and both read a manifest section javademo does not declare. Rows 8 and 9 say *derived* for that
 reason and not because anything is missing.
 
-**And there is no Maven publishing task, which is a decision rather than the obvious omission.** Measured over
-the six products that install this kernel, none publishes a language package at all - the family's one
-publishing Java product is an Eclipse/p2 tree with no Maven build. What that measurement found, and why a
-fourth publishing task would make the tally worse rather than better, is in
+**A library is different: its jar goes to a Maven registry.** `build:maven-pack`, `test:maven` and `release:maven` do that.
+javademo is a program and no library, so it has none of them. They came late, and why is in
 [Handing a package over](../handing-a-package-over/#why-there-is-no-maven-task-and-why-the-pypi-task-came-late).
 
 ## deploy
