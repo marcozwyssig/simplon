@@ -139,7 +139,7 @@ def cleanup() -> int:
         log.info("no `docker` on PATH, so there is no build cache to prune")
         return 0
     engine, builders = _on_this_machine(""), _builders()
-    prunes = [(f"build cache of builder {f'{at} of {len(builders)}' if in_ci() else repr(name)}", name,
+    prunes = [(f"build cache of builder {f'{at} of {len(builders or ())}' if in_ci() else repr(name)}", name,
                ["docker", "buildx", "prune", "--builder", name]) for at, name in enumerate(builders or (), 1)]
     if builders is None and engine:
         prunes = [("engine's build cache", "", ["docker", "builder", "prune"])]

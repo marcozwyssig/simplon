@@ -294,8 +294,8 @@ def preflight() -> int:
 
 
 def cleanup() -> int:
-    """Give back what this machine's jobs left and nobody touched for a day: build cache, dangling images, and the
-    known names in the temporary directory. Non-zero when some of it was refused."""
+    """Give back what this machine's jobs left and nobody touched for a day: build cache, images without a name,
+    and the known names in the temporary directory. Non-zero when some of it was refused."""
     rc = diskguard.cleanup()
     temporary = _temporary_directory()
     if temporary is None:

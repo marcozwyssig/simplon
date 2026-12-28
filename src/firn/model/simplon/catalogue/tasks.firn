@@ -229,7 +229,7 @@ runner_disk_cleanup typeOf simplon.pipeline.CatalogueTask {
   key = "runner:disk-cleanup"
   body = "simplon.tasks.cidisk:cleanup"
   help = "Give back what jobs left on this machine more than a day ago"
-  details = "The build cache of every builder, dangling images, and what pytest, pip and simplon left in the temporary directory. Never a volume or a tagged image. A generated job runs it last, whatever its outcome."
+  details = "The build cache of every builder, images with neither a tag nor a digest, and what pytest, pip and simplon left in the temporary directory. Never a volume or a git checkout. A generated job runs it last, whatever its outcome."
   unattended = true
 }
 

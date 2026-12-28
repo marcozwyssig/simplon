@@ -201,8 +201,9 @@ support typeOf simplon.pipeline.CatalogueGroup {
   // its own hosts places the members it needs here (`support runner disk-hygiene`).
   // THE THREE IN-JOB COMMANDS ARE PLACED (si#1437): they need no privilege, and the workflows are the kernel's, so the
   // cleanup around their jobs must not wait for a product to write two lines. Unplaced, a machine ran full with the
-  // comment naming both lines in its workflows. The docker probe is written only into the jobs of a product whose CI
-  // names an image or that placed it itself (`Manifest.probes_docker`): it installs docker or turns red. A product that placed one under a name of its own keeps that name
+  // comment naming both lines in its workflows. The docker probe is written only into a job whose commands
+  // name an image, or into every one where the product placed it itself (`workflowgen.needs_docker`): it installs docker
+  // or turns red. A product that placed one under a name of its own keeps that name
   // alone (`treeform.yield_shelves`), and the derived workflows call it by the words the product chose. Not `support ci`: `ci` is already the
   // transparent area over build, test and release. The one nested group a namespace is bound to: a `runner:`
   // task placed outside it is refused (`treeform.NAMESPACE_SHELVES`, the PLACEMENT OR FAMILY rule above).

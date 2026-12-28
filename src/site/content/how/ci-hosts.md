@@ -132,14 +132,18 @@ output would cost more than the defect it guards.
 
 | what | which of it | what stays |
 | --- | --- | --- |
-| docker's build cache | of every buildx builder the user has, the engine's own included | a builder on another machine, and one that does not run; both are named |
-| docker's images | dangling ones, so without any tag | every tagged image, every image a container uses, every volume |
-| the temporary directory | directories of the job's user called `pip-*`, `simplon-*`, `change-pr-*` or `test-wheel-*`, and pytest's runs (`pytest-of-*/pytest-*`), when nothing at any depth in them changed for a day | everything else; the sizes of the largest are printed, so you can decide |
+| docker's build cache | of every buildx builder the user has, the engine's own included | a builder on another machine, or whose docker context docker does not know, and one that does not run; all are named |
+| docker's images | those with neither a tag nor a digest, built more than a day ago | every image with a tag, every image pulled by its digest or by a tag that moved on since, every image a container uses, every volume |
+| the temporary directory | directories of the job's user called `pip-*`, `simplon-*`, `change-pr-*` or `test-wheel-*`, and pytest's runs (`pytest-of-*/pytest-*`), when nothing at any depth in them changed for a day | one that holds a git checkout (a `.git` at any depth) or a mounted directory, whole, and both are named; everything else; the sizes of the largest are printed, so you can decide |
 
 A link is neither followed nor removed, and neither is a plain file: it may be a lock that a run holds. What could not be freed is a warning, and the job keeps its result.
 
+The temporary directory is the first of `TMPDIR`, `TEMP` and `TMP` that names a directory, else `/tmp`. When it lies in the
+workspace, or the workspace lies in it, nothing in it is removed, and the log says so. When the docker in use is on
+another machine, its images and its cache stay.
+
 A CI log shows the largest entries only as sizes and counts, with the command that shows their names on the machine
-itself. This holds for the preflight's list too.
+itself, and the builders as a number. This holds for the preflight's list too.
 
 **Several runners on one machine share its docker and its temporary directory.** Only the age keeps their work apart:
 a job that runs now made its cache, its images and its files less than a day ago. So a single job that runs for more
@@ -201,8 +205,8 @@ runs as, the socket's uid, gid and mode, the gids `--group-add` handed the kerne
 the venv route), and the way out - the docker group and a runner restart for a host runner, `0660` for a
 socket no group can write, the launcher's `--group-add` for a container that did not get the socket's gid.
 
-A generated workflow writes it into the same jobs as the disk pair, as their first step, when CI uses docker: a command
-that CI runs names an image, in `with: image:` or as an artifact (si#1437). Otherwise the file says why it is not there,
+A generated workflow writes it into the same jobs as the disk pair, as their first step, when the job uses docker: one
+of its own commands, or a `ci: prepare:` command it runs first, names an image, in `with: image:` or as an artifact (si#1437). Otherwise the file says why it is not there,
 because the probe installs docker or turns red, and a job that needs none must meet neither. The kernel cannot see
 what your own code does. If that starts a container, write the command under `support runner` yourself, and every
 such job starts with it:

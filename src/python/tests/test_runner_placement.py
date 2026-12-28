@@ -7,7 +7,7 @@ import yaml
 
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
-from simplon.tasks import workflowgen
+from simplon.tasks import cipipeline, workflowgen
 
 _PRODUCT = """
 tasks:
@@ -24,6 +24,7 @@ workflows:
   ci:
     exception: "a test fixture"
     on: [push]
+    permissions: { contents: read }
     jobs:
       build:
         runner: { kind: self-hosted-debian, labels: my-runner }
@@ -41,8 +42,8 @@ def _shelf(manifest) -> list[str]:
     return sorted(manifest.commands.get("support.runner", {}))
 
 
-def _steps(manifest) -> list[dict]:
-    parsed = workflowgen.parse(yaml.safe_load(_JOB))
+def _steps(manifest, command: str = "test all") -> list[dict]:
+    parsed = workflowgen.parse(yaml.safe_load(_JOB.replace("test all", command)))
     text = "".join(workflowgen.render(w, manifest=manifest, product="sample", source="sample.yaml", artifacts={}) for w in parsed)
     return yaml.safe_load(text)["jobs"]["build"]["steps"]
 
@@ -97,17 +98,18 @@ def _probes(manifest) -> bool:
 
 _IMAGE = '''    commands:
       all: { task: suite }
-      lint: { task: "toolchain:run", with: { image: "docker.io/library/busybox:1.36", argv: ["true"] }%s }
+      lint: { task: "toolchain:run", with: { image: "docker.io/library/busybox:1.36", argv: ["true"] } }
+      both: { depends_on: [all, lint], help: "Both" }
 '''
 
 
-def _with_a_container(more: str = "", support: str = ""):
-    text = _PRODUCT.format(support=support, tasks="").replace("    commands:\n      all: { task: suite }\n", _IMAGE % more)
+def _with_a_container():
+    text = _PRODUCT.format(support="", tasks="").replace("    commands:\n      all: { task: suite }\n", _IMAGE)
     return manifest_mod.load(text, catalogue=catalogue_mod.load())
 
 
-def test_a_product_whose_ci_runs_a_container_gets_the_docker_probe_first():
-    runs = [step["run"] for step in _steps(_with_a_container()) if step.get("run", "").startswith("exec")]
+def test_a_job_that_runs_a_container_gets_the_docker_probe_first():
+    runs = [step["run"] for step in _steps(_with_a_container(), "test lint") if step.get("run", "").startswith("exec")]
     assert runs[:2] == ["exec ./sample.sh support runner docker-probe", "exec ./sample.sh support runner disk-preflight"]
 
 
@@ -118,8 +120,73 @@ def test_a_product_that_names_no_image_gets_no_probe_so_a_machine_without_docker
     assert not _probes(manifest)
 
 
-def test_a_command_ci_does_not_run_is_no_reason_for_the_probe():
-    assert not _probes(_with_a_container(', ci: { skip: "docker on this machine is not measured" }'))
+def _probed(jobs: dict) -> dict[str, bool]:
+    return {name: any("runner docker-" in str(step.get("run", "")) for step in job["steps"]) for name, job in jobs.items()}
+
+
+_TWO_JOBS = """
+workflows:
+  ci:
+    exception: "a test fixture"
+    on: [push]
+    permissions: { contents: read }
+    jobs:
+      plain:
+        runner: { kind: self-hosted-debian, labels: my-runner }
+        steps: [{ command: test all }]
+      image:
+        runner: { kind: self-hosted-debian, labels: my-runner }
+        steps: [{ command: test lint }]
+      plan:
+        runner: { kind: self-hosted-debian, labels: my-runner }
+        steps: [{ command: test both }]
+"""
+
+
+def test_each_written_job_is_judged_by_its_own_commands():
+    """A plain job must not meet a probe that installs docker because another job of the product needs one."""
+    manifest = _with_a_container()
+    parsed, = workflowgen.parse(yaml.safe_load(_TWO_JOBS))
+    written = workflowgen.render(parsed, manifest=manifest, product="sample", source="sample.yaml", artifacts={})
+    assert _probed(yaml.safe_load(written)["jobs"]) == {"plain": False, "image": True, "plan": True}
+    assert written.count("no command of this job names an image") == 1
+
+
+def _derived(text: str) -> dict[str, str]:
+    data = yaml.safe_load(text)
+    manifest = manifest_mod.load(text, catalogue=catalogue_mod.load())
+    return {workflow.key: workflowgen.render(workflow, manifest=manifest, product="sample", source="sample.yaml", artifacts={})
+            for workflow in cipipeline.workflows(manifest, data, product="sample")}
+
+
+_DERIVED = """
+runner: { kind: self-hosted-debian, labels: my-runner }
+tasks:
+  suite: { impl: "simplon.test_impls:nullary", help: "Run every test." }
+ci:
+%s
+  test:
+    commands:
+      all: { task: suite, unattended: true }
+      lint: { task: "toolchain:run", unattended: true, ci: { cadence: nightly }, with: { image: "docker.io/library/busybox:1.36", argv: ["true"] } }
+%s
+"""
+
+
+def test_each_derived_job_is_judged_by_its_own_commands():
+    files = _derived(_DERIVED % ("", ""))
+    assert {key: _probed(yaml.safe_load(text)["jobs"])["ci"] for key, text in files.items()} == {
+        "ci": False, "ci-nightly": True}
+    assert "no command of this job names an image" in files["ci"]
+    assert "no command of this job names an image" not in files["ci-nightly"]
+    assert "prepare_docker" not in files["ci"]   # nothing waits for a step that is not there
+
+
+def test_a_derived_job_whose_preparation_names_an_image_is_probed():
+    files = _derived(_DERIVED % ("  prepare: [test ready]",
+                                 '      ready: { task: "toolchain:run", ci: { skip: "a preparation" }, with: '
+                                 '{ image: "docker.io/library/busybox:1.36", argv: ["true"] } }'))
+    assert _probed(yaml.safe_load(files["ci"])["jobs"])["ci"]
 
 
 def test_a_product_that_wrote_the_probe_itself_keeps_it_whatever_it_runs():

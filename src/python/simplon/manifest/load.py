@@ -92,9 +92,9 @@ class Manifest(NamedTuple):
     main_queue: str = ""
     # `ci: trigger:` (si#1058): one of `TRIGGERS`, "" when unwritten, which is `pull_request`.
     trigger: str = ""
-    # si#1437: whether a job on a machine that outlives it starts with the docker probe, which the kernel places in every
-    # product. It installs docker or turns red, so only where the product placed it itself or its CI runs containers.
-    probes_docker: bool = False
+    # si#1437: whether the product placed the docker probe itself, beside the kernel's own placement. Then every job on a
+    # machine that outlives it starts with the probe; otherwise only one whose commands name an image.
+    asks_for_the_probe: bool = False
 
     def area_of(self, group: str) -> str | None:
         """`ci` or `cd` for a phase group and everything nested under it; None for `support` and its
@@ -835,16 +835,6 @@ def _validation_message(error: ValidationError) -> str:
     return f"{location}: {message}" if location else message
 
 
-def _ci_names_an_image(manifest: Manifest) -> bool:
-    """Whether a command CI runs says it uses docker: an image it runs in (`with: image:`), or an image artifact it
-    makes or takes. What a product's own body does cannot be seen here, so a product whose bodies start containers
-    without saying so places the probe itself."""
-    return any(isinstance(spec, TaskCommand) and spec.unattended is not False and not (spec.ci and spec.ci.skip)
-               and ("image" in spec.with_ or any(port.accepts == "image" for port in spec.ports))
-               for group, members in manifest.commands.items() if manifest.area_of(group) == "ci"
-               for spec in members.values())
-
-
 def load(text: str, *, validate_with: bool = False, catalogue: object = None,
          manifest_path: str | None = None) -> Manifest:
     """Parse a product manifest YAML into a validated Manifest (pure: no import of the impls, no Typer).
@@ -1130,8 +1120,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     loaded = Manifest(groups=groups, env_groups=env_groups, commands=commands, tree=tree,
                       generate=generate, areas=areas, sources=declared_sources,
                       prepare=_ci_prepare(data.get("ci"), commands), main_queue=_ci_main_queue(data.get("ci")),
-                      trigger=_ci_trigger(data.get("ci")))
-    loaded = loaded._replace(probes_docker=asks_for_the_probe or _ci_names_an_image(loaded))
+                      trigger=_ci_trigger(data.get("ci")), asks_for_the_probe=asks_for_the_probe)
     ports.check(loaded, artifactsection.declared(data),
                 getattr(catalogue, "kinds", {}) or artifactsection.REFINES,
                 _release_commands(loaded))
