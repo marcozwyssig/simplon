@@ -479,7 +479,7 @@ def census(output: str, owner: str = "") -> int:
     ctx = context.current()
     relative = validate_relative_dir(
         output, "the census output path",
-        "give a plain relative path under the product root, e.g. 'site/data/workflow-census.json'",
+        "give a plain relative path under the product root, e.g. 'build/workflow-census.json'",
         inside="the product root")
     try:
         name, api = github.where(gitops.origin_url())

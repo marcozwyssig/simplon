@@ -49,8 +49,8 @@ This is M4.5 (work across repositories).
   `gradle/libs.versions.toml`, by hand or every night
   ([how](../../how/manifest/#a-change-that-comes-in-through-a-pull-request)). The product that uses the library declares it. Only the
   job that opens the pull request may write to the repository.
-- **The [table of workflows](../../with-what/workflows/) is renewed before each release** (si#1022), and its date is the day something in it
-  last changed, not the day somebody looked.
+- **The table of workflows is no longer on this website** (si#1022). It named private repositories. `docs:workflows-census` still writes it for the
+  owner of the repositories, and its date is the day something in it last changed.
 - **A login that answers within ten seconds is no longer taken for a silent one** (si#1408), also when the answer arrives in pieces, and the question
   leaves no process behind in the proxy's container.
 - **A login that is still starting when a deployment ends red gets 30 seconds more** (si#1408). The name is shut meanwhile and comes back when the login
