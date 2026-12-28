@@ -42,18 +42,35 @@ This is M4.7.
 
 ## 0.97.0
 
-This is M4.5.
+This is M4.5 (work across repositories).
 
-**What a product has to do:** nothing.
+**What a product has to do:**
+
+- **After the new pin**, run `./<product>.sh support launchers` and commit what it writes: both launchers and, new,
+  `requirements.lock` beside `requirements.txt` (si#1403). From then on run it after every change to `requirements.txt`. With a lock that does not fit,
+  the launcher installs nothing and names that command, so a bot that moves only the pin gets a red build. A product that does not want the lock
+  deletes it, and `support launchers` writes it again the next time.
+- **Only on a machine that is itself a container (an LXC)**, look at builds that need much memory: a Java tool
+  now gets a quarter of that machine's memory as its largest heap, and no longer a quarter of the host's (si#1428), and Node's heap can halve, from
+  about 4 GB to 2 GB on a machine of 12. A build that needs more says so itself on its command: `env: { JAVA_TOOL_OPTIONS: "-Xmx6g" }`, or
+  `env: { NODE_OPTIONS: "--max-old-space-size=4096" }` ([how](../../how/manifest/#the-memory-of-a-tools-container), also for Gradle and
+  `native-image`).
 
 **What a product can use now:**
 
+- **The launcher installs the Python packages by checksum** (si#1403). `requirements.lock` names every package of the orchestrator with its version
+  and sha256, for Linux, macOS and Windows with Python 3.11 to 3.15. So two machines with one checkout get the same packages, and one
+  with other bytes stops the run, also when it comes from the network's Nexus. A product without the file goes on as before, and the launcher says
+  so when it installs ([how](../../how/what-init-wrote/#the-python-packages-by-checksum)). Its messages show an address without its login.
 - **The newest version of a library comes in through a pull request** (si#1190): `vcs:maven-pin` changes one line of
   `gradle/libs.versions.toml`, by hand or every night
   ([how](../../how/manifest/#a-change-that-comes-in-through-a-pull-request)). The product that uses the library declares it. Only the
   job that opens the pull request may write to the repository.
 - **The [table of workflows](../../with-what/workflows/) is renewed before each release** (si#1022), and its date is the day something in it
   last changed, not the day somebody looked.
+- **A tool's container may use what its machine has, and not what the host has** (si#1428). On an LXC of 12 GB it was shown 96 GB. When
+  memory runs out in it, the run usually says so and names the limit, instead of only ending with 137. A docker that cannot limit memory is named
+  once, and the run goes on.
 
 ## 0.96.0
 

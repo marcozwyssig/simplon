@@ -2797,6 +2797,10 @@ declared on the task, so a catalogue task brings its own and a task of your own 
           ci: { cadence: nightly }
   ```
 
+  simplon itself runs this one by hand before each release and not at night
+  ([why](../releasing/)). In a public repository a run's log is public too, so place a task that reads private
+  repositories in a job only where its output may be read by everybody.
+
 Refused in `workflows: release:` beside the derived release:
 
 - an `on:` (a second trigger would start a release with no version) and a `concurrency:`;
@@ -4412,7 +4416,8 @@ simplon init --dir . --launchers-only
 
 `./<product>.sh support launchers` does the same through the launcher, and `support launchers --check`
 writes nothing and exits 1 with the diff when either launcher differs from what that re-render would
-write (si#690), so it can stand in a pre-commit hook or a CI step.
+write (si#690), so it can stand in a pre-commit hook or a CI step. Both look after
+[`requirements.lock`](../what-init-wrote/#the-python-packages-by-checksum), too (si#1403).
 
 A launcher you forgot to re-render is **refused, not silent**. The launcher also exports the list it was
 rendered with (`DELIVERY_ENV_PASS`), and on the container route the kernel compares that with the union
@@ -4476,6 +4481,37 @@ join the launcher's list, and a command bound to `release:tag` keeps them; no ot
 secret. Every product with a `release tag` re-renders its launchers once (`simplon init --dir . --launchers-only`)
 after the kernel that derives them:
 an older launcher is refused on the container route with the names it does not forward.
+
+### The memory of a tool's container
+
+A machine that is itself a container (an LXC, for example) has less memory than its host, and a docker container on it is
+shown the host's. Measured: 96 GB on a machine of 12 GB, and Java took a quarter of that, 24 GB, as its largest heap. So the
+kernel starts its containers with `--memory`, set to what docker's machine has (`docker info` says it). On a machine
+where both numbers are the same, a CI runner for example, nothing is set (si#1428).
+
+When memory runs out, Linux ends a process in such a container, and the run usually says so with the limit. Docker does not
+always record it: a container that ended with 137 is then named with memory as a possible reason. After a long run docker may know neither, and
+`deploy carrier` does not ask. A smaller heap often avoids it, because Java then collects instead. A product sets one per command, and there is no key of the kernel's for it:
+
+| the tool | what sets its heap |
+| --- | --- |
+| Java, Maven | `env: { JAVA_TOOL_OPTIONS: "-Xmx2g" }` on the `toolchain:run` command |
+| a tool that starts Java with an `-Xmx` of its own, as Gradle does | the tool's own setting; it wins over `JAVA_TOOL_OPTIONS`. For Gradle, `org.gradle.jvmargs` |
+| Node | `env: { NODE_OPTIONS: "--max-old-space-size=4096" }`. Node 20 and 26 take about 4 GB where they see 96 GB, and about 2 GB where they see 12 |
+| GraalVM's `native-image` | `-J-Xmx4g` among its arguments. It does not take `JAVA_TOOL_OPTIONS`; version 25 also takes `env: { NATIVE_IMAGE_OPTIONS: "-J-Xmx4g" }`, and version 21.0.2 does not |
+
+.NET needs nothing: it takes up to three quarters of the limit by itself (9 GB of 12, measured with 9.0).
+
+**An old Java does not see the limit** on a new Linux: with 4 GB allowed, 11.0.5 and GraalVM 21.0.2 still took a quarter of the host's
+memory, and Temurin 21.0.12 a quarter of the 4 GB. Give an old one its `-Xmx`, or take a newer image.
+
+Not limited:
+
+- **An image build.** A limit on the kernel's builder does not reach what a `RUN` step sees: with 1 GB on the builder, Java in a step still took
+  24 GB as its largest heap. Write the `-Xmx` into the Dockerfile's step.
+- **What a product deploys.** The kernel sets nothing there. A Java service that runs on such a machine needs its own `-Xmx`, or a `mem_limit:` in its compose
+  file.
+- **Several containers at once.** Each may use what the machine has, and not their sum.
 
 ### `carriers:` - what an environment is realised on
 
@@ -5320,10 +5356,12 @@ named and stays.
 **On each machine that should use it**, set `DELIVERY_NEXUS_URL` to its address, `https://<name>`. Without it a machine loads from the
 internet, as before. The first thing that uses it is pip (si#1053): the launcher on both routes, and the venvs of the test
 suites. Each asks for one file first. When the server gives none, one line says why, and pip loads from the internet. When pip
-fails although that file came, a line names the server and pip runs once more without it. A `PIP_INDEX_URL` of your own wins. Then come
+fails although that file came, a line names the server and pip runs once more without it. It does not when the launcher installs
+[by checksum](../what-init-wrote/#the-python-packages-by-checksum) and the server gave other bytes: that stops the run (si#1403).
+A `PIP_INDEX_URL` of your own wins. Then come
 npm, Maven, Gradle and NuGet, [below](#npm-maven-gradle-and-nuget-through-the-server).
 
-**Over plain `http://` nothing that is not checked is loaded from a server.** That is for a server simplon did not set up. pip installs
+**Over plain `http://` nothing that is not checked is loaded from a server.** That is for a server simplon did not set up. pip may install
 without hashes, so with such an address it loads from the internet and says "needs HTTPS or hashes". With an authority of your own,
 `SSL_CERT_FILE` names its certificate. Use a name in the address, not a number: pip cannot do HTTPS on a number. An address with a
 login in it is refused and not shown.

@@ -864,6 +864,11 @@ Run it before each release, logged in to gh as the owner of the repositories, an
       path = "deploy/completions/simplon.bash"
       by = "support completion"
     }
+    // The Python packages of this checkout's own orchestrator, by checksum (si#1403).
+    entry python-lock typeOf GeneratedEntry {
+      path = "src/python/orchestrator/requirements.lock"
+      by = "support launchers"
+    }
     entry ci-workflow typeOf GeneratedEntry {
       path = ".github/workflows/ci.yml"
       by = "support github workflows"

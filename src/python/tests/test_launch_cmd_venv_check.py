@@ -21,6 +21,7 @@ WHAT IS MEASURED HERE AND WHAT IS NOT. There is no Windows and no cmd.exe on the
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -29,6 +30,7 @@ from pathlib import Path
 import pytest
 
 from simplon.cli import bootstrap
+from simplon.tasks import launchers
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32" or shutil.which("python3") is None,
                                 reason="the probe is run with a host python3 against POSIX venvs")
@@ -213,6 +215,136 @@ def test_the_cmd_launcher_installs_under_the_python_it_checked(tmp_path):
     # arrange: pip.exe names its interpreter inside the binary, which the probe does not read
     lines = _route(_cmd(tmp_path))
     # assert
-    assert any(line.endswith(' "%VPY%" -m pip install -q --disable-pip-version-check -r "%REQ%" || exit /b 1')
+    assert any(line.endswith(' "%VPY%" -m pip install -q --disable-pip-version-check || (') and '"%REQ%" "%LOCK%"' in line
                for line in lines)
     assert not any(line.startswith('"%VPIP%"') for line in lines)
+
+
+def test_an_install_that_ended_with_anything_but_its_two_good_codes_does_not_count(tmp_path):
+    """Text only: there is no Windows here. `if errorlevel N` is "N or more", which a negative code (a crash, Ctrl-C) is not;
+    `||` is "not 0"."""
+    # arrange
+    lines = _cmd(tmp_path)
+    installs = [i for i, line in enumerate(lines) if "--disable-pip-version-check" in line]
+
+    # assert: 11 and up, then all below 10, the negative ones too, end the run; what is left is 10
+    assert len(installs) == 2
+    for at in installs:
+        assert lines[at].endswith("|| (")
+        assert lines[at + 1:at + 5] == ["if errorlevel 11 exit /b 1", "if not errorlevel 10 exit /b 1",
+                                        'set "LAUNCH_HOW=.deps-hashed"', ")"]
+        assert 'set "LAUNCH_HOW=.deps-stamp"' in lines[at - 6:at]
+    # and a check that crashed means that an install is due
+    due = [line for line in lines if "getmtime" in line]
+    assert len(due) == 4 and all(line.endswith("|| (") for line in due)
+
+
+@pytest.mark.parametrize(("lock", "stamps", "due"), [
+    (None, {}, True), (None, {".deps-stamp": 2}, False), (None, {".deps-stamp": 0}, True), (None, {".deps-hashed": 2}, True),
+    (1, {}, True), (1, {".deps-hashed": 2}, False), (1, {".deps-hashed": 0}, True), (1, {".deps-stamp": 2}, True),
+    (3, {".deps-hashed": 2}, True), (1, {".deps-hashed": 2, ".deps-stamp": 2}, True)])
+def test_both_launchers_agree_on_when_an_install_is_due(tmp_path, lock, stamps, due):
+    # arrange: requirements.txt is from second 1
+    for name, at in {"requirements.txt": 1, "requirements.lock": lock, **stamps}.items():
+        if at is not None:
+            (tmp_path / name).touch()
+            os.utime(tmp_path / name, (at, at))
+    paths = [str(tmp_path), str(tmp_path / "requirements.txt"), str(tmp_path / "requirements.lock")]
+    shell = bootstrap._render_launcher("demo", "launch.sh.j2", "deploy/orchestrator")
+    start = shell.index("_install_due() {")
+    function = shell[start:shell.index("\n}\n", start) + 3]
+
+    # act
+    batch = subprocess.run([sys.executable, "-c", launchers.DEPS_DUE, *paths], timeout=60).returncode
+    bash = subprocess.run(["bash", "-euc", function + 'REQ=$2; LOCK=$3; if _install_due "$1"; then exit 1; fi', "x", *paths],
+                          timeout=60).returncode
+
+    # assert
+    assert (batch, bash) == (int(due), int(due))
+
+
+def test_a_directory_that_could_not_be_removed_ends_the_run(tmp_path):
+    """Text only. Windows keeps a file that is in use, and `rmdir` says so in its words and goes on."""
+    # arrange
+    lines = _cmd(tmp_path)
+    removed = [i for i, line in enumerate(lines) if "rmdir" in line and not line.startswith("rem")]
+
+    # assert: the stamp goes first, and what is still there after it stops the run
+    assert sorted(lines[at].split("rmdir /s /q ")[1] for at in removed) == ['"%CDEPS%"', '"%VENV%"', '"%VENV%"']
+    for at in removed:
+        place = lines[at].split("rmdir /s /q ")[1]
+        assert lines[at - 1].startswith(f"del /q {place[:-1]}\\.deps-hashed\"")
+        assert lines[at + 1] == f"if exist {place} (" and "cannot be removed" in lines[at + 2]
+        assert lines[at + 3:at + 5] == ["exit /b 1", ")"]
+
+
+def test_the_stamp_goes_before_the_directory_on_every_route():
+    # act
+    lines = [line.strip() for line in bootstrap._render_launcher("demo", "launch.sh.j2", "deploy/orchestrator").splitlines()]
+    removed = [i for i, line in enumerate(lines) if line.startswith("rm -rf")]
+
+    # assert
+    assert len(removed) == 2
+    for at in removed:
+        place = lines[at].removeprefix("rm -rf ").strip('"')
+        assert lines[at - 1] == f'rm -f "{place}/.deps-hashed"'
+
+
+def test_every_stamp_of_an_install_by_checksum_is_the_copy_made_before_it(tmp_path):
+    # act
+    batch = _cmd(tmp_path)
+    shell = [line.strip() for line in bootstrap._render_launcher("demo", "launch.sh.j2", "deploy/orchestrator").splitlines()]
+
+    # assert: nothing but a rename writes it, on both routes
+    assert len([line for line in batch if launchers.STAMP in line]) == 2 and not [line for line in batch if "copy " in line]
+    assert [line for line in shell if line.startswith("mv ")] == [
+        f'mv -f "${place}/{launchers.INSTALLING}" "${place}/.deps-hashed"' for place in ("CDEPS", "VENV")]
+    assert not [line for line in shell if line.startswith("cp ") or "|| cp " in line]
+
+
+@pytest.mark.parametrize(("how", "there"), [(".deps-hashed", {".deps-hashed": "one"}),
+                                            (".deps-stamp", {".deps-stamp": "", launchers.INSTALLING: "one"})])
+def test_the_stamp_the_batch_launcher_writes(tmp_path, how, there):
+    # arrange
+    (tmp_path / launchers.INSTALLING).write_text("one", encoding="utf-8")
+
+    # act
+    subprocess.run([sys.executable, "-c", launchers.STAMP, str(tmp_path)], env={**os.environ, "LAUNCH_HOW": how}, check=True, timeout=60)
+
+    # assert
+    assert {path.name: path.read_text(encoding="utf-8") for path in tmp_path.iterdir()} == there
+
+
+#: cmd.exe cuts a command off at this many characters, after it filled the variables in.
+_CMD_LIMIT = 8191
+
+
+def test_no_line_of_the_batch_launcher_grows_past_what_cmd_takes():
+    """Text only, with every variable filled in: a long checkout path, a long block dir, and every name the container route
+    forwards set on the machine, with a few of the product's own."""
+    # arrange
+    own = tuple(f"DEMO_A_RATHER_LONG_NAME_{n}" for n in range(8))
+    text = bootstrap._render_launcher("a-product-with-a-long-name", "launch.cmd.j2", "deploy/provision/orchestrator", own)
+    values = {"LAUNCH_ROOT": "C:\\" + "d" * 177, "KERNEL_IMAGE": "ghcr.io/" + "i" * 60 + "@sha256:" + "0" * 64}
+
+    def filled(line: str) -> str:
+        return re.sub(r"%(\w+)%", lambda name: values.get(name[1], ""), line)
+
+    # act: the sets in their order, and what `:forward` and `:pass` add to them
+    longest = 0
+    for line in (line.strip() for line in text.splitlines()):
+        if line.startswith("rem "):
+            continue
+        longest = max(longest, len(filled(line)))
+        called = re.fullmatch(r"for %%N in \((.*)\) do call :(forward|pass) %%N", line)
+        if called:
+            to = {"forward": "DOCKER_ENV", "pass": "DOCKER_PASS"}[called[2]]
+            values[to] += "".join(f" -e {name}" for name in filled(called[1]).split())
+        said = re.fullmatch(r'(?:if .*? )?set "(\w+)=(.*)"', line)
+        if said and "%~" not in line and said[1] not in ("LAUNCH_ROOT", "KERNEL_IMAGE"):
+            values[said[1]] = filled(said[2])
+
+    # assert: the variables were filled in, and there is room left
+    assert values["DOCKER_ENV"].count(" -e ") > 20 and values["DOCKER_PASS"].count(" -e ") == len(own)
+    assert longest > max(map(len, text.splitlines())) + 500
+    assert longest <= _CMD_LIMIT, f"the longest line is {longest} characters"

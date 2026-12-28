@@ -2,7 +2,8 @@
 PyGithub against `githubstandin`, and a Maven registry of this test's own over HTTP. No GitHub, no login.
 
 Its limit: that GitHub opens the pull request, starts ci.yml on the dispatch and lets the run's token do both is not shown
-here; `release:pin-pr` has done it in simplon's own releases, through the same function.
+here; `release:pin-pr` has done it in simplon's own releases. The two share the push and the dispatch, and each opens its
+pull request itself.
 """
 from __future__ import annotations
 

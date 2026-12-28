@@ -331,11 +331,11 @@ def test_the_innards_under_tasks_are_exactly_the_modules_no_coordinate_names():
 
     # assert: every module the catalogue names is really there, and the innards are exactly these
     assert named <= present, f"the catalogue names {sorted(named - present)}, which is not in tasks/"
-    assert innards == {"allure", "automerge", "binary", "buildcopy", "cachehandoff", "cipipeline", "dockercontainer", "firneditor", "gitops",
-                       "handoff", "homebrewclosure", "librarycode", "packageserver", "profiles", "proxmoxapi", "releasecells", "releasepipeline",
+    assert innards == {"allure", "automerge", "binary", "buildcopy", "cachehandoff", "changepr", "cipipeline", "dockercontainer", "firneditor", "gitops",
+                       "handoff", "homebrewclosure", "librarycode", "packageserver", "profiles", "proxmoxapi", "pythonlock", "releasecells", "releasepipeline",
                        "runreport", "surfacediff", "uptodate"}, (
         f"the innards of simplon/tasks/ are now {sorted(innards)}; the website names allure, automerge, binary, "
-        f"buildcopy, cipipeline, dockercontainer, firneditor, gitops, handoff, homebrewclosure, librarycode, packageserver, profiles, proxmoxapi, releasecells, releasepipeline, runreport, surfacediff and uptodate, and one of the two has to change - the page "
+        f"buildcopy, changepr, cipipeline, dockercontainer, firneditor, gitops, handoff, homebrewclosure, librarycode, packageserver, profiles, proxmoxapi, pythonlock, releasecells, releasepipeline, runreport, surfacediff and uptodate, and one of the two has to change - the page "
         f"FIRST, then this list")
 
 

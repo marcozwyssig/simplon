@@ -144,8 +144,8 @@ take.
 
 The line that does hold inside `simplon/tasks/` is **named versus unnamed**: a module some catalogue
 coordinate points its body at is reachable, by coordinate first and by import where a composition
-root has reason to. A module in there that **no** coordinate names is innards (`allure`, `automerge`, `binary`, `buildcopy`, `cachehandoff`, `cipipeline`, `dockercontainer`, `firneditor`, `gitops`,
-`handoff`, `homebrewclosure`, `librarycode`, `packageserver`, `profiles`, `proxmoxapi`, `releasecells`, `releasepipeline`, `runreport`, `surfacediff` and `uptodate` today), and nothing outside the directory imports any of them, except that the CLI imports `runreport`.
+root has reason to. A module in there that **no** coordinate names is innards (`allure`, `automerge`, `binary`, `buildcopy`, `cachehandoff`, `changepr`, `cipipeline`, `dockercontainer`, `firneditor`, `gitops`,
+`handoff`, `homebrewclosure`, `librarycode`, `packageserver`, `profiles`, `proxmoxapi`, `pythonlock`, `releasecells`, `releasepipeline`, `runreport`, `surfacediff` and `uptodate` today), and nothing outside the directory imports any of them, except that the CLI imports `runreport`.
 `runreport` makes the one test report of a run (si#1368); the CLI, `testrun`, `unittests` and `cipipeline` call it.
 `cipipeline` decides what a product's derived CI workflow contains (si#858); only `tasks.workflows`, the body of `support github workflows`, calls it.
 `dockercontainer` is the kernel's `backend: docker` (si#880); only `deploy.drivable_backends` names it.
@@ -157,6 +157,7 @@ root has reason to. A module in there that **no** coordinate names is innards (`
 `handoff` works out which artifacts cross a job boundary of a generated workflow; `workflowgen` calls it, and `buildcopy` asks it which paths cover what a job runs.
 `packageserver` leads npm, Maven, Gradle and NuGet to the network's package server (si#1054); `toolchain` and `image` call it.
 `cachehandoff` writes the steps that hand a file on through the Actions cache (si#1389); `workflowgen`, `cipipeline` and `releasepipeline` call it.
+`changepr` brings a change in through a pull request (si#1190); `pinpr`, the body of `release:pin-pr`, and `mavenpin`, the body of `vcs:maven-pin`, call it.
 `buildcopy` gives a container build a throwaway copy of the product tree in a job that can publish, and brings its declared output back (si#1311); the bodies that start such a build call it, and `workflowgen` for the rule that goes with it.
 `uptodate` says what a `toolchain:run` command need not do again and what has to be there first (si#672); only `toolchain` calls it.
 `binary` reads a `kind: binary` entry and the platform a file's header names (si#447); `hostnative`, the body of `build:compile` since si#1233, and `testrun`, the body of `test:gate`, call it.
@@ -164,6 +165,7 @@ root has reason to. A module in there that **no** coordinate names is innards (`
 only `library` calls it.
 `homebrewclosure` measures a wheel's install closure in the pinned brew image; only `build:homebrew-formula`'s
 body calls it.
+`pythonlock` writes `requirements.lock`, the Python packages a launcher installs, by checksum (si#1403); `launchers` calls it.
 `proxmoxapi` arrived as a demotion rather than as a new module: it was written beside `cli.py`, where
 a library lives, and this rule moved it. It only reads: whether this node can put a container on this storage,
 so that a carrier's mistake is a refusal naming a line instead of an HTTP 500 three minutes into a provider

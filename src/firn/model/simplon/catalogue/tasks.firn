@@ -1060,10 +1060,12 @@ support_completion typeOf simplon.pipeline.CatalogueTask {
 // The launchers' drift check (si#690), the same shape as `support:completion`: the two launchers are
 // committed, rendered from `launch.{sh,cmd}.j2`, and nothing checked they still match the template.
 // The renderer is `simplon init --launchers-only`'s, so the check and the re-render cannot disagree.
+// With them goes the lock the launchers install by (si#1403).
 support_launchers typeOf simplon.pipeline.CatalogueTask {
   key = "support:launchers"
   body = "simplon.tasks.launchers:generate"
-  help = "Re-render the two launchers from simplon's templates"
+  help = "Re-render the launchers and, when stale, requirements.lock"
+  details = "The launchers come from simplon's templates. requirements.lock is written when it does not fit requirements.txt."
   unattended = true
   params p_check typeOf simplon.pipeline.TaskParam {
     key = "check"

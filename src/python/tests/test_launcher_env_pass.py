@@ -201,7 +201,7 @@ def test_the_batch_launcher_forwards_the_list_by_name_and_exports_it(tmp_path):
     assert "for %%N in (%LAUNCH_ENV_PASS%) do call :pass %%N" in cmd
     assert 'set "DOCKER_PASS=%DOCKER_PASS% -e %~1"' in cmd
     runs = [line.strip() for line in cmd.splitlines() if line.strip().startswith("docker run ")]
-    assert len(runs) == 4, runs   # install, check, stamp, kernel
+    assert len(runs) == 5, runs   # does the lock fit, install, check, stamp, kernel
     assert [line for line in runs if "%DOCKER_PASS%" in line] == [runs[-1]]
     assert "python -u -m" in runs[-1]
     assert '-e "DELIVERY_ENV_PASS=%LAUNCH_ENV_PASS%"' in cmd
@@ -220,7 +220,7 @@ def test_the_batch_launchers_venv_install_runs_without_the_declared_names():
     at = next(i for i, line in enumerate(lines) if "-m pip install" in line)
 
     assert lines[at - 2:at] == ["setlocal", 'for %%N in (%LAUNCH_ENV_PASS%) do set "%%N="']
-    assert lines[at + 1] == "endlocal"
+    assert "endlocal" in lines[at + 1:]
 
 
 def test_a_broken_section_stops_launchers_only_with_the_loaders_sentence(tmp_path, capsys):
