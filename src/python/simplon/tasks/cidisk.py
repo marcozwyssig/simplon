@@ -42,8 +42,8 @@ import json
 import os
 import shutil
 import sys
-import tempfile
 import time
+from collections import Counter
 from pathlib import Path
 
 from simplon.adapters import disk, diskguard, hostinstall, tempclean
@@ -261,7 +261,10 @@ def _temporary_directory() -> "Path | None":
     if hostinstall.container_route(os.environ):
         log.info("inside the kernel container the machine's temporary directory cannot be seen, so nothing is said about it")
         return None
-    return Path(tempfile.gettempdir())
+    # Not `tempfile.gettempdir()`: it tries each one by writing a file, so with a full /tmp it answers /var/tmp and at
+    # last the current directory, which is the checkout.
+    given = (os.environ.get(name) for name in ("TMPDIR", "TEMP", "TMP"))
+    return next((Path(os.path.abspath(path)) for path in given if path and os.path.isdir(path)), Path("/tmp"))
 
 
 def _in_ci() -> bool:
@@ -302,10 +305,23 @@ def cleanup() -> int:
     temporary = _temporary_directory()
     if temporary is None:
         return rc
+    # Both ways: what lies in the workspace is the job's, and a directory that holds the workspace (as `/` does) may
+    # hold it under a name this would remove.
+    root, real = context.current().root.resolve(), temporary.resolve()
+    if real.is_relative_to(root) or root.is_relative_to(real):
+        log.warn(f"nothing in it is removed: the temporary directory {temporary} and the workspace {root} lie one in the "
+                 f"other")
+        return rc
     done = tempclean.clean(temporary, now=time.time())
     log.ok(f"{done.removed} left-over entries older than a day removed from {temporary} ({done.freed / 2**20:.0f} MB)")
     for which, why in done.failed:
         log.warn(f"one entry was not removed: {why}" if _in_ci() else f"not removed: {which!r}: {why}")
+    if done.left and _in_ci():
+        for why, count in Counter(why for _, why in done.left).items():
+            log.info(f"{count} entries were left alone: {why}")
+    elif done.left:
+        for which, why in done.left:
+            log.info(f"left alone: {which!r}: {why}")
     if done.unknown:
         log.info(f"the largest entries of {temporary} this command does not know and leaves alone: "
                  f"{_entries(done.unknown)}")

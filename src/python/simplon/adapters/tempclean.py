@@ -5,15 +5,19 @@ own: full of what `pytest`, `pip` and this kernel left there, it stops every lat
 
 CONSERVATIVE BY RULE, because on a machine with several runners somebody else's work lies beside this job's. An entry
 goes only when it is a DIRECTORY of this user, carries a name of a tool in `KNOWN`, and nothing at any depth in it was
-touched for a day. Everything else stays, and the largest of it is named, so a person can decide. No link is followed
-or removed, and no plain file: it may be a lock a run holds (`tasks.image.BUILDER_LOCK` is one), and with a second file
-under its name two builds would no longer wait for each other.
+touched for a day. An entry with a git checkout in it is somebody's work whatever its name, and one with a mount in it
+holds what lies elsewhere: both stay whole, and are said. Everything else stays too, and the largest of it is named, so
+a person can decide. No link is followed or removed, and no plain file: it may be a lock a run holds
+(`tasks.image.BUILDER_LOCK` is one), and with a second file under its name two builds would no longer wait for each
+other.
 """
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
+import sys
 from fnmatch import fnmatch
 from pathlib import Path
 from typing import NamedTuple
@@ -27,6 +31,10 @@ PER_RUN, RUN = "pytest-of-*", "pytest-*"
 OLDER_THAN_S = 24 * 3600
 #: How many of the entries nobody knows are named.
 NAMED = 5
+#: What is mounted where, as Linux says it. The device number does not say it for a bind mount of the same disk.
+MOUNTS = Path("/proc/self/mountinfo")
+
+MOUNTED = "a directory is mounted in it"
 
 
 class Entry(NamedTuple):
@@ -40,6 +48,8 @@ class Entry(NamedTuple):
     newest: float
     #: Why it could not be measured whole, or "".
     unread: str = ""
+    #: Why it is to stay although all of it is known, or "".
+    keep: str = ""
 
     def __str__(self) -> str:
         # repr: anybody may name a file there, and a line break in the name would write a line of its own into the log
@@ -55,13 +65,15 @@ class Cleaned(NamedTuple):
     freed: int
     #: (which, why)
     failed: list[tuple[str, str]]
+    #: (which, why): old and of a known name, and not this command's to remove.
+    left: list[tuple[str, str]]
     unknown: list[Entry]
 
 
 def measure(path: Path) -> Entry:
     """`path` with everything below it."""
     top = os.lstat(path)
-    size, files, newest, unread = 0, 0, 0.0, ""
+    size, files, newest, unread, keep = 0, 0, 0.0, "", ""
     todo: list[tuple[str, os.stat_result]] = [(str(path), top)]
     while todo:
         where, found = todo.pop()
@@ -71,11 +83,13 @@ def measure(path: Path) -> Entry:
             files += 1
             continue
         if found.st_dev != top.st_dev:
-            unread = "another disk is mounted in it"
+            keep = "another disk is mounted in it"
             continue
         try:
             with os.scandir(where) as inside:
                 for child in inside:
+                    if child.name == ".git":
+                        keep = "it holds a git checkout"
                     try:
                         todo.append((child.path, child.stat(follow_symlinks=False)))
                     except FileNotFoundError:
@@ -84,7 +98,7 @@ def measure(path: Path) -> Entry:
             continue
         except OSError as refused:
             unread = refused.strerror or str(refused)
-    return Entry(path.name, size, files, newest, unread)
+    return Entry(path.name, size, files, newest, unread, keep)
 
 
 def largest(directory: Path) -> list[Entry]:
@@ -99,11 +113,12 @@ def largest(directory: Path) -> list[Entry]:
 def clean(directory: Path, *, now: float, older_than_s: float = OLDER_THAN_S) -> Cleaned:
     """Remove what the module head allows from `directory`, and say what stayed."""
     try:
-        paths = sorted(directory.iterdir())
+        paths, mounts, real = sorted(directory.iterdir()), _mount_points(), directory.resolve()
     except OSError as refused:
-        return Cleaned(0, 0, [(str(directory), refused.strerror or str(refused))], [])
+        return Cleaned(0, 0, [(str(directory), refused.strerror or str(refused))], [], [])
     removed, freed = 0, 0
     failed: list[tuple[str, str]] = []
+    left: list[tuple[str, str]] = []
     unknown: list[Entry] = []
     for path in paths:
         if path.is_symlink():
@@ -114,21 +129,39 @@ def clean(directory: Path, *, now: float, older_than_s: float = OLDER_THAN_S) ->
             continue
         if not _own(path):
             continue
+        if str(real / path.name) in mounts:
+            left.append((str(path), MOUNTED))
+            continue
         try:
             ours = sorted(run for run in path.iterdir() if fnmatch(run.name, RUN)) if fnmatch(path.name, PER_RUN) else [path]
         except OSError as refused:
             failed.append((str(path), refused.strerror or str(refused)))
             continue
         for old in ours:
+            inside = f"{real / old.relative_to(directory)}/"
+            if any(f"{mount}/".startswith(inside) for mount in mounts):
+                left.append((str(old), MOUNTED))
+                continue
             entry = _measured(old) if _own(old) and old.is_dir() else None
             if entry is None or now - entry.newest < older_than_s:
                 continue
-            reason = entry.unread or _remove(old)
-            if reason:
+            if entry.keep:
+                left.append((str(old), entry.keep))
+            elif reason := entry.unread or _remove(old):
                 failed.append((str(old), reason))
             else:
                 removed, freed = removed + 1, freed + entry.size
-    return Cleaned(removed, freed, failed, _largest(unknown))
+    return Cleaned(removed, freed, failed, left, _largest(unknown))
+
+
+def _mount_points() -> set[str]:
+    """Where something is mounted. Only Linux has the list; there an unreadable one raises, since without it nothing
+    may be removed."""
+    if sys.platform != "linux":
+        return set()
+    # `36 35 98:0 /root /where rw ...`, with space, tab, line break and backslash written as three octal digits.
+    lines = MOUNTS.read_text(encoding="utf-8", errors="surrogateescape").split("\n")
+    return {re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), line.split(" ")[4]) for line in lines if line}
 
 
 def _largest(entries: list[Entry]) -> list[Entry]:
