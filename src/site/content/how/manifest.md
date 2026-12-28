@@ -2706,6 +2706,10 @@ declared on the task, so a catalogue task brings its own and a task of your own 
           ci: { cadence: nightly }
   ```
 
+  simplon itself runs this one by hand before each release and not at night
+  ([why](../releasing/)). In a public repository a run's log is public too, so place a task that reads private
+  repositories in a job only where its output may be read by everybody.
+
 Refused in `workflows: release:` beside the derived release:
 
 - an `on:` (a second trigger would start a release with no version) and a `concurrency:`;
