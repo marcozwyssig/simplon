@@ -243,6 +243,24 @@ def test_an_entry_that_holds_a_checkout_stays_and_is_counted(tmp_path, where, a_
     assert done.left == [(str(entry), "it holds a git checkout")]
 
 
+def test_a_pytest_run_with_a_checkout_in_it_goes(tmp_path):
+    """pytest made the directory itself, and tests make repositories in it."""
+    run = _tree(tmp_path / "pytest-of-ci", "pytest-1")
+    (run / "deep" / ".git").mkdir()
+    done = _clean(tmp_path)
+    assert not run.exists() and done.removed == 1 and done.left == []
+
+
+def test_a_pytest_run_with_a_checkout_and_another_disk_in_it_stays(tmp_path, monkeypatch):
+    run, real = _tree(tmp_path / "pytest-of-ci", "pytest-1"), os.lstat
+    (run / ".git").mkdir()
+    monkeypatch.setattr(tempclean, "_mount_points", lambda: set())
+    monkeypatch.setattr(tempclean.os, "lstat", lambda path, **kw: _with(real(path, **kw), st_dev=-1)
+                        if str(path) == str(run) else real(path, **kw))
+    done = _clean(tmp_path)
+    assert (run / "deep" / "file").exists() and done.left == [(str(run), "another disk is mounted in it")]
+
+
 def test_a_directory_that_cannot_be_listed_is_a_failure_and_not_an_empty_one(tmp_path):
     assert _clean(tmp_path / "absent").failed
 

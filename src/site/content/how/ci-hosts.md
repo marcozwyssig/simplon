@@ -134,7 +134,7 @@ output would cost more than the defect it guards.
 | --- | --- | --- |
 | docker's build cache | of every buildx builder the user has, the engine's own included | a builder on another machine, or whose docker context docker does not know, and one that does not run; all are named |
 | docker's images | those with neither a tag nor a digest, built more than a day ago | every image with a tag, every image pulled by its digest or by a tag that moved on since, every image a container uses, every volume |
-| the temporary directory | directories of the job's user called `pip-*`, `simplon-*`, `change-pr-*` or `test-wheel-*`, and pytest's runs (`pytest-of-*/pytest-*`), when nothing at any depth in them changed for a day | one that holds a git checkout (a `.git` at any depth) or a mounted directory, whole, and both are named; everything else; the sizes of the largest are printed, so you can decide |
+| the temporary directory | directories of the job's user called `pip-*`, `simplon-*`, `change-pr-*` or `test-wheel-*`, and pytest's runs (`pytest-of-*/pytest-*`), when nothing at any depth in them changed for a day | one that holds a git checkout (a `.git` at any depth; not asked of pytest's runs, whose tests make repositories) or a mounted directory, whole, and both are named; everything else; the sizes of the largest are printed, so you can decide |
 
 A link is neither followed nor removed, and neither is a plain file: it may be a lock that a run holds. What could not be freed is a warning, and the job keeps its result.
 
