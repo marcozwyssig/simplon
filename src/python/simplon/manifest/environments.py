@@ -793,6 +793,24 @@ def declared_backends(data: "Mapping[str, object]") -> tuple[str, ...]:
     return tuple(sorted(n for n in names if n)) or (LOCAL,)
 
 
+def _one_stack_each(envs: "Mapping[str, Environment]", carriers: "Mapping[str, carrierspec.Carrier]") -> None:
+    """Refuse two environments that are one stack on one carrier (si#1419), sites or not. The second `deploy up` was
+    refused before, by the record of the first (`tasks.deploy._refuse_anothers`), after somebody had started it.
+
+    Only the kernel's Portainer deploys a stack and keeps that record. A product's own backend may keep them apart in its
+    own way, and with `from_estate:` the manifest does not say which Portainer it is."""
+    first: dict[tuple[str, str], str] = {}
+    for name, env in envs.items():
+        portainer = carriers[env.carrier].portainer if env.carrier else None
+        if env.backend != PORTAINER or not env.stack or portainer is None or portainer.from_estate:
+            continue
+        other = first.setdefault((env.carrier, env.stack), name)
+        if other != name:
+            raise ValueError(
+                f"environments '{other}' and '{name}' are both stack '{env.stack}' on carrier '{env.carrier}', and one stack is "
+                f"one deployment: while one of them is up, the other cannot be deployed. Give one of them a `stack:` of its own")
+
+
 def parse_data(data: Mapping[str, object],
                valid_backends: "Iterable[str] | None" = None) -> Registry:
     """Build the registry from an ALREADY-parsed mapping - the `cd: environments:` / `cd: default:` of a
@@ -930,6 +948,7 @@ def parse_data(data: Mapping[str, object],
                        [other for key, other in envs.items() if key != str(name)])
     if not envs:
         raise ValueError("'cd: environments' defines no environments")
+    _one_stack_each(envs, carriers)
     default = str(matrix["default"] or "").strip()
     if default not in envs:
         if several := one_of_its_sites(default, data):

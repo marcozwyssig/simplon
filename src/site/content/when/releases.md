@@ -27,9 +27,12 @@ it is the one section held only to existing.
 
 This is M4.7.
 
-**What a product has to do:** nothing, but for two cases:
+**What a product has to do:** nothing, but for three cases:
 
 - `cd: site:` is refused (si#1419). Nothing ever read it: strike it, or write the sites under the environment's `sites:`.
+- Two environments with `backend: portainer`, the same `carrier:` and the same `stack:` are refused when the manifest is read (si#1419), and no
+  longer only at the second `deploy up`. Give one of them a `stack:` of its own. Where they took turns, take the one that is up down first if it is the one
+  that changes: under the new name it would be a second stack beside the old one.
 - A product with a firn model that has a website among its artifacts runs `firn fmt` once: `typeOf simplon.vocabulary.Site` is now
   written `typeOf Site`. The old spelling still builds, but the check of the form is red until then. A model
   that has a `simplon.pipeline.Site` or a deployment's `site` written by hand takes it out: both are gone, and nothing read them.
