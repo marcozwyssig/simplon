@@ -135,9 +135,9 @@ output would cost more than the defect it guards.
 | --- | --- | --- |
 | docker's build cache | of every buildx builder the user has, the engine's own included | a builder on another machine, and one that does not run; both are named |
 | docker's images | dangling ones, so without any tag | every tagged image, every image a container uses, every volume |
-| the temporary directory | what belongs to the job's user and is called `pytest-of-*`, `pip-*`, `simplon-*`, `change-pr-*` or `test-wheel-*` | everything else; the largest are named, so you can decide |
+| the temporary directory | directories of the job's user called `pip-*`, `simplon-*`, `change-pr-*` or `test-wheel-*`, and pytest's runs (`pytest-of-*/pytest-*`), when nothing at any depth in them changed for a day | everything else; the largest are named, so you can decide |
 
-A link is neither followed nor removed. What could not be freed is a warning, and the job keeps its result.
+A link is neither followed nor removed, and neither is a plain file: it may be a lock that a run holds. What could not be freed is a warning, and the job keeps its result.
 
 **Several runners on one machine share its docker and its temporary directory.** Only the age keeps their work apart:
 a job that runs now made its cache, its images and its files less than a day ago. So a single job that runs for more

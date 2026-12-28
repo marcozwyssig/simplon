@@ -69,6 +69,29 @@ def test_pytest_runs_go_one_by_one_because_their_directory_never_gets_old(tmp_pa
     assert not old.exists() and young.exists() and (runs / "pytest-current").is_symlink()
 
 
+def test_in_pytests_directory_only_its_runs_go(tmp_path):
+    runs = tmp_path / "pytest-of-ci"
+    run, other = _tree(runs, "pytest-1"), _tree(runs, "notes")
+    (runs / "pytest-7").write_bytes(b"x")
+    assert _clean(tmp_path).removed == 1
+    assert not run.exists() and other.exists() and (runs / "pytest-7").exists()
+
+
+def test_the_pytest_directory_itself_stays_when_its_last_run_went(tmp_path):
+    _tree(tmp_path / "pytest-of-ci", "pytest-1")
+    assert _clean(tmp_path).removed == 1
+    assert (tmp_path / "pytest-of-ci").is_dir()
+
+
+@pytest.mark.parametrize("name", ["simplon-other.lock", "pip-abc", "pytest-of-ci"])
+def test_a_plain_file_stays_whatever_its_name_and_is_named(tmp_path, name):
+    """It may be a lock somebody holds, and a lock file's times say nothing about that."""
+    (tmp_path / name).write_bytes(b"x")
+    done = _clean(tmp_path)
+    assert (tmp_path / name).exists() and done.removed == 0
+    assert [found.name for found in done.unknown] == [name]
+
+
 def test_an_unknown_name_stays_and_is_named_with_its_size(tmp_path):
     entry = _tree(tmp_path, "somebody-elses", size=300_000)
     done = _clean(tmp_path)
