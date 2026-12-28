@@ -21,7 +21,7 @@ from types import SimpleNamespace
 import pytest
 
 from simplon.manifest import context, results
-from simplon.tasks import gitops, image, pinpr, pypi, wheeltest
+from simplon.tasks import changepr, gitops, image, pinpr, pypi, wheeltest
 
 _MANIFEST = """
 product: app
@@ -404,7 +404,7 @@ def checkout(product, tmp_path_factory, monkeypatch):
             create_dispatch=lambda ref: calls["dispatched"].append((name, ref)) or True),
         get_pulls=lambda **kwargs: [],
         create_pull=lambda **kwargs: calls["opened"].append(kwargs) or pull)
-    monkeypatch.setattr(pinpr.github, "repository", lambda origin_url="": repo)
+    monkeypatch.setattr(changepr.github, "repository", lambda origin_url="": repo)
     return SimpleNamespace(root=product, origin=origin, calls=calls)
 
 
