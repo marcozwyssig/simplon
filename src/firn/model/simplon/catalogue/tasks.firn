@@ -1064,7 +1064,8 @@ support_completion typeOf simplon.pipeline.CatalogueTask {
 support_launchers typeOf simplon.pipeline.CatalogueTask {
   key = "support:launchers"
   body = "simplon.tasks.launchers:generate"
-  help = "Re-render the two launchers from simplon's templates, and requirements.lock when it does not fit"
+  help = "Re-render the launchers and, when stale, requirements.lock"
+  details = "The launchers come from simplon's templates. requirements.lock is written when it does not fit requirements.txt."
   unattended = true
   params p_check typeOf simplon.pipeline.TaskParam {
     key = "check"
