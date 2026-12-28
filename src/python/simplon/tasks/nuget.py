@@ -886,7 +886,11 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
 
     token = githubpackages.token()
     patience = askagain.Patience()
-    asked = [(package, *on_feed(registry, package, resolved, token, patience)) for package in packages]
+    asked = []
+    for package in packages:
+        asked.append((package, *on_feed(registry, package, resolved, token, patience)))
+        if asked[-1][1] == UNKNOWN:     # nothing is pushed then, and asking a feed that is down for the rest takes minutes each
+            break
     differ = [f"{package.reference}\n    {said}" for package, state, said in asked if state == DIFFERENT]
     if differ:
         log.error(f"{feed} already holds {resolved} with other content than the tested package, so nothing was "
@@ -897,7 +901,8 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
     unknown = [f"{package.reference}: {said}" for package, state, said in asked if state == UNKNOWN]
     if unknown:
         log.error(f"{feed} did not say whether it already holds {resolved}, so nothing was pushed; run it again:\n  "
-                  + "\n  ".join(unknown))
+                  + "\n  ".join(unknown)
+                  + (f"\nNot asked about after that: {len(packages) - len(asked)} more" if len(packages) > len(asked) else ""))
         return 1
     unread = [f"{package.reference}: {said}" for package, state, said in asked if state == MAY_NOT_READ]
     if unread and dry_run:

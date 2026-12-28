@@ -4,6 +4,10 @@ A release reads its registry at the end of a long job, and one lost connection e
 later the same address answered at once. So no answer (a lost connection, a time limit) is asked again, and so are 429, 502, 503 and
 504, with which a server says "not now". EVERY OTHER ANSWER STANDS and is never asked for twice, above all 401, 403 and 404.
 
+HOW LONG ONE QUESTION CAN TAKE. The caller's time limit holds for one address of the host, and Python tries every address the name has,
+each with a limit of its own. A silent host with one address costs four time limits and the pauses: 170 s at 30 s each. One with five
+addresses can cost five times the limits, about 650 s. A redirect to another host is a further connection.
+
 ONLY FOR READING. An upload without an answer may have arrived, which is a question of its own (`tasks.maven._again`).
 """
 from __future__ import annotations
@@ -26,6 +30,7 @@ PAUSES = (5.0, 15.0, 30.0)
 LONGEST_PAUSE = 60.0
 
 #: The seconds one `Patience` may lose to questions without an answer and the pauses after them, over all its questions.
+#: It is looked at between two attempts, so the last attempt may run past it by as long as it takes.
 MOST = 600.0
 
 #: The answers that say "not now".

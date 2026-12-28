@@ -774,6 +774,16 @@ It only reads. **That does not prove the token may write**: only the upload show
 says so. A first release meets 404 for every file. A wrong token is a 401 (measured); what GitHub answers a valid
 token that has no access to a private package is not measured, so a green rehearsal over 404s does not prove access.
 
+**A registry that does not answer once does not end the release** (si#1434). `release:maven`, `release:nuget`, `release:open-vsx`,
+`vcs:maven-pin` and the Homebrew steps that read PyPI ask again for what they read when no answer came, or a 429, 502, 503 or 504: up to three
+times more, after 5, 15 and 30 seconds, each with a line of its own. A `Retry-After` is kept to, up to 60 seconds. Every other answer stands
+at once, a 401, 403 or 404 above all.
+
+A comparison with the registry stops at the first file or package it gets no answer for. A registry that says nothing costs about three minutes
+when its name has one address. Every further address is tried with a time limit of its own, so a name with five can cost about eleven minutes.
+The repeats of many files together lose about ten minutes at most per comparison, plus the last attempt, and `release:maven` compares twice:
+before the upload and after it. What asks through `oras`, `docker` or GitHub's API is asked as before.
+
 **A release that failed after `release:maven` is re-run as it is** (si#1284). Before it uploads, it reads each file
 that is already in the registry and compares its sha256 with the tested bytes. A file that is there with the same
 bytes is done, a missing one is uploaded, and one different file refuses the release with both digests before any
@@ -781,12 +791,6 @@ upload. `maven-metadata.xml` is not compared, because the registry writes its ow
 answer for a file, nothing is uploaded, because that file may hold other bytes: run it again. A file reported as
 different is worth a look before the next version: the message gives both sizes, and an empty body or a login page is
 not the registry's file.
-
-**A registry that does not answer once does not end the release** (si#1434). `release:maven`, `release:nuget`, `release:open-vsx`,
-`vcs:maven-pin` and the Homebrew steps that read PyPI ask again for what they read when no answer came, or a 429, 502, 503 or 504: up to three times more, after 5,
-15 and 30 seconds, each with a line of its own. A `Retry-After` is kept to, up to 60 seconds. Every other answer stands at once, a 401, 403
-or 404 above all. A registry that is down costs about three minutes, because the reading stops at the first file it gives no answer for,
-and one comparison loses about ten minutes at most over all its files. What asks through `oras`, `docker` or GitHub's API is asked as before.
 
 This works because a pack is reproducible: a re-run of the job packs again. Measured on 2026-12-22 with Gradle 9.7.1,
 two fresh checkouts each: every file the release uploads was byte-identical, for a small composite with a plugin

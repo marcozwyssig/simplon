@@ -280,6 +280,19 @@ def test_a_404_and_then_no_answer_about_the_token_is_red_and_pushes_nothing(push
     assert pushes == []
 
 
+def test_a_feed_that_does_not_answer_is_asked_about_one_package_and_not_about_the_rest(product, pushes, feed, capsys):
+    """si#1434: each question to a feed that is down takes minutes."""
+    for name in ("Other", "Third"):
+        (product / f"build/nuget/{name}.1.4.0.nupkg").write_bytes(nupkg(name))
+        feed[f"{name.lower()}.1.4.0.nupkg"] = (0, b"")
+    feed["core.1.4.0.nupkg"] = (0, b"")
+
+    assert _push(_tested(RELATIVE, "build/nuget/Other.1.4.0.nupkg", "build/nuget/Third.1.4.0.nupkg")) == 1
+    said = capsys.readouterr().err
+    assert len(set(feed["asked"])) == 1 and "Not asked about after that: 2 more" in said
+    assert pushes == []
+
+
 def test_the_rehearsal_of_a_missing_package_says_what_a_404_does_not_prove(pushes, feed, capsys):
     assert _push(dry_run=True) == 0
     said = capsys.readouterr().out

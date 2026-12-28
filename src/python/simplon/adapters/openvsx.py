@@ -67,8 +67,8 @@ def _unknown(reason: str) -> Lookup:
 
 def _check_scheme(url: str) -> None:
     fault = scheme_fault(url)
-    if fault:
-        raise urllib.error.URLError(fault)
+    if fault:       # no URLError: that is a missing answer, which is asked for again, and this address stays wrong
+        raise ValueError(fault)
 
 
 class _SchemeRedirects(urllib.request.HTTPRedirectHandler):
@@ -86,7 +86,12 @@ def _get(url: str, timeout: float) -> tuple[int, bytes]:
     req = urllib.request.Request(url, headers={"User-Agent": "simplon"})  # noqa: S310
     try:
         with _OPENER.open(req, timeout=timeout) as resp:
-            return resp.status, resp.read(_MAX_BODY)
+            announced = resp.headers.get("Content-Length", "")
+            body = resp.read(_MAX_BODY)
+            expected = min(int(announced), _MAX_BODY) if announced.isdecimal() else 0
+            if len(body) < expected:        # `read` with a size does not say so itself
+                raise http.client.IncompleteRead(body, expected - len(body))
+            return resp.status, body
     except urllib.error.HTTPError as err:
         if err.code == 404:
             return 404, b""
@@ -97,7 +102,6 @@ def lookup(namespace: str, name: str, version: str, *, registry: str = REGISTRY,
            patience: askagain.Patience | None = None) -> Lookup:
     """What the registry holds. With `patience` a question without an answer is asked again (si#1434); `visible` polls and asks once."""
     def ask(url: str) -> tuple[int, bytes]:
-        _check_scheme(url)      # a fault of the address is no missing answer
         return _get(url, timeout) if patience is None else patience.ask_urllib(url, lambda: _get(url, timeout))
 
     tried = patience or askagain.Patience()

@@ -1,7 +1,7 @@
 """A registry that does not answer once, against a real HTTP server on this machine (si#1434).
 
 `script` is what the server does with each request in turn, the last entry for every further one: a status, "drop" (the connection is
-closed without an answer) or "silent" (nothing comes until the client gives up).
+closed without an answer), "silent" (nothing comes until the client gives up) or "short" (a 200 whose body ends early).
 
 AAA throughout.
 """
@@ -34,7 +34,15 @@ def server(monkeypatch):
             if does in ("silent", "drop"):
                 self.close_connection = True
                 return
+            if does == "short":
+                self.send_response(200)
+                self.send_header("Content-Length", "500")
+                self.end_headers()
+                self.wfile.write(b'{"files"')
+                return
             self.send_response(does)
+            if does == 302:
+                self.send_header("Location", "http://example.com/elsewhere")
             if does == 429 and state.retry_after:
                 self.send_header("Retry-After", state.retry_after)
             self.end_headers()
@@ -252,3 +260,28 @@ def test_open_vsx_is_asked_once_where_the_caller_polls(server):
 
     # assert
     assert found.state is openvsx.State.UNKNOWN and len(server.asked) == 1 and server.slept == []
+
+
+def test_an_open_vsx_answer_that_ends_early_is_asked_again(server):
+    # arrange
+    server.script = ["short", 404]
+
+    # act
+    found = openvsx.lookup("ns", "ext", "1.0.0", registry=server.url, patience=askagain.Patience())
+
+    # assert
+    assert found.state is openvsx.State.ABSENT and len(server.asked) == 2
+
+
+@pytest.mark.parametrize("registry, asked", [("http://example.com", 0), ("", 1)])
+def test_an_address_open_vsx_may_not_have_is_not_asked_again(server, registry, asked):
+    """The second registry is the server here, which redirects to such an address."""
+    # arrange
+    server.script = [302]
+
+    # act
+    found = openvsx.lookup("ns", "ext", "1.0.0", registry=registry or server.url, patience=askagain.Patience())
+
+    # assert
+    assert found.state is openvsx.State.UNKNOWN and "needs https" in found.reason
+    assert len(server.asked) == asked and server.slept == []
