@@ -2696,16 +2696,13 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   does not declare it is given an App token only where a product asks:
 
   ```yaml
-  artifacts:
-    workflow-census: { kind: file, path: src/site/data/workflow-census.json }
   ci:
-    build:
+    test:
       commands:
         workflows-census:
           task: "docs:workflows-census"
           token: app
-          with: { owner: marcozwyssig }
-          produces: { file: workflow-census }
+          with: { owner: marcozwyssig, output: src/site/data/workflow-census.json }
           ci: { cadence: nightly }
   ```
 
@@ -3392,20 +3389,6 @@ native cell instead). All would have rendered, so all are expression rules on
 
 #### A change that comes in through a pull request
 
-Two tasks put a change on a branch and open a pull request with it. They never merge.
-
-**`vcs:pull-request`** brings in a file that another command wrote (si#1022), such as a table that is measured every night:
-
-```yaml
-artifacts:
-  table: { kind: file, path: src/site/data/table.json }
-ci:
-  build:
-    commands:
-      table:    { task: "toolchain:run", produces: { out: table }, with: { ... }, ci: { cadence: nightly } }
-      table-pr: { task: "vcs:pull-request", consumes: { file: table }, with: { title: "The table, measured" }, ci: { cadence: nightly } }
-```
-
 **`vcs:maven-pin`** moves the version of a library you use to the newest one released (si#1190):
 
 ```yaml
@@ -3455,20 +3438,22 @@ massif-consensus = { module = "info.zwyssig.massif:consensus", version.ref = "ma
   A private Maven package of another repository it cannot read, because GitHub gives such a package the rights of its repository: the run is red then.
 - `[plugins]` entries are not looked at.
 
-What both do:
-
-- **One branch for each file or pin**, `renew/<artifact>` or `pin/<pin>`, always made anew from `main`. While its pull request is open, the next run
-  updates that one. Do not commit to the branch: the next run may replace it.
-- **Nothing is proposed twice.** An open pull request that already says the same gets no push and no CI run, unless it conflicts with
-  `main`. One you closed without merging is not opened again with the same content: the run names it and is green. For a pin the same is
-  the same version. For a file it is the same bytes, or JSON in which only the top-level `measured` (the day) differs.
-- **CI is dispatched on the branch**, because what the run's own token pushes starts no workflow. The task needs a `ci.yml` that can be dispatched, which the
-  derived one can.
-- **By hand** they run with your own login, and `--dry-run` says what they would do. `vcs:pull-request` takes the file from your checkout.
-- **A job of its own.** In the derived workflow the command runs in its own job, and only that job gets `contents: write`,
-  `pull-requests: write` and `actions: write`. Every other job keeps what it had. A product that places neither task gets none of it.
-- **It needs a `cadence:`** (`nightly`, `manual` or a cron). Without one it is refused: `ci.yml` runs the code of every pull request, and
-  that must not open another one.
+- **It opens a pull request and never merges.** The branch is `pin/<pin>`, made from `main`. While the pull request is open, a newer
+  release updates it.
+- **Its CI runs with the new version before anybody has looked at it.** So place this for a library whose publisher you trust.
+- **Nothing is proposed twice.** A pull request that is open for this version is left alone, also when `main` moved on: no push and no CI
+  run. The branch is made anew when it no longer merges into `main` or holds more than this change, so do not commit to it. (With a git
+  older than 2.38 that cannot be told, and every run pushes.)
+- **What a failed run left undone, the next one does**: the push, the CI run, the title.
+- **A pull request you closed without merging** is not opened again for the same version. The run names it and is green.
+- **One that is open and out of date**, because `main` already has the version or the release was withdrawn, is named with its link. Close it.
+- **CI is dispatched on the branch**, because what the run's own token pushes starts no workflow. That needs a `ci.yml` that can be
+  dispatched, which the derived one can.
+- **By hand** it runs with your own login, and `--dry-run` says what it would do.
+- **A job of its own.** In the derived workflow only that job gets `contents: write`, `pull-requests: write` and `actions: write`. Every
+  other job keeps what it had, and a product that does not place the task gets none of it.
+- **It needs a `cadence:`** (`nightly`, `manual` or a cron), and is refused without one, behind a `gate:` and in `ci: prepare:`: those run
+  the code of a pull request, and that must not open another one.
 - Once for each repository: **Settings, Actions, General, Allow GitHub Actions to create and approve pull requests**. Without it the
   branch is pushed and the run is red, with the link to open the pull request by hand.
 

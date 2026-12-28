@@ -125,9 +125,6 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         "release:maven": (P("maven", "input", "maven", "name", ("registry", "group", "modules", "path")),
                           EVIDENCE),
         "docs:site": (P("site", "output", "site", "", ()),),
-        # si#1022: the table one job writes and another brings in through a pull request
-        "docs:workflows-census": (P("file", "output", "file", "file", ("path",)),),
-        "vcs:pull-request": (P("file", "input", "file", "file", ("path",)),),
         # si#435: bound by `deploy: source:`, so no `param:` - the body reads the section itself
         "deploy:up": (P("source", "input", "artifact", "", ()),),
         "toolchain:run": (P("source", "input", "artifact", "", ()), P("out", "output", "artifact", "", ())),

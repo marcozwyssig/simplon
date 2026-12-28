@@ -5,10 +5,17 @@ record the push wrote of what the registry serves.
 
 WHAT IT DOES, in order, each step red with the way out when it fails:
 1. reads the reference and digest from `release:image`'s record; a rehearsal's record pins nothing;
-2. runs the product's repin command, with the reference and the digest appended, in a worktree of origin's base branch on
-   `pin/<image>-<tag>` (named HERE, from the record and the tag). Its exit code says whether it worked; the TREE says
-   whether anything changed. An unchanged tree is "already pinned": said, green, and no pull request;
-3. hands the change to `changepr.propose`, which pushes it, dispatches the CI workflow on it and opens the pull request.
+2. makes a worktree of origin's base branch on `pin/<image>-<tag>` (named HERE, from the record and the tag,
+   so the one force-push this makes cannot be pointed at a branch somebody works on), outside the checkout it
+   runs in, so a person who types it keeps their own branch;
+3. runs the product's repin command there with the reference and the digest appended. Its exit code says
+   whether it worked; the TREE says whether anything changed. An unchanged tree is "already pinned": said,
+   green, and no pull request ("nothing to do" and "done" are two answers);
+4. commits, force-pushes the branch with the run's GITHUB_TOKEN (`gitops.push_branch`, which hands git the token
+   for that one call: no generated checkout keeps one, si#622);
+5. dispatches the CI workflow on the branch, because nothing a GITHUB_TOKEN pushes starts a workflow and the
+   pull request would otherwise carry no test result (si#365); `workflow_dispatch` is the documented exception;
+6. opens the pull request, or names the open one a rerun finds for the same branch.
 
 It replaces simplon's own `push-pin` and the two `run:` steps around it in the hand-written `image` job.
 """
@@ -20,12 +27,16 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import requests
+from github import GithubException
+
+from simplon.adapters import github
 from simplon.kernel import log
 from simplon.kernel.run import run
 from simplon.manifest import artifactsection, context
 from simplon.manifest.context import TaskRefused
 from simplon.model import artifactschema
-from simplon.tasks import changepr
+from simplon.tasks import changepr, gitops
 from simplon.tasks import release as release_rules
 
 COORDINATE = "release:pin-pr"
@@ -58,19 +69,55 @@ def open_pr(record: str = "", repin: Sequence[str] | str = (), tag: str = "", wo
         log.error(f"{path.relative_to(ctx.root)} is the record of a rehearsal ({ref}, no digest), so there is "
                   f"nothing published to pin; run `release:image` for real first")
         return 1
+    try:
+        with changepr.worktree(ctx.root, branch, base) as tree:
+            return _pin(tree, argv, ref, digest, branch, base, workflow)
+    except TaskRefused as refused:
+        log.error(str(refused))
+        return 1
 
-    def repinned(tree: Path) -> changepr.Change:
-        done = run([*argv, ref, digest], cwd=str(tree), timeout=REPIN_TIMEOUT_S, terminal=False)
-        for said in (done.out, done.err):
-            if said.strip():
-                print(said.rstrip(), flush=True)
-        if not done.ok:
-            raise TaskRefused(f"`{shlex.join(argv)}` failed (rc {done.rc}; what it said is above), so the pin was not "
-                              f"moved to {ref}")
-        return changepr.Change(f"Pin {ref}", f"Published and read back by release run {changepr.run_id()}: "
-                               f"`{ref}@{digest}`. This moves the product's pin to it (publish first, pin afterwards).",
-                               f"origin/{base} already pins {ref}")
-    return changepr.propose(ctx.root, branch, repinned, base=base, workflow=workflow)
+
+def _pin(tree: Path, argv: list[str], ref: str, digest: str, branch: str, base: str, workflow: str) -> int:
+    """Steps 3 to 6 in the worktree `tree`."""
+    repinned = run([*argv, ref, digest], cwd=str(tree), timeout=REPIN_TIMEOUT_S, terminal=False)
+    for said in (repinned.out, repinned.err):
+        if said.strip():
+            print(said.rstrip(), flush=True)
+    if not repinned.ok:
+        raise TaskRefused(f"`{shlex.join(argv)}` failed (rc {repinned.rc}; what it said is above), so the pin was not moved "
+                          f"to {ref}")
+    run_id = changepr.run_id()
+    if not changepr.commit(tree, f"chore: pin {ref}", f"Published and read back by release run {run_id}: {digest}."):
+        log.ok(f"origin/{base} already pins {ref}: the repin command changed nothing, so no pull request")
+        changepr.summary(f"- **pin**: `{ref}` published; `{base}` already pins it, so no pull request.")
+        return 0
+    changepr.push(branch)
+    try:
+        repo = github.repository(gitops.origin_url())
+    except github.Unanswered as unanswered:
+        raise TaskRefused(f"{branch} is pushed, but GitHub could not be asked to test it or open its pull request: "
+                          f"{unanswered}") from None
+    return _dispatched_and_opened(repo, ref, digest, branch, base, workflow, run_id)
+
+
+def _dispatched_and_opened(repo: Any, ref: str, digest: str, branch: str, base: str, workflow: str,
+                           run_id: str) -> int:
+    """Steps 5 and 6: the CI dispatch on the branch, then the pull request, or the open one for the branch."""
+    changepr.dispatch(repo, workflow, branch)
+    body = (f"Published and read back by release run {run_id}: `{ref}@{digest}`. This moves the product's pin to "
+            f"it (publish first, pin afterwards).")
+    try:
+        owner = repo.full_name.split("/", 1)[0]
+        open_ = list(repo.get_pulls(state="open", head=f"{owner}:{branch}", base=base))
+        pull = open_[0] if open_ else repo.create_pull(base=base, head=branch, title=f"Pin {ref}", body=body)
+    except (GithubException, requests.exceptions.RequestException) as failure:
+        log.error(f"{ref} is published. {changepr.not_opened(repo, base, branch, failure)}")
+        changepr.summary(f"- **pin**: `{ref}` published; pin branch `{branch}` pushed; **pull request NOT opened**.")
+        return 1
+    log.ok(f"pin pull request {pull.html_url} moves the pin to {ref}@{digest}; {workflow} dispatched on {branch}")
+    changepr.summary(f"- **pin**: `{ref}@{digest}` published; pin pull request {pull.html_url} from `{branch}`, "
+                     f"{workflow} dispatched on it.")
+    return 0
 
 
 def _argv(repin: Sequence[str] | str) -> list[str]:

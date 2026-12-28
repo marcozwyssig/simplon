@@ -40,9 +40,8 @@ _REMOTE_GIT = sorted(match.group(1) for match in re.finditer(
 #: How a body authenticates to GitHub, read off its module's source: the packages adapter, the Releases
 #: adapter (directly or through `githubrelease`), the `gh` CLI, which reads GITHUB_TOKEN too, or a gitops
 #: call to origin, which hands git the token itself since the release job's checkout persists none (si#507).
-#: `changepr.propose` is all of it at once (si#1022).
 _AUTHENTICATES = re.compile(r"githubpackages|from simplon\.adapters import[^\n]*\bgithub\b|githubrelease"
-                            r"|\[\"gh\",|changepr\.propose\("
+                            r"|\[\"gh\","
                             rf"|gitops\.(?:{'|'.join(_REMOTE_GIT)})\(")
 
 #: How a body authenticates with the GitHub App token a `token: app` step is handed (si#534): it reads the

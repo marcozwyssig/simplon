@@ -71,14 +71,14 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 738 | nothing - the declaration had no working meaning |
+| diagnosis | 734 | nothing - the declaration had no working meaning |
 | expression rule | 107 | something it could otherwise have said |
-| **all load-time refusals** | **845** | |
+| **all load-time refusals** | **841** | |
 
-si#1022 added four diagnoses and one expression rule. The diagnoses: no file named, or one `artifacts:` does not declare, for the table of
-workflows and for the pull request that brings it in. The expression rule: a command that opens pull requests has a `cadence:`, because
-`ci.yml` runs the code of every pull request, and what that opened would come from code nobody merged. **Rejected:** letting it run on
-`main` alone, which is a second condition in one file for a wish no product has; the first one that has it reopens this.
+si#1190 added one expression rule: a command that opens pull requests runs on a `cadence:` and nowhere else in CI. `ci.yml` and a gate run
+the code of a pull request, and what that opened would come from code nobody merged; a `ci: prepare:` command runs in every job.
+**Rejected:** letting it run on `main` alone, which is a second condition in one file for a wish no product has; the first one that has it
+reopens this.
 
 si#1409 added five diagnoses and two expression rules around a carrier's `proxmox: firewall:`. The diagnoses: a rule without ports or without a network
 Proxmox takes. The expression rules: a key a rule does not take, and a firewall that lets nobody in at port 22 or 9443 of a carrier the
@@ -270,11 +270,11 @@ typed:
 {{< exception-sum.inline >}}
 {{- $census := index site.Data "workflow-census" -}}
 {{- if not $census -}}
-  {{- errorf "with-what/rules: src/site/data/workflow-census.json is missing or empty - run `simplon build workflows-census`" -}}
+  {{- errorf "with-what/rules: src/site/data/workflow-census.json is missing or empty - run `simplon support workflows-census`" -}}
 {{- end -}}
 {{- $sum := index $census "counts" "exception" -}}
 {{- if eq $sum nil -}}
-  {{- errorf "with-what/rules: workflow-census.json carries no counts.exception - a sum that was not measured is not zero; rerun `simplon build workflows-census`" -}}
+  {{- errorf "with-what/rules: workflow-census.json carries no counts.exception - a sum that was not measured is not zero; rerun `simplon support workflows-census`" -}}
 {{- end -}}
 <p><strong>{{ $sum }}</strong> Exception(s) across {{ len $census.products }} reachable products,
 measured {{ $census.measured }} by <code>docs:workflows-census</code>; the table per product is on
@@ -790,7 +790,7 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **128** coordinates and its own tree places
+rule is asked what it was actually handed. The catalogue holds **127** coordinates and its own tree places
 **20** of them; those 20 are the platform's half - in the merged tree because the catalogue put them there,
 not because this product asked - and all 20 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown

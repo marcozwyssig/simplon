@@ -311,11 +311,6 @@ def test_a_manifest_whose_workflows_cannot_be_read_is_red_not_an_empty_row(manif
         workflowscensus.classify(manifest, {}, "me/a/a.yaml")
 
 
-@pytest.fixture(autouse=True)
-def _table(tmp_path):
-    (tmp_path / "me.yaml").write_text("artifacts: { census: { kind: file, path: site/data/census.json } }\n", encoding="utf-8")
-
-
 def _run(monkeypatch, tmp_path, answers):
     monkeypatch.setattr(context, "_current", ProductContext("me", tmp_path, tmp_path / "me.yaml"))
     monkeypatch.setattr(gitops, "origin_url", lambda: "https://github.com/me/me.git")
@@ -323,7 +318,7 @@ def _run(monkeypatch, tmp_path, answers):
     monkeypatch.delenv("GH_APP_TOKEN", raising=False)
     monkeypatch.setattr(githubpackages, "token", lambda: TOKEN)
     monkeypatch.setattr(workflowscensus, "_http", lambda api, token: _api(answers))
-    return workflowscensus.census("census")
+    return workflowscensus.census("site/data/census.json")
 
 
 def test_the_task_writes_the_dated_data_file(monkeypatch, tmp_path):
@@ -339,7 +334,7 @@ def test_the_task_writes_the_dated_data_file(monkeypatch, tmp_path):
 
 
 def test_a_table_that_says_what_the_last_one_said_keeps_its_day(monkeypatch, tmp_path, capsys):
-    """si#1022: with a new day in it every night, every night would open a pull request."""
+    """si#1022: the file changes when something changed, and not with every look."""
     # arrange
     path = tmp_path / "site/data/census.json"
     assert _run(monkeypatch, tmp_path, _two_products()) == 0
@@ -598,7 +593,7 @@ def test_the_task_reads_the_minted_app_token_before_the_users(monkeypatch, tmp_p
                         lambda api, token: seen.append(token) or _api_as_app(_as_installation(_two_products())))
 
     # act
-    rc = workflowscensus.census("census")
+    rc = workflowscensus.census("site/data/census.json")
 
     # assert
     assert rc == 0 and seen == [minted]
@@ -618,7 +613,7 @@ def test_a_bound_owner_is_the_population_not_the_origins(monkeypatch, tmp_path):
     monkeypatch.setattr(workflowscensus, "_http", lambda api, token: _api(answers))
 
     # act
-    rc = workflowscensus.census("census", owner="you")
+    rc = workflowscensus.census("site/data/census.json", owner="you")
 
     # assert
     assert rc == 0

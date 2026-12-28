@@ -5,8 +5,7 @@ weight: 9
 
 Which GitHub workflows the kernel derives in each product, and which ones a product still writes, and why.
 Nothing on this page is typed: the table is read from `src/site/data/workflow-census.json`, which the
-kernel task `docs:workflows-census` (si#1022) writes from the GitHub API. It runs every night, and a table that changed comes in through a pull request
-([how](../../how/manifest/#a-change-that-comes-in-through-a-pull-request)). The date below is the day the table last changed.
+kernel task `docs:workflows-census` (si#1022) writes from the GitHub API. Somebody runs it before each release, and the date below is the day the table last changed.
 
 **The population is computed.** A product is every repository of the owner that carries a root
 `<stem>.sh`, the launcher, beside its manifest: a root `<stem>.yaml`, or a firn model below `src/firn/delivery/`
@@ -34,7 +33,7 @@ Each workflow file, and each entry of the product's `workflows:` section, is one
 {{< workflow-census.inline >}}
 {{- $census := index site.Data "workflow-census" -}}
 {{- if not $census -}}
-  {{- errorf "with-what/workflows: src/site/data/workflow-census.json is missing or empty - run `simplon build workflows-census`" -}}
+  {{- errorf "with-what/workflows: src/site/data/workflow-census.json is missing or empty - run `simplon support workflows-census`" -}}
 {{- end -}}
 {{- if not $census.products -}}
   {{- errorf "with-what/workflows: workflow-census.json lists no product - a census that measured nothing is not a table" -}}

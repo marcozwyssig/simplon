@@ -73,7 +73,7 @@ def test_the_launchers_list_carries_the_app_token_of_a_task_that_declares_token_
 def test_a_command_that_writes_token_app_itself_derives_it_too():
     """si#1026's form: the workflow census bound to an owner, its task declaring no `token:`."""
     document = _document("ci:\n  docs:\n    commands:\n      census:\n        task: \"docs:workflows-census\"\n"
-                         "        token: app\n        with: { owner: someone, file: census }\n")
+                         "        token: app\n        with: { owner: someone, output: census.json }\n")
 
     assert _declared(document) == (APP,)
 

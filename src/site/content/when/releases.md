@@ -27,18 +27,16 @@ it is the one section held only to existing.
 
 This is M4.5.
 
-**What a product has to do:** a product that places `docs:workflows-census` binds a file now (si#1022). Declare it in `artifacts:` with
-`kind: file`, and write `produces: { file: <name> }` instead of `with: { output: <path> }`.
+**What a product has to do:** nothing.
 
 **What a product can use now:**
 
 - **The newest version of a library comes in through a pull request** (si#1190): `vcs:maven-pin` changes one line of
   `gradle/libs.versions.toml`, by hand or every night
-  ([how](../../how/manifest/#a-change-that-comes-in-through-a-pull-request)). The product that uses the library declares it.
-- **So does a file that a command measures** (si#1022), with `vcs:pull-request`. simplon renews its own
-  [table of workflows](../../with-what/workflows/) this way every night.
-- **Only the job that opens the pull request may write to the repository** (si#1022, si#1190). A product that places neither task gets the
-  same workflows as before.
+  ([how](../../how/manifest/#a-change-that-comes-in-through-a-pull-request)). The product that uses the library declares it. Only the
+  job that opens the pull request may write to the repository.
+- **The [table of workflows](../../with-what/workflows/) is renewed before each release** (si#1022), and its date is the day something in it
+  last changed, not the day somebody looked.
 
 ## 0.96.0
 

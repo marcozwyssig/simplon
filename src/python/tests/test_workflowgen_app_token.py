@@ -394,8 +394,6 @@ def test_the_census_as_a_nightly_leaf_gets_its_owner_wide_token_in_the_derived_c
         product: demo
         tasks:
           ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
-        artifacts:
-          table: { kind: file, path: site/data/census.json }
         ci:
           test:
             commands:
@@ -403,8 +401,7 @@ def test_the_census_as_a_nightly_leaf_gets_its_owner_wide_token_in_the_derived_c
               census:
                 task: "docs:workflows-census"
                 token: app
-                with: { owner: marcozwyssig }
-                produces: { file: table }
+                with: { owner: marcozwyssig, output: site/data/census.json }
                 ci: { cadence: nightly }
         """), encoding="utf-8")
     monkeypatch.setattr(context, "_current", context.ProductContext(name="demo", root=tmp_path,

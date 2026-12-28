@@ -96,53 +96,10 @@ vcs_submodules typeOf simplon.pipeline.CatalogueTask {
   unattended = true
 }
 
-// si#1022, si#1190: the two that bring a change in through a pull request. Both may write to the repository, so a derived
-// workflow runs each in a job of its own (`cipipeline.opens_pull_requests`), and only on a cadence. `vcs:`, because a
+// si#1190: a library's newest release, brought in through a pull request. It may write to the repository, so a derived
+// workflow runs it in a job of its own (`cipipeline.opens_pull_requests`), and only on a cadence. `vcs:`, because a
 // `support:` coordinate could not stand under `ci build` or `ci test`, where a cadence workflow takes its leaves from.
-// OFFERED, NOT PLACED: a product gets the write scopes by placing one, and by nothing else.
-vcs_pull_request typeOf simplon.pipeline.CatalogueTask {
-  key = "vcs:pull-request"
-  body = "simplon.tasks.changepr:open_pr"
-  help = "Open a pull request with a file another command wrote"
-  details = "Takes the file as it lies in this checkout, on a branch of its own from main, and dispatches CI on it. A pull request that is still open is updated. It merges nothing."
-  unattended = true
-  publishes = true
-  token = "github"
-  permission contents typeOf simplon.pipeline.TaskPermission {
-    scope = "contents"
-    access = "write"
-    reason = "it pushes the branch with the run's GITHUB_TOKEN"
-  }
-  permission pull_requests typeOf simplon.pipeline.TaskPermission {
-    scope = "pull-requests"
-    access = "write"
-    reason = "it opens the pull request"
-  }
-  permission actions typeOf simplon.pipeline.TaskPermission {
-    scope = "actions"
-    access = "write"
-    reason = "it dispatches the CI workflow on the branch, which a push with this token does not start"
-  }
-  params p_file typeOf simplon.pipeline.TaskParam {
-    key = "file"
-    required = true
-    help = "the file artifact to bring in (normally bound with `consumes:`)"
-  }
-  params p_title typeOf simplon.pipeline.TaskParam {
-    key = "title"
-    help = "the title of the pull request and its commit (default: `Renew <path>`)"
-  }
-  params p_dry_run typeOf simplon.pipeline.TaskParam {
-    key = "dry_run"
-    help = "say what a real run would do; change, push and open nothing"
-  }
-  input file typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.File
-    param = "file"
-    needs = simplon.vocabulary.Artifact.path
-  }
-}
-
+// OFFERED, NOT PLACED: a product gets the write scopes by placing it, and by nothing else.
 vcs_maven_pin typeOf simplon.pipeline.CatalogueTask {
   key = "vcs:maven-pin"
   body = "simplon.tasks.mavenpin:bump"
@@ -1252,15 +1209,10 @@ docs_workflows_census typeOf simplon.pipeline.CatalogueTask {
   help = "Measure how each product's workflows are made"
   details = "Per reachable product: which workflows are derived, declared, counted exceptions or foreign files, into a dated data file."
   unattended = true
-  params p_file typeOf simplon.pipeline.TaskParam {
-    key = "file"
+  params p_output typeOf simplon.pipeline.TaskParam {
+    key = "output"
     required = true
-    help = "the file artifact the table is written to (normally bound with `produces:`)"
-  }
-  output file typeOf simplon.pipeline.Port {
-    accepts = simplon.vocabulary.File
-    param = "file"
-    needs = simplon.vocabulary.Artifact.path
+    help = "where the JSON data file goes, relative to the product root"
   }
   // si#1026: a `token: app` leaf that binds `owner` and no `repository` is minted an owner-wide App token.
   params p_owner typeOf simplon.pipeline.TaskParam {

@@ -22,7 +22,7 @@ not its behaviour. One repository, `o/n`, and only the routes the adapters call:
     DELETE /repos/o/n/releases/assets/<id>   delete an asset
     GET   /repos/o/n/actions/workflows/<file>[/runs]
                                              the workflow, and `state["runs"]` filtered by event and head_sha (si#1321)
-    POST  /repos/o/n/actions/workflows/<file>/dispatches
+    POST  /repos/o/n/actions/workflows/<file>/dispatches   with `state["origin"]`, a bare repository, the run is listed too
                                              start it on a ref (si#1190): 204, kept in `state["dispatched"]` as (file, ref)
     GET   /repos/o/n/pulls?state&head&base   `state["pulls"]`, those that match, newest first; POST opens one (422 when one is open for
                                              the head, as GitHub answers), PATCH /pulls/<n> changes title and body
@@ -224,6 +224,11 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
             elif method == "POST" and rest.startswith("/actions/workflows/") and rest.endswith("/dispatches"):
                 assert isinstance(body, dict)
                 shared["dispatched"].append((rest.split("/")[3], body["ref"]))
+                if shared.get("origin"):    # a bare repository: the run GitHub starts, on the commit the ref names there
+                    sha = subprocess.run(["git", "-C", str(shared["origin"]), "rev-parse", body["ref"]], check=True,
+                                         capture_output=True, text=True).stdout.strip()
+                    shared.setdefault("runs", []).append({"id": len(shared["dispatched"]), "event": "workflow_dispatch",
+                                                          "head_sha": sha, "head_branch": body["ref"]})
                 self.send_response(204)
                 self.send_header("Content-Length", "0")
                 self.end_headers()

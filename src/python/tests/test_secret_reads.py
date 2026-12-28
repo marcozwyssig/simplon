@@ -717,10 +717,9 @@ UNREDACTED: dict[tuple[str, str], str] = {
     # branch names and a pull request URL - the run's own facts.
     ("simplon.tasks.image", "_recorded"): _RECORD,
     ("simplon.tasks.pypi", "release"): _RECORD,
-    ("simplon.tasks.changepr", "_summary"): _RECORD,
-    # si#1022, si#1190: a file of the checkout, and the committed catalog with one version changed, both to be committed
-    ("simplon.tasks.changepr", "change"): _GENERATED,
-    ("simplon.tasks.mavenpin", "change"): _GENERATED,
+    ("simplon.tasks.changepr", "summary"): _RECORD,
+    # si#1190: the committed catalog with one version changed, to be committed
+    ("simplon.tasks.mavenpin", "_proposed"): _GENERATED,
     ("simplon.tasks.vsix", "check"): _RECORD,
     ("simplon.tasks.manifestcheck", "stage"): _GENERATED,
     ("simplon.tasks.manifestcheck", "stage_m2"): _GENERATED,

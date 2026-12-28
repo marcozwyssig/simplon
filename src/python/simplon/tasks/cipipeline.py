@@ -211,7 +211,9 @@ def select(manifest: Manifest, *, artifacts: "Mapping[str, Declared]", data: Map
             if not spec.unattended:
                 skipped.append(Skipped(words, ATTENDED))
             elif spec.ci.cadence == cadence or (spec.after_all and not spec.ci.cadence):
-                _refuse_opening_without_cadence(spec, words)
+                if not spec.ci.cadence:
+                    _refuse_opening(Leaf(words, spec), "it has no `cadence:`, so ci.yml would run it on every push and "
+                                                       "every pull request")
                 chosen.append(Leaf(words, spec))
             else:
                 skipped.append(Skipped(words, _elsewhere(spec.ci.cadence)))
@@ -349,6 +351,9 @@ def gates(manifest: Manifest) -> tuple[GateRun, ...]:
     run the gate's file already places. `timeout_minutes:` and `emulates:` shape its step there and are read.
     """
     out: list[GateRun] = []
+    for prepare in manifest.prepare:
+        for leaf in _prepared_leaves(manifest, prepare):
+            _refuse_opening(leaf, f"`ci: prepare:` names it (`{prepare}`), so every job would run it")
     for group in _ci_groups(manifest):
         for name, spec in manifest.commands[group].items():
             if (gated_ci := gate_of(spec) or scheduled_of(spec)) is None:
@@ -365,6 +370,8 @@ def gates(manifest: Manifest) -> tuple[GateRun, ...]:
                 _refuse_member(member, words, path, held)
                 if gated_ci.gate is None:
                     _refuse_publishing_member(member, words, path)
+                else:
+                    _refuse_opening(member, f"it is a member of the gate of `{words}`, which runs the code of a pull request")
                 members.setdefault(member.words, member)
             if gated_ci.gate is None:
                 _refuse_writing_preparation(manifest, words, path)
@@ -1158,20 +1165,20 @@ def _refuse_consumers_moved_first(first: Sequence[Leaf], selection: Selection) -
 
 
 def opens_pull_requests(spec: TaskCommand) -> bool:
-    """Whether the catalogue gives `spec`'s task what opening a pull request needs (si#1022): it then runs in a job of its
+    """Whether the catalogue gives `spec`'s task what opening a pull request needs (si#1190): it then runs in a job of its
     own, so that no other command of the run holds a token that writes to the repository."""
     return scopes_of(spec).get("pull-requests") == "write"
 
 
-def _refuse_opening_without_cadence(spec: TaskCommand, words: str) -> None:
-    """ci.yml runs on every pull request, with the code of that pull request; what it opened would come from code nobody
-    merged, once per push. An EXPRESSION RULE: a product that wants a pull request per merge cannot say so. No reachable
-    manifest does."""
-    if opens_pull_requests(spec) and not spec.ci.cadence:
+def _refuse_opening(leaf: Leaf, where: str) -> None:
+    """A command that opens pull requests runs on a cadence and nowhere else: `ci.yml` and a gate run the code of a pull
+    request, so what it opened would come from code nobody merged, and a `ci: prepare:` command runs in every job. An
+    EXPRESSION RULE: a product that wants a pull request per merge cannot say so. No reachable manifest does."""
+    if opens_pull_requests(leaf.spec):
         raise ValueError(
-            f"derived CI: '{words}' opens pull requests, and it has no `cadence:`, so ci.yml would run it on every push and "
-            f"every pull request. Say when with `ci: {{ cadence: nightly }}` or a cron, or, for a command that is only "
-            f"typed, place it under `support`")
+            f"derived CI: '{leaf.words}' opens pull requests, and {where}. Run it on a schedule of its own, with "
+            f"`ci: {{ cadence: nightly }}` or a cron on the command, or, for a command that is only typed, place it under "
+            f"`support`")
 
 
 def _replaced(leaf: Leaf) -> bool:
@@ -2790,7 +2797,7 @@ def _route_job(manifest: Manifest, data: Mapping[str, object], leaf: Leaf, *, co
 
 
 def _opening_job(manifest: Manifest, data: Mapping[str, object], leaf: Leaf, *, condition: str) -> workflowschema.Job:
-    """The job of a leaf that opens pull requests (si#1022), on the product's machine and prepared as the main job is. It
+    """The job of a leaf that opens pull requests (si#1190), on the product's machine and prepared as the main job is. It
     alone gets the write scopes. What the leaf consumes crosses from the job that makes it, so it runs only after that
     one is green. The report neither waits for it nor expects anything from it."""
     runner, labels = runner_of(data)
@@ -2810,7 +2817,7 @@ def _opening_key(leaf: Leaf) -> str:
     return leaf.words.replace(" ", "-")
 
 
-OPENING_NOTE = ("si#1022: `{words}` opens or updates a pull request and merges none. It has a job of its own, so that no other "
+OPENING_NOTE = ("si#1190: `{words}` opens or updates a pull request and merges none. It has a job of its own, so that no other "
                 "job of this file holds a token that may write to the repository. CI is dispatched on the branch, because "
                 "what this token pushes starts no workflow.")
 
