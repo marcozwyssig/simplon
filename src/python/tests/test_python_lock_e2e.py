@@ -344,6 +344,22 @@ def test_a_package_only_requirements_txt_names_is_red_and_is_not_loaded(index, f
     assert not [path for path in index.asked if "cc" in path] and _stamps(product) == []
 
 
+def test_the_command_that_writes_the_lock_runs_with_the_packages_now_asked_for(index, few, product):
+    # arrange: an environment by checksum, then another pin and the lock as it was
+    _write_lock(product)
+    assert _run(product, "help").returncode == 0
+    index.add("aa", "3.0", "HERE = '3.0'\n")
+    _ask(product, "simplon==9.0\naa==3.0\n")
+    _newer(product, "requirements.txt")
+
+    # act
+    done = _run(product, "support", "launchers")
+
+    # assert
+    assert (done.returncode, done.stdout) == (0, "ran support launchers with aa 3.0\n"), done.stderr
+    assert _stamps(product) == [".deps-stamp"]
+
+
 def test_a_lock_that_forgot_a_package_is_red_and_loads_nothing(index, few, product):
     # arrange: as a merge can leave it
     _write_lock(product)
