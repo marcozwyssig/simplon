@@ -671,11 +671,68 @@ def matrix_section(document: Mapping) -> dict:
     A top-level `default:`/`environments:` is NOT read: since the si#344 cut the loader refuses it by
     name (`treeform.check_no_pre_si344_form`), so a reader that fell back to it would be reading a key no
     loadable manifest carries.
+
+    AN ENVIRONMENT WITH `sites:` STANDS HERE AS ITS SITES (si#1419): each is an environment `<environment>-<site>` with
+    the environment's keys, and a key it states itself stands instead, as a whole. So no reader knows sites, and what a
+    site is called in a record, a route or a workflow is what an environment of that name was always called.
     """
+    matrix = _written(document)
+    held = sites(document)
+    if not held:
+        return matrix
+    unfolded: dict[object, object] = {}
+    for name, spec in matrix["environments"].items():
+        if str(name) not in held:
+            unfolded[name] = spec
+            continue
+        common = {key: value for key, value in spec.items() if key != "sites"}
+        unfolded.update({full: {**common, **own} for full, own in held[str(name)].items()})
+    return {**matrix, "environments": unfolded}
+
+
+def _written(document: Mapping) -> dict:
+    """The matrix's two keys as the manifest writes them, `sites:` included."""
     cd = document.get("cd") if isinstance(document, Mapping) else None
     if not isinstance(cd, Mapping):
         return {"default": None, "environments": None}
     return {"default": cd.get("default"), "environments": cd.get("environments")}
+
+
+def sites(document: Mapping) -> dict[str, dict[str, Mapping]]:
+    """Per environment with `sites:` (si#1419) the full name of each site and the keys it states itself."""
+    declared = _written(document)["environments"]
+    if not isinstance(declared, Mapping):
+        return {}
+    names = {str(name) for name in declared}
+    found: dict[str, dict[str, Mapping]] = {}
+    for name, spec in declared.items():
+        # `in`, not `get`: `environment_keys` records what is asked for, and a site would then take `sites` too
+        if not isinstance(spec, Mapping) or "sites" not in spec:
+            continue
+        held = spec["sites"]
+        if not isinstance(held, Mapping) or not held:
+            raise ValueError(f"environment '{name}': `sites:` must be a mapping of at least one site, such as "
+                             f"`sites: {{ a: {{ carrier: box }} }}`, not {held!r}. Strike it when there is none")
+        found[str(name)] = {}
+        for site, own in held.items():
+            own = {} if own is None else own
+            if not isinstance(own, Mapping):
+                raise ValueError(f"environment '{name}': site '{site}' must be a mapping of the keys it states itself, not {own!r}")
+            if "sites" in own:
+                raise ValueError(f"environment '{name}': site '{site}' has `sites:` of its own, and a site has none")
+            full = f"{name}-{site}"
+            if full in names:
+                raise ValueError(f"'{full}' is both site '{site}' of environment '{name}' and another environment or site. "
+                                 f"Rename one of them")
+            names.add(full)
+            found[str(name)][full] = own
+    return found
+
+
+def one_of_its_sites(name: str, document: Mapping) -> str:
+    """Why nothing runs in `name`, an environment with sites, or "" when it has none (si#1419)."""
+    held = sites(document).get(name)
+    return f"environment '{name}' has sites, and a command runs on one of them: {', '.join(held)}" if held else ""
 
 
 def declared_backends(data: "Mapping[str, object]") -> tuple[str, ...]:
@@ -732,7 +789,7 @@ def parse_data(data: Mapping[str, object],
         if unknown:
             raise ValueError(
                 f"environment '{name}': does not take {', '.join(unknown)} - an environment takes "
-                f"{', '.join(taken)}. A key that was ignored would deploy without what it meant")
+                f"{', '.join(taken)}, and `sites:`. A key that was ignored would deploy without what it meant")
         backend = str(spec.get("backend", "")).strip()
         if backend not in valid:
             allowed = " or ".join(f"'{b}'" for b in valid)
@@ -833,6 +890,8 @@ def parse_data(data: Mapping[str, object],
         raise ValueError("'cd: environments' defines no environments")
     default = str(matrix["default"] or "").strip()
     if default not in envs:
+        if several := one_of_its_sites(default, data):
+            raise ValueError(f"'cd: default': {several}")
         raise ValueError(f"'cd: default' is '{default}', which is not a defined environment")
     return Registry(envs, default)
 

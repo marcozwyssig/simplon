@@ -73,7 +73,7 @@ def test_a_docs_site_section_is_refused_as_website():
         _load("product: demo\nsite:\n  theme: x\nci:\n  build:\n    commands:\n      w: { task: \"build:image\" }\n")
     assert str(caught.value) == (
         "demo.yaml declares a top-level `site:` with the documentation site's keys; since si#344 that "
-        "section is `website:`, and `site:` is the deployment location under `cd:`.\n" + MIGRATE)
+        "section is `website:`.\n" + MIGRATE)
 
 
 def test_a_location_site_at_the_top_level_is_refused_toward_cd():
@@ -81,8 +81,8 @@ def test_a_location_site_at_the_top_level_is_refused_toward_cd():
     with pytest.raises(ValueError) as caught:
         _load("product: demo\nsite:\n  central: {}\nci:\n  build:\n    commands:\n      w: { task: \"build:image\" }\n")
     assert str(caught.value) == (
-        "demo.yaml declares a top-level `site:`. The deployment location stands under `cd: site:` "
-        "(si#344), and the documentation site is `website:` - move it to whichever it is")
+        "demo.yaml declares a top-level `site:`. The sites of an environment stand in it, under `sites:` "
+        "(`cd: environments: prod: sites:`), and the documentation site is `website:` - move it to whichever it is")
 
 
 def test_a_manifest_with_no_commands_anywhere_says_where_they_go():

@@ -35,8 +35,8 @@ from simplon.manifest import bound, clitaxonomy, outputs, signatures
 from simplon.adapters import estates, labinstance
 from simplon.kernel import log, runhost, secrets
 from simplon.manifest.context import (ENVIRONMENT_ENV, ManifestRefused, ProductContext, TaskRefused,
-                                      environment_name, launcher)
-from simplon.manifest import launcherenv, load as manifest, results
+                                      current, environment_name, launcher)
+from simplon.manifest import environments as matrix, launcherenv, load as manifest, results
 from simplon.model import task
 from simplon.model.command import AggregateCommand, Command, TaskCommand
 from simplon.kernel.product import StepFactoryContext, planned_step, run_command
@@ -977,6 +977,12 @@ def env_token(argv: Sequence[str], environments: EnvironmentProvider, groups: Co
     return word if word in environments.names() and word not in groups else ""
 
 
+def _refuse_an_environment_with_sites(name: str, where: str = "") -> None:
+    """si#1419: with one site too, so that a second one breaks no script. A line for all of them does not exist."""
+    if several := matrix.one_of_its_sites(name, current().manifest_data()):
+        log.die(f"{where}{several}")
+
+
 def resolve_environment(argv: Sequence[str], environments: EnvironmentProvider,
                         groups: Collection[str]) -> str:
     """The environment a command line targets, by THE one precedence of a run (si#1037); `main` selects
@@ -1003,10 +1009,15 @@ def resolve_environment(argv: Sequence[str], environments: EnvironmentProvider,
     token = env_token(argv, environments, groups)
     if token:
         return token
+    line = list(argv)
+    consume_no_tui(line)
+    word = line[1] if len(line) >= 2 else ""
+    _refuse_an_environment_with_sites("" if word in groups else word)
     known = environments.names()
     named = {var: os.environ.get(var, "").strip() for var in (ENVIRONMENT_ENV, environments.ENV_VAR)}
     for var, name in named.items():
         if name and name not in known:
+            _refuse_an_environment_with_sites(name, f"{var}={name}: ")
             log.die(f"{var}={name} names no declared environment (declared: {', '.join(sorted(known))}); "
                     f"name one of them, or unset {var} for the default")
     handed = {name for name in named.values() if name}

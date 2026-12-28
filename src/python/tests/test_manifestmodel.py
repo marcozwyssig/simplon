@@ -399,9 +399,8 @@ def test_the_export_drops_nothing(name):
     envs = matrix["environments"] or {}
     structure = {"product", "ci", "cd", "support", "tasks", "artifacts"}
     # Not exported, by decision and stated in manifestmodel's docstring - so "drops nothing" is true of
-    # everything else: `cd: site:` (nothing in the M2 holds a Site until a deploy reads one) and a
-    # `tasks:` entry no command places (one Task per impl a command USES, R9). Both are left out of
-    # every count below on purpose, and nothing here counts them.
+    # everything else: a `tasks:` entry no command places (one Task per impl a command USES, R9). It is
+    # left out of every count below on purpose.
     specs = [mf.spec_for(group, name) for group, members in mf.groups.items() for name in members]
     placed = _placed_product_tasks(mf)
 

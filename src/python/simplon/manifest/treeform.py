@@ -140,9 +140,9 @@ def elide_transparent(tree: dict) -> tuple[dict, dict[str, str]]:
 AREAS = ("ci", "cd", "support")
 
 #: Keys under `cd:` that are product DATA rather than groups: the environment matrix (`default`,
-#: `environments`, read by `simplon.manifest.environments`), the estates it is deployed to (`estates`, read by
-#: `simplon.adapters.estates`, si#883) and the location axis (`site`, reserved, si#344).
-CD_DATA_KEYS = ("default", "environments", "estates", "site")
+#: `environments`, read by `simplon.manifest.environments`) and the estates it is deployed to (`estates`, read by
+#: `simplon.adapters.estates`, si#883).
+CD_DATA_KEYS = ("default", "environments", "estates")
 
 #: Keys under `ci:` that are product DATA rather than groups (si#992): `prepare`, the commands every derived job
 #: runs before its leaves, `main_queue` (si#1075), what the derived ci.yml does with waiting default-branch push
@@ -966,7 +966,7 @@ _MIGRATE = (
     f"{IMAGE_PLACEHOLDER} {MIGRATE_COMMAND} {{name}}")
 
 #: The keys that make a top-level `site:` the DOCUMENTATION site (now `website:`) rather than the
-#: deployment location, which si#344 reserved under `cd:`.
+#: site of an environment, which stands in it under `sites:` (si#1419).
 DOCS_SITE_KEYS = ("image", "base_url", "theme", "source", "output")
 
 
@@ -1074,6 +1074,11 @@ def check_no_pre_si344_form(data: dict, manifest_path: str | None) -> None:
             raise ValueError(
                 f"{name} declares `{key}:` at the top level; since si#344 it stands under `cd:`, beside "
                 f"the commands that take an environment.\n{how}")
+    cd = data.get("cd")
+    if isinstance(cd, dict) and "site" in cd:
+        raise ValueError(
+            f"{name} declares `cd: site:`, which is gone (si#1419) and which nothing ever read. The sites of an environment "
+            f"stand in it, under `sites:`: `cd: environments: prod: sites:`")
     # si#344 B2 (cut 2): `images:` folded into `artifacts:`, `source:` renamed `path:`, a `kind:` on every
     # entry. Each would otherwise reach `artifactsection.check` as "an unknown kind" or be ignored outright,
     # which names a symptom; this names the form and the command that rewrites it.
@@ -1108,10 +1113,10 @@ def check_no_pre_si344_form(data: dict, manifest_path: str | None) -> None:
         if isinstance(site, dict) and any(k in site for k in DOCS_SITE_KEYS):
             raise ValueError(
                 f"{name} declares a top-level `site:` with the documentation site's keys; since si#344 "
-                f"that section is `website:`, and `site:` is the deployment location under `cd:`.\n{how}")
+                f"that section is `website:`.\n{how}")
         raise ValueError(
-            f"{name} declares a top-level `site:`. The deployment location stands under `cd: site:` "
-            f"(si#344), and the documentation site is `website:` - move it to whichever it is")
+            f"{name} declares a top-level `site:`. The sites of an environment stand in it, under `sites:` "
+            f"(`cd: environments: prod: sites:`), and the documentation site is `website:` - move it to whichever it is")
 
 
 # --- a declared task nobody places is a task on OFFER (si#53) -----------------------------------------

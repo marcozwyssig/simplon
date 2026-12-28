@@ -71,9 +71,14 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 734 | nothing - the declaration had no working meaning |
+| diagnosis | 741 | nothing - the declaration had no working meaning |
 | expression rule | 107 | something it could otherwise have said |
-| **all load-time refusals** | **841** | |
+| **all load-time refusals** | **848** | |
+
+si#1419 added seven diagnoses around the `sites:` of an environment: nothing under it, a site that is no mapping, sites in a site, a name
+that two entries have, a `default:` that names an environment with sites (said in two places), and the key `cd: site:`, which nothing read. That `myctl prod`
+is refused when `prod` has one site only is a rule of the command line and not of the manifest, so it is not counted here: a script that
+says `prod` would break on the day the second site comes.
 
 si#1190 added one expression rule: a command that opens pull requests runs on a `cadence:` and nowhere else in CI. `ci.yml` and a gate run
 the code of a pull request, and what that opened would come from code nobody merged; a `ci: prepare:` command runs in every job.

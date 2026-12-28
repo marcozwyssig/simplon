@@ -35,8 +35,8 @@ What is left to meet is two originals in one owner that mangle alike (`nuget-con
 silently holds one command where the manifest has two is the defect this kernel hunts.
 
 What is NOT exported, said so that "drops nothing" stays true of the rest:
-  - `cd: site:` - the M2 has a Site class, but nothing holds one until a deploy reads a site (spec,
-    "What this is NOT"); a manifest's `cd: site:` is not in the model.
+  - `sites:` of an environment (si#1419) - `matrix_section` hands over each site as the environment it is, and so the
+    export holds `prod-a` and not `prod`.
   - `cd: estates:` and an environment's `estate:` (si#883) - the estate is opaque to the kernel until it is
     modelled in firn (M3), so the model holds no estate yet.
   - a `tasks:` entry no command places - one Task per task a command USES (plan rule 2), so a task the

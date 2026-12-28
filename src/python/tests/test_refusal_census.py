@@ -1012,6 +1012,13 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("environments", "parse_data", "defines no environments"): DIAGNOSIS,
     ("environments", "parse_data", "backend must be"): DIAGNOSIS,
     ("environments", "parse_data", "is not a defined environment"): DIAGNOSIS,
+    # si#1419, `sites:`. Nothing stands under it, a site is no mapping or has sites itself, two entries have one name,
+    # and a default that names no environment to run in: no line could run on any of them.
+    ("environments", "sites", "must be a mapping of at least one site"): DIAGNOSIS,
+    ("environments", "sites", "must be a mapping of the keys it states itself"): DIAGNOSIS,
+    ("environments", "sites", "has `sites:` of its own"): DIAGNOSIS,
+    ("environments", "sites", "is both site"): DIAGNOSIS,
+    ("environments", "parse_data", "'cd: default': {several}"): DIAGNOSIS,
     # --- manifest.py -----------------------------------------------------------------------------
     ("task", "_split_impl", "impl must be 'module:function'"): DIAGNOSIS,
     ("load", "_short_first_needs_a_short_flag_to_order", "needs a `short:` flag to put first"): DIAGNOSIS,
@@ -1408,7 +1415,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("treeform", "check_no_pre_si344_form", "which si#344 deleted"): DIAGNOSIS,
     ("treeform", "check_no_pre_si344_form", "at the top level; since si#344"): DIAGNOSIS,
     ("treeform", "check_no_pre_si344_form", "with the documentation site's keys"): DIAGNOSIS,
-    ("treeform", "check_no_pre_si344_form", "The deployment location stands under"): DIAGNOSIS,
+    ("treeform", "check_no_pre_si344_form", "declares a top-level `site:`. The sites"): DIAGNOSIS,
+    # si#1419. A key nothing ever read, so the product that wrote it has no site.
+    ("treeform", "check_no_pre_si344_form", "declares `cd: site:`, which is gone"): DIAGNOSIS,
     ("treeform", "check_no_pre_si344_form", "declares `images:`, which si#344 folded"): DIAGNOSIS,
     ("treeform", "check_no_pre_si344_form", "which si#344 renamed `path:`"): DIAGNOSIS,
     ("treeform", "check_no_pre_si344_form", "declares no `kind:`; since si#344"): DIAGNOSIS,
@@ -2494,6 +2503,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("buildfiles", "_declared_targets", "must be a mapping, got"): DIAGNOSIS,
     ("env", "_declared", "section is missing or empty"): DIAGNOSIS,
     ("env", "_declared", "must name a declared environment"): DIAGNOSIS,
+    ("env", "_declared", "'cd: default': {several}"): DIAGNOSIS,      # si#1419, as `parse_data` says it
     ("carrier", "_carrier_of", "is not a declared environment"): DIAGNOSIS,
     ("carrier", "_carrier_of", "declares no `carrier:`"): DIAGNOSIS,
     ("carrier", "_carrier_of", "declares no `proxmox:`"): DIAGNOSIS,

@@ -1,0 +1,57 @@
+# An operator's repository as it was before si#1419: each site is an environment of its own, `<environment>-<site>`,
+# and what belongs to the stack stands there again. Every name is invented; `sites.yaml` says the same with `sites:`.
+product: depot
+artifacts:
+  app: { kind: image, registry: ghcr.io/example, repository: depot }
+deploy:
+  kind: server
+  source: { artifacts: app }
+carriers:
+  box-north: { portainer: { url_from: NORTH, endpoint: 1 } }
+  box-south: { portainer: { url_from: SOUTH, endpoint: 1 } }
+cd:
+  default: dev
+  environments:
+    dev: { backend: devcontainer, description: "This checkout." }
+    prod-north:
+      backend: portainer
+      description: "Production."
+      carrier: box-north
+      stack: depot-prod
+      compose: deploy/compose.yml
+      deploys: v1.4.0
+      required: [DEPOT_NAME, DEPOT_DATA, DEPOT_PASSWORD]
+      optional: [DEPOT_COLOUR]
+      secret: [DEPOT_PASSWORD]
+      directories: [{ path: "${DEPOT_DATA}/db", owner: "70:70", mode: "0700" }]
+    prod-south:
+      backend: portainer
+      description: "The one that waits."
+      carrier: box-south
+      stack: depot-prod
+      compose: deploy/compose.yml
+      deploys: v1.3.0
+      required: [DEPOT_NAME, DEPOT_DATA, DEPOT_PASSWORD]
+      optional: [DEPOT_COLOUR]
+      secret: [DEPOT_PASSWORD]
+      directories: [{ path: "${DEPOT_DATA}/db", owner: "70:70", mode: "0700" }]
+  deploy:
+    commands:
+      up: { task: "deploy:up" }
+      down: { task: "deploy:down" }
+      version: { task: "deploy:version" }
+support:
+  commands:
+    environments: { task: "support:environments" }
+    completion: { task: "support:completion" }
+    workflows: { task: "support:workflows" }
+workflows:
+  rollout:
+    file: rollout.yml
+    name: rollout
+    exception: "a rollout somebody starts by hand"
+    on: { workflow_dispatch: {} }
+    runs-on: ubuntu-latest
+    flow:
+      - { to: prod-north }
+      - { to: prod-south, approval: true }
