@@ -9,7 +9,7 @@
 set -euo pipefail
 
 PRODUCT={{ product }}
-HERE="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+HERE="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 FILE="$HERE/estate.yaml"
 WORK="$HERE/.simplon"
 CACHE="${XDG_CACHE_HOME:-${HOME:?}/.cache}/simplon"
