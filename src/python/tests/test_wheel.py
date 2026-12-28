@@ -28,6 +28,7 @@ from pathlib import Path
 
 import pytest
 
+import checkoutcopy
 from conftest import ROOT  # noqa: E402 - the one product-root anchor (si#283)
 from simplon.kernel.run import without_python_paths
 
@@ -70,13 +71,7 @@ def _installed(argv: list[str], cwd: Path, **options) -> subprocess.CompletedPro
 
 def _build_wheel(tmp_path_factory) -> Path:
     """Build the wheel once; each fixture below installs it into its OWN throwaway venv."""
-    work = tmp_path_factory.mktemp("build")
-    subprocess.run([sys.executable, "-m", "build", "--wheel",
-                    "--outdir", str(work)], cwd=ROOT, check=True,
-                   capture_output=True)
-    wheels = list(work.glob("simplon-*.whl"))
-    assert len(wheels) == 1, wheels
-    return wheels[0]
+    return checkoutcopy.wheel(tmp_path_factory.mktemp("build"))
 
 
 def _venv_with_wheel(wheel: Path, tmp_path_factory, *, extra: str = "") -> Path:
@@ -325,10 +320,9 @@ _VERSION_PROBE = (
 def _nearest_tag() -> str:
     """The release this checkout descends from, straight from git, or a skip.
 
-    Deliberately NOT `simplon.__version__`: this module BUILDS the package, and setuptools-scm writes
-    `src/python/simplon/_version.py` into the working tree as it does so. The value the test process imported at
-    collection time can therefore be one commit behind the wheel it is about to judge - a difference that
-    depends on when somebody last reinstalled, which is not a property of the code. `git describe` is the
+    Deliberately NOT `simplon.__version__`: that is read from `src/python/simplon/_version.py`, which the last
+    install of this checkout wrote. It can be commits behind the wheel this module is about to judge - a
+    difference that depends on when somebody last reinstalled, which is not a property of the code. `git describe` is the
     same fact the build itself reads, and it does not go stale.
     """
     described = subprocess.run(["git", "describe", "--tags", "--abbrev=0"], cwd=ROOT,

@@ -84,8 +84,9 @@ def test_measured_a_declared_test_output_never_reaches_the_image_and_the_product
         listed = subprocess.run(["docker", "run", "--rm", reference, "find", "/ctx", "-type", "f"],
                                 capture_output=True, text=True, timeout=120)
     finally:
-        images = subprocess.run(["docker", "images", "-q", "--filter", f"reference=localhost/si964/{name}:{tag}*"],
-                                capture_output=True, text=True).stdout.split()
+        # by name and never by id (si#743): `rmi -f <id>` takes away every name of an image, another process's too
+        images = subprocess.run(["docker", "images", "--format", "{{.Repository}}:{{.Tag}}", "--filter",
+                                 f"reference=localhost/si964/{name}:{tag}*"], capture_output=True, text=True).stdout.split()
         subprocess.run(["docker", "rmi", "-f", *images], capture_output=True)
         shutil.rmtree(base, ignore_errors=True)
 

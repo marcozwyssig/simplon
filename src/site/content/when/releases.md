@@ -58,6 +58,8 @@ committed), and nothing else but for three cases:
   `edge` image, does not run after a takeover: mark it with `ci: { after_take_over: true }` or leave the switch off ([what counts, and what a takeover does not cover](../../how/manifest/#a-product-with-no-workflows-ci)).
   Simplon itself leaves it off: its pull requests are tested by pull request runs.
 
+**Also in this release:** simplon's own test suite runs its tests in several processes side by side (si#1435).
+
 ## 0.97.0
 
 This is M4.5 (work across repositories).
