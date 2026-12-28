@@ -16,6 +16,7 @@ import json
 import socket
 import ssl
 import subprocess
+import time
 import uuid
 from contextlib import closing
 
@@ -340,6 +341,50 @@ def test_a_file_the_proxy_cannot_read_is_red_and_says_why(lab, monkeypatch) -> N
     assert carrierproxy._until(lambda: carrierproxy.state(proxy, late) == late.said(), 15)
     assert carrierproxy.withdraw(proxy, "p", "late") == "late.lan"
     carrierproxy.register(proxy, Route("plain.lan", "p", "prod", names["app"], ports["web"], networks=(f"{_lan()}/32",)))
+
+
+def test_a_route_file_is_replaced_only_when_nobody_else_changed_it(lab) -> None:
+    # arrange: a name the proxy does not read
+    stack, _, names, _ = lab
+    proxy = stack(names["proxy"])
+    container = carrierproxy._running(proxy)
+    carrierproxy._write(proxy, container, "swap.txt", "one")
+
+    # act
+    try:
+        same = carrierproxy._swap(proxy, container, "swap.txt", "one", "two")
+        changed = carrierproxy._swap(proxy, container, "swap.txt", "one", "three")
+        left = carrierproxy.files(proxy, container)["swap.txt"]
+    finally:
+        carrierproxy._strike(proxy, container, "swap.txt")
+    gone = carrierproxy._swap(proxy, container, "swap.txt", "two", "four")
+
+    # assert: and nothing of it stays
+    assert (same, changed, gone, left) == (True, False, False, "two")
+    assert "swap" not in carrierproxy._inside(proxy, container, ["ls", carrierproxy.ROUTES])[1]
+
+
+@pytest.mark.parametrize("how", ["written", "replaced", "removed"])
+def test_a_route_file_changes_only_when_nobody_else_holds_the_lock(lab, how) -> None:
+    # arrange: somebody holds it for 4 s
+    stack, _, names, _ = lab
+    proxy = stack(names["proxy"])
+    container = carrierproxy._running(proxy)
+    carrierproxy._write(proxy, container, "lock.txt", "one")
+    carrierproxy._inside(proxy, container, ["sh", "-c", 'flock "$0" sleep 4 >/dev/null 2>&1 &', carrierproxy.ROUTES])
+    began = time.monotonic()
+
+    # act
+    try:
+        {"written": lambda: carrierproxy._write(proxy, container, "lock.txt", "two"),
+         "replaced": lambda: carrierproxy._swap(proxy, container, "lock.txt", "one", "two"),
+         "removed": lambda: carrierproxy._strike(proxy, container, "lock.txt")}[how]()
+        took = time.monotonic() - began
+    finally:
+        carrierproxy._strike(proxy, container, "lock.txt")
+
+    # assert
+    assert 2 < took < 10
 
 
 def test_a_teardown_frees_the_name_and_the_others_stay(lab) -> None:

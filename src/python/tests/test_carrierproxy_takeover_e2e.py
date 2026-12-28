@@ -33,8 +33,9 @@ PYTHON = "python:3.14-slim"
 CADDY = "caddy:2-alpine"
 #: One program for the three. A front end answers every path with its page, the login's own path too, as many do.
 PRODUCT = """
-import http.server, os
+import http.server, os, time
 KIND = os.environ["KIND"]
+time.sleep(float(os.environ.get("LATE", "0")))
 class Answer(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         signed_in = "session=good" in (self.headers.get("Cookie") or "")
@@ -222,23 +223,26 @@ def test_a_deployment_that_changed_nothing_takes_no_working_product_away(lab, co
     assert {status for status, _ in somebody.got} == {401} and _ask(cookie="session=good") == (200, "front for somebody")
 
 
-@pytest.mark.parametrize("login", ["refuses", "says yes"])
+@pytest.mark.parametrize("login", ["refuses", "refuses after 4 s", "says yes"])
 def test_a_red_deployment_with_the_same_login_leaves_the_name_open_only_when_the_login_refuses(lab, capfd, login) -> None:
     # arrange: the name is open, and the new version's back end is open past the proxy
     up, ports = lab
     opened = _stack({**_local(ports), "back": str(ports["back"])})
+    if login == "refuses after 4 s":
+        opened = opened.replace("KIND: login", "KIND: login\n      LATE: '4'")
     if login == "says yes":
         opened = opened.replace("KIND: login", "KIND: anybody")
     before = _ask()[0], _ask(cookie="session=good")[0]
 
     # act
-    with pytest.raises(portainer.PortainerError, match="is open on"):
+    with Watched() as somebody, pytest.raises(portainer.PortainerError, match="is open on"):
         up(_moved(ports), opened)
 
     # assert
     said = "".join(capfd.readouterr())
     assert before == (401, 200) and "what the name does now" in said
-    if login == "refuses":
+    if login != "says yes":
+        assert 200 not in {status for status, _ in somebody.got}
         assert (_ask()[0], _ask(cookie="session=good")[0]) == (401, 200)
     else:
         assert (_ask()[0], _ask(cookie="session=good")[0]) == (403, 403) and "says yes to somebody who has not signed in" in said
