@@ -77,7 +77,7 @@ from simplon.model import task, workflowschema
 from simplon.adapters import disk, docker, estates, pins
 from simplon.model.command import EnvValue, TaskCommand, param_value
 from simplon.manifest.load import Manifest
-from simplon.tasks import buildcopy, cachehandoff, handoff
+from simplon.tasks import buildcopy, cachehandoff, handoff, takeover
 
 #: The manifest section this module owns. A product that declares no section declares no workflows, and
 #: is told so rather than handed an empty report - "nothing declared" and "nothing wrong" are different
@@ -689,6 +689,9 @@ class Job:
     takes_cells: tuple[str, ...] = ()
     #: si#1321: one of the jobs that run a release's producers, each for its platforms (`handoff.Run.part`).
     part: bool = False
+    #: si#1436: what the job does where another run was taken over (`takeover.SKIPPED`, `takeover.ONLY`), "" where it does
+    #: not ask. Its `needs:` and `if:` are written once every job it needs is known (`takeover.behind`).
+    on_takeover: str = ""
 
 
 @dataclass(frozen=True)
@@ -2749,6 +2752,7 @@ def _cleanup_job(jobs: Sequence[Job], workflow: str) -> Job:
     machine = (hosted or plain or [Job(name="", runs_on="ubuntu-latest", steps=())])[0].runs_on
     return Job(name=cachehandoff.CLEANUP_JOB, runs_on=machine, steps=(), checkout=False, reap=False, prepared=True,
                note=cachehandoff.CLEANUP_NOTE,
+               on_takeover=takeover.SKIPPED if any(job.on_takeover for job in jobs) else "",
                extras={"needs": [job.name for job in jobs], "if": cachehandoff.CLEANUP_IF, "continue-on-error": True,
                        "permissions": {"actions": "write"}, "timeout-minutes": CLEANUP_TIMEOUT_MINUTES})
 
@@ -2916,6 +2920,8 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         _refuse_a_machine_without_the_start(job, where)
         starts = cipipeline.on_registry_host(start_image)
     extras = dict(_with_needs(_reading_packages(job, workflow_extras) if starts else job.extras, crossing.needs))
+    if job.on_takeover:
+        extras = takeover.behind(extras, job.on_takeover)
     copies = publishing and job.reap  # a job that starts no container (si#874) builds nothing in one
     if copies:
         _refuse_a_build_with_no_output(leaves, artifacts, where)

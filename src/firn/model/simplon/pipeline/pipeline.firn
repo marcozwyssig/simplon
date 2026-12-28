@@ -241,6 +241,13 @@ CatalogueTask typeOf firn.core.Class extends simplon.pipeline.Task {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
+  // si#1436: the task reads the history or the tags of the repository, so two commits of one content can get two
+  // verdicts; ci.yml runs it even where `ci: take_over:` took over another run. The catalogue's alone, as `permission`
+  // is; generated as `artifactschema.READS_HISTORY`. A product says it of a command with `ci: { after_take_over: true }`.
+  property reads_history typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
   // si#916: the token scopes the task's step needs beyond the `contents: read` every derived job has. A derived
   // promotion job carries them as its own `permissions:`; generated as `artifactschema.PERMISSIONS`.
   property permission typeOf firn.core.Composition {
@@ -513,6 +520,13 @@ CiVariant typeOf firn.core.Class extends simplon.pipeline.CiSection {
     range = simplon.pipeline.CiEnv
     subjectCardinality = 0..N
     objectCardinality = 0..1
+  }
+  // si#1436: `true` where the leaf reads more than the content of the commit (its history, the tags, the date), so the
+  // derived ci.yml runs it even where `ci: take_over:` took over another run. `CatalogueTask.reads_history` says the same
+  // of a task of the catalogue.
+  property after_take_over typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
   }
 }
 

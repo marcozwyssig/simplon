@@ -2977,7 +2977,7 @@ def _ci_leaf(ci: str):
     ("{ env: { K: 3.10 } }", r"`ci: env: K: 3.1`, which YAML read as a number"),
     ("{ env: { K: [a] } }", r"An env value is a scalar"),
     ('{ env: { K: "${{ secrets.K }}" } }', r"`ci: env: K` with a `\$\{\{` expression"),
-    ("{ envs: { K: v } }", r"`ci:` key envs\..* routes, env -"),
+    ("{ envs: { K: v } }", r"`ci:` key envs\..* routes, env, after_take_over -"),
 ])
 def test_a_routes_or_env_value_with_no_reading_is_refused(ci, match):
     with pytest.raises(ValueError, match=match):
