@@ -269,22 +269,8 @@ is a counted Exception, never a quiet override. `handwritten:` is folded into th
 The empty `exception:` is refused as the empty `handwritten:` was, and one that is no string (`true`, a list)
 as no sentence. A declining `exception:` (no `jobs:`) beside any key but `path:` is a diagnosis: nothing would
 read that key. The expression rules bind the kernel's own manifest, whose
-hand-off canary carried the first Exception until si#1119 retired it. How many Exceptions the reachable products hold is measured, not
-typed:
-
-{{< exception-sum.inline >}}
-{{- $census := index site.Data "workflow-census" -}}
-{{- if not $census -}}
-  {{- errorf "with-what/rules: src/site/data/workflow-census.json is missing or empty - run `simplon support workflows-census`" -}}
-{{- end -}}
-{{- $sum := index $census "counts" "exception" -}}
-{{- if eq $sum nil -}}
-  {{- errorf "with-what/rules: workflow-census.json carries no counts.exception - a sum that was not measured is not zero; rerun `simplon support workflows-census`" -}}
-{{- end -}}
-<p><strong>{{ $sum }}</strong> Exception(s) across {{ len $census.products }} reachable products,
-measured {{ $census.measured }} by <code>docs:workflows-census</code>; the table per product is on
-<a href="../workflows/">the workflows page</a>.</p>
-{{< /exception-sum.inline >}}
+hand-off canary carried the first Exception until si#1119 retired it. How many Exceptions the products of one owner
+hold, `docs:workflows-census` measures for that owner.
 
 si#1098 added an expression rule and four diagnoses with `cadence: tag` beside `skip:`, a leaf that no ci file
 runs and release.yml does. The expression rule refuses `cadence: tag` without `skip:`, on the ground `ci: false`

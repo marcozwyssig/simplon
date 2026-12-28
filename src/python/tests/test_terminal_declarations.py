@@ -29,6 +29,7 @@ import time
 import pytest
 
 from conftest import ROOT
+from freeport import free
 from simplon.adapters import tracker
 from simplon.kernel import run as run_module
 from simplon.tasks import gitops, imagefile
@@ -178,9 +179,7 @@ def ssh_remote(tmp_path):
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(where / "hostkey")], check=True)
     (where / "sshd_config").write_text(f"HostKey {where / 'hostkey'}\nListenAddress 127.0.0.1\n"
                                        f"PidFile {where / 'pid'}\nUsePAM no\n")
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    port = free()
     sshd = subprocess.Popen([_SSHD, "-D", "-e", "-f", str(where / "sshd_config"), "-p", str(port)],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

@@ -403,9 +403,6 @@ $ ./myctl.sh build wheel               # optional, but it fails faster than the 
 $ ./myctl.sh release tag v1.4.0        # the release
 ```
 
-simplon itself has one step before these: `./simplon.sh support workflows-census`, logged in to `gh` as the owner of the
-repositories. It renews the [table of workflows](../../with-what/workflows/), and the table is committed when it changed (si#1022).
-
 In a product that ships a Homebrew formula, the tasks `build:homebrew-formula`, `test:homebrew-formula`
 and `release:homebrew-tap` follow the tag, in that order and after the PyPI upload. The release workflow
 derives them (si#916): `release:homebrew-tap` gets a job of its own, the formula's build and test run in

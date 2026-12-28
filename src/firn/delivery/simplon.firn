@@ -711,17 +711,15 @@ The release check refuses a commit without a green ci.yml run. Typed in a checko
     run doctor typeOf TaskCommand {
       task = simplon.doctor
     }
-    // si#1022: the per-product table of derived, declared, exception and foreign workflows, written where the
-    // site's `with-what/workflows` page reads it. BY HAND, before each release, with the login of whoever does it (Marco,
-    // 2026-12-28). Rejected: a nightly job that opens a pull request, which needs a GitHub App on every repository.
-    // It reopens when a table out of date between two releases misled somebody.
+    // si#1022: the per-product table of derived, declared, exception and foreign workflows, by hand, for whoever runs it. It
+    // names private repositories, so it is written below `build/`, which git ignores, and is not published (Marco, 2026-12-28).
     run workflows-census typeOf TaskCommand {
       help = """Measure how each product's workflows are made
 
-Run it before each release, logged in to gh as the owner of the repositories, and commit the table when it changed. It only reads GitHub. When a repository cannot be read, it is red and the old table stays."""
+Run it logged in to gh as the owner of the repositories. The table is written to build/workflow-census.json and is not published. It only reads GitHub. When a repository cannot be read, it is red and the old table stays."""
       task = docs_workflows_census
       with output typeOf Value {
-        text = "src/site/data/workflow-census.json"
+        text = "build/workflow-census.json"
       }
     }
     // si#1399: before a release somebody runs it and decides which pin moves; nothing here moves one.

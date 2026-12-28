@@ -2460,8 +2460,8 @@ written here only with `exception: "<why no datum expresses this yet, with the t
 it the entry is refused where the workflows are generated (`support github workflows`, and every
 derivation that reads `workflows:`; `manifest.load` does not parse the section), naming the two ways out: the reason, or taking `jobs:` and `on:` out so the
 kernel derives the file. An empty `exception:` is refused too. The reason is printed on every
-`support github workflows` run, and `docs:workflows-census` counts the Exceptions of every reachable product,
-with the sum on [the rules page](../../with-what/rules/). An entry with `exception:` and no `jobs:` declines
+`support github workflows` run, and `docs:workflows-census` counts the Exceptions of every reachable
+product. An entry with `exception:` and no `jobs:` declines
 the file altogether: it is the product's own and is never written (the [file nobody owns](#--check-and-the-file-nobody-owns)).
 `handwritten:`, the word that declined a file before si#864, is refused by name: write `exception:` in its
 place.
@@ -2801,13 +2801,12 @@ declared on the task, so a catalogue task brings its own and a task of your own 
         workflows-census:
           task: "docs:workflows-census"
           token: app
-          with: { owner: marcozwyssig, output: src/site/data/workflow-census.json }
+          with: { owner: marcozwyssig, output: build/workflow-census.json }
           ci: { cadence: nightly }
   ```
 
-  simplon itself runs this one by hand before each release and not at night
-  ([why](../releasing/)). In a public repository a run's log is public too, so place a task that reads private
-  repositories in a job only where its output may be read by everybody.
+  simplon itself runs this one by hand, because its table names private repositories. In a public repository a run's log is public too, so
+  place a task that reads private repositories in a job only where its output may be read by everybody.
 
 Refused in `workflows: release:` beside the derived release:
 
