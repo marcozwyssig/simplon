@@ -676,31 +676,35 @@ def matrix_section(document: Mapping) -> dict:
     the environment's keys, and a key it states itself stands instead, as a whole. So no reader knows sites, and what a
     site is called in a record, a route or a workflow is what an environment of that name was always called.
     """
-    matrix = _written(document)
-    held = sites(document)
+    cd = document.get("cd") if isinstance(document, Mapping) else None
+    if not isinstance(cd, Mapping):
+        return {"default": None, "environments": None}
+    return {"default": cd.get("default"), "environments": _unfolded(cd.get("environments"))}
+
+
+def _unfolded(declared):
+    """The declared environments with each site in place of the environment that holds it; without one, `declared` itself."""
+    held = _sites_of(declared)
     if not held:
-        return matrix
+        return declared
     unfolded: dict[object, object] = {}
-    for name, spec in matrix["environments"].items():
+    for name, spec in declared.items():
         if str(name) not in held:
             unfolded[name] = spec
             continue
         common = {key: value for key, value in spec.items() if key != "sites"}
         unfolded.update({full: {**common, **own} for full, own in held[str(name)].items()})
-    return {**matrix, "environments": unfolded}
-
-
-def _written(document: Mapping) -> dict:
-    """The matrix's two keys as the manifest writes them, `sites:` included."""
-    cd = document.get("cd") if isinstance(document, Mapping) else None
-    if not isinstance(cd, Mapping):
-        return {"default": None, "environments": None}
-    return {"default": cd.get("default"), "environments": cd.get("environments")}
+    return unfolded
 
 
 def sites(document: Mapping) -> dict[str, dict[str, Mapping]]:
     """Per environment with `sites:` (si#1419) the full name of each site and the keys it states itself."""
-    declared = _written(document)["environments"]
+    cd = document.get("cd") if isinstance(document, Mapping) else None
+    return _sites_of(cd.get("environments")) if isinstance(cd, Mapping) else {}
+
+
+def _sites_of(declared) -> dict[str, dict[str, Mapping]]:
+    """`sites` of the declared environments. Refuses `sites:` that say nothing or two things."""
     if not isinstance(declared, Mapping):
         return {}
     names = {str(name) for name in declared}

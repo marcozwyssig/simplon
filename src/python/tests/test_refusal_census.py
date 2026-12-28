@@ -1014,10 +1014,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("environments", "parse_data", "is not a defined environment"): DIAGNOSIS,
     # si#1419, `sites:`. Nothing stands under it, a site is no mapping or has sites itself, two entries have one name,
     # and a default that names no environment to run in: no line could run on any of them.
-    ("environments", "sites", "must be a mapping of at least one site"): DIAGNOSIS,
-    ("environments", "sites", "must be a mapping of the keys it states itself"): DIAGNOSIS,
-    ("environments", "sites", "has `sites:` of its own"): DIAGNOSIS,
-    ("environments", "sites", "is both site"): DIAGNOSIS,
+    ("environments", "_sites_of", "must be a mapping of at least one site"): DIAGNOSIS,
+    ("environments", "_sites_of", "must be a mapping of the keys it states itself"): DIAGNOSIS,
+    ("environments", "_sites_of", "has `sites:` of its own"): DIAGNOSIS,
+    ("environments", "_sites_of", "is both site"): DIAGNOSIS,
     ("environments", "parse_data", "'cd: default': {several}"): DIAGNOSIS,
     # --- manifest.py -----------------------------------------------------------------------------
     ("task", "_split_impl", "impl must be 'module:function'"): DIAGNOSIS,
