@@ -22,5 +22,6 @@
 # kernel would list its OWN dev tools the same way.
 build
 pytest
+pytest-xdist  # `test suite` side by side (si#1435)
 
 # --- simplon-product-only deps ---

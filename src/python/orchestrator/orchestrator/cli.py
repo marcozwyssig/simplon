@@ -28,12 +28,13 @@ from pathlib import Path
 import typer
 
 from simplon import cli as simplon_cli
-from simplon.kernel import log
+from simplon.kernel import log, steps
 from simplon.kernel.product import StepFactoryContext
 from simplon.kernel.run import run
 
 from . import environments
 from . import paths
+from . import suiteworkers
 
 app = typer.Typer(add_completion=False, no_args_is_help=True,
                   help="Build, test and release simplon with itself, from this working tree.")
@@ -103,11 +104,19 @@ def test_suite() -> int:
     one. Moving pytest's basetemp into the tree was tried and rejected: it makes those thirteen pass and
     breaks four others that must run OUTSIDE a git repository (`init` outside a repo, the two
     self-ignoring caches, the unreadable-checkout guard), which is a worse trade on both routes at once.
+
+    SIDE BY SIDE since si#1435, in as many processes as `suiteworkers` finds room for. pytest-xdist hands out whole files;
+    what two files may not share is said at `conftest.pytest_collection_modifyitems`. `SIMPLON_MAX_PARALLEL=1` runs one after another,
+    without xdist.
     """
     # A passed test's directory goes at once, and one earlier run is kept: a runner whose /tmp is memory was full after a few runs.
     kept = ["-o", "tmp_path_retention_policy=failed", "-o", "tmp_path_retention_count=1"]
-    return run([sys.executable, "-m", "pytest", "-q", *kept, f"--alluredir={ALLURE_RESULTS}"], capture=False,
-               cwd=str(ROOT / "src" / "python" / "tests")).rc
+    workers = suiteworkers.count()
+    spread = ["-n", str(workers), "--dist", "loadfile", "--no-loadscope-reorder"] if workers > 1 else []
+    # The tests are about the kernel's own default, not about the number this run was given.
+    env = {steps.MAX_PARALLEL_ENV: ""} if steps.MAX_PARALLEL_ENV in os.environ else {}
+    return run([sys.executable, "-m", "pytest", "-q", *spread, *kept, f"--alluredir={ALLURE_RESULTS}"], capture=False,
+               cwd=str(ROOT / "src" / "python" / "tests"), env=env).rc
 
 
 def doctor() -> int:

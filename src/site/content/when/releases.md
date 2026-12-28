@@ -42,6 +42,8 @@ This is M4.7.
   updated by the same command. `support environments` says which keys a site states itself,
   and which protection of its environment it lost by that.
 
+**Also in this release:** simplon's own test suite runs its tests in several processes side by side (si#1435).
+
 ## 0.97.0
 
 This is M4.5 (work across repositories).
