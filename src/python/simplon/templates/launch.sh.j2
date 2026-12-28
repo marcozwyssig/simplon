@@ -76,6 +76,19 @@ _install_due() {
     fi
 }
 
+# WITH A LOCK AN INSTALL STARTS FROM NOTHING (si#1403), so that what stands in $1 is what the lock names. The rest of the
+# arguments is the command that asks first: {{ hashed }} means that this very lock was installed there (.deps-hashed holds a copy of it),
+# only the files are newer, and the stamp has its new time; 0 means make room; all else said why nothing is touched.
+_make_room() {
+    local place="$1" rc=0
+    shift
+    "$@" || rc=$?
+    [ "$rc" -ne {{ hashed }} ] || return 0
+    [ "$rc" -eq 0 ] || exit "$rc"
+    rm -f "$place/.deps-hashed"
+    rm -rf "$place"
+}
+
 # WHERE THE ORCHESTRATOR IS EXPECTED, checked before anything is provisioned. LAUNCH_ORCH_DIR is a
 # PARAMETER (#4), so pointing it at nothing is an ordinary mistake and not a hypothetical: a
 # half-finished move, a partial checkout, a value edited by hand. Measured with this check removed
@@ -439,9 +452,13 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     # THE PRODUCT'S DEPENDENCIES, installed on the same condition the venv route uses: only when
     # requirements.txt or its lock is newer than the last successful install. The stamp is on the host side of
     # the mount, so this comparison costs no container at all on the normal run.
+    if [ -f "$LOCK" ] && [ -e "$CDEPS" ] && _install_due "$CDEPS"; then
+        # What the image itself brings is there either way.
+        _make_room "$CDEPS" "${DOCKER_RUN[@]}" --name "$(_launch_name)" "$KERNEL_IMAGE" \
+            python -I -c "{{ locked }}" /src/build/container/python "$LAUNCH_PRODUCT" \
+            "$ORCH_IN_SRC/requirements.txt" "$ORCH_IN_SRC/{{ lock }}" "$WRITES_LOCK"
+    fi
     if _install_due "$CDEPS"; then
-        # Into an empty directory when there is a lock (si#1403). What the image itself brings is there either way.
-        if [ -f "$LOCK" ]; then rm -rf "$CDEPS"; fi
         rm -f "$CDEPS/.deps-stamp" "$CDEPS/.deps-hashed"
         mkdir -p "$CDEPS"
         # IN THE BACKGROUND, WITH A TRAP THAT HANDS THE SIGNAL ON (si#416). In the foreground, measured: a
@@ -474,6 +491,7 @@ if [ "$DELIVERY_ROUTE" = container ]; then
             python -I -c "{{ userbase_check }}" /src/build/container/python \
                 "${REQ#"$ROOT/"}" "${LAUNCH_IMAGE_PIN#"$ROOT/"}" "$LAUNCH_PRODUCT" || exit 2
         touch "$CDEPS/$_how"
+        [ "$_how" = .deps-stamp ] || cp "$LOCK" "$CDEPS/$_how"
     fi
 
     # -u for the reason the venv route gives: unbuffered, so streamed output stays live and correctly
@@ -526,11 +544,8 @@ _venv_is_whole() {
     [ -n "$interpreter" ] && [ -x "$interpreter" ] && [ "${interpreter%/*}" -ef "$VENV/bin" ]
 }
 
-# WITH A LOCK THE INSTALL STARTS FROM NO VENV (si#1403), so that what stands in it is what the lock names. First the lock is
-# asked whether it fits: when it does not, the run ends here and the venv stays as it is.
 if [ -f "$LOCK" ] && _install_due "$VENV"; then
-    "${PIP_ENV[@]}" python3 -I -c "{{ locked }}" "" "$LAUNCH_PRODUCT" "$REQ" "$LOCK" "$WRITES_LOCK" || exit 1
-    rm -rf "$VENV"
+    _make_room "$VENV" "${PIP_ENV[@]}" python3 -I -c "{{ locked }}" "$VENV" "$LAUNCH_PRODUCT" "$REQ" "$LOCK" "$WRITES_LOCK"
 fi
 
 # Create the venv on first use, and REBUILD it when it is broken. The condition is
@@ -545,6 +560,7 @@ if ! _venv_is_whole; then
             "$LAUNCH_PRODUCT" "$VENV" "$(_pip_interpreter || true)" >&2
         printf '%s: missing or outside %s/bin); rebuilding it\n' "$LAUNCH_PRODUCT" "$VENV" >&2
     fi
+    rm -f "$VENV/.deps-hashed"
     rm -rf "$VENV"
 
     # python3 has to be able to CREATE a venv, which is not the same as being
@@ -638,6 +654,7 @@ if _install_due "$VENV"; then
         _how=.deps-hashed
     }
     touch "$VENV/$_how"
+    [ "$_how" = .deps-stamp ] || cp "$LOCK" "$VENV/$_how"
     # The environment was just set up, so the kernel installs the Claude Code plugins of the
     # `claude` toolchain before it runs the command (si#525), unless the manifest says
     # `claude: { auto_install: false }` (si#583). Only here, not on every launch (+1.4 s,

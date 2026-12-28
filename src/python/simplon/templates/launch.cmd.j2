@@ -214,19 +214,38 @@ rem Two stamps, si#1403: .deps-hashed for an install by the lock, .deps-stamp fo
 rem launcher knows. The two bars after the check mean "not 0": `if errorlevel 1` would let the negative code of a crash
 rem pass for an install that is not due.
 python -c "{{ deps_due }}" "%CDEPS%" "%REQ%" "%LOCK%" 2>nul || (
-    rem si#1403: into an empty directory when there is a lock. What the image itself brings is there either way.
-    if exist "%LOCK%" if exist "%CDEPS%" rmdir /s /q "%CDEPS%"
-    del /q "%CDEPS%\.deps-stamp" "%CDEPS%\.deps-hashed" 2>nul
-    set "LAUNCH_HOW=.deps-stamp"
-    if not exist "%CDEPS%" mkdir "%CDEPS%"
-    docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "{{ locked }}" "{{ pip_index }}" "{{ product }}" "%ORCH_IN_SRC%/requirements.txt" "%ORCH_IN_SRC%/{{ lock }}" "%WRITES_LOCK%" pip install --user -q --disable-pip-version-check --root-user-action=ignore --no-warn-script-location || (
-        if errorlevel {{ hashed_and_one }} exit /b 1
-        if not errorlevel {{ hashed }} exit /b 1
-        set "LAUNCH_HOW=.deps-hashed"
+    rem si#1403: with a lock into an empty directory, so that what stands there is what the lock names; what the image itself
+    rem brings is there either way. Asked first: {{ hashed }} means that this very lock was installed there and only the files are
+    rem newer, so nothing is to do; 0 means make room; all else said why nothing is touched.
+    set "LAUNCH_ROOM=1"
+    if exist "%LOCK%" if exist "%CDEPS%" (
+        docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "{{ locked }}" /src/build/container/python "{{ product }}" "%ORCH_IN_SRC%/requirements.txt" "%ORCH_IN_SRC%/{{ lock }}" "%WRITES_LOCK%" || (
+            if errorlevel {{ hashed_and_one }} exit /b 1
+            if not errorlevel {{ hashed }} exit /b 1
+            set "LAUNCH_ROOM="
+        )
     )
-    rem si#366: a simplon the install put over the image's own would run instead of it, silently.
-    docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "{{ userbase_check }}" /src/build/container/python "{{ orch_dir_win }}\requirements.txt" "deploy\image\image.pin" "{{ product }}" || exit /b 2
-    docker run %DOCKER_ARGS% %DOCKER_ENV% -e LAUNCH_HOW "%KERNEL_IMAGE%" python -c "import pathlib,os; pathlib.Path('/src/build/container/python',os.environ['LAUNCH_HOW']).touch()" || exit /b 1
+    if defined LAUNCH_ROOM (
+        if exist "%LOCK%" (
+            del /q "%CDEPS%\.deps-hashed" 2>nul
+            if exist "%CDEPS%" rmdir /s /q "%CDEPS%"
+            if exist "%CDEPS%" (
+                >&2 echo {{ product }}: %CDEPS% cannot be removed whole: a file in it may be in use. Close what uses it and run again.
+                exit /b 1
+            )
+        )
+        del /q "%CDEPS%\.deps-stamp" "%CDEPS%\.deps-hashed" 2>nul
+        set "LAUNCH_HOW=.deps-stamp"
+        if not exist "%CDEPS%" mkdir "%CDEPS%"
+        docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "{{ locked }}" "{{ pip_index }}" "{{ product }}" "%ORCH_IN_SRC%/requirements.txt" "%ORCH_IN_SRC%/{{ lock }}" "%WRITES_LOCK%" pip install --user -q --disable-pip-version-check --root-user-action=ignore --no-warn-script-location || (
+            if errorlevel {{ hashed_and_one }} exit /b 1
+            if not errorlevel {{ hashed }} exit /b 1
+            set "LAUNCH_HOW=.deps-hashed"
+        )
+        rem si#366: a simplon the install put over the image's own would run instead of it, silently.
+        docker run %DOCKER_ARGS% %DOCKER_ENV% "%KERNEL_IMAGE%" python -I -c "{{ userbase_check }}" /src/build/container/python "{{ orch_dir_win }}\requirements.txt" "deploy\image\image.pin" "{{ product }}" || exit /b 2
+        docker run %DOCKER_ARGS% %DOCKER_ENV% -e LAUNCH_HOW "%KERNEL_IMAGE%" python -c "import pathlib,os,sys; k=pathlib.Path(sys.argv[1]); pathlib.Path('/src/build/container/python',os.environ['LAUNCH_HOW']).write_bytes(k.read_bytes() if k.is_file() else b'')" "%ORCH_IN_SRC%/{{ lock }}" || exit /b 1
+    )
 )
 
 docker run %DOCKER_ARGS% %DOCKER_ENV% %DOCKER_PASS% "%KERNEL_IMAGE%" python -u -m %LAUNCH_MODULE% %* & exit /b
@@ -269,12 +288,24 @@ if errorlevel 1 (
     exit /b 1
 )
 
-rem WITH A LOCK THE INSTALL STARTS FROM NO VENV (si#1403), so that what stands in it is what the lock names. First the
-rem lock is asked whether it fits: when it does not, the run ends here and the venv stays as it is.
+rem WITH A LOCK THE INSTALL STARTS FROM NO VENV (si#1403), so that what stands in it is what the lock names. Asked
+rem first, as on the container route above: {{ hashed }} keeps the venv, 0 makes room, all else ends the run and touches nothing.
 if exist "%LOCK%" (
     python -c "{{ deps_due }}" "%VENV%" "%REQ%" "%LOCK%" || (
-        python -I -c "{{ locked }}" "" "{{ product }}" "%REQ%" "%LOCK%" "%WRITES_LOCK%" || exit /b 1
-        if exist "%VENV%" rmdir /s /q "%VENV%"
+        set "LAUNCH_ROOM=1"
+        python -I -c "{{ locked }}" "%VENV%" "{{ product }}" "%REQ%" "%LOCK%" "%WRITES_LOCK%" || (
+            if errorlevel {{ hashed_and_one }} exit /b 1
+            if not errorlevel {{ hashed }} exit /b 1
+            set "LAUNCH_ROOM="
+        )
+        if defined LAUNCH_ROOM (
+            del /q "%VENV%\.deps-hashed" 2>nul
+            if exist "%VENV%" rmdir /s /q "%VENV%"
+            if exist "%VENV%" (
+                >&2 echo {{ product }}: %VENV% cannot be removed whole: a file in it may be in use. Close what uses it and run again.
+                exit /b 1
+            )
+        )
     )
 )
 
@@ -312,7 +343,12 @@ exit /b 1
 >&2 echo {{ product }}: rebuilding %VENV%
 
 :venv_build
+del /q "%VENV%\.deps-hashed" 2>nul
 if exist "%VENV%" rmdir /s /q "%VENV%"
+if exist "%VENV%" (
+    >&2 echo {{ product }}: %VENV% cannot be removed whole: a file in it may be in use. Close what uses it and run again.
+    exit /b 1
+)
 python -m venv "%VENV%"
 if not exist "%VPIP%" (
     >&2 echo {{ product }}: could not provision pip into %VENV%. Check that this Python
@@ -348,7 +384,7 @@ python -c "{{ deps_due }}" "%VENV%" "%REQ%" "%LOCK%" || (
         if not errorlevel {{ hashed }} exit /b 1
         set "LAUNCH_HOW=.deps-hashed"
     )
-    python -c "import os,pathlib,sys; pathlib.Path(sys.argv[1],os.environ['LAUNCH_HOW']).touch()" "%VENV%" || exit /b 1
+    python -c "import os,pathlib,sys; k=pathlib.Path(sys.argv[2]); pathlib.Path(sys.argv[1],os.environ['LAUNCH_HOW']).write_bytes(k.read_bytes() if k.is_file() else b'')" "%VENV%" "%LOCK%" || exit /b 1
     endlocal
 )
 

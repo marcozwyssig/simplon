@@ -268,6 +268,9 @@ DEPS_DUE = (
 #: What `LOCKED` ends with when every package was installed by checksum; 0 is an install by version.
 HASHED = 10
 
+#: The oldest Python a lock is for, which is the oldest simplon runs under.
+OLDEST = tuple(int(part) for part in pythonlock.PYTHONS[0].split("."))
+
 #: THE PRODUCT'S PACKAGES, BY CHECKSUM WHEN THE CHECKOUT NAMES THEM (si#1403), on both routes and before there is a kernel.
 #: No lock: one sentence and pip as before, and only here, where something is installed, so not in every command. A lock whose
 #: `# read` lines (`pythonlock.digest`) are not the files of this checkout installs nothing. `support launchers` alone gets
@@ -276,8 +279,9 @@ HASHED = 10
 #: a stamp of its own, both go before either starts, and one by version, by an older launcher too, makes the next one due. The
 #: second pip puts in what has no checksum, a tree of the checkout; `--no-index` holds it to that, so a package the lock
 #: forgot is red. Same constraints as USERBASE_CHECK. argv: `PIP_INDEX`, product, requirements.txt, the lock, '1' for `support
-#: launchers`, and pip's own command as far as its options; without a command it only says whether the lock fits, so that the
-#: place is emptied after that and not before.
+#: launchers`, and pip's own command as far as its options. WITHOUT A COMMAND IT IS ASKED BEFORE THE PLACE IS EMPTIED, and the
+#: first argument is that place: HASHED when the lock fits and is, byte for byte, the one in the place's `.deps-hashed`, whose
+#: time it renews; 0 when the place has to be made new; 1, with the reason, for a lock that does not fit or a Python too old.
 LOCKED = (
     "import hashlib,os,signal,subprocess,sys; from pathlib import Path as P; signal.signal(2,signal.SIG_DFL); "
     "through,prod,req,lock,writes=sys.argv[1:6]; cmd=sys.argv[6:]; again='./'+prod+'.sh support launchers'; "
@@ -292,6 +296,14 @@ LOCKED = (
     "if there else []; off=[at(p) for s,p in read if not own(at(p))==s] if read else [req]; "
     "there and off and not writes and (tell(lock+' was not written for '+off[0]+' as it is now, so nothing is installed. Run '"
     "+again+', which writes it again, look at what changed, and commit both'),sys.exit(1)); "
+    "mark=lambda n: os.path.join(through,n); "
+    "cmd or off or os.path.isfile(mark('.deps-stamp')) or not os.path.isfile(mark('.deps-hashed')) "
+    "or not P(mark('.deps-hashed')).read_bytes()==P(lock).read_bytes() "
+    f"or (os.utime(mark('.deps-hashed')),sys.exit({HASHED})); "
+    f"cmd or min(sys.version_info[:2],{OLDEST})=={OLDEST} or (tell(sys.executable+' is '"
+    "+'.'.join(str(n) for n in sys.version_info[:2])+', and simplon needs Python "
+    f"{'.'.join(map(str, OLDEST))} or newer, so no new environment is made and nothing was removed. Put a newer one first on "
+    "PATH'),sys.exit(1)); "
     "cmd or sys.exit(0); "
     "there or tell('there is no '+lock+', so pip installs by version and not by checksum. '+again+' writes it; commit it'); "
     "there and off and tell(lock+' was not written for '+off[0]+' as it is now, so this one command runs with packages "

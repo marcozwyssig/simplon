@@ -171,6 +171,89 @@ def test_a_pin_that_moved_alone_installs_nothing_and_support_launchers_is_the_wa
     assert (after.returncode, after.stdout, after.stderr) == (0, "ran help with aa 2.0\n", "")
 
 
+def _aged(root, what):
+    """The files of a switch to another branch and back, or an environment brought back from an older run."""
+    if what == "switched":
+        for name in ("requirements.txt", "requirements.lock"):
+            _newer(root, name)
+    else:
+        os.utime(root / BLOCK / ".venv/.deps-hashed", (1, 1))
+
+
+@pytest.mark.parametrize("what", ["switched", "restored"])
+def test_an_environment_made_by_the_same_lock_is_kept_and_needs_no_index(index, few, product, what):
+    # arrange
+    _write_lock(product)
+    assert _run(product, "help").returncode == 0
+    (product / BLOCK / ".venv/mine").touch()
+    _aged(product, what)
+    index.down = True
+    index.asked.clear()
+
+    # act
+    done = _run(product, "help")
+
+    # assert: and the stamp is as new as the files, so the next run does not ask again
+    assert (done.returncode, done.stdout, done.stderr) == (0, "ran help with aa 1.0\n", "")
+    assert index.asked == [] and (product / BLOCK / ".venv/mine").exists()
+    stamp = (product / BLOCK / ".venv/.deps-hashed").stat().st_mtime
+    assert all(stamp >= (product / BLOCK / name).stat().st_mtime for name in ("requirements.txt", "requirements.lock"))
+
+
+def _with(tools: Path, name: str, text: str) -> str:
+    """A PATH on which `name` is this script first."""
+    tools.mkdir()
+    (tools / name).write_text(text, encoding="utf-8")
+    (tools / name).chmod(0o755)
+    return f"{tools}:{os.environ['PATH']}"
+
+
+def test_a_python_too_old_for_simplon_is_said_and_the_environment_stays(index, few, product):
+    # arrange: another lock is due, and python3 says of itself that it is 3.9
+    _write_lock(product)
+    assert _run(product, "help").returncode == 0
+    _ask(product, "simplon==9.0\naa==2.0\n")
+    _write_lock(product)
+    path = _with(product / "tools", "python3", f"""#!/bin/bash
+if [ "$1 $2" = "-I -c" ]; then code=$3; shift 3; exec {shutil.which("python3")} -I -c "import sys; sys.version_info=(3,9,2); $code" "$@"; fi
+exec {shutil.which("python3")} "$@"
+""")
+
+    # act
+    done = _run(product, "help", PATH=path)
+
+    # assert
+    assert done.returncode == 1 and "is 3.9" in done.stderr and "3.11 or newer" in done.stderr
+    assert "HERE = '1.0'" in _aa(product).read_text(encoding="utf-8") and _stamps(product) == [".deps-hashed"]
+
+
+def test_an_environment_that_could_not_be_removed_whole_is_due_again(index, few, product):
+    # arrange
+    _write_lock(product)
+    assert _run(product, "help").returncode == 0
+    lock = product / BLOCK / "requirements.lock"
+    before = lock.read_bytes()
+    _ask(product, "simplon==9.0\naa==2.0\n")
+    _write_lock(product)
+    path = _with(product / "tools", "rm", f"""#!/bin/sh
+[ "$1" != -rf ] || exit 1
+exec {shutil.which("rm")} "$@"
+""")
+
+    # act
+    stopped = _run(product, "help", PATH=path)
+    stamps = _stamps(product)
+    _ask(product, "simplon==9.0\naa==1.0\n")
+    lock.write_bytes(before)
+    (product / BLOCK / ".venv/mine").touch()
+    after = _run(product, "help")
+
+    # assert
+    assert stopped.returncode == 1 and stamps == []
+    assert (after.returncode, after.stdout) == (0, "ran help with aa 1.0\n")
+    assert not (product / BLOCK / ".venv/mine").exists()
+
+
 @pytest.mark.parametrize("ends", ["whole", "half way"])
 def test_after_an_install_by_version_the_next_one_with_a_lock_is_by_checksum(index, few, product, ends):
     # arrange: by checksum; then the lock is away for one install by version, which brings another aa; then it is back as it was
@@ -305,6 +388,9 @@ def test_the_container_route_installs_by_the_same_file(tmp_path, few):
     (block / "left").touch()
     assert pythonlock.bring_up_to_date(name, tmp_path, BLOCK, check=False, typed="x") == 0
     hashed, hashed_stamps, left = launch(), stamps(), (block / "left").exists()
+    (block / "kept").touch()
+    os.utime(block / ".deps-hashed", (1, 1))
+    again, kept = launch(), (block / "kept").exists()
     text = lock.read_text(encoding="utf-8")
     start = text.index("sha256:") + len("sha256:")
     lock.write_text(text[:start] + "0" * 64 + text[start + 64:], encoding="utf-8")
@@ -315,6 +401,7 @@ def test_the_container_route_installs_by_the_same_file(tmp_path, few):
     assert hashed.returncode == 0 and hashed.stderr == "", hashed.stderr
     assert "ran with /src/build/container/python/" in plain.stdout and hashed.stdout == plain.stdout
     assert (plain_stamps, hashed_stamps, left) == ([".deps-stamp"], [".deps-hashed"], False)
+    assert again.returncode == 0 and again.stdout == plain.stdout and kept
     assert stopped.returncode == 1 and stopped.stdout == "" and "iniconfig==2.1.0 from" in stopped.stderr
     assert "has other bytes than" in stopped.stderr and stamps() == []
 

@@ -421,10 +421,10 @@ def test_a_one_line_program_survives_both_shells(code):
 
 def test_every_pip_of_the_launchers_goes_through_the_rule():
     # act: the code of both launchers, continued lines joined
-    lines = [line for text in _launchers() for line in text.replace("\\\n", " ").splitlines()
+    lines = [line.replace(launchers.LOCKED, "") for text in _launchers() for line in text.replace("\\\n", " ").splitlines()
              if not line.lstrip().startswith(("#", "rem "))]
     pips = [line for line in lines if " install " in line and "pip" in line.lower() and "apt" not in line
-            and "printf" not in line and '"" "$LAUNCH_PRODUCT"' not in line and '"" "democtl"' not in line]  # asks the lock alone
+            and "printf" not in line]
 
     # assert: venv and container, sh and cmd
     assert len(pips) == 4

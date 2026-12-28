@@ -260,3 +260,30 @@ def test_both_launchers_agree_on_when_an_install_is_due(tmp_path, lock, stamps, 
 
     # assert
     assert (batch, bash) == (int(due), int(due))
+
+
+def test_a_directory_that_could_not_be_removed_ends_the_run(tmp_path):
+    """Text only. Windows keeps a file that is in use, and `rmdir` says so in its words and goes on."""
+    # arrange
+    lines = _cmd(tmp_path)
+    removed = [i for i, line in enumerate(lines) if "rmdir" in line and not line.startswith("rem")]
+
+    # assert: the stamp goes first, and what is still there after it stops the run
+    assert sorted(lines[at].split("rmdir /s /q ")[1] for at in removed) == ['"%CDEPS%"', '"%VENV%"', '"%VENV%"']
+    for at in removed:
+        place = lines[at].split("rmdir /s /q ")[1]
+        assert lines[at - 1].startswith(f"del /q {place[:-1]}\\.deps-hashed\"")
+        assert lines[at + 1] == f"if exist {place} (" and "cannot be removed" in lines[at + 2]
+        assert lines[at + 3:at + 5] == ["exit /b 1", ")"]
+
+
+def test_the_stamp_goes_before_the_directory_on_every_route():
+    # act
+    lines = [line.strip() for line in bootstrap._render_launcher("demo", "launch.sh.j2", "deploy/orchestrator").splitlines()]
+    removed = [i for i, line in enumerate(lines) if line.startswith("rm -rf")]
+
+    # assert
+    assert len(removed) == 2
+    for at in removed:
+        place = lines[at].removeprefix("rm -rf ").strip('"')
+        assert lines[at - 1] == f'rm -f "{place}/.deps-hashed"'
