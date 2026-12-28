@@ -96,6 +96,54 @@ vcs_submodules typeOf simplon.pipeline.CatalogueTask {
   unattended = true
 }
 
+// si#1190: a library's newest release, brought in through a pull request. It may write to the repository, so a derived
+// workflow runs it in a job of its own (`cipipeline.opens_pull_requests`), and only on a cadence. `vcs:`, because a
+// `support:` coordinate could not stand under `ci build` or `ci test`, where a cadence workflow takes its leaves from.
+// OFFERED, NOT PLACED: a product gets the write scopes by placing it, and by nothing else.
+vcs_maven_pin typeOf simplon.pipeline.CatalogueTask {
+  key = "vcs:maven-pin"
+  body = "simplon.tasks.mavenpin:bump"
+  help = "Open a pull request that pins a library's newest release"
+  details = "Changes one line of gradle/libs.versions.toml on a branch from main and dispatches CI on it. A pull request that is still open is updated. It merges nothing."
+  unattended = true
+  publishes = true
+  token = "github"
+  permission contents typeOf simplon.pipeline.TaskPermission {
+    scope = "contents"
+    access = "write"
+    reason = "it pushes the branch with the run's GITHUB_TOKEN"
+  }
+  permission pull_requests typeOf simplon.pipeline.TaskPermission {
+    scope = "pull-requests"
+    access = "write"
+    reason = "it opens the pull request"
+  }
+  permission actions typeOf simplon.pipeline.TaskPermission {
+    scope = "actions"
+    access = "write"
+    reason = "it dispatches the CI workflow on the branch, which a push with this token does not start"
+  }
+  permission packages typeOf simplon.pipeline.TaskPermission {
+    scope = "packages"
+    access = "read"
+    reason = "it asks GitHub's Maven registry for the library's versions"
+  }
+  params p_pin typeOf simplon.pipeline.TaskParam {
+    key = "pin"
+    required = true
+    help = "the key below `[versions]` that holds the library's version"
+  }
+  params p_registry typeOf simplon.pipeline.TaskParam {
+    key = "registry"
+    required = true
+    help = "where the library is published: maven.pkg.github.com/<owner>/<repo>"
+  }
+  params p_dry_run typeOf simplon.pipeline.TaskParam {
+    key = "dry_run"
+    help = "name the newest release, judged on this checkout; change, push and open nothing"
+  }
+}
+
 // --- runner: what a CI host needs (si#1194) ----------------------------------------------------------
 // The six tasks below were `support:ci-*` until si#1194 (Marco 2026-12-14) gave them their own namespace,
 // so that the coordinate and the command say the same thing: groups.firn declares `support runner`, with

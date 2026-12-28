@@ -72,8 +72,13 @@ an argument.
 | kind | today | what it costs a product |
 | --- | --- | --- |
 | diagnosis | 734 | nothing - the declaration had no working meaning |
-| expression rule | 106 | something it could otherwise have said |
-| **all load-time refusals** | **840** | |
+| expression rule | 107 | something it could otherwise have said |
+| **all load-time refusals** | **841** | |
+
+si#1190 added one expression rule: a command that opens pull requests runs on a `cadence:` and nowhere else in CI. `ci.yml` and a gate run
+the code of a pull request, and what that opened would come from code nobody merged; a `ci: prepare:` command runs in every job.
+**Rejected:** letting it run on `main` alone, which is a second condition in one file for a wish no product has; the first one that has it
+reopens this.
 
 si#1409 added five diagnoses and two expression rules around a carrier's `proxmox: firewall:`. The diagnoses: a rule without ports or without a network
 Proxmox takes. The expression rules: a key a rule does not take, and a firewall that lets nobody in at port 22 or 9443 of a carrier the
@@ -761,7 +766,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 92 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 93 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 14 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
@@ -785,7 +790,7 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **126** coordinates and its own tree places
+rule is asked what it was actually handed. The catalogue holds **127** coordinates and its own tree places
 **20** of them; those 20 are the platform's half - in the merged tree because the catalogue put them there,
 not because this product asked - and all 20 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown

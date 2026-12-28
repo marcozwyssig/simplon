@@ -1890,6 +1890,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # each (one with a secret of its own is let stand); a member of the release with an axis or a machine of its own, an
     # aggregate or a leaf, ran once in the release's job. No reachable release plans one (measured 2026-12-23).
     ("cipipeline", "_refuse_publishing_in_cells", "so it would fail in every cell"): DIAGNOSIS,
+    # si#1190: EXPRESSION - a pull request per push would work, but its content would come from code nobody merged
+    ("cipipeline", "_refuse_opening", "opens pull requests, and"): EXPRESSION,
     ("releasepipeline", "refuse_what_folds", "so it would run once and not on each of them"): DIAGNOSIS,
     ("releasepipeline", "refuse_what_folds", "would not run on that one"): DIAGNOSIS,
     # si#1286: a release per platform. Two rules cost a statement that could have worked, a second release in one
@@ -2516,6 +2518,8 @@ REACH: dict[tuple[str, str, str], str] = {
     # si#1167: MERGED - `gates` walks every aggregate of the merged tree's `ci build` and `ci test` groups, the
     # catalogue's placements included.
     ("cipipeline", "_refuse_publishing_member", "only the release publishes"): REACH_MERGED,
+    # si#1190: MERGED - `select` and `gates` walk every leaf of the merged tree's `ci build` and `ci test` groups.
+    ("cipipeline", "_refuse_opening", "opens pull requests, and"): REACH_MERGED,
     # si#1058: MERGED - `_ci_skip` is handed every placed command's spec, the catalogue's too, which is why the rule
     # sits there and not in `_ci_gate` (handed only the product's aggregates).
     ("load", "_ci_skip", "with no `label:`: only opening and"): REACH_MERGED,

@@ -22,10 +22,7 @@ It replaces simplon's own `push-pin` and the two `run:` steps around it in the h
 from __future__ import annotations
 
 import json
-import os
 import shlex
-import shutil
-import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -39,16 +36,13 @@ from simplon.kernel.run import run
 from simplon.manifest import artifactsection, context
 from simplon.manifest.context import TaskRefused
 from simplon.model import artifactschema
-from simplon.tasks import gitops
+from simplon.tasks import changepr, gitops
 from simplon.tasks import release as release_rules
 
 COORDINATE = "release:pin-pr"
 ARTIFACTS = "artifacts"
 #: The repin command edits a file or two; one that hangs is no verdict.
 REPIN_TIMEOUT_S = 300
-#: The identity the pin commit is made with: the Actions bot's, as the hand-written step made it.
-BOT_NAME = "github-actions[bot]"
-BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 
 
 def open_pr(record: str = "", repin: Sequence[str] | str = (), tag: str = "", workflow: str = "",
@@ -75,78 +69,41 @@ def open_pr(record: str = "", repin: Sequence[str] | str = (), tag: str = "", wo
         log.error(f"{path.relative_to(ctx.root)} is the record of a rehearsal ({ref}, no digest), so there is "
                   f"nothing published to pin; run `release:image` for real first")
         return 1
-    gitops.configure(ctx.root)
-    fetched = gitops.git(ctx.root, "fetch", "--quiet", "origin", base, remote=True)
-    if not fetched.ok:
-        log.error(f"could not fetch {base} from origin (rc {fetched.rc}): {fetched.err.strip()}")
-        return 1
-    tree = Path(tempfile.mkdtemp(prefix="pin-pr-"))
     try:
-        return _pin(ctx.root, tree, argv, ref, digest, branch, base, workflow)
-    finally:
-        gitops.git(ctx.root, "worktree", "remove", "--force", str(tree))
-        shutil.rmtree(tree, ignore_errors=True)
-
-
-def _pin(root: Path, tree: Path, argv: list[str], ref: str, digest: str, branch: str, base: str,
-         workflow: str) -> int:
-    """Steps 2 to 6 in the worktree `tree`."""
-    made = gitops.git(root, "worktree", "add", "--force", "-B", branch, str(tree), f"origin/{base}")
-    if not made.ok:
-        log.error(f"could not make {branch} from origin/{base} (rc {made.rc}): {made.err.strip()}")
+        with changepr.worktree(ctx.root, branch, base) as tree:
+            return _pin(tree, argv, ref, digest, branch, base, workflow)
+    except TaskRefused as refused:
+        log.error(str(refused))
         return 1
+
+
+def _pin(tree: Path, argv: list[str], ref: str, digest: str, branch: str, base: str, workflow: str) -> int:
+    """Steps 3 to 6 in the worktree `tree`."""
     repinned = run([*argv, ref, digest], cwd=str(tree), timeout=REPIN_TIMEOUT_S, terminal=False)
     for said in (repinned.out, repinned.err):
         if said.strip():
             print(said.rstrip(), flush=True)
     if not repinned.ok:
-        log.error(f"`{shlex.join(argv)}` failed (rc {repinned.rc}; what it said is above), so the pin was not moved "
-                  f"to {ref}")
-        return 1
-    changed = gitops.git(tree, "status", "--porcelain")
-    if not changed.ok:
-        log.error(f"could not read the pin branch's tree (rc {changed.rc}): {changed.err.strip()}")
-        return 1
-    if not changed.out.strip():
+        raise TaskRefused(f"`{shlex.join(argv)}` failed (rc {repinned.rc}; what it said is above), so the pin was not moved "
+                          f"to {ref}")
+    run_id = changepr.run_id()
+    if not changepr.commit(tree, f"chore: pin {ref}", f"Published and read back by release run {run_id}: {digest}."):
         log.ok(f"origin/{base} already pins {ref}: the repin command changed nothing, so no pull request")
-        _summary(f"- **pin**: `{ref}` published; `{base}` already pins it, so no pull request.")
+        changepr.summary(f"- **pin**: `{ref}` published; `{base}` already pins it, so no pull request.")
         return 0
-    run_id = os.environ.get("GITHUB_RUN_ID", "") or "(by hand)"
-    for args in (("add", "--all"),
-                 ("-c", f"user.name={BOT_NAME}", "-c", f"user.email={BOT_EMAIL}", "commit", "--quiet",
-                  "-m", f"chore: pin {ref}", "-m", f"Published and read back by release run {run_id}: {digest}.")):
-        done = gitops.git(tree, *args)
-        if not done.ok:
-            log.error(f"git {args[-1] if args[0] == 'add' else 'commit'} on {branch} failed (rc {done.rc}): "
-                      f"{done.err.strip()}")
-            return 1
-    # The worktree shares the repository's refs, so the branch is pushed from the checkout `configure` named.
-    pushed = gitops.push_branch(branch, force=True)
-    if not pushed.ok:
-        log.error(f"could not push {branch} to origin (rc {pushed.rc}): {pushed.err.strip()}")
-        return 1
+    changepr.push(branch)
     try:
         repo = github.repository(gitops.origin_url())
     except github.Unanswered as unanswered:
-        log.error(f"{branch} is pushed, but GitHub could not be asked to test it or open its pull request: "
-                  f"{unanswered}")
-        return 1
+        raise TaskRefused(f"{branch} is pushed, but GitHub could not be asked to test it or open its pull request: "
+                          f"{unanswered}") from None
     return _dispatched_and_opened(repo, ref, digest, branch, base, workflow, run_id)
 
 
 def _dispatched_and_opened(repo: Any, ref: str, digest: str, branch: str, base: str, workflow: str,
                            run_id: str) -> int:
     """Steps 5 and 6: the CI dispatch on the branch, then the pull request, or the open one for the branch."""
-    try:
-        dispatched = repo.get_workflow(workflow).create_dispatch(branch)
-    except (GithubException, requests.exceptions.RequestException) as failure:
-        dispatched, why = False, str(failure)
-    else:
-        why = "GitHub answered that it did not start"
-    if not dispatched:
-        log.error(f"{branch} is pushed, but {workflow} could not be dispatched on it ({why}), so its pull request "
-                  f"would carry no test result")
-        return 1
+    changepr.dispatch(repo, workflow, branch)
     body = (f"Published and read back by release run {run_id}: `{ref}@{digest}`. This moves the product's pin to "
             f"it (publish first, pin afterwards).")
     try:
@@ -154,15 +111,12 @@ def _dispatched_and_opened(repo: Any, ref: str, digest: str, branch: str, base: 
         open_ = list(repo.get_pulls(state="open", head=f"{owner}:{branch}", base=base))
         pull = open_[0] if open_ else repo.create_pull(base=base, head=branch, title=f"Pin {ref}", body=body)
     except (GithubException, requests.exceptions.RequestException) as failure:
-        log.error(f"{ref} is published and {branch} is pushed, but the pull request could not be opened "
-                  f"({failure}). Allow it under Settings > Actions > General > 'Allow GitHub Actions to create and "
-                  f"approve pull requests', or open it by hand: "
-                  f"https://github.com/{repo.full_name}/compare/{base}...{branch}")
-        _summary(f"- **pin**: `{ref}` published; pin branch `{branch}` pushed; **pull request NOT opened**.")
+        log.error(f"{ref} is published. {changepr.not_opened(repo, base, branch, failure)}")
+        changepr.summary(f"- **pin**: `{ref}` published; pin branch `{branch}` pushed; **pull request NOT opened**.")
         return 1
     log.ok(f"pin pull request {pull.html_url} moves the pin to {ref}@{digest}; {workflow} dispatched on {branch}")
-    _summary(f"- **pin**: `{ref}@{digest}` published; pin pull request {pull.html_url} from `{branch}`, "
-             f"{workflow} dispatched on it.")
+    changepr.summary(f"- **pin**: `{ref}@{digest}` published; pin pull request {pull.html_url} from `{branch}`, "
+                     f"{workflow} dispatched on it.")
     return 0
 
 
@@ -189,14 +143,6 @@ def _read(path: Path) -> tuple[str, str, bool]:
         raise TaskRefused(f"{path} names no image reference with a tag (got {ref!r})")
     digest = held.get("digest") or ""
     return ref, str(digest), bool(held.get("rehearsal"))
-
-
-def _summary(line: str) -> None:
-    """One line in the job's summary page, where Actions gives one (GITHUB_STEP_SUMMARY); nothing by hand."""
-    target = os.environ.get("GITHUB_STEP_SUMMARY", "")
-    if target:
-        with open(target, "a", encoding="utf-8") as summary:
-            summary.write(line + "\n")
 
 
 def _entry(document: Mapping[str, Any], name: str, param: str,

@@ -583,6 +583,12 @@ tasks typeOf simplon.architecture.Component {
   module m_tasks_pinpr typeOf simplon.architecture.Module {
     path = "tasks.pinpr"
   }
+  module m_tasks_changepr typeOf simplon.architecture.Module {
+    path = "tasks.changepr"
+  }
+  module m_tasks_mavenpin typeOf simplon.architecture.Module {
+    path = "tasks.mavenpin"
+  }
   module m_tasks_releasenotes typeOf simplon.architecture.Module {
     path = "tasks.releasenotes"
   }

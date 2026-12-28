@@ -211,6 +211,9 @@ def select(manifest: Manifest, *, artifacts: "Mapping[str, Declared]", data: Map
             if not spec.unattended:
                 skipped.append(Skipped(words, ATTENDED))
             elif spec.ci.cadence == cadence or (spec.after_all and not spec.ci.cadence):
+                if not spec.ci.cadence:
+                    _refuse_opening(Leaf(words, spec), "it has no `cadence:`, so ci.yml would run it on every push and "
+                                                       "every pull request")
                 chosen.append(Leaf(words, spec))
             else:
                 skipped.append(Skipped(words, _elsewhere(spec.ci.cadence)))
@@ -348,6 +351,9 @@ def gates(manifest: Manifest) -> tuple[GateRun, ...]:
     run the gate's file already places. `timeout_minutes:` and `emulates:` shape its step there and are read.
     """
     out: list[GateRun] = []
+    for prepare in manifest.prepare:
+        for leaf in _prepared_leaves(manifest, prepare):
+            _refuse_opening(leaf, f"`ci: prepare:` names it (`{prepare}`), so every job would run it")
     for group in _ci_groups(manifest):
         for name, spec in manifest.commands[group].items():
             if (gated_ci := gate_of(spec) or scheduled_of(spec)) is None:
@@ -364,6 +370,8 @@ def gates(manifest: Manifest) -> tuple[GateRun, ...]:
                 _refuse_member(member, words, path, held)
                 if gated_ci.gate is None:
                     _refuse_publishing_member(member, words, path)
+                else:
+                    _refuse_opening(member, f"it is a member of the gate of `{words}`, which runs the code of a pull request")
                 members.setdefault(member.words, member)
             if gated_ci.gate is None:
                 _refuse_writing_preparation(manifest, words, path)
@@ -1156,16 +1164,39 @@ def _refuse_consumers_moved_first(first: Sequence[Leaf], selection: Selection) -
                         f"`before_all` off '{early.words}', or give '{artifact}' a `registry:` it is fetched from")
 
 
+def opens_pull_requests(spec: TaskCommand) -> bool:
+    """Whether the catalogue gives `spec`'s task what opening a pull request needs (si#1190): it then runs in a job of its
+    own, so that no other command of the run holds a token that writes to the repository."""
+    return scopes_of(spec).get("pull-requests") == "write"
+
+
+def _refuse_opening(leaf: Leaf, where: str) -> None:
+    """A command that opens pull requests runs on a cadence and nowhere else: `ci.yml` and a gate run the code of a pull
+    request, so what it opened would come from code nobody merged, and a `ci: prepare:` command runs in every job. An
+    EXPRESSION RULE: a product that wants a pull request per merge cannot say so. No reachable manifest does."""
+    if opens_pull_requests(leaf.spec):
+        raise ValueError(
+            f"derived CI: '{leaf.words}' opens pull requests, and {where}. Run it on a schedule of its own, with "
+            f"`ci: {{ cadence: nightly }}` or a cron on the command, or, for a command that is only typed, place it under "
+            f"`support`")
+
+
 def _replaced(leaf: Leaf) -> bool:
-    """Whether `leaf`'s cells replace its run in the main job: `ci: platforms:` and `ci: routes:` name every
-    machine or route it runs on, so a main-job run would be one more, on the default."""
-    return bool(leaf.spec.ci.platforms or leaf.spec.ci.routes)
+    """Whether another job runs `leaf` instead of the main one: `ci: platforms:` and `ci: routes:` name every
+    machine or route it runs on, so a main-job run would be one more, on the default; and a command that opens pull
+    requests has a job of its own."""
+    return bool(leaf.spec.ci.platforms or leaf.spec.ci.routes) or opens_pull_requests(leaf.spec)
 
 
 def _cells(selection: Selection) -> list[Leaf]:
     """The leaves that get a matrix job of their own (si#860): `ci: python:` adds cells beside the main job's run,
     `ci: platforms:` and `ci: routes:` (si#1018) replace it."""
-    return [leaf for leaf in selection.leaves if leaf.spec.ci.python or _replaced(leaf)]
+    return [leaf for leaf in selection.leaves if leaf.spec.ci.python or leaf.spec.ci.platforms or leaf.spec.ci.routes]
+
+
+def _openers(selection: Selection) -> list[Leaf]:
+    """The leaves that open pull requests, a job each (`_opening_job`)."""
+    return [leaf for leaf in selection.leaves if opens_pull_requests(leaf.spec)]
 
 
 def _cell_variant(leaf: Leaf) -> str:
@@ -1973,6 +2004,7 @@ def _derive(manifest: Manifest, data: Mapping[str, object], cadences: tuple[str,
     jobs: list[workflowschema.Job] = []
     matrices = chains(manifest)
     held: list[ChainRun] = []
+    opening: list[workflowschema.Job] = []
     for at, (cadence, selection) in enumerate(zip(cadences, selections), 1):
         condition = _SCHEDULE_GATE.format(cron=cadence) if scheduled else ""
         cells = _cells(selection)
@@ -1983,7 +2015,9 @@ def _derive(manifest: Manifest, data: Mapping[str, object], cadences: tuple[str,
         # si#860: a run whose every leaf runs in platform cells (cleon's dispatched matrix) is the cell jobs
         # alone, and since si#993 an aggregate's matrix job counts as such a cell; with neither, `_job` refuses the
         # empty run as before.
-        if _runs(selection) or not (cells or mine):
+        openers = _openers(selection)
+        opening += [_opening_job(manifest, data, leaf, condition=condition) for leaf in openers]
+        if _runs(selection) or not (cells or mine or openers):
             jobs.append(_job(manifest, data, f"{JOB}-{at}" if scheduled else JOB, selection, runner, labels, kernel,
                              path, condition=condition))
         jobs += [_cell_job(manifest, data, leaf, condition=condition) for leaf in cells]
@@ -1998,7 +2032,7 @@ def _derive(manifest: Manifest, data: Mapping[str, object], cadences: tuple[str,
         events = [*(workflowschema.Trigger(event="schedule", cron=cron) for cron in crons),
                   workflowschema.Trigger(event="dispatch")]
     reported, units = _one_report(manifest, data, jobs, selections, held, path)
-    model = workflowschema.Workflow(path=path, title=_key_of(path), job=reported, trigger=tuple(events))
+    model = workflowschema.Workflow(path=path, title=_key_of(path), job=(*reported, *opening), trigger=tuple(events))
     return Derivation(model, _merged(selections), chains=tuple(held), units=units)
 
 
@@ -2762,6 +2796,32 @@ def _route_job(manifest: Manifest, data: Mapping[str, object], leaf: Leaf, *, co
                               runner=workflowschema.Runner(kind=kind, labels=labels, python=python_of(data)))
 
 
+def _opening_job(manifest: Manifest, data: Mapping[str, object], leaf: Leaf, *, condition: str) -> workflowschema.Job:
+    """The job of a leaf that opens pull requests (si#1190), on the product's machine and prepared as the main job is. It
+    alone gets the write scopes. What the leaf consumes crosses from the job that makes it, so it runs only after that
+    one is green. The report neither waits for it nor expects anything from it."""
+    runner, labels = runner_of(data)
+    kernel, _ = _kernel_steps(manifest, data, runner)
+    steps = _route_preparation(kernel, ())
+    steps.append(_leaf_step(leaf, f"derived job '{_opening_key(leaf)}'", timeout_minutes=leaf.spec.ci.timeout_minutes))
+    if DISK_CLEANUP in kernel:
+        steps.append(workflowschema.Step(kernel_step=DISK_CLEANUP))
+    return workflowschema.Job(
+        key=_opening_key(leaf), step=tuple(steps), condition=condition,
+        permission=tuple(workflowschema.Permission(scope=scope, access=access)
+                         for scope, access in scopes_of(leaf.spec).items()),
+        runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels, python=python_of(data)))
+
+
+def _opening_key(leaf: Leaf) -> str:
+    return leaf.words.replace(" ", "-")
+
+
+OPENING_NOTE = ("si#1190: `{words}` opens or updates a pull request and merges none. It has a job of its own, so that no other "
+                "job of this file holds a token that may write to the repository. CI is dispatched on the branch, because "
+                "what this token pushes starts no workflow.")
+
+
 #: si#860, recorded rather than refused (review ruling): a platform job with a Windows cell that downloads a hand-off
 #: unpacks it in that cell's job shell, `cmd`, with Windows' own tar and a `D:\...` runner temp path. Nobody has
 #: run that on a Windows runner; GNU tar would read `D:` as a remote host, bsdtar should not. Said in the file.
@@ -3041,7 +3101,9 @@ def to_workflow(derivation: Derivation, manifest: Manifest, data: Mapping[str, o
     # those instead.
     permissions = ({p.scope: p.access for p in derivation.model.permission} if derivation.model.permission
                    else dict(workflowgen._WORKFLOW_DEFAULT_PERMISSIONS))
-    mains = {job.condition for job in derivation.model.job if job.matrix is None and job.key != REPORT_JOB}
+    opening = {_opening_key(leaf) for leaf in _openers(derivation.selection)}
+    mains = {job.condition for job in derivation.model.job
+             if job.matrix is None and job.key != REPORT_JOB and job.key not in opening}
     orphans: set[str] = set()
     jobs = []
     for job in derivation.model.job:
@@ -3414,6 +3476,9 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         if job.checkout_ref == CALLED_REF:
             said += "\n\n" + textwrap.fill(CALLED_NOTE.format(input=CALL_INPUT), width=95)
         said += _left_out(selection, "")
+    elif len(leaves) == 1 and opens_pull_requests(leaves[0].spec):
+        said = (textwrap.fill(OPENING_NOTE.format(words=leaves[0].words), width=95)
+                + "\n\n" + textwrap.fill(_cadence_note(leaves[0].spec.ci.cadence), width=95))
     else:
         said = _derived_note(selection, next((leaf.spec.ci.cadence for leaf in leaves if not leaf.spec.after_all), ""))
     if stops:

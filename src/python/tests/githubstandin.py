@@ -22,6 +22,10 @@ not its behaviour. One repository, `o/n`, and only the routes the adapters call:
     DELETE /repos/o/n/releases/assets/<id>   delete an asset
     GET   /repos/o/n/actions/workflows/<file>[/runs]
                                              the workflow, and `state["runs"]` filtered by event and head_sha (si#1321)
+    POST  /repos/o/n/actions/workflows/<file>/dispatches   with `state["origin"]`, a bare repository, the run is listed too
+                                             start it on a ref (si#1190): 204, kept in `state["dispatched"]` as (file, ref)
+    GET   /repos/o/n/pulls?state&head&base   `state["pulls"]`, those that match, newest first; POST opens one (422 when one is open for
+                                             the head, as GitHub answers), PATCH /pulls/<n> changes title and body
     POST  /repos/o/n/branches/<b>/rename     rename `b` to the body's `new_name` (si#1020): 201, 404, 422;
                                              see `_rename`
     POST  /repos/o/n/check-runs              create a check run (si#1112): 201 with the body, an `id` and an
@@ -86,7 +90,7 @@ def state(**overrides: Any) -> dict:
                              "auth": [], "keep_draft": False,
                              "files": {}, "branches": {"main"}, "commits": {}, "race": None,
                              "corrupt_readback": False, "fail_readback": None, "large": set(), "assets": [], "asset_bytes": {}, "asset_digest": "real",
-                             "check_runs": [], "packages": {}, "rival": False, "upload_delay": 0.0}
+                             "check_runs": [], "pulls": [], "dispatched": [], "packages": {}, "rival": False, "upload_delay": 0.0}
     fresh.update(overrides)
     return fresh
 
@@ -217,6 +221,19 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
                 self.send_response(204)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
+            elif method == "POST" and rest.startswith("/actions/workflows/") and rest.endswith("/dispatches"):
+                assert isinstance(body, dict)
+                shared["dispatched"].append((rest.split("/")[3], body["ref"]))
+                if shared.get("origin"):    # a bare repository: the run GitHub starts, on the commit the ref names there
+                    sha = subprocess.run(["git", "-C", str(shared["origin"]), "rev-parse", body["ref"]], check=True,
+                                         capture_output=True, text=True).stdout.strip()
+                    shared.setdefault("runs", []).append({"id": len(shared["dispatched"]), "event": "workflow_dispatch",
+                                                          "head_sha": sha, "head_branch": body["ref"]})
+                self.send_response(204)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            elif rest == "/pulls" or rest.startswith("/pulls/"):
+                self._pulls(method, rest, parse_qs(split.query), body)
             elif method == "GET" and rest.startswith("/actions/workflows/"):
                 asked = {k: v[0] for k, v in parse_qs(split.query).items()}
                 name, _, listing = rest[len("/actions/workflows/"):].partition("/")
@@ -265,6 +282,32 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
                 self._send(200, self._dressed(target))
             else:
                 self._send(404, {"message": "Not Found"})
+
+        def _pulls(self, method: str, rest: str, query: dict, body: Any) -> None:
+            pulls = shared["pulls"]
+            if method == "GET" and rest == "/pulls":
+                asked = {key: values[0] for key, values in query.items() if key in ("state", "head", "base")}
+                self._send(200, [self._pull(p) for p in reversed(pulls) if all(p[key] == value for key, value in asked.items())]
+                           if query.get("page", ["1"])[0] == "1" else [])
+            elif method == "POST" and rest == "/pulls":
+                head = f"{REPO.split('/')[0]}:{body['head']}"
+                if any(p["head"] == head and p["state"] == "open" for p in pulls):
+                    self._send(422, {"message": "Validation Failed"})
+                    return
+                number = len(pulls) + 1
+                pulls.append({**body, "head": head, "state": "open", "number": number, "merged_at": None,
+                              "url": f"{self._base()}/repos/{REPO}/pulls/{number}",
+                              "html_url": f"https://github.example/{REPO}/pull/{number}"})
+                self._send(201, self._pull(pulls[-1]))
+            elif method == "PATCH":
+                found = pulls[int(rest.rsplit("/", 1)[1]) - 1]
+                found.update({key: body[key] for key in ("title", "body") if key in body})
+                self._send(200, self._pull(found))
+            else:
+                self._send(404, {"message": "Not Found"})
+
+        def _pull(self, pull: dict) -> dict:
+            return {key: value for key, value in pull.items() if key not in ("head", "base")}
 
         def _rename(self, branch: str, new_name: str) -> None:
             """si#1020, as the REST page documents it: 201 with the Get-a-branch schema (`name`, `commit`,

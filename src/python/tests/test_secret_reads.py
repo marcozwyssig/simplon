@@ -717,7 +717,9 @@ UNREDACTED: dict[tuple[str, str], str] = {
     # branch names and a pull request URL - the run's own facts.
     ("simplon.tasks.image", "_recorded"): _RECORD,
     ("simplon.tasks.pypi", "release"): _RECORD,
-    ("simplon.tasks.pinpr", "_summary"): _RECORD,
+    ("simplon.tasks.changepr", "summary"): _RECORD,
+    # si#1190: the committed catalog with one version changed, to be committed
+    ("simplon.tasks.mavenpin", "_proposed"): _GENERATED,
     ("simplon.tasks.vsix", "check"): _RECORD,
     ("simplon.tasks.manifestcheck", "stage"): _GENERATED,
     ("simplon.tasks.manifestcheck", "stage_m2"): _GENERATED,
@@ -734,6 +736,9 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.modelmigrate", "_shortened"): _GENERATED,
     ("simplon.tasks.modelmigrate", "_write"): _GENERATED,
     ("simplon.tasks.maven", "pack"): _GENERATED,
+    # si#1403: the lines of the product's own requirements.txt, package names, checksums and pip's answer about them
+    ("simplon.tasks.pythonlock", "bring_up_to_date"): _GENERATED,
+    ("simplon.tasks.pythonlock", "render"): _GENERATED,
     ("simplon.tasks.migrate", "migrate"): _GENERATED,
     ("simplon.tasks.nuget", "_env_file"): _HANDOVER,
     ("simplon.tasks.nuget", "config"): f"{_GENERATED}; the token crosses by `_env_file`, never here",

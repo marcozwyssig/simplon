@@ -2706,6 +2706,10 @@ declared on the task, so a catalogue task brings its own and a task of your own 
           ci: { cadence: nightly }
   ```
 
+  simplon itself runs this one by hand before each release and not at night
+  ([why](../releasing/)). In a public repository a run's log is public too, so place a task that reads private
+  repositories in a job only where its output may be read by everybody.
+
 Refused in `workflows: release:` beside the derived release:
 
 - an `on:` (a second trigger would start a release with no version) and a `concurrency:`;
@@ -3386,6 +3390,76 @@ on a leaf of their own), `routes:` with `platforms:` or `python:` (the same cros
 machine against hosted ones) and `platforms:` with `emulates:` (a macOS or Windows cell has no binfmt; name the
 native cell instead). All would have rendered, so all are expression rules on
 [the rules page](../../with-what/rules/), each reopening when a product asks for that combination.
+
+#### A change that comes in through a pull request
+
+**`vcs:maven-pin`** moves the version of a library you use to the newest one released (si#1190):
+
+```yaml
+ci:
+  build:
+    commands:
+      massif-pin:
+        task: "vcs:maven-pin"
+        with: { pin: massif, registry: maven.pkg.github.com/marcozwyssig/massif }
+        ci: { cadence: nightly }
+```
+
+In a firn model the same command is:
+
+```firn
+run massif-pin typeOf TaskCommand {
+  task = vcs_maven_pin
+  with pin typeOf Value {
+    text = "massif"
+  }
+  with registry typeOf Value {
+    text = "maven.pkg.github.com/marcozwyssig/massif"
+  }
+  ci typeOf CiVariant {
+    cadence = "nightly"
+  }
+}
+```
+
+`pin` is a key below `[versions]` in `gradle/libs.versions.toml`, and the libraries it stands for are the `[libraries]` entries whose
+`version.ref` names it:
+
+```toml
+[versions]
+massif = "0.1.0"
+
+[libraries]
+massif-consensus = { module = "info.zwyssig.massif:consensus", version.ref = "massif" }
+```
+
+- **One line changes**, and every other byte of the file stays, comments included.
+- **Only a released version is taken**: X.Y.Z, the highest that the registry has for every library of the pin. A snapshot, a pre-release
+  and an older version are not. When nothing is newer, the run is green and says so.
+- **Red, with the reason:** a pin that is missing or there twice, one that is no X.Y.Z, one no library names, and a registry that
+  does not answer or refuses the token.
+- **The registry is GitHub's**, asked with the run's token. That token reads public packages and those of its own repository.
+  A private Maven package of another repository it cannot read, because GitHub gives such a package the rights of its repository: the run is red then.
+- `[plugins]` entries are not looked at.
+
+- **It opens a pull request and never merges.** The branch is `pin/<pin>`, made from `main`. While the pull request is open, a newer
+  release updates it.
+- **Its CI runs with the new version before anybody has looked at it.** So place this for a library whose publisher you trust.
+- **Nothing is proposed twice.** A pull request that is open for this version is left alone, also when `main` moved on: no push and no CI
+  run. The branch is made anew when it no longer merges into `main` or holds more than this change, so do not commit to it. (With a git
+  older than 2.38 that cannot be told, and every run pushes.)
+- **What a failed run left undone, the next one does**: the push, the CI run, the title.
+- **A pull request you closed without merging** is not opened again for the same version. The run names it and is green.
+- **One that is open and out of date**, because `main` already has the version or the release was withdrawn, is named with its link. Close it.
+- **CI is dispatched on the branch**, because what the run's own token pushes starts no workflow. That needs a `ci.yml` that can be
+  dispatched, which the derived one can.
+- **By hand** it runs with your own login, and `--dry-run` says what it would do.
+- **A job of its own.** In the derived workflow only that job gets `contents: write`, `pull-requests: write` and `actions: write`. Every
+  other job keeps what it had, and a product that does not place the task gets none of it.
+- **It needs a `cadence:`** (`nightly`, `manual` or a cron), and is refused without one, behind a `gate:` and in `ci: prepare:`: those run
+  the code of a pull request, and that must not open another one.
+- Once for each repository: **Settings, Actions, General, Allow GitHub Actions to create and approve pull requests**. Without it the
+  branch is pushed and the run is red, with the link to open the pull request by hand.
 
 #### A job that can publish
 

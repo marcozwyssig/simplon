@@ -321,8 +321,9 @@ def _rendered(text: str, tmp_path: Path) -> dict[str, dict]:
 
 
 def test_the_readers_are_every_task_the_catalogue_gives_a_read_of_packages():
+    # one that opens pull requests has a job of its own, whose scopes test_cipipeline_change_job.py asks for (si#1190)
     assert set(READERS) == {task for task, scopes in artifactschema.PERMISSIONS.items()
-                            if scopes.get("packages") == "read"}
+                            if scopes.get("packages") == "read" and "pull-requests" not in scopes}
 
 
 @pytest.mark.parametrize("task", READERS)
