@@ -2,7 +2,7 @@
 
 The step model and `run_command` are the kernel (layer 0), and the manifest reader sits above it (layer 2, over the model at 1).
 The kernel used to import `Manifest` and `PlanNode` from it, so the lowest layer named a type of the one
-above. The kernel now says what it reads. `CommandDecl` lists what it reads of every command and
+above. The kernel now says what it reads. `TaskDecl` lists what it reads of every task and
 `AggregateDecl` what it reads of an aggregate, `Plan` lists the four questions it asks a manifest, and
 `PlanNode`, the tree a plan is built as, lives here. `orchestrator.manifest` imports `PlanNode` from here
 (downward), so `manifest.PlanNode` is still the same class, and `Manifest` and the `simplon.model.work`
@@ -20,12 +20,21 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import NamedTuple, Protocol, cast
 
+from simplon.kernel import moved
 
-class CommandDecl(Protocol):
-    """What the kernel reads of every command's declaration: whether it runs a task itself (`is_leaf`) and
-    what it says it does (`help`). Since si#400 4d a command is an object of its kind's class and carries
+
+def __getattr__(name: str) -> object:
+    """The old name of a class here fails and says the new one (si#1422)."""
+    if f"kernel.plan.{name}" in moved.GONE:
+        raise moved.GoneError(moved.gone_message(f"simplon.kernel.plan.{name}"))
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+class TaskDecl(Protocol):
+    """What the kernel reads of every task's declaration: whether it runs a command itself (`is_leaf`) and
+    what it says it does (`help`). Since si#400 4d a task is an object of its kind's class and carries
     only its kind's fields, so what an aggregate alone has is `AggregateDecl`, reached through
-    `aggregate_of` - never read off a command whose kind is not known."""
+    `aggregate_of` - never read off a task whose kind is not known."""
 
     @property
     def is_leaf(self) -> bool: ...
@@ -33,7 +42,7 @@ class CommandDecl(Protocol):
     def help(self) -> str: ...
 
 
-class AggregateDecl(CommandDecl, Protocol):
+class AggregateDecl(TaskDecl, Protocol):
     """What the kernel reads of an aggregate: what it waits for (`depends_on`) and how its plan runs."""
 
     @property
@@ -46,7 +55,7 @@ class AggregateDecl(CommandDecl, Protocol):
     def keep_awake(self) -> bool: ...
 
 
-def aggregate_of(spec: CommandDecl) -> AggregateDecl | None:
+def aggregate_of(spec: TaskDecl) -> AggregateDecl | None:
     """`spec` as something that plans, or None for a leaf that plans nothing: the one place the kernel
     crosses from "a command" to "an aggregate", so an aggregate's field is never asked of a plain leaf
     (si#400 4d). Since si#1126 a leaf that declares `depends_on` plans too, and carries the same flags."""
@@ -69,7 +78,7 @@ class PlanNode(NamedTuple):
     """
     name: str
     path: str
-    spec: CommandDecl
+    spec: TaskDecl
     children: tuple["PlanNode", ...] = ()
 
     @property
@@ -93,10 +102,10 @@ class Plan(Protocol):
     command-line words that run it (si#580), each by plan word; the declaration a run starts from; and the
     plan tree it runs."""
 
-    def spec_by_name(self, name: str) -> CommandDecl | None: ...
+    def spec_by_name(self, name: str) -> TaskDecl | None: ...
     def path_by_name(self, name: str) -> str | None: ...
     def argv_for(self, word: str) -> tuple[str, ...]: ...
-    def root_spec_for(self, name: str, *, group: str | None = None) -> CommandDecl: ...
+    def root_spec_for(self, name: str, *, group: str | None = None) -> TaskDecl: ...
     def plan_tree_for(self, name: str, *, group: str | None = None) -> PlanNode: ...
 
 

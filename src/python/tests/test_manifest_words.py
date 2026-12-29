@@ -110,7 +110,7 @@ def test_a_reader_that_writes_the_word_itself_is_found_in_an_excused_module_too(
 #: The class names si#1422 took away. `Task` and `Command` are not among them: both are still there and mean the other
 #: thing, which no search for a name can tell. The old MODULES can be told, and importing one is held in test_surface.
 OLD_NAMES = re.compile(r"\b(?:CatalogueTask|ProductTask|TaskParam|TaskPermission|TaskCommand|AggregateCommand|"
-                       r"ReleaseCommand|CatalogueCommand|CommandEnv|task_class|simplon\.model\.(?:task|command))\b")
+                       r"CommandDecl|ReleaseCommand|CatalogueCommand|CommandEnv|task_class|simplon\.model\.(?:task|command))\b")
 
 #: The files that say an old name because they tell a reader what it is called now, and the page of past releases.
 SAYS_AN_OLD_NAME = {

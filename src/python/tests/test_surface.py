@@ -317,6 +317,17 @@ def test_an_import_of_the_old_words_fails_and_says_what_each_name_is_called_now(
         assert hasattr(importlib.import_module("simplon.model.work"), after)
 
 
+def test_an_import_of_a_name_that_changed_in_a_module_that_stayed_says_the_new_name():
+    """`CommandDecl` described a product's task (si#1422). The module is still there, so no import finder is asked: the
+    module answers for its own old name, and for no other."""
+    from simplon.kernel import plan
+
+    for spelling in ("from simplon.kernel.plan import CommandDecl", "from simplon.kernel import plan; plan.CommandDecl"):
+        with pytest.raises(moved.GoneError, match=r"moved to simplon\.kernel\.plan\.TaskDecl; .*removed in 0\.100\.0"):
+            exec(spelling, {})
+    assert plan.TaskDecl and not hasattr(plan, "NoSuchName")
+
+
 def test_no_tombstone_shadows_a_module_that_exists():
     """The finder sits first on `sys.meta_path`, so a tombstone named like a real module would make that
     module unimportable - `simplon.manifest` is one such name, and it is a package now (si#473)."""

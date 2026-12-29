@@ -81,6 +81,8 @@ GONE: dict[str, Gone] = {
         "Command": "TaskBase", "TaskCommand": "Task", "AggregateCommand": "AggregateTask",
         "ReleaseCommand": "ReleaseTask"}),
     "model.task": Gone("simplon.model.work", "0.100.0", {"Task": "Command", "task_class": "command_class"}),
+    # A name and not a module: `kernel.plan` is still there and asks this table itself.
+    "kernel.plan.CommandDecl": Gone("simplon.kernel.plan.TaskDecl", "0.100.0"),
 }
 
 #: Packages that no longer exist, and whose every old child is a tombstone above: importing one fails

@@ -127,7 +127,7 @@ class TaskBase:
     that does nothing where it is written is worse than no flag.
     """
     #: Whether this kind runs a command itself, which is all the kernel asks to tell the kinds apart
-    #: (`simplon.kernel.plan.CommandDecl`): the kernel is the layer below and names no class of this one.
+    #: (`simplon.kernel.plan.TaskDecl`): the kernel is the layer below and names no class of this one.
     is_leaf: ClassVar[bool] = False
 
     help: str = ""

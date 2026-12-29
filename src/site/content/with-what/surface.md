@@ -345,11 +345,12 @@ after with the other meaning, they stand in a new module, and the two old ones n
 | `simplon.model.command.AggregateCommand` | `simplon.model.work.AggregateTask` |
 | `simplon.model.command.ReleaseCommand` | `simplon.model.work.ReleaseTask` |
 | every other name of `simplon.model.command` | the same name in `simplon.model.work` |
+| `simplon.kernel.plan.CommandDecl` | `simplon.kernel.plan.TaskDecl` |
 | `Manifest.commands` | `Manifest.tasks` |
 | `TaskCommand.task`, `TaskCommand.task_class()` | `Task.command`, `Task.command_class()` |
 
-An import of an old module fails and says all of this for the names it had; `simplon.kernel.moved.GONE` holds the
-two notices, and `GONE_DUE_AFTER` there says how long they stand. The attributes in the last two rows are simply
+An import of an old module or of `CommandDecl` fails and says the new name; `simplon.kernel.moved.GONE` holds the
+notices, and `GONE_DUE_AFTER` there says how long they stand. The attributes in the last two rows are simply
 missing, so a read of one is an `AttributeError`.
 
 **The notices of the second period stood through 0.33; since 0.34.0 those paths are a plain miss.** The tombstones of si#473
