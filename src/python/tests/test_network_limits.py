@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from urllib.parse import urlsplit
 
 import pytest
@@ -337,3 +338,64 @@ def test_init_submodules_against_a_silent_remote_times_out(tmp_path, monkeypatch
     assert got == [1]
     assert seen[-1].timed_out
     assert "`git submodule update` gave no answer within 1 s" in seen[-1].err
+
+
+# --- an upload by a tool (si#1446) --------------------------------------------------------------------------
+
+#: Says a word every 0.05 s and never ends, as a tool whose registry trickles; so does what it started.
+_TRICKLES = "(while :; do echo child; sleep 0.05; done) & while :; do echo on; sleep 0.05; done"
+
+
+def _gone(group: int) -> bool:
+    """Whether the process group ends within 5 s: a killed one stays listed until init has collected it."""
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
+        try:
+            os.killpg(group, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_an_uploads_limit_grows_with_its_size():
+    assert limits.upload(0) == 120 and limits.upload(500_000_000) - limits.upload(0) == pytest.approx(500_000_000 / limits.SLOWEST_UPLOAD)
+    assert limits.upload(500_000_000) > 2 * 3600
+
+
+@pytest.mark.parametrize("start", [
+    lambda argv: run_module.stream(argv, timeout=1.0),
+    lambda argv: run_module.run_stream(argv, lambda line: None, timeout=1.0),
+], ids=["stream", "run_stream"])
+def test_a_streamed_command_past_its_limit_is_stopped_with_its_whole_group(start, monkeypatch, capfd, tmp_path):
+    # arrange: no terminal, as in CI, so the child has a group of its own
+    monkeypatch.setattr(run_module, "_own_group", lambda terminal: True)
+    mark = tmp_path / "pids"
+    ended: list = []
+
+    # act: in a thread, because without the limit it never ends
+    working = threading.Thread(target=lambda: ended.append(start(["sh", "-c", f"echo $$ > {mark}; {_TRICKLES}"])), daemon=True)
+    working.start()
+    working.join(12)
+
+    # assert: the group is gone, the one started in the background too
+    assert ended and ended[0] != 0
+    assert _gone(int(mark.read_text()))
+    assert "within 1 s and was stopped" in capfd.readouterr().err
+
+
+def test_an_oras_push_gets_the_limit_of_its_size_and_a_stopped_one_says_what_to_do(monkeypatch, tmp_path):
+    # arrange
+    (tmp_path / "f").write_bytes(bytes(1_000_000))
+    given: list = []
+    monkeypatch.setattr(githubpackages, "require_oras", lambda: None)
+    monkeypatch.setattr(run_module, "stream", lambda argv, **kwargs: given.append(kwargs["timeout"]) or -9)
+
+    # act
+    for push in (lambda: githubpackages.push("r/o:1", str(tmp_path / "f"), "t"), lambda: githubpackages.push_files("r/o:1", tmp_path, "t")):
+        with pytest.raises(githubpackages.PackageError, match="oras push r/o:1 was stopped.*Run it again") as stopped:
+            push()
+        assert "write:packages" not in str(stopped.value)
+
+    # assert
+    assert given == [limits.upload(1_000_000)] * 2

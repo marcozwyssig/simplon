@@ -36,9 +36,12 @@ This is M5.1.
   after a lost connection, simplon looks at what the release holds: a complete file with the right sha256 is done, a half or foreign one is
   deleted and sent once more. A refusal (401, 403, 404) ends it at once. Until now GitHub's upload host had no time limit at all, and one release job stood for four hours
   without a word.
+- **Every other upload ends too** (si#1446): Maven, NuGet, Open VSX, `oras push`, the copy of an image archive and `docker push`. Each has a limit as a whole that grows with the
+  size, two minutes and the bytes at 64 KB/s (Maven 30 seconds a file, and the bytes): 500 MB get over two hours. Past it the step is red and names what was on its way. Only Maven
+  sends a file again by itself, as before, and only after asking whether it is there; elsewhere run the step again. Nothing is overwritten that was not before.
 
 **Also in this release:** the kernel pins its own 0.98.0 image (#1445), and a proxy that refuses is no longer asked four times, by a download (si#1444) or when
-PyPI or Open VSX is read (si#1441).
+PyPI or Open VSX (si#1441), Maven or NuGet (si#1446) is read.
 
 ## 0.98.0
 

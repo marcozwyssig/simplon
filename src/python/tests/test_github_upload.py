@@ -10,10 +10,13 @@ import os
 import re
 import socket
 import sys
+import threading
 import time
 
 import pytest
-from github import GithubException
+from github import Auth, Github, GithubException
+from github.GitRelease import GitRelease
+from github.GitReleaseAsset import GitReleaseAsset
 
 import githubstandin
 from simplon.adapters import github
@@ -255,3 +258,67 @@ def test_the_line_before_an_upload_is_out_while_it_runs_and_one_with_the_seconds
     # assert
     assert f"uploading {NAME} ({len(BODY)} B)" in seen[0]
     assert re.search(rf"uploaded {NAME} \({len(BODY)} B\) in \d+ s", "".join(out))
+
+
+# --- listing and deleting (si#1446) -----------------------------------------------------------------------
+
+
+@pytest.fixture
+def trickling(monkeypatch):
+    """A release whose API trickles a header for ever."""
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def answer(conn) -> None:
+        try:
+            conn.recv(65536)
+            conn.sendall(b"HTTP/1.1 200 OK\r\nX-More: ")
+            for _ in range(600):
+                conn.sendall(b" ")
+                time.sleep(0.05)
+        except OSError:
+            pass
+
+    def accept() -> None:
+        while True:
+            try:
+                threading.Thread(target=answer, args=(listener.accept()[0],), daemon=True).start()
+            except OSError:
+                return
+    threading.Thread(target=accept, daemon=True).start()
+    monkeypatch.setattr(github, "TIMEOUT_S", 1)
+    base = f"http://127.0.0.1:{listener.getsockname()[1]}"
+    client = Github(auth=Auth.Token("t"), base_url=base, timeout=1, retry=None)
+    yield client.requester, base
+    listener.close()
+
+
+@pytest.mark.parametrize("ask, said", [
+    (lambda requester, base: github.assets(GitRelease(requester, {}, {"id": 7, "url": f"{base}/r/7"}, completed=True)), "could not list the assets of release 7"),
+    (lambda requester, base: github.delete(GitReleaseAsset(requester, {}, {"name": "f", "url": f"{base}/a/1"}, completed=True)), "could not delete asset f"),
+])
+def test_listing_and_deleting_end_when_the_answer_trickles(trickling, ask, said):
+    # act: in a thread, because without the limit it does not end
+    ended: list = []
+
+    def go() -> None:
+        try:
+            ask(*trickling)
+        except github.Unanswered as lost:
+            ended.append(str(lost))
+    working = threading.Thread(target=go, daemon=True)
+    working.start()
+    working.join(8)
+
+    # assert
+    assert ended == [f"{said}: not finished within 1 s"]
+
+
+def test_a_release_with_more_assets_than_a_page_is_listed_whole(api):
+    # arrange: one page exactly full, and one more
+    api["assets"] += [{"id": n, "release_id": RELEASE, "name": f"a{n}", "size": 1, "state": "uploaded", "digest": "sha256:0"} for n in range(101)]
+
+    # act
+    names = [each.name for each in github.assets(_release())]
+
+    # assert
+    assert names == [f"a{n}" for n in range(101)]

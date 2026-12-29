@@ -289,6 +289,9 @@ adapters typeOf simplon.architecture.Component {
   module m_adapters_askagain typeOf simplon.architecture.Module {
     path = "adapters.askagain"
   }
+  module m_adapters_wholelimit typeOf simplon.architecture.Module {
+    path = "adapters.wholelimit"
+  }
   module m_adapters_labnet typeOf simplon.architecture.Module {
     path = "adapters.labnet"
   }

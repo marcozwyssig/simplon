@@ -48,6 +48,8 @@ class Answer(NamedTuple):
     said: str = ""
     #: The time was not lost, because what arrived is kept and the next attempt goes on from there.
     kept: bool = False
+    #: Without a status, and asking again changes nothing: a proxy's refusal, which is not the server's 403 (si#1446).
+    stands: bool = False
 
 
 class Asked(NamedTuple):
@@ -95,7 +97,7 @@ class Patience:
             got = question()
             said = got.said or (f"HTTP {got.status}" if got.status else "no answer")
             self.tried = ""
-            if got.status and got.status not in AGAIN:
+            if got.stands or got.status and got.status not in AGAIN:
                 break
             if not got.kept:
                 self._lost += time.monotonic() - asked_at

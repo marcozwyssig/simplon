@@ -86,8 +86,8 @@ from simplon.manifest import artifactsection, context, outputs
 from simplon.manifest.context import TaskRefused
 from simplon.manifest import results as results_mod
 from simplon.model import artifactschema
-from simplon.adapters import askagain, docker, githubpackages
-from simplon.kernel import log, secrets
+from simplon.adapters import askagain, docker, githubpackages, wholelimit
+from simplon.kernel import limits, log, secrets
 from simplon.kernel.run import stream
 from simplon.tasks import buildcopy
 # The container line is imported and not copied, deliberately: `docker_argv` was a copy until si#670 and differed
@@ -428,8 +428,8 @@ def _get(url: str, token: str) -> askagain.Answer:
             return askagain.Answer(int(answer.status), answer.read())
     except urllib.error.HTTPError as refused:
         return askagain.Answer(int(refused.code), retry_after=askagain.retry_after(refused.headers))
-    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
-        return askagain.Answer(0)
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as lost:
+        return askagain.unanswered(lost) or askagain.Answer(0, said=f"no answer: {getattr(lost, 'reason', lost)}", stands=True)
 
 
 def published(registry: str, group: str, module: str, token: str) -> list[str]:
@@ -497,17 +497,18 @@ def unstaged(staging: Path, group: str, modules: Sequence[str], version: str,
 
 
 def _put(url: str, data: bytes, token: str) -> int:
-    """The HTTP status of one PUT, or 0 when it could not be made - `_get`'s three-way shape."""
+    """The HTTP status of one PUT, or 0 when it could not be made or did not end within its size's limit (si#1446)."""
     request = urllib.request.Request(url, data=data, method="PUT")
     request.add_header("Authorization", f"Bearer {token}")
     request.add_header("Content-Type", "application/octet-stream")
-    try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as answer:
-            return int(answer.status)
-    except urllib.error.HTTPError as refused:
-        return int(refused.code)
-    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
-        return 0
+    with wholelimit.End(limits.upload(len(data), TIMEOUT)) as end:
+        try:
+            with wholelimit.opener(end).open(request, timeout=TIMEOUT) as answer:
+                return 0 if end.over else int(answer.status)
+        except urllib.error.HTTPError as refused:
+            return int(refused.code)
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
+            return 0
 
 
 def upload(registry: str, bodies: Sequence[tuple[str, bytes]], token: str) -> tuple[int, str]:

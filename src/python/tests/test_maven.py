@@ -15,6 +15,7 @@ AAA; the name states the behaviour under test.
 import http.client
 import http.server
 import threading
+import time
 
 import pytest
 
@@ -382,11 +383,26 @@ class _Recorder(http.server.BaseHTTPRequestHandler):
     #: What a garbled answer looks like to a client: a status line that is none (`http.client.BadStatusLine`).
     garbled = False
     stored: dict = {}
+    #: How many PUTs from now on are stored and answered with a header that never ends.
+    trickles = 0
 
     def do_PUT(self):  # noqa: N802 - the stdlib's spelling
         me = type(self)
         data = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         me.puts.append((self.path, self.headers.get("Authorization")))
+        if me.trickles:
+            me.trickles -= 1
+            me.stored[self.path] = data
+            self.close_connection = True
+            began = time.monotonic()
+            try:
+                self.wfile.write(b"HTTP/1.1 201 Created\r\nX-More: ")
+                while time.monotonic() - began < 30:
+                    self.wfile.write(b" ")
+                    time.sleep(0.05)
+            except OSError:
+                pass
+            return
         if me.silent:
             me.silent -= 1
             if me.stores_silent:
@@ -414,7 +430,7 @@ class _Recorder(http.server.BaseHTTPRequestHandler):
 def _registry(monkeypatch):
     """A local HTTP server standing in for the registry; `repository_url` is pointed at it."""
     _Recorder.puts, _Recorder.status, _Recorder.stored = [], 201, {}
-    _Recorder.silent, _Recorder.stores_silent, _Recorder.garbled = 0, False, False
+    _Recorder.silent, _Recorder.stores_silent, _Recorder.garbled, _Recorder.trickles = 0, False, False, 0
     monkeypatch.setattr(maven, "PAUSES", (0.0, 0.0, 0.0))
     server = http.server.HTTPServer(("127.0.0.1", 0), _Recorder)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -436,6 +452,24 @@ def test_upload_puts_every_body_at_its_relative_path_with_the_token(tmp_path, _r
     assert (status, refused) == (0, "")
     assert [p for p, _ in _registry.puts] == ["/o/r/g/h/core/1.0/core-1.0.jar", "/o/r/g/h/core/1.0/core-1.0.jar.sha1"]
     assert {auth for _, auth in _registry.puts} == {"Bearer t"}
+
+
+def test_an_answer_that_trickles_ends_within_the_files_limit_and_what_is_there_is_done(_registry, monkeypatch, capsys):
+    """si#1446: every wait is short, so only a limit for the whole meets it."""
+    # arrange
+    monkeypatch.setattr(maven, "TIMEOUT", 1.0)
+    _registry.trickles = 1
+    done: list = []
+
+    # act: in a thread, because without the limit it never ends
+    working = threading.Thread(target=lambda: done.append(maven.upload("maven.pkg.github.com/o/r", [("g/h/core/1.0/core-1.0.jar", b"jar")], "t")),
+                               daemon=True)
+    working.start()
+    working.join(10)
+
+    # assert: read back and found, so not sent again
+    assert done == [(0, "")] and len(_registry.puts) == 1
+    assert "no answer to the upload of g/h/core/1.0/core-1.0.jar" in capsys.readouterr().out
 
 
 def test_upload_stops_at_the_first_refused_file_and_names_it(tmp_path, _registry):

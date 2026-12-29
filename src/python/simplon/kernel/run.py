@@ -729,7 +729,7 @@ def shown(argv: list[str]) -> str:
     return " ".join([program, *words])
 
 
-def stream(argv: list[str], *, cwd: str | None = None) -> int:
+def stream(argv: list[str], *, cwd: str | None = None, timeout: float | None = None) -> int:
     """Run one external command with its output going STRAIGHT to the terminal, and return the real rc.
 
     The shape a command IMPL wants, and the one every adopting product kept rebuilding on top of `run`
@@ -737,8 +737,9 @@ def stream(argv: list[str], *, cwd: str | None = None) -> int:
     compose bring-up - so capturing it would only hide it, and the rc is the single thing the caller needs
     back. `cwd` is where the command runs; a product passes its repo root
     (`simplon.manifest.context.current().root`) to reproduce what a Makefile recipe did from the top of the tree.
+    Past `timeout` the command is stopped, which is said, and its rc is not 0 (si#1446).
     """
-    return run(argv, capture=False, cwd=cwd).rc
+    return run(argv, capture=False, cwd=cwd, timeout=timeout).rc
 
 
 def chain(*commands: list[str], cwd: str | None = None) -> int:
@@ -774,7 +775,7 @@ def step_environment(names: Mapping[str, str]) -> Iterator[None]:
 
 
 def run_stream(argv: list[str], on_line: Callable[[str], None],
-               *, flush_after: float = LIVE_FLUSH, terminal: bool = True) -> int:
+               *, flush_after: float = LIVE_FLUSH, terminal: bool = True, timeout: float | None = None) -> int:
     """Run `argv` and feed each output SEGMENT (stdout+stderr merged) to `on_line` AS IT IS PRODUCED,
     then return the real exit code. This is what lets the TUI show a long step's output live
     (build/up/seed) instead of only on completion.
@@ -820,6 +821,8 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
     - A background process that still holds the output after the child has ended is waited for until the grace is over,
       as `run` does. The loop does not end with the child, because that process may still be writing its last lines.
     - The grace is looked at between calls of `on_line`, so an `on_line` that never returns holds the stop up.
+
+    PAST `timeout` THE CHILD IS KILLED AS `run` DOES IT (si#1446), and that is said; the rc is the killed child's.
     """
     secrets.check_argv(argv)      # si#833: a secret crosses by name, never on a command line
     group = _own_group(terminal)
@@ -871,13 +874,20 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
     pending = ""
     abandoned = killed = held = False
     until: float | None = None          # once a stop was handed on: when the child's grace, then the drain, is over
+    end = None if timeout is None else time.monotonic() + timeout
 
     def given_up() -> bool:
-        """After a stop: kills the child when its grace is over, and is true once the drain after that is over too."""
+        """After a stop: kills the child when its grace is over, and is true once the drain after that is over too. After the
+        limit the same without a grace."""
         nonlocal until, killed
-        if not stops.received:
-            return False
         now = time.monotonic()
+        if end is not None and now >= end and until is None and not stops.received:
+            log.error(f"`{shown(argv)}` was not finished within {timeout:g} s and was stopped")
+            _kill(proc, group, job)
+            killed, until = True, now + _UNWIND_GRACE
+            return False
+        if until is None and not stops.received:
+            return False
         if until is None:
             until = now + _STOP_GRACE
             _say_stopping(argv)
@@ -941,7 +951,7 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
         stops.restore()
         if thread.ident is not None:           # None when it could not be started, which is what is being raised
             thread.join(0 if held else _UNWIND_GRACE)
-        if abandoned or stops.received:
+        if abandoned or killed or stops.received:
             _say_left_running(argv, thread.is_alive(), job)     # still reading: something holds the pipe
         if not (_CLOSE_WAITS_FOR_A_READER and thread.is_alive()):
             pipe.close()

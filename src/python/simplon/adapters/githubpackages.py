@@ -289,9 +289,7 @@ def push(reference_: str, file_path: str, media_type: str) -> None:
         raise PackageError(f"nothing to push: {file_path} does not exist")
 
     log.info(f"pushing {filename} to {reference_}")
-    rc = run.stream(["oras", "push", reference_, f"{filename}:{media_type}"], cwd=directory)
-    if rc != 0:
-        raise PackageError(f"oras push {reference_} failed (rc={rc})\n" + scope_advice())
+    _oras_push([reference_, f"{filename}:{media_type}"], reference_, directory, os.path.getsize(file_path))
 
 
 def push_files(reference_: str, directory: Path, artifact_type: str) -> None:
@@ -300,9 +298,17 @@ def push_files(reference_: str, directory: Path, artifact_type: str) -> None:
     require_oras()
     names = sorted(path.name for path in directory.iterdir())
     log.info(f"pushing {', '.join(names)} to {reference_}")
-    rc = run.stream(["oras", "push", "--artifact-type", artifact_type,
-                     "--annotation", "org.opencontainers.image.created=2020-01-01T00:00:00Z", reference_,
-                     *(f"{name}:application/octet-stream" for name in names)], cwd=str(directory))
+    _oras_push(["--artifact-type", artifact_type, "--annotation", "org.opencontainers.image.created=2020-01-01T00:00:00Z", reference_,
+                *(f"{name}:application/octet-stream" for name in names)], reference_, str(directory),
+               sum((directory / name).stat().st_size for name in names))
+
+
+def _oras_push(argv: list[str], reference_: str, cwd: str, size: int) -> None:
+    """`oras push` within the limit `size` bytes get (si#1446), once: a run again skips what the registry holds by then."""
+    rc = run.stream(["oras", "push", *argv], cwd=cwd, timeout=limits.upload(size))
+    if rc < 0:      # ended by a signal, `run`'s own at the limit among them, so no refusal of the registry's
+        raise PackageError(f"oras push {reference_} was stopped before it ended (rc={rc}), so whether it arrived is not known. Run it again: "
+                           f"what the registry holds by then is skipped")
     if rc != 0:
         raise PackageError(f"oras push {reference_} failed (rc={rc})\n" + scope_advice())
 
