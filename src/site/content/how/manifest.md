@@ -1553,7 +1553,8 @@ ci:
       mirrors: ["https://mirror.example.net/tool-{version}.iso"]
   ```
 
-  `url:` is asked first, then the mirrors in the order written, each once. A 404, any other HTTP error, no
+  `url:` is asked first, then the mirrors in the order written. Each is asked once, and only the last one again when it gives no answer
+  (si#1444), so a silent url does not keep its mirror waiting for minutes. A 404, any other HTTP error, no
   connection, a stalled or a truncated download asks the next one; when none delivers, the run is red and
   names what each answered. **A source that sends a file with another sha256 ends the run red**, and no mirror
   is asked after it: other content under a declared url is a finding, not an outage. When a mirror steps
@@ -1656,8 +1657,8 @@ ci:
   keyed `simplon-dist-<sha256>-<hash of url, file name and mirrors>` (what an entry must match to be used), and
   saves it last, whatever the verdict, when the restore missed. An entry is taken only when it holds exactly the
   expected files (si#1389), otherwise a warning says so and the file is downloaded. What is taken is checked like any hit.
-  A cold cache still downloads, once: a download is not retried, and a failed one says the url, the one
-  attempt, the seconds it took and what the cache held. Only platform cells get this: a job on another
+  A cold cache still downloads. A source that gives no answer, or a 429, 502, 503 or 504, is asked again up to three times (si#1444), and a
+  failed download says the url, how often it was asked, the seconds it took and what the cache held. Only platform cells get this: a job on another
   GitHub-hosted kind (`github-ubuntu`) starts empty too and stays uncached, which a stalled download
   turning such a job red would reopen.
 - **`build:image` consumes the file without a `consumes:`.** The loader derives the binding from

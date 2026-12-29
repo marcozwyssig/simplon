@@ -46,6 +46,12 @@ sometimes a VPN - discarding four and a half gigabytes stops being a retry polic
 to write a fourth downloader, which is the thing this module was made to prevent. A resume is also the
 one change that can reopen the truncation hole above, so the rules it has to satisfy, and the case that
 corrupts a file while looking like it worked, are written out above `_validator` rather than here.
+
+WHAT si#1444 ADDED. A download that got no answer (a lost connection, a time limit, a name that could not be resolved, a body that ended
+early) or a 429, 502, 503 or 504 is asked for again, with the pauses and the limits of `askagain` and a line per repeat. This module used
+to leave that to its caller, and no caller did it: in one night three runs of simplon's own CI were red for one lost connection each.
+NOT ASKED AGAIN: every other answer, above all 401, 403 and 404; a body that is not the pinned one; a refused address; a certificate that
+is not trusted; and a `LocalFault`. A caller with another source for the same bytes passes `repeat=False` and asks that one first.
 """
 from __future__ import annotations
 
@@ -64,7 +70,7 @@ from pathlib import Path
 from typing import IO, Any
 from urllib.parse import urlsplit
 
-from simplon.adapters import checksum
+from simplon.adapters import askagain, checksum
 from simplon.kernel import filelock, log
 
 #: How long a single socket operation may take. It bounds the connect AND every individual read, which
@@ -123,6 +129,9 @@ class DownloadError(RuntimeError):
     caller's own file handling). A consuming product should not have to know that list to write a
     sensible message, so it is collapsed here and the cause is kept with `raise ... from`.
     """
+
+    #: What `download` asks again for (si#1444), and None for an answer that stands.
+    again: "askagain.Answer | None" = None
 
 
 class LocalFault(DownloadError):
@@ -413,10 +422,9 @@ def _announced_length(response: http.client.HTTPResponse) -> int | None:
 # range support at all, deliberately. `Accept-Ranges` is a claim; the status line is what happened, and
 # only one of those two can be wrong about the bytes now arriving.
 #
-# WHAT IS DELIBERATELY NOT HERE: a retry loop. The product this came from wraps its resume in three
-# attempts, and that is a policy - how many, how long between them, which failures are worth repeating -
-# that belongs to whoever is watching the transfer. A partial file that SURVIVES the call is what makes
-# calling again cheap, and that is the whole of what this adds.
+# THE REPEATS ARE `download`'s (si#1444), one for a small file and a resume alike. Each attempt reads the
+# partial file anew, so with `resume` it goes on from what the one before it left. A partial file that
+# SURVIVES the call is what makes calling again cheap once the repeats are used up.
 
 
 def _validator(response: http.client.HTTPResponse) -> str:
@@ -606,7 +614,7 @@ def _sink(part: Path, opened: IO[bytes] | None, offset: int) -> IO[bytes]:
 
 def download(url: str, dest: str | Path, *, label: str = "",
              timeout: float = DEFAULT_TIMEOUT_S, resume: bool = False, sha256: str = "",
-             headers: Mapping[str, str] | None = None) -> Path:
+             headers: Mapping[str, str] | None = None, repeat: bool = True) -> Path:
     """Fetch `url` to `dest`, saying how far along it is, and return `dest`.
 
     `label` is what the progress line calls the thing; it defaults to the last segment of the URL,
@@ -614,8 +622,8 @@ def download(url: str, dest: str | Path, *, label: str = "",
     rather than the whole transfer, so a large download over a slow link is fine and a stall is not.
 
     `resume` (si#176) keeps what arrived when a transfer dies mid-body, under `<dest>.part`, and
-    continues from there the next time this is called with the same URL and destination. It is OPT-IN,
-    and the default is the behaviour every caller in this kernel has today - a failure leaves the
+    continues from there at the next attempt, in this call or the next one with the same URL and destination.
+    It is OPT-IN, and the default is the behaviour every caller in this kernel has today - a failure leaves the
     destination directory as it found it. The three artefacts this kernel fetches are small enough that
     a clean retry beats any of the machinery below; the caller it is for is fetching a five-gigabyte
     medium over a link that is sometimes a VPN, where discarding four and a half gigabytes is not a
@@ -634,6 +642,10 @@ def download(url: str, dest: str | Path, *, label: str = "",
     `headers` (si#900) go with the request to `url` and to no host a redirect leads to: a token for a
     private release asset is the case (see `_request`).
 
+    `repeat` (si#1444) asks again, up to three times more, when no answer came (the module docstring says for what). A silent server
+    costs 170 s at the default `timeout` and one address, and about ten minutes at most are lost to repeats; time in which `resume` kept
+    what arrived is not lost. False asks once: for a caller that has another source to ask, or that repeats by itself.
+
     Raises `DownloadError` - and only `DownloadError` - for a refused scheme, an HTTP error, a timeout,
     a truncated body or any transport failure, with the original exception attached as its cause. One this
     machine caused while writing is the subclass `LocalFault`.
@@ -643,10 +655,46 @@ def download(url: str, dest: str | Path, *, label: str = "",
     `<dest>.part` and `<dest>.part.source` behind - never under `dest` itself, which is the name a later
     run reads as cached.
     """
-    _refuse_other_schemes(url)
     dest = Path(dest)
-    dest.parent.mkdir(parents=True, exist_ok=True)
     name = label or urlsplit(url).path.rsplit("/", 1)[-1] or dest.name
+    if not repeat:
+        return _once(url, dest, name, timeout, resume, sha256, headers)
+    patience = askagain.Patience()
+    failed: list[DownloadError] = []
+
+    def question() -> askagain.Answer:
+        failed.clear()
+        try:
+            _once(url, dest, name, timeout, resume, sha256, headers)
+        except DownloadError as failure:
+            if failure.again is None:
+                raise
+            failed.append(failure)
+            return failure.again
+        return askagain.Answer(200)
+
+    patience.ask(name, question)
+    if failed:
+        raise DownloadError(f"{failed[0]} (asked{patience.tried})") from failed[0].__cause__
+    return dest
+
+
+def _unanswered(failure: BaseException, kept: bool) -> "askagain.Answer | None":
+    """What a failure while the network was asked is to `askagain`, or None for one that asking again does not change."""
+    if isinstance(failure, urllib.error.HTTPError):
+        return (askagain.Answer(failure.code, retry_after=askagain.retry_after(failure.headers))
+                if failure.code in askagain.AGAIN else None)
+    reason = failure.reason if isinstance(failure, urllib.error.URLError) else failure
+    if isinstance(reason, (ValueError, http.client.InvalidURL)):    # a certificate that is not trusted is a ValueError, too
+        return None
+    return askagain.Answer(0, kept=kept)
+
+
+def _once(url: str, dest: Path, name: str, timeout: float, resume: bool, sha256: str,
+          headers: Mapping[str, str] | None) -> Path:
+    """One attempt of `download`."""
+    _refuse_other_schemes(url)
+    dest.parent.mkdir(parents=True, exist_ok=True)
 
     # In the destination directory either way, so the rename at the end is a rename rather than a copy
     # across filesystems. Whether the name is unique or predictable is the resume trade; see `_staging`.
@@ -699,7 +747,7 @@ def download(url: str, dest: str | Path, *, label: str = "",
                     received += len(chunk)
                     progress.step(received, time.monotonic())
         if total is not None and received != total:
-            raise DownloadError(
+            short = DownloadError(
                 f"{url} announced {total} bytes and sent {received}; " + (
                     f"the {received} bytes that did arrive are kept in {temporary.name} and the next "
                     f"call with resume=True continues from there."
@@ -707,6 +755,9 @@ def download(url: str, dest: str | Path, *, label: str = "",
                     "the partial file was discarded.") +
                 f" A truncated body is not an error urllib reports - the read simply ends - so this is "
                 f"the check between a short download and a file the next run would treat as cached.")
+            if received < total:
+                short.again = askagain.Answer(0, said="the body broke off", kept=keep)
+            raise short
         if sha256:
             got = checksum.sha256_of(temporary)
             if got != sha256:
@@ -732,9 +783,12 @@ def download(url: str, dest: str | Path, *, label: str = "",
         # which process is likely holding the file and what to exclude.
         held = filelock.explain(failure, dest)
         kind = LocalFault if isinstance(failure, OSError) and not asking else DownloadError
-        raise kind(f"could not download {url}: "
-                   f"{type(failure).__name__}: {failure}"
-                   + (f" {held}" if held is not None else "")) from failure
+        stopped = kind(f"could not download {url}: "
+                       f"{type(failure).__name__}: {failure}"
+                       + (f" {held}" if held is not None else ""))
+        if asking:
+            stopped.again = _unanswered(failure, kept=keep and received > 0)
+        raise stopped from failure
     finally:
         if progress is not None:
             progress.close()

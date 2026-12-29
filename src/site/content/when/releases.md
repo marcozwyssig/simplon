@@ -57,9 +57,15 @@ committed), and nothing else but for three cases:
   the tags runs on every push all the same. A CI command of yours that does something on the default branch, such as publishing an
   `edge` image, does not run after a takeover: mark it with `ci: { after_take_over: true }` or leave the switch off ([what counts, and what a takeover does not cover](../../how/manifest/#a-product-with-no-workflows-ci)).
   Simplon itself leaves it off: its pull requests are tested by pull request runs.
+- **A download no longer ends at the first lost connection** (si#1444). Whatever simplon loads (oras, Node, uv, the docker CLI, firn's editor, a file
+  `build:fetch` names) is asked for again up to three times when no answer came, with a line for each. A wrong checksum, a 404 or a full disk
+  ends it at once, as before, and a file with `mirrors:` still gets to the next one after one attempt. A product that calls `fetch.download`
+  and repeats by itself passes `repeat=False` ([how it asks](../../with-what/surface/)).
 
-**Also in this release:** the kernel pins its own 0.97.0 image (#1442), and its own test suite runs in several processes side by side
-(si#1435).
+**Also in this release:** the kernel pins its own 0.97.0 image (#1442), its own test suite runs in several processes side by side
+(si#1435), and a fault between Portainer and Docker is named with its reason instead of "Unable to proxy the request" alone (si#1444).
+Stopping, starting or removing a stack through Portainer waits up to ten minutes for the answer, which comes when its containers have stopped or
+started; it said "Portainer unreachable" after 30 seconds before, while Portainer went on with the work (si#1444).
 
 ## 0.97.0
 

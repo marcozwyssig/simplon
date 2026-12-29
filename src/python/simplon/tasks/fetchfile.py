@@ -61,13 +61,14 @@ mirrors, so a key that hits names an entry `_restore` takes. An entry
 that holds anything but the expected files is not taken, with a warning (`cachehandoff.restore_download`); a restored entry is still checked like any other hit, on the copy. A job on
 another GitHub-hosted kind (`github-ubuntu`) starts empty too and is not cached: reopened by a stalled download
 turning one red. A cold cache still
-downloads once, unretried, and a failure says the url, the attempt and the seconds it took. REJECTED: retry with
-backoff and a longer read timeout here (not in `fetch.download`, whose docstring keeps retries with whoever watches
-the transfer). Reopened by a host cell red on a cold-cache download stall after the cache shipped, or by the cache
+downloads, and a failure says the url and the seconds it took. Since si#1444 a source that gives no answer is asked again
+by `fetch.download`, which the choice of a cache over a retry had left out: one lost connection turned three runs red in one
+night. REJECTED still: a longer read timeout here. Reopened by the cache
 measured missing on runs where it should hit (eviction after seven days unused, or the repository's size limit).
 
 A SECOND SOURCE IS DECLARED, NOT GUESSED (si#1299). `mirrors:` lists where the same file is fetched when `url` does
-not deliver; `url` is asked first, then the mirrors in the order written, each once.
+not deliver; `url` is asked first, then the mirrors in the order written. Only the last of them is asked again when it gives no
+answer (si#1444): before that the next source is the better question, and a silent one costs its time limit and not minutes.
   - NOT DELIVERED GOES ON, OTHER BYTES STOP. Every `DownloadError` (a 404, another HTTP error, no connection, a stall,
     a truncated body) asks the next source, but one this machine caused (a full disk, no permission) is red at once:
     another source could not be written either. A file that arrives with another sha256 ends the run red, mirrors left or
@@ -522,7 +523,8 @@ def _not_ours(asset: artifactsection.ReleaseAsset) -> str:
     return ""
 
 
-def _with_its_token(url: str, staged: Path, label: str, credential: Credential, variable: str = "") -> None:
+def _with_its_token(url: str, staged: Path, label: str, credential: Credential, variable: str = "",
+                    *, repeat: bool = True) -> None:
     """Download `url`: the entry's own with the token in `variable` (si#1057), or a mirror, with the run's token where it
     is a release asset of the product's own repository. `DownloadError` and nothing else, as `fetch.download`."""
     asset = artifactsection.release_asset(url)
@@ -533,13 +535,13 @@ def _with_its_token(url: str, staged: Path, label: str, credential: Credential, 
             token, why = credential(variable, asset.repository)
         if token:
             _asset_with(token, asset, url, staged, label, f"\n  asked with the token in {variable}, "
-                        f"{_may_read(asset.repository)}" if variable else "")
+                        f"{_may_read(asset.repository)}" if variable else "", repeat=repeat)
             return
     elif _on_github(url):
         why = (f"only a release asset is read with one, and its url is {artifactsection.RELEASE_ASSET_FORM}, with that "
                f"host, no query and no `latest`")
     try:
-        transfer.download(url, staged, label=label)
+        transfer.download(url, staged, label=label, repeat=repeat)
     except transfer.DownloadError as failure:
         # Only a 404 is what GitHub answers for something private that is there; a stall or a 503 says its own.
         cause = failure.__cause__
@@ -556,7 +558,7 @@ def _on_github(url: str) -> bool:
 
 
 def _asset_with(token: str, asset: artifactsection.ReleaseAsset, url: str, staged: Path, label: str,
-                asked: str = "") -> None:
+                asked: str = "", *, repeat: bool = True) -> None:
     """Download `asset`, which `url` names, through its API url, reading only. `asked` ends each answer of the API's."""
     from simplon.adapters import github  # lazy, as in `_not_ours`
     try:
@@ -577,7 +579,7 @@ def _asset_with(token: str, asset: artifactsection.ReleaseAsset, url: str, stage
         raise transfer.DownloadError(f"could not download {url}: GitHub names {found.url} for it, which is not "
                                      f"{asset.repository} on its API, so no token is sent there")
     try:
-        transfer.download(found.url, staged, label=label,
+        transfer.download(found.url, staged, label=label, repeat=repeat,
                           headers={"Accept": "application/octet-stream", "Authorization": f"token {token}"})
     except transfer.LocalFault:
         raise
@@ -592,11 +594,12 @@ def _verified(name: str, spec: File, sources: tuple[str, ...], version: str, des
     failures: list[str] = []
     for at, url in enumerate(sources):
         started = time.monotonic()
+        last = at + 1 == len(sources)
         try:
             if at == 0 and not spec.token_from:
-                transfer.download(url, staged, label=dest.name)
+                transfer.download(url, staged, label=dest.name, repeat=last)
             else:
-                _with_its_token(url, staged, dest.name, credential, "" if at else spec.token_from)
+                _with_its_token(url, staged, dest.name, credential, "" if at else spec.token_from, repeat=last)
             break
         except (transfer.LocalFault, OSError) as fault:
             # A plain OSError is this machine's too: `download` creates its file before it asks anybody.
@@ -604,13 +607,13 @@ def _verified(name: str, spec: File, sources: tuple[str, ...], version: str, des
                       f"other source is asked and nothing was stored")
             return 1
         except transfer.DownloadError as failure:
-            # si#1265: the attempts, the time and what the cache held as well as the url, so a stall reads as one.
-            failures.append(f"{failure}\n  1 attempt, {time.monotonic() - started:.1f} s")
-            if at + 1 < len(sources):
+            # si#1265: the time and what the cache held as well as the url, so a stall reads as one.
+            failures.append(f"{failure}\n  given up after {time.monotonic() - started:.1f} s")
+            if not last:
                 log.warn(f"{name}: {failures[-1]}; asking the next declared source, {sources[at + 1]}")
     else:
         none = f"none of the {len(sources)} declared sources delivered it\n  " if len(sources) > 1 else ""
-        log.error(f"{name}: {none}" + "\n  ".join(failures) + f"; {held}. A download is not retried (si#1265)")
+        log.error(f"{name}: {none}" + "\n  ".join(failures) + f"; {held}")
         return 1
     found = checksum.sha256_of(staged)
     if found != spec.sha256:

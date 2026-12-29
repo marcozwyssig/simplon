@@ -57,8 +57,13 @@ against what was announced, because `HTTPResponse.read` on a truncated body retu
 nothing. And it reports differently depending on who is reading: one line repainted in a terminal, two
 lines and a rare heartbeat in a log, never a carriage return into CI.
 
+When no answer came (a lost connection, a time limit, a body that ended early), or a 429, 502, 503 or 504, it asks again up to three times,
+after 5, 15 and 30 seconds, with a line for each (si#1444). Every other answer stands: a 401, 403 or 404, a body that is not the pinned
+one, a certificate that is not trusted, a full disk. A silent server costs about three minutes. `repeat=False` asks once, for a caller that has another
+source or repeats by itself.
+
 `resume=True` (si#176) is the one thing it does not do by default. With it, a transfer that dies keeps
-what arrived under `<dest>.part` and the next call continues from there, which is what a product
+what arrived under `<dest>.part` and the next attempt or call continues from there, which is what a product
 fetching a five-gigabyte medium over a link that sometimes drops needs, and what the three small
 artefacts the kernel itself fetches do not. It resumes only what it can prove: a sidecar records the URL
 and the object version those bytes came from, the request carries `If-Range`, and anything that is not a

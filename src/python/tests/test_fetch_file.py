@@ -255,9 +255,9 @@ def test_a_failed_download_is_red_and_names_the_file(product, monkeypatch, capsy
 
 
 @pytest.mark.parametrize("off", [False, True])
-def test_a_failed_download_says_its_one_attempt_the_time_it_took_and_what_the_cache_held(product, cache, monkeypatch,
-                                                                                       capsys, off):
-    """si#1265: a stall reads as a stall - the url, the attempts, the seconds - and says the cache had nothing."""
+def test_a_failed_download_says_the_time_it_took_and_what_the_cache_held(product, cache, monkeypatch, capsys, off):
+    """si#1265: a stall reads as a stall - the url, the seconds - and says the cache had nothing. How often it was asked is in
+    `fetch.download`'s own message (si#1444)."""
     # arrange: a transfer that stalls for a measurable time, then times out
     clock = iter([100.0, 131.5])
     monkeypatch.setattr(fetchfile.time, "monotonic", lambda: next(clock))
@@ -275,7 +275,7 @@ def test_a_failed_download_says_its_one_attempt_the_time_it_took_and_what_the_ca
     err = capsys.readouterr().err
     assert rc == 1
     assert "could not download https://example.org/plain.bin" in err
-    assert "1 attempt, 31.5 s;" in err and "is not retried" in err
+    assert "given up after 31.5 s;" in err and "not retried" not in err
     held = ("the download cache is off" if off else f"the download cache held nothing at {cache / SHA / 'plain.bin'}")
     assert held in err
 
@@ -365,6 +365,20 @@ def mirrored(product, monkeypatch):
 
     monkeypatch.setattr(transfer, "download", download)
     return calls, wire
+
+
+def test_only_the_last_source_is_asked_again(mirrored, monkeypatch):
+    """si#1444: a silent url costs one time limit before its mirror is asked, and not four and the pauses."""
+    asked = []
+
+    def download(url, dest, *, repeat=True, **kwargs):
+        asked.append((url, repeat))
+        raise transfer.DownloadError(f"could not download {url}")
+    monkeypatch.setattr(transfer, "download", download)
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert asked == [(PRIMARY, False), (FIRST, False), (SECOND, True)]
 
 
 def test_a_primary_that_delivers_asks_no_mirror_and_warns_of_none(mirrored, capsys):

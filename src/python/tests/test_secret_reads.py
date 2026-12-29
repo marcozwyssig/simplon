@@ -632,7 +632,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
         "the child's answer to its parent: a JSON list of counts, no text of the tree or the pattern (si#1211)",
     ("simplon.tasks.devservers", "_provision"): _RECORD,
     ("simplon.adapters.fetch", "_remember"): _RECORD,
-    ("simplon.adapters.fetch", "download"): _FETCHED,
+    ("simplon.adapters.fetch", "_once"): _FETCHED,
     ("simplon.adapters.gh", "_apt_install"): _HOST,
     ("simplon.adapters.githubpackages", "scoped_credentials"):
         "a scoped docker config: the caller's settings with every credential key (`_CREDENTIAL_KEYS`) removed",

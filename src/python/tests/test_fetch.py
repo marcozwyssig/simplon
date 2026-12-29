@@ -44,6 +44,7 @@ import sys
 import termios
 import threading
 import time
+import types
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -79,6 +80,11 @@ OTHER = b"changed!" * 32_000
 #: It is the only way to look at what a resume LEAVES BEHIND, because a transfer that completes takes
 #: the partial file and the sidecar with it whatever the rule about keeping them says.
 VERSION: dict = {"etag": '"v1"', "body": BODY, "send_etag": True, "drop": False}
+
+#: What `/flaky` does with each request in turn, the last entry for every further one (si#1444): a status, "drop" (closed without an
+#: answer), "half" (a body that ends early) or "silent" (nothing for as long as the client waits). `FLAKED` is how often it was asked.
+FLAKY: list = []
+FLAKED: list = []
 
 #: Every `(path, Range, If-Range)` the server was asked for. A resume that is really a silent full
 #: download produces the same file, so the file alone cannot tell the two apart; this can.
@@ -118,6 +124,21 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(BODY)))
             self.end_headers()
             self.wfile.write(BODY)
+        elif self.path == "/flaky":
+            does = FLAKY[min(len(FLAKED), len(FLAKY) - 1)]
+            FLAKED.append((self.headers.get("Range"), self.headers.get("Authorization")))
+            if does in ("drop", "silent"):
+                time.sleep(2 if does == "silent" else 0)
+                self.close_connection = True
+                return
+            self.send_response(200 if does == "half" else does)
+            if does == 429:
+                self.send_header("Retry-After", "20")
+            body = BODY if does in (200, "half") else b""
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body[:len(body) // 2] if does == "half" else body)
+            self.close_connection = True
         elif self.path == "/half":
             self.send_response(200)
             self.send_header("Content-Length", str(len(BODY)))
@@ -821,7 +842,7 @@ def test_a_dropped_connection_leaves_a_part_that_the_next_call_finishes(base, tm
     # act: the drop
     with _capture(tty=False):
         with pytest.raises(fetch.DownloadError):
-            fetch.download(f"{base}/resumable", dest, resume=True)
+            fetch.download(f"{base}/resumable", dest, resume=True, repeat=False)
     part = tmp_path / "big.iso.part"
     kept = part.stat().st_size
 
@@ -844,7 +865,7 @@ def test_the_bytes_already_on_disk_are_not_fetched_a_second_time(base, tmp_path,
     dest = tmp_path / "big.iso"
     with _capture(tty=False):
         with pytest.raises(fetch.DownloadError):
-            fetch.download(f"{base}/resumable", dest, resume=True)
+            fetch.download(f"{base}/resumable", dest, resume=True, repeat=False)
 
     # act
     with _capture(tty=False) as shown:
@@ -870,7 +891,7 @@ def test_a_server_with_no_range_support_is_downloaded_again_rather_than_appended
     dest = tmp_path / "tool.tgz"
     with _capture(tty=False):
         with pytest.raises(fetch.DownloadError):
-            fetch.download(f"{base}/norange", dest, resume=True)
+            fetch.download(f"{base}/norange", dest, resume=True, repeat=False)
     assert (tmp_path / "tool.tgz.part").stat().st_size == len(BODY) // 2
 
     # act
@@ -898,7 +919,7 @@ def test_a_server_that_ignores_range_without_a_word_is_detected_rather_than_appe
     dest = tmp_path / "tool.tgz"
     with _capture(tty=False):
         with pytest.raises(fetch.DownloadError):
-            fetch.download(f"{base}/ignores-range", dest, resume=True)
+            fetch.download(f"{base}/ignores-range", dest, resume=True, repeat=False)
 
     # act
     with _capture(tty=False):
@@ -926,7 +947,7 @@ def test_a_range_the_server_confirms_but_did_not_serve_is_refused(base, tmp_path
     # act / assert
     with _capture(tty=False):
         with pytest.raises(fetch.DownloadError, match="Content-Range"):
-            fetch.download(f"{base}/wrongrange", dest, resume=True)
+            fetch.download(f"{base}/wrongrange", dest, resume=True, repeat=False)
 
     assert not dest.exists(), "a body nobody could place was written to the final name"
     assert part.read_bytes() == BODY[:len(BODY) // 2], (
@@ -946,7 +967,7 @@ def test_a_part_the_object_no_longer_matches_is_thrown_away_rather_than_complete
     dest = tmp_path / "big.iso"
     with _capture(tty=False):
         with pytest.raises(fetch.DownloadError):
-            fetch.download(f"{base}/resumable", dest, resume=True)
+            fetch.download(f"{base}/resumable", dest, resume=True, repeat=False)
     VERSION["etag"], VERSION["body"] = '"v2"', OTHER
 
     # act
@@ -976,7 +997,7 @@ def test_a_part_nothing_proves_anything_about_is_not_resumed(base, tmp_path, ver
     # to happen here - so the first call is the proof and the second one only shows the recovery works.
     with _capture(tty=False):
         with pytest.raises(fetch.DownloadError):
-            fetch.download(f"{base}/resumable", dest, resume=True)
+            fetch.download(f"{base}/resumable", dest, resume=True, repeat=False)
     with _capture(tty=False):
         fetch.download(f"{base}/resumable", dest, resume=True)
 
@@ -998,7 +1019,7 @@ def test_a_part_recorded_against_another_url_is_not_resumed(base, tmp_path, vers
     # act
     with _capture(tty=False):
         with pytest.raises(fetch.DownloadError):
-            fetch.download(f"{base}/resumable", dest, resume=True)
+            fetch.download(f"{base}/resumable", dest, resume=True, repeat=False)
     first = list(SEEN)
     with _capture(tty=False):
         fetch.download(f"{base}/resumable", dest, resume=True)
@@ -1024,7 +1045,7 @@ def test_a_part_longer_than_the_object_does_not_wedge_the_download_forever(
     # whole object - which this server answers by dropping halfway, so the recovery takes two calls.
     with _capture(tty=False):
         with pytest.raises(fetch.DownloadError):
-            fetch.download(f"{base}/resumable", dest, resume=True)
+            fetch.download(f"{base}/resumable", dest, resume=True, repeat=False)
     after_the_416 = part.stat().st_size
     with _capture(tty=False):
         fetch.download(f"{base}/resumable", dest, resume=True)
@@ -1056,7 +1077,7 @@ def test_a_resume_that_fails_again_keeps_what_it_got_and_says_so(base, tmp_path,
     # act
     with _capture(tty=False):
         with pytest.raises(fetch.DownloadError) as refusal:
-            fetch.download(f"{base}/resumable", tmp_path / "big.iso", resume=True)
+            fetch.download(f"{base}/resumable", tmp_path / "big.iso", resume=True, repeat=False)
 
     # assert
     assert "discarded" not in str(refusal.value), str(refusal.value)
@@ -1087,7 +1108,7 @@ def test_bytes_no_response_vouched_for_are_not_kept_beside_a_sidecar_that_names_
     # act
     with _capture(tty=False):
         with pytest.raises(fetch.DownloadError):
-            fetch.download(f"{base}/resumable", dest, resume=True)
+            fetch.download(f"{base}/resumable", dest, resume=True, repeat=False)
 
     # assert
     assert SEEN[-1][2] == '"v1"', f"the version on disk was never put to the server: {SEEN}"
@@ -1108,14 +1129,14 @@ def test_a_confirmed_206_that_carries_no_etag_still_resumes(base, tmp_path, vers
     part = tmp_path / "big.iso.part"
     with _capture(tty=False):
         with pytest.raises(fetch.DownloadError):
-            fetch.download(f"{base}/resumable", dest, resume=True)
+            fetch.download(f"{base}/resumable", dest, resume=True, repeat=False)
     VERSION.update(send_etag=False, drop=True)
 
     # act: a 206 with no ETag that ALSO dies halfway. A transfer that completes takes the partial file
     # with it whatever the rule says, so this is the only shape that can see the decision at all.
     with _capture(tty=False):
         with pytest.raises(fetch.DownloadError):
-            fetch.download(f"{base}/resumable", dest, resume=True)
+            fetch.download(f"{base}/resumable", dest, resume=True, repeat=False)
     grown = part.stat().st_size
     VERSION["drop"] = False
     with _capture(tty=False):
@@ -1145,7 +1166,7 @@ def test_a_sidecar_that_is_not_valid_utf8_raises_downloaderror_and_nothing_else(
     # and the server drops halfway, which is an ordinary DownloadError and not a decoding crash.
     with _capture(tty=False):
         with pytest.raises(fetch.DownloadError):
-            fetch.download(f"{base}/resumable", dest, resume=True)
+            fetch.download(f"{base}/resumable", dest, resume=True, repeat=False)
 
     assert _ranges_asked_for() == [], f"a sidecar nobody could read was trusted anyway: {SEEN}"
 
@@ -1160,7 +1181,7 @@ def test_a_resume_still_refuses_a_chain_through_cleartext(base, cleartext, tmp_p
     dest = tmp_path / "big.iso"
     with _capture(tty=False):
         with pytest.raises(fetch.DownloadError):
-            fetch.download(f"{base}/resumable", dest, resume=True)
+            fetch.download(f"{base}/resumable", dest, resume=True, repeat=False)
     monkeypatch.setitem(ROUTES, "/hop", f"{cleartext}/onward")
     monkeypatch.setitem(ROUTES, "cleartext-onward", f"{base}/resumable")
     (tmp_path / "big.iso.part.source").write_text(f"{base}/hop\n\"v1\"\n")
@@ -1168,7 +1189,7 @@ def test_a_resume_still_refuses_a_chain_through_cleartext(base, cleartext, tmp_p
     # act / assert
     with _capture(tty=False):
         with pytest.raises(fetch.DownloadError, match="https"):
-            fetch.download(f"{base}/hop", dest, resume=True)
+            fetch.download(f"{base}/hop", dest, resume=True, repeat=False)
 
     assert not dest.exists()
     assert (tmp_path / "big.iso.part").read_bytes() == BODY[:len(BODY) // 2], (
@@ -1184,7 +1205,7 @@ def test_a_resume_survives_an_ordinary_https_redirect(base, tmp_path, monkeypatc
     monkeypatch.setitem(ROUTES, "/hop", f"{base}/resumable")
     with _capture(tty=False):
         with pytest.raises(fetch.DownloadError):
-            fetch.download(f"{base}/hop", dest, resume=True)
+            fetch.download(f"{base}/hop", dest, resume=True, repeat=False)
 
     # act
     with _capture(tty=False):
@@ -1436,3 +1457,140 @@ def test_a_private_asset_redirect_reaches_storage_without_the_token(base, tmp_pa
     # assert
     assert dest.read_bytes() == BODY
     assert SEEN == [("/storage", None, None)], SEEN
+
+
+# --- asked again when no answer came (si#1444) ------------------------------------------------------------
+
+
+@pytest.fixture
+def flaky(base, monkeypatch):
+    """`/flaky` with its script to fill, and the pauses it cost."""
+    slept: list = []
+    monkeypatch.setattr(fetch.askagain, "PAUSES", (5.0, 15.0, 30.0))
+    # a module of its own, because the server's pauses are `time.sleep` too
+    monkeypatch.setattr(fetch.askagain, "time", types.SimpleNamespace(sleep=slept.append, monotonic=time.monotonic))
+    FLAKY.clear()
+    FLAKED.clear()
+    yield f"{base}/flaky", slept
+    FLAKY[:] = [200]
+    FLAKED.clear()
+
+
+@pytest.mark.parametrize("does, named", [("drop", "no answer"), ("silent", "no answer"), ("half", "the body broke off"), (429, "HTTP 429"),
+                                         (502, "HTTP 502"), (503, "HTTP 503"), (504, "HTTP 504")])
+def test_a_download_that_got_no_answer_once_is_asked_again_with_a_line_of_its_own(flaky, tmp_path, does, named):
+    # arrange
+    url, slept = flaky
+    FLAKY[:] = [does, 200]
+
+    # act
+    with _capture(tty=False) as shown:
+        fetch.download(url, tmp_path / "f.bin", label="the tool", timeout=0.5)
+
+    # assert
+    assert (tmp_path / "f.bin").read_bytes() == BODY and [each.name for each in tmp_path.iterdir()] == ["f.bin"]
+    assert slept == [20.0 if does == 429 else 5.0]
+    assert shown.text.count(f"the tool: {named}; attempt 2 of 4") == 1
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 410, 500])
+def test_every_other_answer_to_a_download_stands(flaky, tmp_path, status):
+    # arrange
+    url, slept = flaky
+    FLAKY[:] = [status]
+
+    # act
+    with pytest.raises(fetch.DownloadError, match=str(status)):
+        fetch.download(url, tmp_path / "f.bin")
+
+    # assert
+    assert len(FLAKED) == 1 and slept == []
+
+
+def test_a_server_that_stays_away_ends_the_download_and_says_how_often_it_was_asked(flaky, tmp_path):
+    # arrange
+    url, slept = flaky
+    FLAKY[:] = [503]
+
+    # act
+    with pytest.raises(fetch.DownloadError, match=r"503.*asked in 4 attempts over \d+ s") as raised:
+        fetch.download(url, tmp_path / "f.bin")
+
+    # assert: the cause is the error itself, which `build:fetch` reads
+    assert len(FLAKED) == 4 and slept == [5.0, 15.0, 30.0] and list(tmp_path.iterdir()) == []
+    assert getattr(raised.value.__cause__, "code", 0) == 503
+
+
+def test_a_caller_with_another_source_asks_once(flaky, tmp_path):
+    # arrange
+    url, slept = flaky
+    FLAKY[:] = ["drop", 200]
+
+    # act
+    with pytest.raises(fetch.DownloadError):
+        fetch.download(url, tmp_path / "f.bin", repeat=False)
+
+    # assert
+    assert len(FLAKED) == 1 and slept == []
+
+
+def test_a_wrong_checksum_and_a_full_disk_are_not_asked_for_again(flaky, tmp_path, monkeypatch):
+    # arrange
+    url, slept = flaky
+    FLAKY[:] = [200]
+
+    # act
+    with pytest.raises(fetch.DownloadError, match="not the pinned file"):
+        fetch.download(url, tmp_path / "f.bin", sha256="0" * 64)
+    monkeypatch.setattr(fetch, "_sink", lambda *args: open("/dev/full", "wb"))
+    with pytest.raises(fetch.LocalFault):
+        fetch.download(url, tmp_path / "f.bin")
+
+    # assert
+    assert len(FLAKED) == 2 and slept == []
+
+
+def test_a_certificate_nobody_here_trusts_is_an_answer(flaky, tmp_path, monkeypatch):
+    # arrange: the server's own CA is not trusted
+    url, slept = flaky
+    monkeypatch.delenv("SSL_CERT_FILE")
+
+    # act
+    with pytest.raises(fetch.DownloadError, match="CERTIFICATE_VERIFY_FAILED"):
+        fetch.download(url, tmp_path / "f.bin")
+
+    # assert
+    assert slept == []
+
+
+def test_a_resumed_download_goes_on_from_what_arrived_in_the_same_call(base, tmp_path, versioned):
+    # act: the server drops a request without a `Range` halfway
+    fetch.download(f"{base}/resumable", tmp_path / "big.iso", resume=True)
+
+    # assert
+    assert _ranges_asked_for() == [f"bytes={len(BODY) // 2}-"] and len(SEEN) == 2
+    assert (tmp_path / "big.iso").read_bytes() == BODY
+
+
+def test_a_long_transfer_whose_bytes_are_kept_is_no_time_lost(base, tmp_path, versioned, monkeypatch):
+    """A medium that drops after a quarter of an hour goes on; without `resume` that time is lost, and the limit is reached."""
+    # arrange: any attempt is longer than the limit
+    monkeypatch.setattr(fetch.askagain, "MOST", 0.0)
+
+    # act / assert
+    fetch.download(f"{base}/resumable", tmp_path / "big.iso", resume=True)
+    with pytest.raises(fetch.DownloadError, match="in 1 attempt over"):
+        fetch.download(f"{base}/half", tmp_path / "f.bin")
+
+
+def test_a_repeat_sends_the_token_to_the_first_host_only(flaky, base, tmp_path, monkeypatch):
+    # arrange: the API redirects to a storage that is away once
+    url, _ = flaky
+    FLAKY[:] = [503, 200]
+    monkeypatch.setitem(ROUTES, "/api", url)
+
+    # act
+    fetch.download(f"{base}/api", tmp_path / "f.bin", headers={"Authorization": "token T"})
+
+    # assert
+    assert [token for _, token in FLAKED] == [None, None]
