@@ -178,9 +178,9 @@ def _to_do(root: Path, place: str) -> str:
 #: How a module `support tasks generate` wrote begins (`templates/cli.py.j2`), under any encoding of its line ends.
 _GENERATED_MODULE = re.compile(rb'"""GENERATED from [^\n]*Do not edit\.\s+Regenerate with the product\'s `support tasks generate`')
 #: What such a module says of the commands that moved: the module it imports, and the class it calls out of it.
-_MODULE_NAMES = [(re.compile(rf"\bsimplon\.{re.escape(old)}\b(\.{before}\b)?".encode()),
-                  gone.home.encode(), f".{after}".encode())
-                 for old, gone in moved.GONE.items() if old.startswith("tasks.") for before, after in gone.names.items()]
+_MODULE_NAMES = [(re.compile(rf"\bsimplon\.{re.escape(old)}{of}\b".encode()), f"{gone.home}{now}".encode())
+                 for old, gone in moved.GONE.items() if old.startswith("tasks.")
+                 for of, now in [*((rf"\.{before}", f".{after}") for before, after in gone.names.items()), ("", "")]]
 
 
 def _outdated_modules(root: Path) -> dict[Path, bytes]:
@@ -190,8 +190,8 @@ def _outdated_modules(root: Path) -> dict[Path, bytes]:
         if path.suffix != ".py" or not _GENERATED_MODULE.match(before := path.read_bytes()):
             continue
         now = before
-        for old, home, name in _MODULE_NAMES:
-            now = old.sub(lambda said, home=home, name=name: home + (name if said[1] else b""), now)
+        for old, new in _MODULE_NAMES:
+            now = old.sub(new, now)
         if now != before:
             found[path] = now
     return found
