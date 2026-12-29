@@ -1,4 +1,4 @@
-"""`docs:workflows-census` (si#1022): per reachable product, which workflows the kernel derives and which stay the
+"""`support:workflows-census` (si#1022): per reachable product, which workflows the kernel derives and which stay the
 product's own, and why - measured over the GitHub API and written to a dated data file a site renders.
 
 WHY A TASK AND NOT A PAGE. The 2026-12-08 consistency review computed this table once with a scratch script.

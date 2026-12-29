@@ -831,12 +831,12 @@ groups:
 import:
   delivery: [docs, test, release]
 commands:
-  docs:reference:
+  build:cli-reference:
     group: build
     with:
       output: site/content/using/commands.md
       title: "Command reference"
-  docs:site:
+  build:site:
     group: build
   test:typecheck-python:
     group: test
@@ -952,8 +952,8 @@ def test_a_coordinate_named_task_with_its_own_impl_is_told_the_body_is_the_produ
     in the kernel" would send its owner to a body that is not theirs and lose the one that is.
     """
     # arrange: both shapes at once, so the message has to distinguish rather than pick
-    data = {"commands": {"docs:site": {"group": "build"},
-                      "docs:reference": {"impl": "my.own:renderer", "group": "build"}}}
+    data = {"commands": {"build:site": {"group": "build"},
+                      "build:cli-reference": {"impl": "my.own:renderer", "group": "build"}}}
 
     # act
     with pytest.raises(ValueError) as exc:
@@ -962,9 +962,9 @@ def test_a_coordinate_named_task_with_its_own_impl_is_told_the_body_is_the_produ
 
     # assert: one note each, and the product's own body named
     assert "keeps its body in the kernel" in message
-    assert "'docs:reference' declare an `impl:` of their own" in message
+    assert "'build:cli-reference' declare an `impl:` of their own" in message
     assert "the body is YOURS and not the platform's" in message
-    assert "'docs:site' declare an `impl:`" not in message
+    assert "'build:site' declare an `impl:`" not in message
 
 
 

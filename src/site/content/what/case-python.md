@@ -82,7 +82,7 @@ Every such row carries the ticket where the decision is still open.
 | 11 | Deploy to the local host | `./agile-cockpit.sh dev deploy up` | derived | read from the product's own task body: `docker run -d` against the image `build:image` tagged |
 | 12 | Deploy past the local host - Proxmox, Portainer, a cloud | - | does not exist yet | [simplon#5](https://github.com/marcozwyssig/simplon/issues/5) |
 | 13 | Build the documentation website | `./simplon.sh build docs` | run | this checkout, 2026-09-07; transcript below |
-| 14 | Render the architecture documentation to HTML and PDF | `docs:render` | derived | the coordinate is in the catalogue; simplon places no command for it, so nothing here has run it |
+| 14 | Render the architecture documentation to HTML and PDF | `build:documents` | derived | the coordinate is in the catalogue; simplon places no command for it, so nothing here has run it |
 
 Of the 14 steps above, 11 are **run**, 2 are **derived** and 1 **does not exist yet**. That ratio is
 the point of the chapter rather than a happy accident: a Python product is the case where almost
@@ -295,7 +295,7 @@ $ ./simplon.sh build docs
 ```
 
 One aggregate, three steps, and the order between them is a `depends_on` edge rather than a convention -
-the first two write the pages the third publishes. Which of the five documentation commands
+the first two write the pages the third publishes. Which of the four documentation commands
 produces what is [a table in the examples](../examples/#8-publish-the-documentation).
 
 {{< callout type="info" >}}
@@ -316,7 +316,7 @@ the one that decided it: skipping the fetch alone does *not* make the build offl
 resolves the module itself.
 {{< /callout >}}
 
-The AsciiDoc side - `docs:render`, the one that produces a PDF - is in the catalogue and simplon places
+The AsciiDoc side - `build:documents`, the one that produces a PDF - is in the catalogue and simplon places
 no command for it, which is why row 14 above says *derived* and not *run*. This page has not seen it
 work.
 

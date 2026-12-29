@@ -52,6 +52,9 @@ def _refused_untouched(old: Path, capsys, said: str) -> str:
 
 @pytest.mark.parametrize("before, after", [
     ("command x typeOf TaskCommand {", "task x typeOf Task {"),
+    ("command = simplon.catalogue.docs_site", "command = simplon.catalogue.build_site"),
+    ("task = docs_workflows_census", "command = support_workflows_census"),
+    ("import simplon.catalogue.docs_render", "import simplon.catalogue.build_documents"),
     ("command x typeOf simplon.pipeline.AggregateCommand {", "task x typeOf simplon.pipeline.AggregateTask {"),
     ("run x typeOf ReleaseCommand {", "run x typeOf ReleaseTask {"),
     ("import simplon.pipeline.TaskCommand", "import simplon.pipeline.Task"),
@@ -209,6 +212,7 @@ def test_the_products_own_files_are_named_once_each(tmp_path):
         "orchestrator/cli.py": "from simplon.manifest.load import TaskCommand\n",
         "orchestrator/read.py": "ctx.manifest_data()['tasks']\n",
         "orchestrator/free.py": "work['tasks']\n",
+        "tools/own.py": "import yaml\ndata = yaml.safe_load(text)\nfor name in data.get(\"commands\", {}):\n    pass\n",
         "src/firn/delivery/m.firn": "// simplon\ncommand x typeOf TaskCommand {\n",   # the migration's own
         "build/old.py": "from simplon.model.command import Command\n", ".venv/a.py": "import simplon.model.command\n",
     }.items():
@@ -217,11 +221,30 @@ def test_the_products_own_files_are_named_once_each(tmp_path):
     # act
     found = migratefirn.leftovers(tmp_path)
     # assert
-    assert found == [
+    assert found == ([
         "model/arc.firn: 2 line(s), the first is 2: range = simplon.pipeline.TaskCommand",
         "model/own.firnt: 1 line(s), the first is 2: for t : `simplon.pipeline.Task` {",
-        "orchestrator/cli.py: 1 line(s), the first is 1: from simplon.manifest.load import TaskCommand",
-        "orchestrator/read.py: 1 line(s), the first is 1: ctx.manifest_data()['tasks']"]
+        "orchestrator/cli.py: 1 line(s), the first is 1: from simplon.manifest.load import TaskCommand"], [
+        "orchestrator/read.py: 1 line(s), the first is 1: ctx.manifest_data()['tasks']",
+        "tools/own.py: 1 line(s), the first is 3: for name in data.get(\"commands\", {}):"])
+
+
+def test_python_that_reads_the_two_keys_is_named_with_what_they_mean_now(tmp_path, capsys):
+    (tmp_path / "read.py").write_text("ctx.manifest_data()['tasks']\n", encoding="utf-8")
+    # act
+    migratefirn.say_leftovers(tmp_path)
+    # assert
+    said = capsys.readouterr()
+    text = " ".join((said.out + said.err).split())
+    assert "read.py: 1 line(s)" in text and "at the top level the bodies are now under `commands`" in text
+    assert "without an error" in text
+
+
+def test_a_tree_that_reads_neither_key_hears_nothing(tmp_path, capsys):
+    (tmp_path / "free.py").write_text("work['tasks']\n", encoding="utf-8")
+    migratefirn.say_leftovers(tmp_path)
+    said = capsys.readouterr()
+    assert not said.out + said.err
 
 
 # --- the frozen metamodel ------------------------------------------------------------------------------------------

@@ -574,7 +574,7 @@ test_accept typeOf simplon.pipeline.Command {
 // functionality they asked for is there.
 //
 // ONE SOURCE, TWO MODES, and this is the second mode rather than a second artefact. The scenarios are
-// the same files `docs:acceptance` documents and a product's pytest-bdd suite executes; what a caller
+// the same files `build:acceptance-page` documents and a product's pytest-bdd suite executes; what a caller
 // chooses by typing this instead of `test suite` is WHO answers, never WHICH scenarios exist. That is
 // si#197's stated requirement, and it is why there is no `@manual` tag: a tag here selects for one run.
 //
@@ -1144,8 +1144,8 @@ support_default_branch typeOf simplon.pipeline.Command {
 // Placed as a TASK, not as a command in the `build` group above: it needs the product's pinned image tag
 // and a `docToolchainConfig.groovy` in the checkout, so a command declared here would die on its first
 // line in a product that has neither. A product declares the command the day it has both.
-docs_render typeOf simplon.pipeline.Command {
-  key = "docs:render"
+build_documents typeOf simplon.pipeline.Command {
+  key = "build:documents"
   body = "simplon.tasks.docs:render"
   help = "Render the project docs with docToolchain in Docker"
   details = "Runs generateHTML and generatePDF."
@@ -1164,8 +1164,8 @@ docs_render typeOf simplon.pipeline.Command {
 // - so a command placed here would die on its first line in a product that has neither. Those five are
 // the product's data, the container invocation is the mechanism, and that split is why this belongs to
 // the kernel at all.
-docs_site typeOf simplon.pipeline.Command {
-  key = "docs:site"
+build_site typeOf simplon.pipeline.Command {
+  key = "build:site"
   body = "simplon.tasks.site:build"
   help = "Build the documentation website with Hugo in Docker"
   details = "HTML only."
@@ -1187,8 +1187,8 @@ docs_site typeOf simplon.pipeline.Command {
 // product's own layout and arrives as `output`. A product with a website pins it with
 // `with: { output: ... }`; one without still gets a usable command, because the path is an ordinary
 // positional argument when nothing pins it.
-docs_reference typeOf simplon.pipeline.Command {
-  key = "docs:reference"
+build_cli_reference typeOf simplon.pipeline.Command {
+  key = "build:cli-reference"
   body = "simplon.tasks.cliref:reference"
   help = "Write the command reference as Markdown"
   details = "Read off the built command line."
@@ -1217,16 +1217,14 @@ docs_reference typeOf simplon.pipeline.Command {
 // written - because si#204 asked whether the two are nearly the same before anything was designed and
 // they are.
 //
-// A FAMILY and not a placement, and here that is load-bearing rather than habitual: this product files
-// it under `build` beside `reference`, because the page is an input to the website build, and a product
-// that regards its acceptance document as part of what `test` produces would file it there and be just
-// as right. `docs:` names what the task IS.
+// `build:` and so a placement (si#1422): the page is an input to the website build, and it is made, not tested. Until
+// then the documentation commands were the family `docs:`, which a product could place anywhere.
 //
 // `source` HAS A DEFAULT AND `output` DOES NOT, which is si#183's asymmetry unchanged: the feature files
 // are only ever read, so the kernel may assume where to look, while the output path is written and the
 // kernel may not assume what to overwrite in a product's tree.
-docs_acceptance typeOf simplon.pipeline.Command {
-  key = "docs:acceptance"
+build_acceptance_page typeOf simplon.pipeline.Command {
+  key = "build:acceptance-page"
   body = "simplon.tasks.acceptance:document"
   help = "Write the acceptance document as Markdown"
   details = "Read off the product's own .feature files."
@@ -1251,14 +1249,13 @@ docs_acceptance typeOf simplon.pipeline.Command {
 }
 
 // si#1022: which workflows the kernel derives in each reachable product and which stay the product's own,
-// and why, measured over the GitHub API into a dated data file a site renders. A `docs:` FAMILY coordinate,
-// because what it writes is documentation data, and because a family may be placed anywhere: si#34 would pin
-// a `support:` coordinate under `support`, while a derived cadence workflow selects leaves of `ci build` and
-// `ci test` only, so a `support:` coordinate could never become the nightly leaf the ticket asks for.
+// and why, measured over the GitHub API into a dated data file. `support:` since si#1422, because it builds
+// nothing: it measures repositories. A derived cadence workflow selects leaves of `ci build` and `ci test` only, so
+// nobody has it measured at night by a derived workflow; until then the family `docs:` allowed that.
 // OFFERED, NOT PLACED: the population is the owner's products, which only a product that publishes the
 // table needs.
-docs_workflows_census typeOf simplon.pipeline.Command {
-  key = "docs:workflows-census"
+support_workflows_census typeOf simplon.pipeline.Command {
+  key = "support:workflows-census"
   body = "simplon.tasks.workflowscensus:census"
   help = "Measure how each product's workflows are made"
   details = "Per reachable product: which workflows are derived, declared, counted exceptions or foreign files, into a dated data file."
@@ -3874,7 +3871,7 @@ support_migrate typeOf simplon.pipeline.Command {
   key = "support:migrate"
   body = "simplon.tasks.migrate:migrate"
   help = "Rewrite this manifest into the current form"
-  details = "`groups:` into `ci:` / `cd:` / `support:`, `images:` into `artifacts:`, `with: name` into `produces:` / `consumes:`, and the words of before si#1422, with the line `words: 2`. In a firn model the words, proved by two starts of firn."
+  details = "`groups:` into `ci:` / `cd:` / `support:`, `images:` into `artifacts:`, `with: name` into `produces:` / `consumes:`, and the words of before si#1422, with the line `words: 2`, and the coordinates `docs:...`. In a firn model the last two, proved by two starts of firn."
   unattended = true
   params p_manifest typeOf simplon.pipeline.CommandParam {
     key = "manifest"

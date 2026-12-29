@@ -99,8 +99,8 @@ Every such row carries the ticket where the decision is still open.
 | 15 | Build and push a container image | `build:image`, `release:image` | derived | both read an `artifacts:` entry of `kind: image`, and dotnetdemo declares none |
 | 16 | Deploy to the local host | `./dotnetdemo.sh dev deploy up` | run | 2026-09-09 06:40:06, rc 0; output below |
 | 17 | Deploy past the local host - Proxmox, Portainer, a cloud | - | does not exist yet | [simplon#5](https://github.com/marcozwyssig/simplon/issues/5) |
-| 18 | Render the architecture documentation to HTML and PDF | `docs:render` | derived | it reads a pinned docToolchain tag, and dotnetdemo declares none |
-| 19 | Build a documentation website with Hugo | `docs:site` | derived | it reads a `site:` section, and dotnetdemo declares none |
+| 18 | Render the architecture documentation to HTML and PDF | `build:documents` | derived | it reads a pinned docToolchain tag, and dotnetdemo declares none |
+| 19 | Build a documentation website with Hugo | `build:site` | derived | it reads a `site:` section, and dotnetdemo declares none |
 
 Of the 19 steps above, 10 are **run**, 5 are **derived** and 4 **does not exist yet**.
 
@@ -476,8 +476,8 @@ expensive choice rather than the lazy one.
 
 ## docs
 
-Both documentation commands are *derived* here, and for the ordinary reason: `docs:render` needs a
-pinned docToolchain tag and a config file in the checkout, `docs:site` needs a `site:` section, and
+Both documentation commands are *derived* here, and for the ordinary reason: `build:documents` needs a
+pinned docToolchain tag and a config file in the checkout, `build:site` needs a `site:` section, and
 dotnetdemo declares none of them. The Java chapter has driven the first of the two and shows what comes
 out - including the ownership trap that bites when it runs before the build.
 

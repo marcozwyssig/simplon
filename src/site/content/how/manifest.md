@@ -56,6 +56,17 @@ it: a name in a group, with its values. Until 0.99.0 the two words were used the
 | in a group, what a person can type | `commands:` | `tasks:` |
 | on such an entry, what it runs | `task:` | `command:` |
 
+Five commands of the catalogue got another name with it. The family `docs:` is gone, and an entry that still says one of
+these is refused with the new name:
+
+| until 0.99.0 | since 0.100.0 | may stand under |
+|---|---|---|
+| `docs:site` | `build:site` | `ci: build:` |
+| `docs:reference` | `build:cli-reference` | `ci: build:` |
+| `docs:acceptance` | `build:acceptance-page` | `ci: build:` |
+| `docs:render` | `build:documents` | `ci: build:` |
+| `docs:workflows-census` | `support:workflows-census` | `support:` |
+
 The `command:` of a gate, of a workflow step and `logs_command:` are the words a person types, and did not change.
 
 **`words: 2` says that a file is written in these words**, directly below `product:`. A file without it is refused, and the
@@ -65,15 +76,21 @@ line an old file could be read as another manifest. A firn model has no such lin
 `simplon manifest migrate` rewrites a manifest in place, by either route its refusal prints. It loads no manifest, so it
 also works on the one that is refused:
 
-- **YAML**: the three words and the new line change, and nothing else: comments, order, quotes and line endings stay. An
+- **YAML**: the three words, the five names and the new line change, and nothing else: comments, order, quotes and line endings stay. An
   older form (`groups:`, `images:`) is brought up in the same run.
 - **a firn model**: the words change in every file below `src/firn/delivery/`, and firn has to prove it first. The old model, read
   with the metamodel of 0.99.0, and the new one have to say the same, or nothing is written. So this needs docker, and the
   container route needs the host's docker socket, as the printed command has it.
 
+The names are changed in the same run, also in a manifest that says `words: 2` already. **A task that stands in another
+group than its new name allows is named and not moved**, because the words a person types would change with it: `support
+site` would be `build site`. Move it by hand, and change it wherever it is typed or named. Until then every command is
+refused, with the same text.
+
 What it cannot judge it leaves as it is and says why, and run again it changes nothing. It also names the product's own
 Python and firn files that say a class or a key that changed. Look at those by hand, the ones with `Task` and `Command` above
-all: both names are still there and mean the other thing.
+all: both names are still there and mean the other thing. The same holds for Python that reads `tasks` or `commands` out of a
+manifest, with `manifest_data()` or on its own: it gets the other list, or nothing, and no error.
 
 **From a release before 0.99.0**, a product with a firn model first moves to 0.99.0. A YAML manifest can come from any release.
 
@@ -305,17 +322,17 @@ commands:
     output: { bundle: { accepts: directory, param: name } }
 ```
 
-`docs:reference` and `docs:acceptance` write one page. Where it goes is said once, in one of two ways: with
+`build:cli-reference` and `build:acceptance-page` write one page. Where it goes is said once, in one of two ways: with
 `with: { output: <path> }`, or by the artifact the command produces, whose `path:` is then the page's place.
-`docs:site` can consume such pages. A plan with the site before its pages is then refused, and a site built alone names
+`build:site` can consume such pages. A plan with the site before its pages is then refused, and a site built alone names
 the pages that are not there yet:
 
 ```yaml
 ci:
   build:
     tasks:
-      reference: { command: "docs:reference", produces: { page: command-reference } }
-      site: { command: "docs:site", consumes: { pages: [command-reference] } }
+      reference: { command: "build:cli-reference", produces: { page: command-reference } }
+      site: { command: "build:site", consumes: { pages: [command-reference] } }
 artifacts:
   command-reference: { kind: file, path: src/site/content/with-what/commands.md }
 ```
@@ -780,7 +797,7 @@ refused. The `docs` job runs `by:` on the product's `runner:` and uploads `outpu
 deploys as above, and no tag is cut or required. Declaring `workflows: pages:` yourself switches
 the derived file off, so beside `pages: push` it is refused.
 
-`by:` must plan a `docs:site` leaf (an aggregate that also writes generated pages first is the usual answer)
+`by:` must plan a `build:site` leaf (an aggregate that also writes generated pages first is the usual answer)
 and every leaf in it must be `unattended: true`. A `website:` without `pages:` derives nothing: a product that
 serves its site from another repository, or not at all, says nothing more.
 
@@ -797,11 +814,11 @@ website:
   include: { p2: updatesite }   # fetched into <output>/p2 after hugo, before the upload
 ```
 
-`docs:site` fetches each entry at its declared `tag:` once hugo has built the site, so a local build and the
+`build:site` fetches each entry at its declared `tag:` once hugo has built the site, so a local build and the
 deployed one hold the same tree. The entry must be a `directory` (what `release:artifact` pushes) with
 `registry:`, `repository:` and `tag:`; one without them is refused. A failed fetch is red, so no site is
 deployed without the directory, and a directory hugo already wrote is refused rather than mixed into. Where an
-include comes from GitHub Packages, every derived job that builds the site - the `docs` job, and a `docs:site`
+include comes from GitHub Packages, every derived job that builds the site - the `docs` job, and a `build:site`
 leaf in ci.yml, a gate's or a cadence file - gets `packages: read`, and that one step the run's `GITHUB_TOKEN`
 (si#1298). A site without such an include is built with neither. The token goes to GitHub Packages only; another
 registry is pulled with the login `oras login` has stored.
@@ -840,7 +857,7 @@ ci:
   starts pages.yml.
 
 **Once, before the include: the tag has to exist.** Until something published `latest`, the fetch is red, so
-`docs:site` is red in CI, and `release:check` refuses to release a commit without a green ci.yml. The release that
+`build:site` is red in CI, and `release:check` refuses to release a commit without a green ci.yml. The release that
 would create the tag is then the one that cannot run. So do it in two steps:
 
 1. Add `also: [latest]` to the publishing command, without `include:`, and release once. The release creates the tag.
@@ -853,7 +870,7 @@ package pushed by hand may not belong to the repository yet: check in its packag
 Actions may write to it, or the next release cannot push.
 
 {{< callout type="warning" >}}
-**`docs:site` writes into your working tree, on purpose.** A theme declared as a Hugo module means the
+**`build:site` writes into your working tree, on purpose.** A theme declared as a Hugo module means the
 build runs `hugo mod get <module>@<version>` before it builds, and that rewrites `go.mod` and refreshes
 `go.sum` in the site directory. It is idempotent when the manifest pin and `go.mod` already agree - the
 normal state - but the first build after you move the pin leaves a real diff.
@@ -925,14 +942,14 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `ci:` | the loader | the `build:`, `test:` and `release:` commands |
 | `claude:` | `support:claude-plugins`, `support:install` | optional, and only what a product ADDS to simplon's plugin default (si#525): `plugins:` and the `marketplaces:` they need, `exclude:` for a default plugin it does not want, and `requires:`, executables its own plugins run. One missing from PATH makes the task fail (rc 1). A default or toolchain plugin whose own executable is missing (`gh` for github, `node` for token-optimizer, a language server for an LSP plugin) is not installed, and the run names the plugin and the executable and stays green; one already installed is left and named as unable to run (si#582). A marketplace declared under a default's name replaces that default, so `ref:` pins it too; one this machine registered from another repo or ref fails and names `claude plugin marketplace remove` as the way out (si#581). `auto_install: false` stops the launcher from installing missing plugins before any command after a deps refresh (si#525); then only an explicit `support install` or `support claude plugins` installs (si#583). An absent section means the default |
 | `deploy:` | the deploy commands | `source:`, naming the `artifacts:` entry a deployment's versions are looked up in |
-| `doctoolchain_version:` | `docs:render` | the pinned docToolchain image tag |
+| `doctoolchain_version:` | `build:documents` | the pinned docToolchain image tag |
 | `env_var:` | `support:environments` | the variable a product's env-first CLI publishes the active environment into |
 | `generated:` | `test:generated` | one entry per committed generated file: its `path:` and the `by:` command that produces it |
 | `gh:` | `support:install` | optional, and only with `gh` in `toolchains:` (si#630): `extensions:`, the gh extensions this product's workflow needs, each `owner/repo` or `owner/repo@<version>`. `support install` installs each after gh itself, `--pin`ned when a version is given, the latest release once when none is; a second run installs nothing. One listed at another version than its pin is removed and installed at the pin, because `gh extension install --pin` over an install changes nothing and exits 0. A script extension's list entry shows a commit prefix, so a tag pin never matches and the extension re-installs on every run; pin the full commit sha to avoid that (binary extensions such as gh-stack are unaffected). Each says present, installed, re-pinned or failed, every one is attempted, and a failed one fails the command. When the gh gate left no gh that runs (skipped, failed), or gh is not logged in (`gh auth login` is the way out), the run says the extensions were skipped and that alone does not fail the command. An absent section installs none and says nothing |
 | `handoffs:` | the generated workflows (si#1389) | `cache`, the only value: files cross between the jobs of a run through the Actions cache instead of GitHub's artifact storage ([below](#handoffs---files-between-jobs-through-the-actions-cache)) |
 | `instance:` | the multi-tenant lab | the env var naming the lab instance, and the product's id-length budget |
 | `lab_egress:` | the lab egress helper | the host interface a lab reaches the outside through |
-| `layout:` | `build:toolchain`, `test:*`, `docs:acceptance` | where inside your tree a containerised command runs, and which directory holds the tests above the acceptance line, and (si#936) the `src/<technology>/<project>` template and its project maps |
+| `layout:` | `build:toolchain`, `test:*`, `build:acceptance-page` | where inside your tree a containerised command runs, and which directory holds the tests above the acceptance line, and (si#936) the `src/<technology>/<project>` template and its project maps |
 | `merge:` | the derived auto-merge workflow (si#874) | `auto`, the only value: the kernel derives `auto-merge.yml`, which merges a labelled pull request once every run for its commit is green |
 | `nexus:` | the `nexus` commands of a product that runs a Nexus of its own | the proxy repositories, the compose file and the container this product runs |
 | `node:` | `support:install` | only with `node` in `toolchains:`, and then required (si#921): `version:`, the Node release (`x.y.z`) `support install` puts into `build/tools/node-v<version>/`, with `node`, `npm` and `npx` linked into `build/tools/bin`. The kernel pins no Node of its own, so `node` declared without a version is refused naming the section, and so is a version that is not `x.y.z` and a `node:` section without the toolchain |
@@ -945,7 +962,7 @@ them. `tests/test_manifest_top_level.py` holds this table to the kernel in both 
 | `system_packages:` | `support:install`, `build:image` | optional (si#935): the system packages this product's code needs at RUN time (a library it loads, a program it runs), one list per package manager under `apt:`, `apk:` and `brew:`. A build-time package (a compiler, `git`) stays in the Dockerfile's build stage. An apt or apk entry is a plain package name or `name=version`; a brew entry is a formula name, without a tap and without a version. A name the package manager would read as something else (an option, an architecture, a release, a glob, a path, a `.deb`, a trailing `-`, which apt reads as "remove") is refused at load, naming the entry. `support install` meets the list on this host: apt on a Debian or Ubuntu host (with sudo where needed, after `apt-get update`, and only for names the archive has exactly), brew on macOS; an Alpine host is told the `apk add` line to run as root, and any other host that there is no way to install them here. It says present (nothing missing, and nothing runs as root), installed, skipped (the container route, CI, or no list for this host's package manager), no way to install it here, or failed; the last two fail the command, and a package manager that cannot be asked is a failure, never "missing". Every image build gets one build argument per declared manager, `SYSTEM_PACKAGES_APT`, `SYSTEM_PACKAGES_APK`, `SYSTEM_PACKAGES_BREW`, the entries joined by spaces; a manager not declared gets none. An absent section installs nothing, passes nothing and says nothing |
 | `tracker:` | `test:walk` | where a refused acceptance step becomes a bug ticket, and the product's own wording for it: `title:`, plus `kind:`, `repo:`, `labels:` and `preamble:` |
 | `toolchains:` | `support:claude-plugins`, `support:install`, `support:toolchain` | the toolchains this product uses: `python`, `java`, `cpp`, `dotnet`, `firn`, `claude`, `gh`, `brew`, `uv`, `node` (si#525, si#526, si#921). `support toolchain <name>` adds one; for `firn` that is `test model`, `build model` and `test manifest-model`, which validates this manifest, exported fresh, against the firn M2 simplon ships (si#522). `claude` turns on the Claude Code plugins (eight base plugins, plus one LSP plugin per language listed here). `gh` and `brew` make `support install` provision the GitHub CLI and Homebrew: brew first, then gh through brew, winget or GitHub's signed apt repository (with sudo where needed). Each says present, installed, skipped (container, CI, a platform Homebrew does not run on), no way to install it here, or failed; the last two fail the command. `uv` and `node` make `support install` put uv (at the version the kernel pins) and Node (at the version `node:` declares) into the product's `build/tools/bin`, checked against the release's published digest, for `deploy:dev-servers` to run the product's dev servers with (si#921); they report in the same words. `firn` also makes `support install` provision the firn editor (si#900): the VS Code extension, the language server's runtime (`--firn-runtime local|docker`, remembered per host) and `<product>.code-workspace`, for the firn release the commands' image tag names; where a project carries Java functions, the workspace names the product binary of the aggregate project `editor/` that `support firn editor` writes and `build:editor-binary` builds (si#930). An unknown name is refused, and an absent list turns everything here off |
-| `website:` | `docs:site`, the derived release workflow (si#862) and pages.yml (si#995) | the pinned Hugo image, where the sources live, where the site is built to; `pages: release` and `by:` deploy it to this repository's GitHub Pages after each release, once every job that writes a `published` artefact is done (`after:` is retired, si#916), `pages: push` after a green CI on the default branch (si#995); `include:` merges registry artifacts into it |
+| `website:` | `build:site`, the derived release workflow (si#862) and pages.yml (si#995) | the pinned Hugo image, where the sources live, where the site is built to; `pages: release` and `by:` deploy it to this repository's GitHub Pages after each release, once every job that writes a `published` artefact is done (`after:` is retired, si#916), `pages: push` after a green CI on the default branch (si#995); `include:` merges registry artifacts into it |
 | `workflows:` | `release:workflows` | one entry per generated CI file |
 
 A key that is **mistyped** is therefore not the silent no-op it looks like. Most of the sections a
@@ -2318,7 +2335,7 @@ artifacts:
 ci:
   build:
     tasks:
-      site: { command: "docs:site", produces: { site: firn-site } }
+      site: { command: "build:site", produces: { site: firn-site } }
   test:
     tasks:
       site: { command: "test:directory", consumes: { directory: firn-site },
@@ -2530,7 +2547,7 @@ written here only with `exception: "<why no datum expresses this yet, with the t
 it the entry is refused where the workflows are generated (`support github workflows`, and every
 derivation that reads `workflows:`; `manifest.load` does not parse the section), naming the two ways out: the reason, or taking `jobs:` and `on:` out so the
 kernel derives the file. An empty `exception:` is refused too. The reason is printed on every
-`support github workflows` run, and `docs:workflows-census` counts the Exceptions of every reachable
+`support github workflows` run, and `support:workflows-census` counts the Exceptions of every reachable
 product. An entry with `exception:` and no `jobs:` declines
 the file altogether: it is the product's own and is never written (the [file nobody owns](#--check-and-the-file-nobody-owns)).
 `handwritten:`, the word that declined a file before si#864, is refused by name: write `exception:` in its
@@ -2859,23 +2876,27 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   them as it covers a repository's. Refused at render: an `owner` that is no GitHub login
   (alphanumerics or single hyphens, not at either end, at most 39 characters), and a written but empty
   `repository` beside it, which is never read as "owner-wide". A bound `repository` decides over `owner`. The task must take an `owner`
-  parameter for the binding to be accepted; `docs:workflows-census` does, and with such a token it lists
+  parameter for the binding to be accepted; the body of `support:workflows-census` does, and with such a token it lists
   its population through `GET /installation/repositories` and is red unless the App is installed on
   all of the owner's repositories. `token:` may be written on the leaf itself, so a catalogue task that
   does not declare it is given an App token only where a product asks:
 
   ```yaml
+  commands:
+    census: { impl: "simplon.tasks.workflowscensus:census", help: "Measure how the workflows are made." }
   ci:
     test:
       tasks:
         workflows-census:
-          command: "docs:workflows-census"
+          command: census
+          unattended: true
           token: app
           with: { owner: marcozwyssig, output: build/workflow-census.json }
           ci: { cadence: nightly }
   ```
 
-  simplon itself runs this one by hand, because its table names private repositories. In a public repository a run's log is public too, so
+  It names the body and not the coordinate, because a `support:` coordinate stands under `support:` alone, and a derived
+  workflow runs nothing from there (si#1422). simplon itself runs this one by hand, because its table names private repositories. In a public repository a run's log is public too, so
   place a task that reads private repositories in a job only where its output may be read by everybody.
 
 Refused in `workflows: release:` beside the derived release:
@@ -3732,8 +3753,8 @@ before its first step, naming the node version it does not know: update the runn
 **What this does not do.** It protects what later steps run, not what a build may read or write into its own output.
 
 - A build decides what its own output contains. The checks and the test record say what was tested, not that it is good.
-- These builds still run in the tree: `build:nuget-restore`, `build:model`, `build:model-binary`, `docs:site` and
-  `docs:render`, every build on the host (`build:compile`), and every container a task of your own starts.
+- These builds still run in the tree: `build:nuget-restore`, `build:model`, `build:model-binary`, `build:site` and
+  `build:documents`, every build on the host (`build:compile`), and every container a task of your own starts.
 - `build:nuget-pack` still hands its container the run's token, which a private feed needs. So does a `toolchain:run`
   with `env: pass:` for each secret named there. The copy does not keep a build from reading what it is given.
 - A job that holds a secret and none of the three marks above is not a job that can publish here. Nothing says what the
@@ -4280,7 +4301,7 @@ reader, and a report that quietly moved looks exactly like a report that does no
 | --- | --- |
 | the run transcript, and a step's own log | `<output>/logs/` — see below: not every run writes one |
 | `build:image`'s pointer | `<output>/docker/image.txt` |
-| `docs:site`, when the `website:` section names no `output:` | `<output>/site/` |
+| `build:site`, when the `website:` section names no `output:` | `<output>/site/` |
 | the HOME a containerised run gets (si#319) | `<output>/home/` — honoured by a uid with no passwd entry; a container running as root takes that entry's home instead (si#325) |
 
 **`<output>/logs/` is written by a run made of STEPS, not by every command.** Measured, because "on every
@@ -4379,7 +4400,7 @@ src/adoc/guide/                    two languages       src/adoc/arc42/          
 src/adoc/adr/0001-one-decision.adoc
 ```
 
-`docs:render` needs this in `docToolchainConfig.groovy`:
+`build:documents` needs this in `docToolchainConfig.groovy`:
 
 ```groovy
 inputPath = 'src/adoc'
@@ -5794,7 +5815,7 @@ myctl typeOf Product {
 ```
 
 **Short names** (si#1363). An `import` takes over what one of the kernel's packages holds: `manifest`, `pipeline`,
-`vocabulary` and `catalogue`, whose names are the catalogue's tasks (`docs:site` is `docs_site`). What the product
+`vocabulary` and `catalogue`, whose names are the catalogue's tasks (`build:site` is `build_site`). What the product
 declares itself needs no import. The migration writes the imports the model needs and every name as short as it can be.
 `firn fmt` keeps it so. It also writes the class where it may be left out: `run wheel {` becomes `run wheel typeOf
 Task {`. Three things to know:
@@ -5901,7 +5922,7 @@ ci:
   build:
     tasks:
       wheel: { command: "wheel" }
-      reference: { command: "docs:reference" }
+      reference: { command: "build:cli-reference" }
 ```
 
 *(Until 0.11.0 the refusal also printed that block for you, rendered from your own manifest. The
@@ -5927,8 +5948,8 @@ Seven things to know while you convert:
   command under its group's `tasks:` - in `ci:`, `cd:` or `support:` - pointing at the task with
   `command:`. Leaving the key behind is
   the one case where a manifest fixed by eye is refused a second time.
-- **A coordinate-shaped name with its own `impl:` is *your* body, not the platform's.** `docs:site:` with
-  no `impl:` names the kernel's task and copies nothing; `docs:site:` carrying an `impl:` was never a
+- **A coordinate-shaped name with its own `impl:` is *your* body, not the platform's.** `build:site:` with
+  no `impl:` names the kernel's task and copies nothing; `build:site:` carrying an `impl:` was never a
   placement of the platform's body at all - it is yours under a name that looks like theirs. Keep the
   `impl:`, rename the task to a bare name, and point the command at that.
 - **Your comments are yours to carry.** Nothing rewrites the file for you any more, which is the one

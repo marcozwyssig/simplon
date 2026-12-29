@@ -46,9 +46,9 @@
 //   rejects `build:image` under `test`, naming both coordinates and the group that is allowed. It reads
 //   the MERGED tree, so the placements THIS file makes are held to the rule too.
 //
-//   `vcs:`, `docs:`, `tasks:` name none, and so they name a FAMILY - what the task IS, said without
-//   saying when it runs. `docs:site` sits under `build` in simplon and could sit under `release` in
-//   another product; `vcs:commit` belongs to no single phase at all, which is why the "every coordinate
+//   `vcs:`, `toolchain:`, `tasks:` name none, and so they name a FAMILY - what the task IS, said without
+//   saying when it runs. `toolchain:run` sits under `build` in one product and under `test` in
+//   another; `vcs:commit` belongs to no single phase at all, which is why the "every coordinate
 //   is a phase" alternative was rejected rather than adopted.
 //
 // GROUPS, not phases, and the distinction is the owner's: the groups marked `phase = true` below are the

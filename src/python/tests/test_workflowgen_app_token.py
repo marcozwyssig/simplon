@@ -385,9 +385,10 @@ def test_the_release_job_checks_an_owner_wide_leafs_secrets_too():
 
 
 def test_the_census_as_a_nightly_leaf_gets_its_owner_wide_token_in_the_derived_cadence_file(tmp_path, monkeypatch):
-    """The shape #1026's done-when asks for: the catalogue's `docs:workflows-census`, placed under `ci test` with
+    """The shape #1026's done-when asks for: the census of workflows under `ci test` with
     `cadence: nightly`, declares `token: app` on the leaf and binds `owner`; the derived ci-nightly.yml mints the
-    token right before it. The real path, `support github workflows`, not a model."""
+    token right before it. The coordinate is `support:` since si#1422 and no derived workflow runs what stands there, so the product
+    names the kernel's body itself, as the migration says. The real path, `support github workflows`, not a model."""
     from simplon.manifest import context
     from simplon.tasks import workflows as workflows_task
     # arrange
@@ -397,12 +398,14 @@ def test_the_census_as_a_nightly_leaf_gets_its_owner_wide_token_in_the_derived_c
         words: 2
         commands:
           ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
+          census: { impl: "simplon.tasks.workflowscensus:census", help: "Measure." }
         ci:
           test:
             tasks:
               one: { command: ship, unattended: true }
               census:
-                command: "docs:workflows-census"
+                command: census
+                unattended: true
                 token: app
                 with: { owner: marcozwyssig, output: site/data/census.json }
                 ci: { cadence: nightly }

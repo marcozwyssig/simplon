@@ -172,8 +172,9 @@ def test_a_publishing_command_nothing_plans_is_named_in_the_plans_note():
 
 def test_a_missing_secret_is_red_in_the_plan_before_a_cell_starts():
     text = _text().replace(
-        "image: { command: ship }", 'image: { command: "docs:workflows-census", token: app, unattended: true, '
-                                 'env: { pass: [FEED_KEY] }, with: { owner: o, output: census.json } }')
+        "image: { command: ship }", 'image: { command: "census", token: app, unattended: true, '
+                                 'env: { pass: [FEED_KEY] }, with: { owner: o, output: census.json } }').replace(
+        "commands:\n", 'commands:\n  census: { impl: "simplon.tasks.workflowscensus:census", help: "Measure.", publishes: false }\n')
     steps = _release(text)["jobs"]["plan"]["steps"]
 
     named = [step["name"] for step in steps]
@@ -401,7 +402,7 @@ def _with_site(text: str, publisher: str) -> str:
     return text.replace("tag_from: { file: build/dist/tags.env, key: TAG } }\n  checked", "tag: latest }\n  checked").replace(
         "consumes: { directory: dist, evidence: checked } }", "consumes: { directory: dist, evidence: checked }, with: { "
         "also: [latest], tag: x } }").replace("[build stage, release image]", publisher).replace(
-        "  test:\n    tasks:\n", '      site: { command: "docs:site" }\n  test:\n    tasks:\n') + textwrap.dedent(_SITE)
+        "  test:\n    tasks:\n", '      site: { command: "build:site" }\n  test:\n    tasks:\n') + textwrap.dedent(_SITE)
 
 
 def test_the_website_is_built_again_after_the_cells_that_published_what_it_includes():

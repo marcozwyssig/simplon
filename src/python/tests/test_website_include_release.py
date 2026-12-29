@@ -39,7 +39,7 @@ ci:
   build:
     tasks:
       p2: { command: pack, produces: { out: updatesite } }
-      site: { command: "docs:site" }
+      site: { command: "build:site" }
   test:
     tasks:
       p2: { command: probe, consumes: { dir: updatesite }, produces: { res: u-check } }

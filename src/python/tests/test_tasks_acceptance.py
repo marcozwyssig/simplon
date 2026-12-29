@@ -1,4 +1,4 @@
-"""`docs:acceptance` - the reader, the page, and the two properties the page exists for (si#204).
+"""`build:acceptance-page` - the reader, the page, and the two properties the page exists for (si#204).
 
 WHAT THIS SUITE HOLDS, in the order it matters.
 

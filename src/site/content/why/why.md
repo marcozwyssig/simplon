@@ -23,7 +23,7 @@ an argument parser:
 ```yaml
 build:
   tasks:
-    docs: { command: "docs:site", help: "Build the documentation website." }
+    docs: { command: "build:site", help: "Build the documentation website." }
 ```
 
 `simplon init` writes the launcher, and the launcher provisions its own virtual environment and installs
@@ -50,12 +50,12 @@ registry: every one of them sits behind a **task**, named by a coordinate, and t
 about the product it serves.
 
 ```yaml
-docs:site:
+build:site:
   impl: simplon.tasks.site:build
   help: "Build the documentation website with Hugo in Docker"
 ```
 
-Swapping the tool behind `docs:site` is a kernel change. It is not a change to six manifests.
+Swapping the tool behind `build:site` is a kernel change. It is not a change to six manifests.
 
 ## Evolve
 

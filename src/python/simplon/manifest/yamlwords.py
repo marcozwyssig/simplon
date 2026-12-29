@@ -33,3 +33,10 @@ RUNS = "command"
 OLD_BODIES = "tasks"
 OLD_MEMBERS = "commands"
 OLD_RUNS = "task"
+
+#: The coordinates si#1422 moved, old -> new. `docs:` named no group; four of the five build something and the fifth measures
+#: repositories. No alias: the old name is refused with the new one, and the migration writes it.
+COORDINATES = {
+    "docs:site": "build:site", "docs:reference": "build:cli-reference", "docs:acceptance": "build:acceptance-page",
+    "docs:render": "build:documents", "docs:workflows-census": "support:workflows-census",
+}

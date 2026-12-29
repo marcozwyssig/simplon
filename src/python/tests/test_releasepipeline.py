@@ -417,8 +417,8 @@ def test_each_command_step_of_the_model_carries_its_command_words():
 WEB = PRODUCT.replace("ci:\n", """ci:
   build:
     tasks:
-      reference: { command: "docs:reference", with: { output: site/content/ref.md, title: Ref } }
-      site: { command: "docs:site" }
+      reference: { command: "build:cli-reference", with: { output: site/content/ref.md, title: Ref } }
+      site: { command: "build:site" }
       docs: { help: "The site.", depends_on: [reference, site] }
 """, 1) + """commands:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
@@ -659,7 +659,7 @@ def test_the_notes_carry_si851s_lessons():
     (WEB.replace('by: "build docs"', 'by: "support ship"')
      + "support:\n  tasks:\n    ship: { command: ship, unattended: false }\n", "",
      "'support ship' cannot run in the docs job unattended"),
-    (WEB.replace('by: "build docs"', 'by: "build reference"'), "", "plans no `docs:site` leaf"),
+    (WEB.replace('by: "build docs"', 'by: "build reference"'), "", "plans no `build:site` leaf"),
     (WEB, DECLARED.replace("      image:", "      docs:"), "declares a job 'docs'"),
     (WEB, DECLARED.replace("      image:", "      pages:"), "declares a job 'pages'"),
     (WEB.replace('by: "build docs" }', 'by: "build docs", after: [publish] }'), DECLARED,
@@ -686,7 +686,7 @@ artifacts:
 ci:
   build:
     tasks:
-      site: { command: "docs:site" }
+      site: { command: "build:site" }
 website: { image: "hugomods/hugo:exts-0.148.2", pages: push, by: "build site" }
 """
 INCLUDED = PUSH.replace('by: "build site" }', 'by: "build site", include: { p2: updatesite } }')
@@ -708,8 +708,8 @@ _PINNED = """  test:
 _RELEASING_IT = PRODUCT.replace("ci:\n", "ci:\n" + _PINNED, 1).replace(
     "depends_on: [check, notes, tag]", "depends_on: [release check, test model, release notes, release tag]")
 _SITE_RUNS_IT = PUSH.replace("ci:\n", "ci:\n" + _PINNED, 1).replace(
-    '      site: { command: "docs:site" }\n',
-    '      site: { command: "docs:site" }\n      all-site: { depends_on: [test model, build site], help: "Site." }\n').replace(
+    '      site: { command: "build:site" }\n',
+    '      site: { command: "build:site" }\n      all-site: { depends_on: [test model, build site], help: "Site." }\n').replace(
     'by: "build site"', 'by: "build all-site"')
 
 
@@ -838,7 +838,7 @@ def test_without_an_include_no_job_holds_a_package_token():
 
 
 def test_an_include_gives_the_docs_command_the_runs_token_and_packages_read():
-    """M1: `docs:site` fetches the include with the run's GITHUB_TOKEN, so the docs job reads packages."""
+    """M1: `build:site` fetches the include with the run's GITHUB_TOKEN, so the docs job reads packages."""
     # act
     pages = _workflows(INCLUDED)["pages"]
     docs = _pages_doc(INCLUDED)["jobs"]["docs"]
@@ -873,7 +873,7 @@ def test_an_include_reaches_the_docs_job_of_release_yml_too():
     (PUSH, 'workflows:\n  pages: { exception: "ours" }\n', "which switches the derived one off"),
     (PUSH.replace('by: "build site"', 'by: "build nothing"'), "", "names no command in group 'build'"),
     (PUSH.replace("pages: push", "pages: nightly"), "", "the values are `release`"),
-    (PUSH.replace("ci:\n  build:\n", "support:\n").replace('by: "build site"', 'by: "support site"'),
+    (PUSH.replace('"build:site" }', '"build:site", ci: { skip: "the pages job builds it" } }'),
      'workflows:\n  other: { exception: "ours" }\n', "and the product has no CI workflow"),
 ], ids=["after", "declared", "no-such-command", "unknown-value", "no-ci"])
 def test_a_pages_push_switch_that_would_deploy_nothing_is_refused(product, extra, said):

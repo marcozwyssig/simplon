@@ -183,7 +183,7 @@ ci:
 wording, and products place it by coordinate. The catalogue is a firn model,
 `src/firn/model/simplon/catalogue/tasks.firn`, and `./simplon.sh build model` writes `catalogue.yaml` from it.
 
-A new catalogue task is also a new name in every product's firn model, `docs:site` as `docs_site`. A product that has
+A new catalogue task is also a new name in every product's firn model, `build:site` as `build_site`. A product that has
 one like it keeps its own, and firn warns there (W012), so the release notes name every new task.
 
 Choosing that coordinate's **namespace** is a real decision and not a label: a namespace that is one of
@@ -192,8 +192,8 @@ the placement to each product. Make it deliberately - see [placement or
 family](../task-and-command/#placement-or-family-which-half-of-a-coordinate-says-where-it-goes).
 
 ```text
-docs_site typeOf simplon.pipeline.Command {
-  key = "docs:site"
+build_site typeOf simplon.pipeline.Command {
+  key = "build:site"
   body = "simplon.tasks.site:build"
   help = "Build the documentation website with Hugo in Docker"
   details = "HTML only."
@@ -220,7 +220,7 @@ a first line and a second paragraph after a blank line (`"Run every test\n\nThe 
 
 Whether a coordinate is also *placed* by the catalogue - so that every product gets the command without
 asking - depends on one thing: whether it needs product data. `vcs:commit` needs none, so the catalogue
-places it and every product has `support git commit`. `docs:site` needs a `site:` section, so it stays a
+places it and every product has `support git commit`. `build:site` needs a `site:` section, so it stays a
 task and a product declares the command the day it has the section. Placed for everybody, it would be a
 command that dies on its first line in every product that has no website.
 

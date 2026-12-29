@@ -1,4 +1,4 @@
-"""`docs:workflows-census` (si#1022): the per-product table of derived, declared, exception and foreign workflows.
+"""`support:workflows-census` (si#1022): the per-product table of derived, declared, exception and foreign workflows.
 
 The API stands in as a mapping from request path to answer, and a path it does not hold raises
 `github.Unanswered` the way a 404 does. A stub confirms exactly the assumptions written into it, so the shape of

@@ -410,7 +410,7 @@ GITIGNORE_MARKER = "# --- written by simplon ---"
 #: something.
 #:
 #: WHAT IS NOT HERE AND CANNOT BE. Three kernel outputs sit at a path the MANIFEST names, and two of
-#: those keys have no default at all - `website: output:` and `docs:reference`'s `output`, which is why this
+#: those keys have no default at all - `website: output:` and `build:cli-reference`'s `output`, which is why this
 #: kernel gitignores `src/site/content/with-what/commands.md` by hand. The kernel refuses those sections
 #: rather than guessing a path, so a scaffolder running before any of them exists cannot write their
 #: lines either.
@@ -444,7 +444,7 @@ _GITIGNORE = f"""\
 # tree and si#102 writes a committed CMakeLists.txt into it.
 /build/
 
-# gradle's project-local state, which docToolchain's own gradle writes during `docs:render`.
+# gradle's project-local state, which docToolchain's own gradle writes during `build:documents`.
 /.gradle/
 
 # Where a test gate puts its allure run, its junit xml and its verdict stamp. This is the kernel's

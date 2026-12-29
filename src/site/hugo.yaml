@@ -2,7 +2,7 @@
 #
 # Hugo's own configuration - the part that describes the SITE - lives here, in the product tree, because
 # it is the product's business: what the site is called, how it is navigated, which theme dresses it.
-# What the kernel's `docs:site` task contributes is the run: the pinned image, the mount, `--user`, the
+# What the kernel's `build:site` task contributes is the run: the pinned image, the mount, `--user`, the
 # wipe and the check that a home page came out. The `site:` section of ../../src/firn/delivery/simplon.firn is the seam
 # between the two, and it deliberately repeats two values that also appear here - `baseURL` and the
 # theme module - because the task passes `--baseURL` on the command line and runs `hugo mod get` for the

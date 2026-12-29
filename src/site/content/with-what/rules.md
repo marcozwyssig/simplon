@@ -71,15 +71,17 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 751 | nothing - the declaration had no working meaning |
+| diagnosis | 752 | nothing - the declaration had no working meaning |
 | expression rule | 109 | something it could otherwise have said |
-| **all load-time refusals** | **860** | |
+| **all load-time refusals** | **861** | |
 
-si#1422 added four diagnoses and one expression rule around `words: 2`, the line that says which words a manifest is written in. The expression rule: a
+si#1422 added five diagnoses and one expression rule around `words: 2`, the line that says which words a manifest is written in. The expression rule: a
 manifest without it, whose old words could still be told by their places, and would then stay beside the new ones for ever. The diagnoses: a number this
-simplon does not know, and beside the line each of the three old words, which nothing reads.
+simplon does not know, and beside the line each of the three old words, which nothing reads. The fifth is a coordinate that got another name, `docs:site` for one: nothing
+is behind the old one, and the message says the new one. The names moved into `build:` and `support:`, so the rule about a coordinate's group now
+holds them too, with no rule added.
 
-si#1418 added one diagnosis and one expression rule around the page `docs:reference` and `docs:acceptance` write: an artifact bound to it that names
+si#1418 added one diagnosis and one expression rule around the page `build:cli-reference` and `build:acceptance-page` write: an artifact bound to it that names
 no `path:`, and that artifact beside `with: output:`, which says the page's place twice. No reachable manifest writes the second: the port is new.
 
 si#1436 added five diagnoses around `ci: take_over:`. The switch is a boolean, since a quoted `"false"` would switch it on; a command's
@@ -281,7 +283,7 @@ The empty `exception:` is refused as the empty `handwritten:` was, and one that 
 as no sentence. A declining `exception:` (no `jobs:`) beside any key but `path:` is a diagnosis: nothing would
 read that key. The expression rules bind the kernel's own manifest, whose
 hand-off canary carried the first Exception until si#1119 retired it. How many Exceptions the products of one owner
-hold, `docs:workflows-census` measures for that owner.
+hold, `support:workflows-census` measures for that owner.
 
 si#1098 added an expression rule and four diagnoses with `cadence: tag` beside `skip:`, a leaf that no ci file
 runs and release.yml does. The expression rule refuses `cadence: tag` without `skip:`, on the ground `ci: false`
@@ -655,7 +657,7 @@ more; a ReleaseTask `ci:` key where `workflows: release:` declines the file (the
 Its `website: { pages: release, by: }` switch, which derives the `docs` and `pages` jobs, added diagnoses only:
 a `pages:` value other than `release` (cleon's per-push deploy is the trigger that would add a second), `pages:`
 without `by:` or `by:` without `pages:`, a `by:` that is not `<group> <name>`, the switch where no release.yml is
-derived, a `by:` command with a leaf that may not run with nobody watching or with no `docs:site` leaf in its
+derived, a `by:` command with a leaf that may not run with nobody watching or with no `build:site` leaf in its
 plan, a declared release job named `docs` or `pages`, an `after:` that is no list of job keys or names a job
 not declared beside the release, and a `website:` that is no mapping.
 si#862 had the derived ci.yml keep each `path:` artifact release.yml consumes for a later release to promote,
@@ -884,7 +886,7 @@ The rule keeps the original promise and adds the distinction it was missing:
   apart. An exception was considered and rejected: it would reach direct callers as an unhandled
   traceback, which is loud in the wrong way and in a place the caller cannot decide about.
 
-The rule now shapes every kernel task that shells out. `docs:site` is the clearest case: no Docker on the
+The rule now shapes every kernel task that shells out. `build:site` is the clearest case: no Docker on the
 host is a hint and exit 0, because the machine that runs the loop is not always the one that publishes
 the website; Docker present and no site produced is red. And note what that second case has to include -
 a site generator exits 0 on an empty content tree, or on a `contentDir` pointing at nothing, so the task

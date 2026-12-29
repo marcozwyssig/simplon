@@ -136,8 +136,8 @@ where that rule lives:
 - a coordinate whose namespace **is** a group name carries a **placement** - `build:image` sits under
   `build`, in every product, always;
 - `runner` names the nested group `support runner` and carries that placement the same way (si#1194);
-- any other namespace is a **family**, and the product files it where it likes - `docs:site` is under
-  `build` in simplon and could be under `release` somewhere else.
+- any other namespace is a **family**, and the product files it where it likes - `toolchain:run` is under
+  `build` in one product and under `test` in another, or in both.
 
 So the count of tasks *named after* a phase is not the count of commands that phase ends up holding. It
 is, however, the honest measure of what the platform carries **for that phase and no other**, which is
@@ -148,7 +148,7 @@ the number that says whether a rib is filled. Every namespace with its kind, its
 **What each coordinate does is not written out here.** The sentence that says what one is for lives in the
 [command reference](../commands/) - generated on every build from the catalogue's own `help:`, for
 every coordinate there is. This page used to paraphrase those sentences beside the names, and by the time anybody
-compared them several had quietly stopped saying what the catalogue says: `docs:render` had grown the
+compared them several had quietly stopped saying what the catalogue says: `build:documents` had grown the
 word *architecture*, `test:typecheck-python` had lost *(no Docker, no lab)*, `vcs:submodules` had lost
 `lib/platform`. How many is a matter of how strictly one reads, and no count stands here for exactly
 that reason - a number typed onto a page is the second source this paragraph is about. The reliable
@@ -199,7 +199,7 @@ the point. A product whose build outgrows what the two generators can express ke
 files and declares neither coordinate - nothing degrades, it simply does what every product does today.
 
 This is also the rib where families land most, and simplon's own `build` is the illustration: `reference`,
-`acceptance` and `site` in it run `docs:` tasks. The count of phase-named tasks is not the count of commands a phase ends up with.
+`acceptance` and `site` in it run documentation commands. The count of phase-named tasks is not the count of commands a phase ends up with.
 
 ### `test`
 
@@ -366,7 +366,7 @@ a customer can verify for themselves that the functionality they asked for is th
 rather than anywhere else because its verdict has to be comparable with the automatic one: both address
 a scenario as `<feature file>:<scenario>`, which is the archive's own key, so a person's answer and a
 runner's result join instead of merely resembling each other. The scenarios are the same files
-[`docs:acceptance`](#docs) documents - one source, and the mode is chosen by which command is typed.
+[`build:acceptance-page`](#build) documents - one source, and the mode is chosen by which command is typed.
 A step the person REFUSES becomes a bug ticket, worded by the product through a
 [`tracker:` section](../../how/manifest/#tracker---where-a-refused-step-becomes-a-ticket).
 
@@ -957,17 +957,6 @@ Its tasks: [`vcs`](../coordinates/#vcs).
 Committing belongs to no phase at all, which is the clearest argument that the second axis has to exist:
 had every coordinate been forced to name a group, this family would have been the first thing to break.
 The catalogue places them under `support git`.
-
-### `docs`
-
-Its tasks: [`docs`](../coordinates/#docs).
-
-This family is the standing example of why placement is the product's call: simplon files
-`docs:reference`, `docs:acceptance` and `docs:site` under `build`, and a product that publishes
-its site as part of shipping would file `docs:site` under `release` and be just as right. The newest
-(si#204) makes the same point from the other side: `docs:acceptance` writes the document of what a
-product's `.feature` files verify, and a product that regards that as an output of `test` rather than an
-input to its website would file it there.
 
 ### `tasks`
 

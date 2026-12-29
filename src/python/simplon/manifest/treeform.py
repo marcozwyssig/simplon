@@ -21,6 +21,7 @@ from collections.abc import Iterable, Iterator
 
 from simplon.manifest import artifactsection, ports, yamlwords
 from simplon.manifest.taskkeys import INHERITED, TASK_KEYS
+from simplon.model.artifactschema import BODIES as IMPLS
 
 # A group node's own keys. Everything else under a node would be ambiguous, which is why members live
 # under `tasks:` rather than directly on the node: otherwise `help:` would be a group attribute in one
@@ -1101,7 +1102,7 @@ def check_words(data: object, manifest_path: str | None) -> None:
 
     The missing key is an EXPRESSION RULE: the old words could still be told by their places, and are refused because two
     vocabularies for one thing would stay for ever. The others are DIAGNOSES: an old word beside the key would have no
-    effect.
+    effect, and an old coordinate (`yamlwords.COORDINATES`) names nothing in the catalogue.
     """
     if not isinstance(data, dict):
         return
@@ -1142,6 +1143,11 @@ def check_words(data: object, manifest_path: str | None) -> None:
                     f"{name} says `{key}: {version}` and writes `{yamlwords.OLD_RUNS}:` on "
                     f"`{written_at(path)} {yamlwords.MEMBERS}: {entry}:`, where nothing reads it: in these words it is "
                     f"`{yamlwords.RUNS}:`")
+            ran = spec.get(yamlwords.RUNS) if isinstance(spec, dict) else None
+            if isinstance(ran, str) and ran in yamlwords.COORDINATES:
+                raise ValueError(
+                    f"{name} runs `{ran}` in `{written_at(path)} {yamlwords.MEMBERS}: {entry}:`, and that command is "
+                    f"called `{yamlwords.COORDINATES[ran]}` since si#1422.\n{how}")
 
 
 def check_no_pre_si344_form(data: dict, manifest_path: str | None) -> None:
@@ -1385,6 +1391,34 @@ def _refines(spec: object, written: bool) -> bool:
     return written and not (isinstance(spec, dict) and {yamlwords.RUNS, "depends_on"} & set(spec))
 
 
+def _to_move(home: str, name: str, placed_in: str, group: str) -> str:
+    """What a person does about a task in the wrong group, with what else changes: the words that are typed."""
+    return (f"Move the task to `{home} {yamlwords.MEMBERS}: {name}:`. It is then typed `{group} {name}` and no longer "
+            f"`{placed_in} {name}`, so change that too wherever it is named: `depends_on:`, `workflows:`, `by:`, scripts "
+            f"and pages")
+
+
+def misplaced(data: dict) -> list[str]:
+    """Each task of a raw document that runs a coordinate si#1422 moved into a group and stands in another one, with
+    what to do. For the migration, which says it and does not do it: the words a person types would change."""
+    found = []
+    for path, node in _group_nodes(data):
+        entries = node.get(yamlwords.MEMBERS)
+        here = path[0] if path[0] == "support" else path[1]
+        for name, spec in (entries.items() if isinstance(entries, dict) else ()):
+            ran = spec.get(yamlwords.RUNS) if isinstance(spec, dict) else None
+            if isinstance(ran, str) and ran in yamlwords.COORDINATES.values() and ran.partition(":")[0] != here:
+                group = ran.partition(":")[0]
+                home = written_at(("support",) if group == "support" else ("ci", group))
+                found.append(f"`{written_at(path)} {yamlwords.MEMBERS}: {name}:` runs `{ran}`, which may stand under "
+                             f"`{home}` alone, and it is refused where it is. "
+                             f"{_to_move(home, str(name), _cli_path(path), group)}"
+                             + (". No derived workflow runs what stands there. To keep it in one, leave the task where it is, "
+                                "and let it run a command of this manifest's own with the kernel's body: "
+                                f"`{yamlwords.BODIES}: {name}: {{ impl: \"{IMPLS[ran]}\", help: \"...\", unattended: true, publishes: false }}`" if group == "support" else ""))
+    return found
+
+
 def check_coordinate_placement(flat: dict, platform_groups: frozenset[str],
                                areas: dict[str, str] | None = None,
                                shelves: "dict[str, str] | None" = None) -> int:
@@ -1396,8 +1430,8 @@ def check_coordinate_placement(flat: dict, platform_groups: frozenset[str],
       - it is one of the PLATFORM'S OWN GROUP NAMES, and then it is a PLACEMENT: `build:image` belongs
         under `build`, in every product, always;
       - it is anything else, and then it is a FAMILY - what kind of task this is, said without saying
-        where it goes. `docs:site` is a documentation task; one product places it under `build` and
-        another under `release`, and both are right.
+        where it goes. `toolchain:run` runs a tool in a container; one product places it under `build` and
+        another under `test`, and both are right.
 
     THE GROUPS ARE NOT ALL PHASES, and this docstring says so because the rule is easy to misremember as
     "phase or family". Five of the platform's groups are the phases of the delivery loop - `build`,
@@ -1477,13 +1511,10 @@ def check_coordinate_placement(flat: dict, platform_groups: frozenset[str],
             # what the fold remembered of the level the flat path no longer carries.
             home = written_at(tree_path(namespace, areas or {}))
             raise ValueError(
-                f"command '{placed_in} {name}' places the coordinate '{ref}', and '{namespace}' is one "
+                f"task '{placed_in} {name}' places the coordinate '{ref}', and '{namespace}' is one "
                 f"of the platform's own group names. A coordinate that starts with one says where the "
                 f"task belongs, so '{ref}' belongs under `{home}` and nowhere else - this "
-                f"places it under '{placed_in}'. Move the task to `{home} {yamlwords.MEMBERS}: "
-                f"{name}:`, or - if this body really is a family each product places where it likes - "
-                f"give it a namespace in the platform catalogue that names no group, the way `docs:site` "
-                f"can sit under `build` in one product and under `release` in another. The names that "
+                f"places it under '{placed_in}'. {_to_move(home, name, placed_in, namespace)}. The names that "
                 f"carry a placement are the platform's groups: {', '.join(sorted(platform_groups))} - "
                 f"the phases of the delivery loop, plus the group that supports them")
     return ruled

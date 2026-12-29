@@ -345,7 +345,7 @@ def test_a_platform_group_named_like_a_prefixed_child_is_refused():
     real = catalogue.load()
     groups = copy.deepcopy(real.groups)
     groups["ci"]["groups"]["e_dev"] = {"help": "a platform group named like an environment"}
-    text = ("product: demo\nwords: 2\nci:\n  e_dev:\n    tasks:\n      site: { command: \"docs:site\" }\n"
+    text = ("product: demo\nwords: 2\nci:\n  e_dev:\n    tasks:\n      site: { command: \"toolchain:run\" }\n"
             "cd:\n  default: dev\n  environments:\n    dev: {}\n")
     loaded = manifest_mod.load(text, catalogue=real._replace(groups=groups))
     assert "e_dev" in loaded.groups
@@ -357,7 +357,7 @@ def test_a_platform_group_named_like_a_prefixed_child_is_refused():
 
 def test_a_product_cannot_name_a_top_level_group_at_all():
     # the other half of the docstring's claim: what makes the refusal above platform-only
-    text = "product: demo\nwords: 2\nci:\n  e_dev:\n    tasks:\n      site: { command: \"docs:site\" }\n"
+    text = "product: demo\nwords: 2\nci:\n  e_dev:\n    tasks:\n      site: { command: \"build:site\" }\n"
 
     with pytest.raises(ValueError, match="names a group the platform's tree does not declare"):
         _load(text)

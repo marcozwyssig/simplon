@@ -299,7 +299,7 @@ def _size_vm_for_up(install: Callable[[], object]) -> None:
 
 #: The image that registers the qemu binfmt handlers, PINNED and validated by the gate a product's
 #: manifest image goes through (si#47). This one was the reference the ticket did not name: the kernel
-#: handed docker a bare `tonistiigi/binfmt` while `docs:site` refused exactly that shape in a manifest.
+#: handed docker a bare `tonistiigi/binfmt` while `build:site` refused exactly that shape in a manifest.
 #: It registers an INTERPRETER for every x86 process in the VM afterwards, which is a wider blast radius
 #: than a documentation build, not a narrower one.
 #:

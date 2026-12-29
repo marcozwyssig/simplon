@@ -257,7 +257,7 @@ def test_catalogue_marks_a_namespace_the_platform_places_with_no_task_ref_anywhe
     assert "vcs (reached)" in out
     assert "tasks (reached)" in out
     # `support` joins them, and for the same reason: the kernel's own groups block now PLACES
-    # `support:install`. `docs` is the namespace that stays unreached - the kernel declares `docs:render`
+    # `support:install`. `docs` is the namespace that stays unreached - the kernel declares `build:documents`
     # as a task and places no command for it - so it is what pins the behaviour down here: a fix that
     # marked everything once any group migrated would light `docs` up too.
     assert "support (reached)" in out
@@ -325,7 +325,7 @@ def test_catalogue_marks_a_namespace_a_command_names_a_coordinate_from(tmp_path,
     rc = taskverbs.catalogue()
 
     # assert: `vcs` is reached because a command names one of its coordinates. `docs` is what pins the
-    # behaviour down - the kernel declares `docs:render`/`docs:site` and places no command for either, so
+    # behaviour down - the kernel declares `build:documents`/`build:site` and places no command for either, so
     # a fix that marked everything the catalogue offers would light it up too.
     out = capsys.readouterr().out
     assert rc == 0
@@ -338,7 +338,7 @@ def test_catalogue_leaves_a_namespace_nothing_reaches_unmarked(product, capsys):
     # it still reaches is what the CATALOGUE places into every product by merging its own tree (`vcs`,
     # `tasks`, `support`, `release`), and that is the point of the loop being the platform's. So the
     # honest negative is a namespace the catalogue offers and places nothing from: `docs` declares
-    # `docs:render`/`docs:site` as tasks only, and `test` likewise. A fix that marked every namespace
+    # `build:documents`/`build:site` as tasks only, and `test` likewise. A fix that marked every namespace
     # would light both up.
     # act
     rc = taskverbs.catalogue()

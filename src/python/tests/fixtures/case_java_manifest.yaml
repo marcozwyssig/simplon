@@ -22,7 +22,7 @@ ci:
   build:
     tasks:
       jar:  { command: build }
-      docs: { command: "docs:render", help: "Render the architecture documentation to HTML and PDF." }
+      docs: { command: "build:documents", help: "Render the architecture documentation to HTML and PDF." }
   test:
     tasks:
       unit:   { command: "test:gate", with: { name: "unit" }, help: "Run the Java unit suite (gradle)." }

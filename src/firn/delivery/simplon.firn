@@ -30,7 +30,7 @@ simplon typeOf Product {
     // path points INTO src/site/content/, because Hugo only renders what is under its content directory;
     // generated page is gitignored there, since only the sources belong in the repo.
     run reference typeOf Task {
-      command = docs_reference
+      command = build_cli_reference
       output page typeOf Binding {
         artifact = command-reference
       }
@@ -39,7 +39,7 @@ simplon typeOf Product {
       }
     }
     // The Hugo run itself. Its values live in the `site:` section below rather than here, because they
-    // are the product's data and `docs:site` reads them through the manifest -- see
+    // are the product's data and `build:site` reads them through the manifest -- see
     // src/python/simplon/tasks/site.py, which is also where the kernel's `source:` default (src/site) lives;
     // this manifest names its own `source:` (src/site) in that section since si#344 B1.
     // The acceptance document (si#204), generated exactly the way the reference above is and pinned for
@@ -48,7 +48,7 @@ simplon typeOf Product {
     // of the `tests/acceptance` default rather than a product that happens to agree with it. (It did the
     // same for `site: source:` until si#344 B1, when the site moved and the manifest named its path.)
     run acceptance typeOf Task {
-      command = docs_acceptance
+      command = build_acceptance_page
       output page typeOf Binding {
         artifact = acceptance-page
       }
@@ -57,7 +57,7 @@ simplon typeOf Product {
       }
     }
     run site typeOf Task {
-      command = docs_site
+      command = build_site
       input pages typeOf Binding {
         artifact = command-reference, acceptance-page
       }
@@ -780,7 +780,7 @@ The release check refuses a commit without a green ci.yml run. Typed in a checko
       help = """Measure how each product's workflows are made
 
 Run it logged in to gh as the owner of the repositories. The table is written to build/workflow-census.json and is not published. It only reads GitHub. When a repository cannot be read, it is red and the old table stays."""
-      command = docs_workflows_census
+      command = support_workflows_census
       with output typeOf Value {
         text = "build/workflow-census.json"
       }

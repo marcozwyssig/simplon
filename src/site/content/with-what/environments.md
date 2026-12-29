@@ -122,5 +122,5 @@ $ ./myctl.sh support environments
 
 Note that this is a command the product declares, and the catalogue does not place it for everybody.
 `support:environments` reads an `environments:` section; placed by default, it would be a command that
-dies on its first line in every product that has none. That is the same rule as `docs:site` and
+dies on its first line in every product that has none. That is the same rule as `build:site` and
 `test:gate` - see [the manifest chapter](../../how/manifest/#product-data-sections).

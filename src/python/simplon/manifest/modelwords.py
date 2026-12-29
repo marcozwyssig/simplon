@@ -19,7 +19,8 @@ import zipfile
 from collections.abc import Mapping
 from importlib.resources import files
 
-from simplon.manifest.modelfiles import OUTPUT, KernelFiles
+from simplon.manifest.modelfiles import OUTPUT, KernelFiles, kernel_files
+from simplon.manifest.yamlwords import COORDINATES
 
 #: The release the archive was taken from.
 OLD_RELEASE = "0.99.0"
@@ -33,6 +34,15 @@ CLASSES = {
     "ReleaseCommand": "ReleaseTask", "CatalogueCommand": "PlacedTask", "CommandEnv": "TaskEnv",
 }
 
+
+def _name(coordinate: str) -> str:
+    """What the catalogue's model calls a coordinate."""
+    return coordinate.replace(":", "_").replace("-", "_")
+
+
+#: The instances of `simplon.catalogue` for the coordinates that moved.
+NAMES = {_name(old): _name(new) for old, new in COORDINATES.items()}
+
 _TEXT = re.compile(r'"""(?s:.*?)"""|"(?:[^"\\\n]|\\.)*"|//[^\n]*')
 _NAMED = r"(?=\s+[\w$`-]+\s*(?:typeOf\b|\{))"
 _PLACES = (
@@ -42,14 +52,17 @@ _PLACES = (
     (re.compile(rf"(?<![\w.$-])command{_NAMED}"), lambda found: "task"),
     (re.compile(rf"(?<![\w.$-])tasks{_NAMED}"), lambda found: "commands"),
 )
+#: A command of the catalogue that moved: by its whole name anywhere, by the short one where a task says what it runs.
+_MOVED = re.compile(rf"(\bsimplon\.catalogue\.|(?<![\w.$-])command\s*=\s*)({'|'.join(NAMES)})(?![\w-])")
 
 
-def swap(model: str) -> str:
-    """The text of one `.firn` file in the new words; the same text when it holds no old one."""
+def swap(model: str, *, coordinates: bool = True) -> str:
+    """The text of one `.firn` file in the new words, and with the names of the catalogue's commands that moved unless
+    `coordinates` is off; the same text when it holds no old one."""
     def code(text: str) -> str:
         for place, new in _PLACES:
             text = place.sub(new, text)
-        return text
+        return _MOVED.sub(lambda found: found[1] + NAMES[found[2]], text) if coordinates else text
 
     out, at = [], 0
     for kept in _TEXT.finditer(model):
@@ -73,3 +86,15 @@ def old_kernel() -> KernelFiles:
     archive = files("simplon") / "templates" / "delivery" / OLD_KERNEL
     with zipfile.ZipFile(io.BytesIO(archive.read_bytes())) as packed:
         return KernelFiles({name: packed.read(name) for name in sorted(packed.namelist())}, OUTPUT)
+
+
+def kernel_before(model: Mapping[str, bytes]) -> KernelFiles:
+    """The kernel's files a model was written against: `old_kernel`, or, for one in the new words whose coordinates alone
+    are old, today's with those commands called as they were. No release had that, so nothing is frozen."""
+    if any(swap(text, coordinates=False) != text for text in (one.decode("utf-8") for one in model.values())):
+        return old_kernel()
+    back = {new.encode(): old.encode() for old, new in (NAMES | COORDINATES).items()}
+    called = re.compile(rb"(?<![\w:-])(?:" + b"|".join(back) + rb")(?![\w-])")
+    today = kernel_files()
+    return today._replace(files={path: called.sub(lambda found: back[found[0]], text) if "/catalogue/" in path else text
+                                 for path, text in today.files.items()})

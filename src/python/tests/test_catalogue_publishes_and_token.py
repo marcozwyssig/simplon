@@ -165,9 +165,9 @@ ASKS_WITHOUT_DECLARING = {
     "build:fetch": "only for a mirror in the product's own release (si#1299): the loader derives `token: github` for a "
                    "command whose entry names one, so a fetch of a public file gets none. No scope to name: every "
                    "derived job holds `contents: read`, which its checkout needs",
-    "docs:site": "only with `website: include:` (si#995), and a site without one needs no token: the derived docs job "
+    "build:site": "only with `website: include:` (si#995), and a site without one needs no token: the derived docs job "
                  "hands the token over itself. NOT covered: a leaf in ci.yml beside an include (no reachable product)",
-    "docs:workflows-census": "typed by a maintainer: it lists the owner's private repositories, which the run's "
+    "support:workflows-census": "typed by a maintainer: it lists the owner's private repositories, which the run's "
                              "token cannot, so its CI way is a `token: app` leaf (si#1026)",
     "support:default-branch": "typed by a maintainer: `--force` renames on GitHub with admin rights the run's token "
                               "does not have",
@@ -392,7 +392,7 @@ def test_a_site_that_includes_a_package_is_built_with_the_token_and_the_scope(ki
     commands, file, key = JOB_KINDS[kind]
 
     # act
-    job = _rendered(SITE_INCLUDES + commands % ("docs:site", "help: s"), tmp_path)[file]["jobs"][key]
+    job = _rendered(SITE_INCLUDES + commands % ("build:site", "help: s"), tmp_path)[file]["jobs"][key]
 
     # assert
     assert job["permissions"] == {"contents": "read", "packages": "read"}
@@ -482,7 +482,7 @@ def test_a_build_that_reads_the_mirrored_file_as_a_toolchain_is_handed_no_token(
 
 def test_a_job_whose_tasks_read_no_package_gets_no_scope_for_it(tmp_path):
     # arrange: the axis on a leaf that asks for nothing, beside a main job that reads a package
-    leaf = '      leaf: { command: "docs:render", ci: { python: ["3.13"] } }\n'
+    leaf = '      leaf: { command: "build:documents", ci: { python: ["3.13"] } }\n'
 
     # act
     jobs = _rendered(PACKAGE_READERS + leaf + _PLAIN, tmp_path)["ci.yml"]["jobs"]

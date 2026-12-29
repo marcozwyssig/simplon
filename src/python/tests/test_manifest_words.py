@@ -151,7 +151,7 @@ SAYS_AN_OLD_NAME = {
 }
 
 
-def _files_with_an_old_name(root: Path) -> set[str]:
+def _files_with_an_old_name(root: Path, old: re.Pattern[str] = OLD_NAMES) -> set[str]:
     """The files at the root, the model, the templates, the code firn writes, the code people write, the tests and the site. Not
     `src/markdown`, whose plans are of their day, and not the frozen manifests."""
     found = set()
@@ -159,10 +159,10 @@ def _files_with_an_old_name(root: Path) -> set[str]:
                           ("src/python/tests", (".py", ".firn")), ("src/site/content", (".md",))):
         for path in (root / folder).rglob("*"):
             name = path.relative_to(root).as_posix()
-            if path.suffix in kinds and "/fixtures/" not in name and OLD_NAMES.search(path.read_text(encoding="utf-8")):
+            if path.suffix in kinds and "/fixtures/" not in name and old.search(path.read_text(encoding="utf-8")):
                 found.add(name)
     return found | {path.name for path in root.iterdir() if path.suffix in (".toml", ".md", ".sh", ".py", ".yaml")
-                    and OLD_NAMES.search(path.read_text(encoding="utf-8"))}
+                    and old.search(path.read_text(encoding="utf-8"))}
 
 
 def test_the_old_class_names_are_gone():
@@ -175,6 +175,29 @@ def test_an_old_class_name_in_a_template_is_found(tmp_path):
     (tmp_path / "src/firn/templates").mkdir(parents=True)
     (tmp_path / "src/firn/templates/own.firnt").write_text("for t : `simplon.pipeline.CatalogueTask` {\n")
     assert _files_with_an_old_name(tmp_path) == {"src/firn/templates/own.firnt"}
+
+
+#: The coordinates si#1422 took away, as a manifest and as a model write them. A function of a module is none of them:
+#: `simplon.tasks.docs:site` is where a body lives.
+OLD_COORDINATES = re.compile(r"(?<![\w.])(?:" + "|".join(
+    [*yamlwords.COORDINATES, *(old.replace(":", "_").replace("-", "_") for old in yamlwords.COORDINATES)]) + r")\b")
+
+SAYS_AN_OLD_COORDINATE = {
+    "src/python/simplon/manifest/yamlwords.py": "the table",
+    "src/python/simplon/tasks/carrier.py": "a sentence quoted from a ticket",
+    "src/python/simplon/tasks/migrate.py": "the name of a variable",
+    "src/python/tests/realmanifests.py": "the edits of frozen manifests",
+    "src/python/tests/test_migratewords.py": "the migration", "src/python/tests/test_migratefirn.py": "the migration",
+    "src/site/content/how/manifest.md": "the table for a reader who migrates",
+    "src/site/content/with-what/rules.md": "what is refused", "src/site/content/when/releases.md": "past releases",
+}
+
+
+def test_the_old_coordinates_are_gone():
+    found = _files_with_an_old_name(sitepages.ROOT, OLD_COORDINATES)
+    assert found == set(SAYS_AN_OLD_COORDINATE), (
+        f"an old coordinate (si#1422): {sorted(found - set(SAYS_AN_OLD_COORDINATE))}; "
+        f"says none any more: {sorted(set(SAYS_AN_OLD_COORDINATE) - found)}")
 
 
 # --- what the kernel says ------------------------------------------------------------------------------------------

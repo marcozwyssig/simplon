@@ -961,6 +961,8 @@ def test_a_migrated_real_manifest_assembles_the_cli_it_always_did(product):
         tag["help"] = golden["commands"]["release"]["tag"]["help"]
     # si#1194 moved `support:ci-*` to `runner:*` under `support runner`: held under the old place
     realmanifests.shelve_back(surface, golden)
+    if product == "cleon":
+        realmanifests.site_back(surface)
     realmanifests.without_submodules(golden, surface)
     # si#1188 reworded every catalogue task's help: a command that kept its coordinate's own help sees the new
     # wording, only that - a product's own `help:` matches no catalogue text and is still held to the golden
@@ -970,7 +972,7 @@ def test_a_migrated_real_manifest_assembles_the_cli_it_always_did(product):
             held = golden["commands"].get(group, {}).get(name)
             if held and spec["help"] in kernel_words:
                 spec["help"] = held["help"]
-    # si#1194 moved `support:ci-*` to `runner:*` under `support runner`: held under the old class
+    # si#1194 moved `support:ci-*` to `runner:*`, si#1422 `docs:*` to `build:*`: held under the old class
     for specs in surface["commands"].values():
         for spec in specs.values():
             spec["impl"] = realmanifests.moved_impl(spec["impl"])

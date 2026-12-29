@@ -1,9 +1,10 @@
 """`support manifest migrate` for a product whose manifest is a firn model (si#1422): its words, changed in the model's own
-files.
+files, and the names of the catalogue's commands that moved with it.
 
 PROVED BEFORE ANYTHING IS WRITTEN, by two starts of firn:
 
-1. The model as it is gives a manifest, with the metamodel and the template of the last release that had the old words.
+1. The model as it is gives a manifest, with the metamodel and the template of the last release that had the old words
+   (`modelwords.kernel_before`: with today's and the old names, where the model is in the new words already).
 2. That manifest goes through the pass a hand-written YAML goes through (`migratewords.swap`).
 3. The rewritten model gives a manifest, with the metamodel and the template of this kernel.
 4. The two say the same, in the same order. If they do not, nothing is written, and the first difference is named.
@@ -27,7 +28,7 @@ import yaml
 
 from simplon.adapters import modelstart
 from simplon.kernel import log
-from simplon.manifest import context, modelfiles, modelwords, treeform, yamlkeys
+from simplon.manifest import context, modelfiles, modelwords, treeform, yamlkeys, yamlwords
 from simplon.tasks import migratewords
 
 #: Directories that hold no source of the product: what is built, fetched, or a tool's own.
@@ -38,7 +39,17 @@ _GONE = "|".join([*modelwords.CLASSES, "CommandDecl"])
 #: one answers and is wrong. That is worth a line even where the word is meant otherwise.
 _IN_FIRN = re.compile(rf"\b(?:{_GONE})\b|(?<![\w-])(?:simplon\.pipeline\.)?(?:Task|Command)\b(?!\s*\()")
 _IN_PYTHON = re.compile(rf"\bsimplon\.model\.(?:task|command)\b|\bsimplon\.model import .*\b(?:task|command)\b|\b(?:{_GONE})\b")
-_KEY_IN_PYTHON = re.compile(r"""\[\s*["'](?:tasks|commands|task)["']\s*\]|\.get\(\s*["'](?:tasks|commands|task)["']""")
+#: The catalogue's commands that moved: by coordinate, by the name in its model, and by the module of its class.
+_MOVED = re.compile(rf"\b(?:{'|'.join([*yamlwords.COORDINATES, *modelwords.NAMES])})\b")
+#: Python that reads a key which changed its meaning, in a file that reads a manifest. It gets no error from it: `tasks` and
+#: `commands` are both there, and each is the other list now.
+_KEY_IN_PYTHON = re.compile(r"""\[\s*["'](?:tasks|commands|task)["']\s*\]|\.(?:get|pop|setdefault)\(\s*["'](?:tasks|commands|task)["']"""
+                            r"""|["'](?:tasks|commands)["']\s+(?:not\s+)?in\b""")
+_READS_A_MANIFEST = re.compile(r"\bmanifest_data\b|\byaml\.(?:safe_)?load\b")
+KEYS_NOW = (f"In these files `{yamlwords.BODIES}` and `{yamlwords.MEMBERS}` are keys of a manifest: at the top level the bodies are now "
+            f"under `{yamlwords.BODIES}`, what a group holds is under `{yamlwords.MEMBERS}`, and a task names its body with "
+            f"`{yamlwords.RUNS}`. Where they are read, the old key gives "
+            "nothing or the other list, without an error")
 
 
 def _sources(root: Path) -> Iterator[Path]:
@@ -47,29 +58,40 @@ def _sources(root: Path) -> Iterator[Path]:
         yield from (Path(folder) / name for name in sorted(names))
 
 
-def leftovers(root: Path) -> list[str]:
-    """One line for each file below `root`, outside the delivery model, that has to be looked at by hand: how many of its
-    lines, and the first of them. One line for each place would be more than anybody reads."""
-    found: list[str] = []
+def _shown(path: str, text: str, *wanted: re.Pattern[str]) -> list[str]:
+    places = [(number, line.strip()) for number, line in enumerate(text.splitlines(), 1)
+              if not line.lstrip().startswith(("//", "#")) and any(one.search(line) for one in wanted)]
+    return [f"{path}: {len(places)} line(s), the first is {places[0][0]}: {places[0][1]}"] if places else []
+
+
+def leftovers(root: Path) -> tuple[list[str], list[str]]:
+    """What below `root`, outside the delivery model, has to be looked at by hand: the files that say a name which
+    changed, and the Python that reads a key which did (`KEYS_NOW`). One line for each file, with how many of its lines
+    and the first of them: one for each place would be more than anybody reads."""
+    names: list[str] = []
+    keys: list[str] = []
     for path in _sources(root):
         shown = path.relative_to(root).as_posix()
         if path.suffix not in (".firn", ".firnt", ".py") or shown.startswith(f"{modelfiles.PROJECT_DIR}/"):
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
-        wanted = [_IN_FIRN] if path.suffix != ".py" else (
-            [_IN_PYTHON, _KEY_IN_PYTHON] if "manifest_data" in text else [_IN_PYTHON])
-        if path.suffix != ".py" and "simplon" not in text:
-            continue
-        places = [(number, line.strip()) for number, line in enumerate(text.splitlines(), 1)
-                  if not line.lstrip().startswith(("//", "#")) and any(one.search(line) for one in wanted)]
-        if places:
-            found.append(f"{shown}: {len(places)} line(s), the first is {places[0][0]}: {places[0][1]}")
-    return found
+        if path.suffix == ".py":
+            names += _shown(shown, text, _IN_PYTHON, _MOVED)
+            if _READS_A_MANIFEST.search(text):
+                keys += _shown(shown, text, _KEY_IN_PYTHON)
+        elif "simplon" in text:
+            names += _shown(shown, text, _IN_FIRN, _MOVED)
+    return names, keys
 
 
 def say_leftovers(root: Path) -> None:
-    for place in leftovers(root):
+    names, keys = leftovers(root)
+    for place in names:
         log.warn(f"look at by hand, it says words that si#1422 changed: {place}")
+    for place in keys:
+        log.warn(f"look at by hand, it reads the keys `{yamlwords.OLD_BODIES}` or `{yamlwords.BODIES}` of a manifest: {place}")
+    if keys:
+        log.warn(KEYS_NOW)
 
 
 def _said(manifest: str) -> list[str]:
@@ -119,10 +141,10 @@ def migrate(root: Path) -> int:
     name = "this product"   # nothing here has read what it is called, and in a container the directory is `/src`
     try:
         try:
-            before = modelstart.rendered(name, root, modelwords.old_kernel(), model)
+            before = modelstart.rendered(name, root, modelwords.kernel_before(model), model)
         except modelstart.ModelWrong as wrong:
             log.error(f"{where}: not migrated, nothing written - as it stands it gives no manifest in the words of "
-                      f"simplon {modelwords.OLD_RELEASE} either, so there is nothing to compare with. Take back what was "
+                      f"simplon {modelwords.OLD_RELEASE} or of this one, so there is nothing to compare with. Take back what was "
                       f"changed by hand, or move to that release first where the product comes from an older one, and run "
                       f"again. {str(wrong).removeprefix('simplon: ')}")
             return 1
@@ -148,6 +170,8 @@ def migrate(root: Path) -> int:
     for path, content in changed.items():
         pairs = zip(model[path].decode("utf-8").split("\n"), content.decode("utf-8").split("\n"))
         log.info(f"{path}: the words on {sum(old != now for old, now in pairs)} line(s)")
+    for place in treeform.misplaced(yaml.load(after, Loader=yamlkeys.UniqueKeyLoader)):
+        log.warn(place)
     say_leftovers(root)
     if failed := _written(root, changed, model):
         log.error(f"{where}: not migrated - {failed}")

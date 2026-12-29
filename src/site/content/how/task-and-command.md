@@ -163,7 +163,7 @@ the decision:
 | `command:` value | Where the template comes from |
 |---|---|
 | `wheel` (no colon) | a task **this manifest** declares under its own `commands:` |
-| `docs:site` — a colon | a **catalogue coordinate**: the template lives in the kernel |
+| `build:site`, a colon | a **catalogue coordinate**: the template lives in the kernel |
 
 The two name spaces cannot intersect - a bare name can never contain a colon - so nothing shadows
 anything and there is no precedence rule to memorise. A bare name is yours; a coordinate is the
@@ -172,9 +172,9 @@ it looked in:
 
 > task 'build site' names no command: 'docs:website' is not declared by the platform catalogue. A name
 > with a colon is a platform coordinate, a name without one is a command in this manifest's `commands:`.
-> Available there: docs:reference, docs:render, docs:site, support:claude-plugins, ...
+> Available there: build:cli-reference, build:documents, build:site, support:claude-plugins, ...
 
-A coordinate is deliberately not a module path. The body behind `docs:site` can move inside the kernel
+A coordinate is deliberately not a module path. The body behind `build:site` can move inside the kernel
 without breaking a single product manifest, and that indirection is the entire reason the catalogue
 exists.
 
@@ -297,7 +297,7 @@ to have its own.
 A catalogue task can reach a product two ways, and the difference decides who chooses.
 
 **Offered** is the default. The task exists at its coordinate, and a product that wants it declares a
-command pointing at it. Most tasks are here: `docs:site`, `release:artifact`, `test:gate` and the rest
+command pointing at it. Most tasks are here: `build:site`, `release:artifact`, `test:gate` and the rest
 all need a section in the product's manifest, so a command placed for everyone would die on its first
 line in a product that declared nothing.
 
@@ -328,8 +328,8 @@ may this one go?**
 > A coordinate that starts with one of the **platform's own group names** belongs in exactly that group.
 > Any other namespace is a **family**, and the product places it where it likes.
 
-So `build:image` is under `build`, in every product, always; `docs:site` is a documentation task and says
-nothing at all about when it runs.
+So `build:image` is under `build`, in every product, always; `toolchain:run` runs a tool in a container and says
+nothing at all about when.
 
 {{< callout type="info" >}}
 **Six groups, five phases.** The platform declares six top-level groups, and they are not six of the same
@@ -374,15 +374,15 @@ The namespace says the **family**; the group says the **placement**. They are tw
 products genuinely answer them differently:
 
 ```yaml
-# one product builds its site as part of the build
+# a compiler runs in the build
 build:
   tasks:
-    site: { command: "docs:site" }
+    compile: { command: "toolchain:run" }
 
-# another publishes it, and files the very same task there
-release:
+# and its test runner, by the very same command, in the test
+test:
   tasks:
-    site: { command: "docs:site" }
+    unit: { command: "toolchain:run" }
 ```
 
 Both are right, and no rule should have to pick. That is exactly what the two alternatives on the table
@@ -408,14 +408,13 @@ be a rule about other people's manifests.
 ### The refusal
 
 Placing a group-named coordinate anywhere but its group is a load error. It names both coordinates - the
-one in the tree and the one in the catalogue - the group that is allowed, and the two ways out:
+one in the tree and the one in the catalogue - the group that is allowed, and the way out:
 
-> command 'test image' places the coordinate 'build:image', and 'build' is one of the platform's own group
+> task 'test image' places the coordinate 'build:image', and 'build' is one of the platform's own group
 > names. A coordinate that starts with one says where the task belongs, so 'build:image' belongs under
 > `ci: build:` and nowhere else - this places it under 'test'. Move the task to `ci: build:
-> tasks: image:`, or - if this body really is a family each product places where it likes - give it a
-> namespace in the platform catalogue that names no group, the way `docs:site` can sit under `build` in
-> one product and under `release` in another. The names that carry a placement are the platform's groups:
+> tasks: image:`. It is then typed `build image` and no longer `test image`, so change that too wherever it is
+> named: `depends_on:`, `workflows:`, `by:`, scripts and pages. The names that carry a placement are the platform's groups:
 > build, deploy, monitor, release, support, test - the phases of the delivery loop, plus the group that
 > supports them
 

@@ -22,11 +22,11 @@ src/python/simplon/_version.py
 # The site is built into build/website/, which the build/ rule above already covers - it is a build
 # output like any other, and `clean` should take it with the rest.
 #
-# The command reference is generated INTO the content tree by `docs:site`'s sibling `docs:reference`,
+# The command reference is generated INTO the content tree by `build:site`'s sibling `build:cli-reference`,
 # because Hugo only renders what lives under content/. It is an output that happens to sit among
 # sources, so it is named here explicitly rather than left to a directory rule.
 src/site/content/with-what/commands.md
-# The acceptance document, written the same way by `docs:acceptance` (si#204) and gitignored for the
+# The acceptance document, written the same way by `build:acceptance-page` (si#204) and gitignored for the
 # same reason: the .feature files are the source, this page is the output.
 src/site/content/with-what/acceptance.md
 

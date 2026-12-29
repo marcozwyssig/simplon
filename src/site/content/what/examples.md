@@ -308,10 +308,10 @@ Four documentation commands, four different outputs, and choosing wrongly wastes
 
 | You want | Command | What comes out |
 |---|---|---|
-| Architecture documentation for people working **on** the system | `docs:render` | HTML **and PDF**, from AsciiDoc through docToolchain |
-| A product website for people working **with** it | `docs:site` | HTML only, from Markdown through Hugo |
-| The command reference | `docs:reference` | One Markdown page, read off the assembled CLI |
-| The list of what is verified | `docs:acceptance` | One Markdown page, read off the product's own `.feature` files |
+| Architecture documentation for people working **on** the system | `build:documents` | HTML **and PDF**, from AsciiDoc through docToolchain |
+| A product website for people working **with** it | `build:site` | HTML only, from Markdown through Hugo |
+| The command reference | `build:cli-reference` | One Markdown page, read off the assembled CLI |
+| The list of what is verified | `build:acceptance-page` | One Markdown page, read off the product's own `.feature` files |
 
 They are not four candidates for one job, and a product may want all four. The PDF is the point of the
 first one - it is what gets handed over, filed and reviewed - and Hugo does not produce one, which is

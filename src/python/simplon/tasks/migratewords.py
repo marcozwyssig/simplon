@@ -1,5 +1,6 @@
 """The last pass of `support manifest migrate` (si#1422): a manifest that says `tasks:`, `commands:` and `task:` the old
-way round says them the new way, and carries `words: 2`.
+way round says them the new way, and carries `words: 2`. And each coordinate of `docs:` becomes the one it moved to, also
+in a manifest that is in the new words already.
 
 BY POSITION. Each key is found in the parsed document, by where it stands, and only that word is replaced. So comments,
 order, quotes, anchors, flow style, line endings and a missing last newline stay, and a `task:` in a product's own
@@ -15,6 +16,7 @@ new ones of one change, and a later change makes neither of them another.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable, Iterator
 from typing import Any, NamedTuple
 
@@ -22,7 +24,8 @@ import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 from simplon.manifest import yamlkeys
-from simplon.manifest.treeform import DATA_KEYS, written_at
+from simplon.manifest.treeform import DATA_KEYS, misplaced, written_at
+from simplon.manifest.yamlwords import COORDINATES
 
 #: The key a manifest says its words with, and the value for the words of si#1422.
 KEY, VERSION = "words", 2
@@ -32,6 +35,8 @@ _TOP = {"tasks": "commands"}
 _GROUP = {"commands": "tasks"}
 _ENTRY = {"task": "command"}
 _ALL = _TOP | _GROUP | _ENTRY
+#: The key of an entry that names what it runs, in either words.
+_RUNS = ("task", "command")
 
 _IN_A_COMMENT = re.compile(r"(?:^|\s)#.*\b(?:tasks|commands|task):")
 
@@ -47,9 +52,11 @@ class Swap(NamedTuple):
 
 
 class _Found(NamedTuple):
-    """A key at a place where it is one of the words: the node, the place, and what it becomes ("" for a new word)."""
+    """A key at a place where it is one of the words: the node, what it holds, the place, and what it becomes ("" for a
+    new word)."""
 
     node: ScalarNode
+    value: Node
     where: str
     becomes: str
 
@@ -67,11 +74,9 @@ def _pairs(node: Node | None) -> Iterator[tuple[ScalarNode, Node]]:
 
 
 def _words(node: Node, words: dict[str, str], where: str) -> Iterator[_Found]:
-    for key, _ in _pairs(node):
-        if key.value in words:
-            yield _Found(key, f"{where}{key.value}:", words[key.value])
-        elif key.value in words.values():
-            yield _Found(key, f"{where}{key.value}:", "")
+    for key, value in _pairs(node):
+        if key.value in words or key.value in words.values():
+            yield _Found(key, value, f"{where}{key.value}:", words.get(key.value, ""))
 
 
 def _in_group(node: Node, path: tuple[str, ...]) -> Iterator[_Found]:
@@ -103,15 +108,20 @@ def _mapped(value: object, change: Callable[[Any, Any], tuple[Any, Any]]) -> obj
 
 
 def _expected(data: dict) -> dict:
-    """The document in the new words, from the old document's DATA: what the new text is held to."""
+    """The document in the new words, from the old document's DATA: what the new text is held to. One that is in the new
+    words already changes in its coordinates alone."""
+    def run(key: Any, held: object) -> tuple[object, object]:
+        moved = COORDINATES.get(held, held) if key in _RUNS and isinstance(held, str) else held
+        return _ENTRY.get(key, key), moved
+
     def entry(name: object, body: object) -> tuple[object, object]:
-        return name, _mapped(body, lambda key, held: (_ENTRY.get(key, key), held))
+        return name, _mapped(body, run)
 
     def group(name: object, node: object) -> tuple[object, object]:
         def key_of(key: Any, held: object) -> tuple[object, object]:
             if key == "groups":
                 return key, _mapped(held, group)
-            return (_GROUP[key], _mapped(held, entry)) if key in _GROUP else (key, held)
+            return (_GROUP.get(key, key), _mapped(held, entry)) if key in ("commands", "tasks") else (key, held)
         return name, _mapped(node, key_of)
 
     def top(key: Any, held: object) -> tuple[object, object]:
@@ -167,9 +177,21 @@ def _counted(places: list[_Found]) -> tuple[str, ...]:
     return (*dict.fromkeys(keys), *([f"task: -> command: on {entries} entr{'y' if entries == 1 else 'ies'}"] if entries else []))
 
 
+def _coordinates(found: list[_Found]) -> list[ScalarNode]:
+    """The values of the entries that name a coordinate which moved."""
+    return [one.value for one in found
+            if one.node.value in _RUNS and isinstance(one.value, ScalarNode) and one.value.value in COORDINATES]
+
+
+def _renamed(places: list[ScalarNode]) -> tuple[str, ...]:
+    """One line per coordinate."""
+    times = Counter({node.start_mark.index: node.value for node in places}.values())
+    return tuple(f"{old} -> {COORDINATES[old]} on {count} entr{'y' if count == 1 else 'ies'}" for old, count in times.items())
+
+
 def swap(text: str) -> Swap:
-    """`text` in the words of si#1422, and unchanged when it says `words: 2` already. `Unjudged`, with the reason, for
-    one that cannot be judged. The text parses and writes no key twice: the pass before this one saw to that."""
+    """`text` in the words of si#1422 and with its coordinates, and unchanged when it says both already. `Unjudged`, with
+    the reason, for one that cannot be judged. The text parses and writes no key twice: the pass before this one saw to that."""
     root = yaml.compose(text, Loader=yaml.SafeLoader)
     if not isinstance(root, MappingNode) or not root.value:
         return Swap(text)
@@ -177,6 +199,7 @@ def swap(text: str) -> Swap:
     try:
         found = _found(root)
         old, new = [one for one in found if one.becomes], [one for one in found if not one.becomes]
+        moved = _coordinates(found)
         if KEY in data:
             if type(data[KEY]) is not int or data[KEY] != VERSION:
                 raise Unjudged(f"it says `{KEY}: {data[KEY]}`, and this simplon knows `{KEY}: {VERSION}` alone; it needs "
@@ -185,7 +208,8 @@ def swap(text: str) -> Swap:
                 raise Unjudged(f"it says `{KEY}: {VERSION}` and still writes `{old[0].where}` "
                                f"(line {old[0].node.start_mark.line + 1}), which is `{old[0].becomes}:` in those words. "
                                f"Write that, or take `{KEY}:` out if the whole manifest is in the old words, and run again")
-            return Swap(text)
+            if not moved:
+                return Swap(text)
         if old and new:
             raise Unjudged(f"it is written in both words: `{old[0].where}` (line {old[0].node.start_mark.line + 1}) is an "
                            f"old one and `{new[0].where}` (line {new[0].node.start_mark.line + 1}) a new one. Write "
@@ -195,11 +219,13 @@ def swap(text: str) -> Swap:
                            f"words, and no group says which words are meant. If it holds what the tasks run, write "
                            f"`{KEY}: {VERSION}` below `product:` by hand; if it is a section of your own, rename it")
         expected = _expected(data)
-        at, line = _with_the_key(text, root)
-        edits = {(at, at): line}
+        edits = {} if KEY in data else {(at, at): line for at, line in [_with_the_key(text, root)]}
         for one in old:
             start, end = one.node.start_mark.index, one.node.end_mark.index
             edits[start, end] = text[start:end].replace(one.node.value, one.becomes)
+        for node in moved:
+            start, end = node.start_mark.index, node.end_mark.index
+            edits[start, end] = text[start:end].replace(node.value, COORDINATES[node.value])
         out = text
         for (start, end), word in sorted(edits.items(), reverse=True):
             out = out[:start] + word + out[end:]
@@ -214,4 +240,6 @@ def swap(text: str) -> Swap:
     said = [str(number) for number, row in enumerate(out.splitlines(), 1) if _IN_A_COMMENT.search(row)]
     if old and said:
         checks.append(f"comments that name a key are as they were, on the new line(s) {', '.join(said)}")
-    return Swap(out, (f"{KEY}: {VERSION} added", *_counted(old)), tuple(checks))
+    checks += misplaced(got)
+    added = () if KEY in data else (f"{KEY}: {VERSION} added",)
+    return Swap(out, (*added, *_counted(old), *_renamed(moved)), tuple(checks))

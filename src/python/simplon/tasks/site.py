@@ -1,7 +1,7 @@
 """Build a product's documentation WEBSITE with Hugo, in Docker (#2).
 
 WHY THIS IS THE KERNEL'S, and why it does not replace `simplon.tasks.docs`. Both render documentation,
-and they are not two candidates for one job: `docs:render` produces a product's ARCHITECTURE
+and they are not two candidates for one job: `build:documents` produces a product's ARCHITECTURE
 documentation (AsciiDoc through docToolchain, HTML *and* PDF, for the people working ON the system),
 while this produces its product WEBSITE (Markdown through Hugo, HTML only, for the people working WITH
 it). A product may want both, and netctl - which has the first today - would get the second BESIDE it,
@@ -318,7 +318,7 @@ def declared(data: Mapping[str, object], source: str = "manifest", *, root: Path
     src = _str(section, "source", where) or default
     theme = _str(section, "theme", where)
     # The image pin is `simplon.adapters.docker.pinned_image` rather than a rule of this module's own (si#47):
-    # `docs:render` holds its docToolchain tag to the SAME gate, and so do the images the kernel names
+    # `build:documents` holds its docToolchain tag to the SAME gate, and so do the images the kernel names
     # itself - which is what makes this refusal something the kernel keeps rather than only demands.
     return Site(image=docker.pinned_image(image, where),
                 source=_inside_the_product(src, "source", where),
@@ -390,7 +390,7 @@ def pages(data: Mapping[str, object]) -> Pages | None:
     if by is None:
         raise ValueError(
             f"{where}: `pages: {on}` needs `by:`, the command that builds the site as a person types it "
-            f"(`by: \"build docs\"`) - the kernel does not guess which of the commands that plan `docs:site` "
+            f"(`by: \"build docs\"`) - the kernel does not guess which of the commands that plan `build:site` "
             f"writes the whole site")
     if not isinstance(by, str) or len(by.split()) < 2:
         raise ValueError(
@@ -414,7 +414,7 @@ class Include(NamedTuple):
 
 def includes(data: Mapping[str, object]) -> tuple[Include, ...]:
     """si#995 (Marco, 2026-12-08, M1): `website: include: { <directory>: <artifact> }` - each a registry artifact
-    that `docs:site` fetches at its declared `tag:` into `<output>/<directory>` once hugo has built the site, so the
+    that `build:site` fetches at its declared `tag:` into `<output>/<directory>` once hugo has built the site, so the
     upload after it carries both (cleon's update site under `/p2/`). () when the key is absent.
 
     The artifact is a `directory` or a kind that refines it: what `release:artifact` pushed as one zip and

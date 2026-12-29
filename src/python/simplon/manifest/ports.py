@@ -85,7 +85,7 @@ def entry_bound(document: Mapping[str, object]) -> dict[str, tuple[str, ...]]:
 #: The catalogue task whose output port hands the body the PATH its artifact's entry names, and not the artifact's name
 #: (si#1418): (the port, the parameter). The page's place then stands once, in `artifacts:`. NOT the port's `param`: a
 #: `with:` value on that is read as an artifact's name, and `with: { output: <path> }` is how every product pins a page.
-PATH_BOUND: dict[str, tuple[str, str]] = {"docs:reference": ("page", "output"), "docs:acceptance": ("page", "output")}
+PATH_BOUND: dict[str, tuple[str, str]] = {"build:cli-reference": ("page", "output"), "build:acceptance-page": ("page", "output")}
 
 
 def entry_paths(document: Mapping[str, object]) -> dict[str, str]:

@@ -71,7 +71,7 @@ commands:
   vcs:push:
     impl: "cliref_impls:push"
     help: "git pull --rebase then push."
-  docs:site:
+  build:site:
     impl: "cliref_impls:site"
     help: "Build the product website."
 """
@@ -595,14 +595,14 @@ def test_the_unplaced_section_claims_no_more_than_the_catalogue_supports(impls):
 
 
 def test_the_page_lists_the_platform_tasks_this_product_has_not_placed(impls):
-    # arrange: `docs:site` is a catalogue task no command instantiates - it appears in no group at all
+    # arrange: `build:site` is a catalogue task no command instantiates - it appears in no group at all
     root, mf = _built()
 
     # act
     page = _page(root, mf, unplaced=cliref.unplaced(mf, catalogue_mod.loads(_CATALOGUE)))
 
     # assert
-    assert "docs:site" in page
+    assert "build:site" in page
     assert "vcs:commit" not in page.split(cliref.UNPLACED_HEADING)[1]
 
 
@@ -683,7 +683,7 @@ def test_the_task_writes_the_page_where_the_manifest_pinned_it(monkeypatch, tmp_
 
 
 def test_an_output_path_that_leaves_the_product_root_is_refused(monkeypatch, tmp_path, impls):
-    # arrange: the same rule `docs:site` applies to its own paths (simplon.manifest.layout.validate_relative_dir)
+    # arrange: the same rule `build:site` applies to its own paths (simplon.manifest.layout.validate_relative_dir)
     root, mf = _built()
     ctx = ProductContext("sample", tmp_path, tmp_path / "sample.yaml")
     monkeypatch.setattr(context, "_current", ctx)

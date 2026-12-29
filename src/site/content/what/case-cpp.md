@@ -113,7 +113,7 @@ Every such row carries the ticket where the decision is still open.
 | 14 | Publish the binary or a container image | `release:artifact`, `release:image` | derived | they read an `artifacts:` entry of `kind: directory` and one of `kind: image`, and cppdemo declares neither |
 | 15 | Deploy to the local host | `./cppdemo.sh dev deploy up` | run | 2026-09-09 06:41:18, rc 0; output below |
 | 16 | Deploy past the local host - Proxmox, Portainer, a cloud | - | does not exist yet | [simplon#5](https://github.com/marcozwyssig/simplon/issues/5) |
-| 17 | Render the documentation | `docs:render`, `docs:site` | derived | neither reads anything C++; the Java chapter drove `docs:render` and cppdemo declares no `site:` section |
+| 17 | Render the documentation | `build:documents`, `build:site` | derived | neither reads anything C++; the Java chapter drove `build:documents` and cppdemo declares no `site:` section |
 
 Of the 17 steps above, 11 are **run**, 3 are **derived** and 3 **does not exist yet**.
 
@@ -309,7 +309,7 @@ Written as `silkeh/clang:latest` and run, that manifest line answers:
 ```
 
 `docker.pinned_image` is the gate the kernel puts its own images through - the Hugo image a `site:`
-section declares, the docToolchain tag `docs:render` reads. The difference from the Java chapter is
+section declares, the docToolchain tag `build:documents` reads. The difference from the Java chapter is
 where the product stands relative to it: javademo *chose* to call the gate from its own task body, and
 cppdemo cannot avoid it, because the image reference is a manifest key the kernel reads. The rule reaches
 the declaration, so nobody has to remember to keep it.
@@ -591,10 +591,10 @@ expensive choice rather than the lazy one.
 
 ## docs
 
-Both documentation commands are language-agnostic, and this chapter drove neither. `docs:render` runs
+Both documentation commands are language-agnostic, and this chapter drove neither. `build:documents` runs
 docToolchain in Docker and produces HTML and PDF from AsciiDoc; the [Java chapter](../case-java/) drove
 it and its transcript is there, including the ownership trap that makes the order of `build` and `docs`
-matter on a fresh tree. `docs:site` reads a `site:` section cppdemo does not declare. Row 17 says
+matter on a fresh tree. `build:site` reads a `site:` section cppdemo does not declare. Row 17 says
 *derived* for both, and repeating a run that has nothing C++ about it would have been a third copy of
 the same evidence.
 

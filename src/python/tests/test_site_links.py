@@ -16,7 +16,7 @@ somebody writes a paragraph, and a suite that had to be edited for that would te
 without reading it.
 
 THE DECISION si#67 SAYS HAS TO BE MADE FIRST, and the reason it is not a detail. `with-what/commands.md` is
-GENERATED into the content tree by `docs:reference` and is gitignored. Five links point at it. A checker
+GENERATED into the content tree by `build:cli-reference` and is gitignored. Five links point at it. A checker
 that walked the tree on disk would therefore be green after `build docs` and red before it - a verdict
 that reports the order the commands ran in and calls it a statement about the site. The three ways out
 si#67 lists are not equal:
@@ -27,7 +27,7 @@ si#67 lists are not equal:
     remembers to add it, and its links stop being checked without a word;
   * check a generated target against ITS SOURCE - which is what `sitepages.generated_pages()` does.
 
-The third is taken. The manifest declares the page: a command instantiating `docs:reference` with
+The third is taken. The manifest declares the page: a command instantiating `build:cli-reference` with
 `output:` pinned by `with:` is the promise that the file will exist, and it is READ rather than listed
 here. So `../commands/` resolves whether or not the reference has been built, the answer does not depend
 on what ran before, and deleting or moving that command turns every link to it red with the cause. The

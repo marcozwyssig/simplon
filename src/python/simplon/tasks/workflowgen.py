@@ -815,7 +815,7 @@ def parse(data: Mapping[str, object]) -> tuple[Workflow, ...]:
 def exceptions(workflows: Sequence[Workflow]) -> tuple[workflowschema.WorkflowException, ...]:
     """si#864: every Exception among `workflows`, as the model's WorkflowException (spec section 6.3) - the
     workflows the kernel does not derive, each with its reason. The count is what `support github workflows`
-    reports and `docs:workflows-census` measures over every reachable product."""
+    reports and `support:workflows-census` measures over every reachable product."""
     return tuple(workflowschema.WorkflowException(path=workflow.path, reason=workflow.exception)
                  for workflow in workflows if workflow.exception)
 

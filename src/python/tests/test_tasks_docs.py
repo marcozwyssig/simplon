@@ -467,7 +467,7 @@ def test_render_refuses_a_manifest_that_pins_no_version(monkeypatch, tmp_path):
 @pytest.mark.parametrize("version", ["latest", "", "  "])
 def test_render_refuses_a_tag_that_is_declared_but_moves(monkeypatch, tmp_path, version):
     # arrange: si#47. This check used to ask only that a tag be DECLARED, so `doctoolchain_version:
-    # latest` came through - while `docs:site` refused exactly that shape in a product's manifest, at
+    # latest` came through - while `build:site` refused exactly that shape in a product's manifest, at
     # length and in writing. A kernel that argues for a pin in one task and takes `latest` in the other
     # has a rule and an exception, and the exception is what a reader remembers
     _register(monkeypatch, tmp_path, {"doctoolchain_version": version})
@@ -480,7 +480,7 @@ def test_render_refuses_a_tag_that_is_declared_but_moves(monkeypatch, tmp_path, 
 
 def test_render_refuses_the_moving_tag_by_the_same_gate_the_site_build_uses(monkeypatch, tmp_path):
     # arrange: not "a check that behaves the same" but the same function - `simplon.adapters.docker.pinned_image`,
-    # which is also what `docs:site` calls and what the kernel's own two images are validated by. The
+    # which is also what `build:site` calls and what the kernel's own two images are validated by. The
     # message names the manifest key, so the reader is told which line to change
     _register(monkeypatch, tmp_path, {"doctoolchain_version": "latest"})
     _stub_run(monkeypatch, rc=0)

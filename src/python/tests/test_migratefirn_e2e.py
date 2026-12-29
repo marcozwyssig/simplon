@@ -9,7 +9,7 @@ from conftest import docker_is_usable
 from simplon.adapters import modelstart
 from simplon.manifest import modelfiles, modelwords
 from simplon.tasks import migratefirn
-from test_deliverymodel import SHAPES
+from test_deliverymodel import SHAPES, _export
 from test_migratefirn import OLD_MODEL
 
 pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run firn in")
@@ -37,7 +37,7 @@ def test_a_rewriting_that_says_something_else_writes_nothing(tmp_path, monkeypat
     # arrange: one help text is lost on the way
     path = _product(tmp_path, OLD_MODEL)
     swap = modelwords.swap
-    monkeypatch.setattr(modelwords, "swap", lambda text: swap(text).replace('help = "', 'help = "x', 1))
+    monkeypatch.setattr(modelwords, "swap", lambda text, **how: swap(text, **how).replace('help = "', 'help = "x', 1))
     # act
     rc = migratefirn.migrate(tmp_path)
     # assert
@@ -49,3 +49,59 @@ def test_the_model_as_it_was_is_refused_with_the_command(tmp_path):
     _product(tmp_path, OLD_MODEL)
     with pytest.raises(modelstart.ModelWrong, match="(?s)words of before si#1422, first on .*simplon manifest migrate.*error"):
         modelstart.generated("shapes", tmp_path)
+
+
+#: Each command that moved, on a task: one at its place, and the census where a derived workflow ran it.
+MOVED = """\
+product: shapes
+words: 2
+ci:
+  build:
+    tasks:
+      site: { command: "build:site" }
+      reference: { command: "build:cli-reference", with: { output: site/commands.md } }
+      page: { command: "build:acceptance-page", with: { output: site/acceptance.md } }
+      docs: { command: "build:documents" }
+support:
+  tasks:
+    census: { command: "support:workflows-census", with: { output: census.json } }
+"""
+
+
+def _with_the_old_names() -> str:
+    model = _export(MOVED).text
+    for old, new in modelwords.NAMES.items():
+        assert model.count(f"command = simplon.catalogue.{new}\n") == 1, new
+        model = model.replace(f"simplon.catalogue.{new}\n", f"simplon.catalogue.{old}\n")
+    return model
+
+
+def test_a_model_in_the_new_words_has_its_coordinates_moved(tmp_path, capsys):
+    # arrange
+    path = _product(tmp_path, _with_the_old_names())
+    with pytest.raises(modelstart.ModelWrong, match="(?s)words of before si#1422.*simplon manifest migrate"):
+        modelstart.generated("shapes", tmp_path)
+    # act
+    rc = migratefirn.migrate(tmp_path)
+    # assert
+    assert rc == 0, capsys.readouterr().err
+    assert path.read_text(encoding="utf-8") == _export(MOVED).text
+    assert yaml.safe_load(modelstart.generated("shapes", tmp_path)) == yaml.safe_load(MOVED)
+    capsys.readouterr()
+    assert migratefirn.migrate(tmp_path) == 0 and "nothing to migrate" in capsys.readouterr().out
+
+
+def test_a_task_in_a_group_its_new_name_does_not_allow_is_named_by_the_migration_of_a_model(tmp_path, capsys):
+    # arrange: the census as a leaf of the tests
+    elsewhere = MOVED.replace("support:\n", "  test:\n").replace("  tasks:\n    census", "    tasks:\n      census")
+    model = _export(elsewhere).text
+    for old, new in modelwords.NAMES.items():
+        model = model.replace(f"simplon.catalogue.{new}\n", f"simplon.catalogue.{old}\n")
+    _product(tmp_path, model)
+    # act
+    rc = migratefirn.migrate(tmp_path)
+    # assert
+    said = capsys.readouterr()
+    text = " ".join((said.out + said.err).split())
+    assert rc == 0 and "Move the task to `support: tasks: census:`" in text
+    assert "typed `support census` and no longer `test census`" in text

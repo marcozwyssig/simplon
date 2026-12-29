@@ -6,8 +6,9 @@ import re
 import pytest
 import yaml
 
+from simplon.manifest import yamlwords
 from simplon.tasks import migratewords
-from simplon.tasks.migratewords import Unjudged, swap
+from simplon.tasks.migratewords import Swap, Unjudged, swap
 
 import realmanifests
 
@@ -149,7 +150,7 @@ def test_a_text_that_would_say_something_else_is_not_handed_out(monkeypatch):
 
 @pytest.mark.parametrize("path", sorted(realmanifests.FIXTURES.glob("*.yaml")), ids=lambda path: path.stem)
 def test_the_frozen_manifests_change_in_the_words_alone(path):
-    """Read back word by word: the same lines but for the three keys and the key line."""
+    """Read back word by word: the same lines but for the three keys, the moved coordinates and the key line."""
     from simplon.tasks.migrate import areas_text
 
     text = areas_text(realmanifests.text(path.stem)).text
@@ -158,6 +159,8 @@ def test_the_frozen_manifests_change_in_the_words_alone(path):
     before = text.split("\n")
     assert len(back) == len(before)
     changed = [(old, new) for old, new in zip(before, back) if old != new]
+    for moved, to in yamlwords.COORDINATES.items():
+        changed = [(re.sub(rf"(task: [\"']?){moved}\b", rf"\g<1>{to}", old), new) for old, new in changed]
     assert changed and all(re.sub(r"\b(tasks|commands|command|task)\b", "_", old)
                            == re.sub(r"\b(tasks|commands|command|task)\b", "_", new) for old, new in changed)
     assert yaml.safe_load(done.text)["words"] == 2
@@ -179,7 +182,7 @@ def test_every_word_that_stays_old_is_refused(path):
             if one is not left:
                 start, end = one.node.start_mark.index, one.node.end_mark.index
                 kept = kept[:start] + one.becomes + kept[end:]
-        with pytest.raises(ValueError, match="says `words: 2` and writes"):
+        with pytest.raises(ValueError, match="says `words: 2` and writes|is called `[a-z:-]+` since si#1422"):
             treeform.check_words({"words": 2, **yaml.safe_load(kept)}, None)
     assert len(places) > 10
 
@@ -192,3 +195,91 @@ def test_a_frozen_manifest_is_current_after_one_run(path):
     assert once.status == "migrated"
     twice = migrate_text(once.text)
     assert (twice.status, twice.text) == ("current", once.text)
+
+
+# --- the coordinates `docs:` had (si#1422) -------------------------------------------------------------------------
+
+DOCS = """\
+product: demo
+words: 2
+commands:
+  own: { impl: "a.b:c", help: "docs:site stays" }   # docs:site stays
+ci:
+  build:
+    tasks:
+      site: { command: 'docs:site' }
+      ref:
+        command: &r "docs:reference"  # why
+      again: { command: *r }
+      page: { command: docs:acceptance }
+      own: { command: own, with: { command: docs:render } }
+"""
+
+
+def test_the_coordinates_change_in_a_manifest_that_has_the_new_words_already():
+    # act
+    done = swap(DOCS)
+    # assert: the quoting, the anchor and the alias stay; a value that is no command does too
+    assert done.text == (DOCS.replace("'docs:site'", "'build:site'").replace('"docs:reference"', '"build:cli-reference"')
+                         .replace("docs:acceptance", "build:acceptance-page"))
+    assert "docs:reference -> build:cli-reference on 1 entry" in done.moved
+    assert swap(done.text) == Swap(done.text)
+
+
+def test_a_manifest_in_the_old_words_is_moved_in_one_run():
+    old = ("product: demo\ntasks:\n  own: { impl: \"a.b:c\", help: \"X.\" }\nci:\n  build:\n    commands:\n"
+           "      docs: { task: docs:render }\n      own: { task: own }\n")
+    done = swap(old)
+    assert yaml.safe_load(done.text)["ci"]["build"]["tasks"] == {"docs": {"command": "build:documents"},
+                                                                 "own": {"command": "own"}}
+    assert swap(done.text) == Swap(done.text)
+
+
+@pytest.mark.parametrize("old, new", yamlwords.COORDINATES.items())
+def test_an_old_coordinate_is_refused_with_its_new_name(old, new):
+    from simplon.manifest import catalogue, load
+
+    assert new in catalogue.load().commands and old not in catalogue.load().commands
+    text = f"product: demo\nwords: 2\nci:\n  build:\n    tasks:\n      x: {{ command: \"{old}\" }}\n"
+    with pytest.raises(ValueError) as refused:
+        load.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
+    said = str(refused.value)
+    assert f"demo.yaml runs `{old}` in `ci: build: tasks: x:`, and that command is called `{new}` since si#1422" in said
+    assert "simplon manifest migrate demo.yaml" in said
+
+
+@pytest.mark.parametrize("area, group, name, old, to, typed", [
+    ("", "support", "site", "docs:site", "`ci: build: tasks: site:`", "`build site` and no longer `support site`"),
+    ("cd", "deploy", "pages", "docs:render", "`ci: build: tasks: pages:`", "`build pages` and no longer `deploy pages`"),
+    ("ci", "test", "census", "docs:workflows-census", "`support: tasks: census:`",
+     "`support census` and no longer `test census`"),
+])
+def test_a_task_the_new_name_does_not_allow_there_is_named_and_not_moved(area, group, name, old, to, typed):
+    from simplon.manifest import catalogue, load
+
+    inner = f"{group}:\n  tasks:\n    {name}: {{ command: \"{old}\" }}\n"
+    body = f"{area}:\n" + "".join(f"  {line}\n" for line in inner.splitlines()) if area else inner
+    done = swap("product: demo\nwords: 2\n" + body)
+    # assert: the name is new, the place is the old one, and the message says where to
+    assert done.text == "product: demo\nwords: 2\n" + body.replace(old, yamlwords.COORDINATES[old])
+    (said,) = done.checks
+    assert f"Move the task to {to}" in said and typed in said and "`depends_on:`" in said
+    # and the loader says the same way out
+    with pytest.raises(ValueError) as refused:
+        load.load(done.text, catalogue=catalogue.load(), manifest_path="demo.yaml")
+    assert f"Move the task to {to}" in str(refused.value) and typed in str(refused.value)
+    assert ("with the kernel's body" in said) == (group == "test")
+
+
+def test_the_way_out_for_the_census_in_a_derived_workflow_loads():
+    from simplon.manifest import catalogue, load, treeform
+
+    data = {"ci": {"test": {"tasks": {"census": {"command": "support:workflows-census"}}}}}
+    (said,) = treeform.misplaced(data)
+    entry = re.search(r"`(commands: census: \{.*\})`", said)[1]
+    impl = re.search(r'impl: "([^"]+)"', entry)[1]
+    assert entry.startswith("commands: census: {") and "unattended: true, publishes: false" in entry
+    loaded = load.load(f"product: demo\nwords: 2\n{entry.replace('commands: census:', 'commands: { census:')} }}\nci:\n  test:\n"
+                       "    tasks:\n      census: { command: census, token: app, with: { owner: o, output: f }, "
+                       "ci: { cadence: nightly } }\n", catalogue=catalogue.load(), manifest_path="demo.yaml")
+    assert loaded.tasks["test"]["census"].impl == impl

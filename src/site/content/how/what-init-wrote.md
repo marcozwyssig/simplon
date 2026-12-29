@@ -236,7 +236,7 @@ What it carries, and why each line is shaped the way it is:
     /.simplon-toolchain/    the python profile's user base (80 MB)
     /build/                 every build output the kernel names: logs, the run transcript, the fetched
                             tool binaries, the hugo cache, docToolchain, dotnet's home, the nupkgs
-    /.gradle/               gradle's project-local state, written by `docs:render`
+    /.gradle/               gradle's project-local state, written by `build:documents`
     /tests/reports/         a gate's allure run, its junit xml and its verdict stamp
     allure-results/         ... the two of those whose names hold wherever `reports:` points
     allure-report/
@@ -263,8 +263,8 @@ Three things are deliberately absent:
 - **What the kernel generates to be committed**: the CMake files, the solution and its projects,
   `nuget.config`, `deploy/completions/myctl.bash`, `.github/workflows/*.yml` and the generated CLI
   module. They land among your sources and carry a `DO NOT EDIT` header, not an ignore rule.
-- **Paths only your manifest knows.** `docs:site` writes to the `output` you declare and reads the
-  `source` you declare, where hugo leaves a `resources/` cache; `docs:reference` writes the page you name.
+- **Paths only your manifest knows.** `build:site` writes to the `output` you declare and reads the
+  `source` you declare, where hugo leaves a `resources/` cache; `build:cli-reference` writes the page you name.
   None of those keys has a default - the kernel refuses the section rather than guessing - so a scaffolder
   running before any of them exists cannot write their lines either. Those are yours.
 

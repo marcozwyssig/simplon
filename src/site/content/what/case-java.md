@@ -87,7 +87,7 @@ Every such row carries the ticket where the decision is still open.
 | 10 | Deploy to the local host | `./javademo.sh dev deploy up` | run | 2026-09-08 06:25:34, rc 0; output below |
 | 11 | Deploy past the local host - Proxmox, Portainer, a cloud | - | does not exist yet | [simplon#5](https://github.com/marcozwyssig/simplon/issues/5) |
 | 12 | Render the architecture documentation to HTML and PDF | `./javademo.sh build docs` | run | 2026-09-08 06:26:21, rc 0; transcript below |
-| 13 | Build a documentation website with Hugo | `docs:site` | derived | it reads a `site:` section, and javademo declares none |
+| 13 | Build a documentation website with Hugo | `build:site` | derived | it reads a `site:` section, and javademo declares none |
 
 Of the 13 steps above, 9 are **run**, 3 are **derived** and 1 **does not exist yet**.
 
@@ -119,7 +119,7 @@ ci:
   build:
     tasks:
       jar:  { command: build }
-      docs: { command: "docs:render", help: "Render the architecture documentation to HTML and PDF." }
+      docs: { command: "build:documents", help: "Render the architecture documentation to HTML and PDF." }
 ```
 
 and the callable is a short function that ends in a `docker run`. What is worth reading in it is its
@@ -130,7 +130,7 @@ IMAGE = docker.pinned_image("gradle:8.14.3-jdk21", "orchestrator.gradle")
 ```
 
 `simplon.adapters.docker.pinned_image` is the gate the kernel puts its **own** images through - the Hugo image a
-`site:` section declares, the docToolchain tag `docs:render` reads, the mermaid renderer the diagram
+`site:` section declares, the docToolchain tag `build:documents` reads, the mermaid renderer the diagram
 check runs. Nothing forces a product's own reference through it: the rule reaches the manifest keys the
 kernel reads, and this string is javademo's. Calling it anyway is the seam working in the direction
 people forget - the product picks the toolchain and inherits the kernel's argument about what a
@@ -406,7 +406,7 @@ choice rather than the lazy one.
 
 ## docs
 
-`docs:render` is the AsciiDoc side - docToolchain in Docker, HTML and PDF out. The Python chapter labels
+`build:documents` is the AsciiDoc side - docToolchain in Docker, HTML and PDF out. The Python chapter labels
 it *derived* and says in as many words that the page has not seen it work. **This one has:**
 
 ```text
@@ -427,7 +427,7 @@ a `docToolchainConfig.groovy` naming its input. The version key goes through the
 everything else on this page.
 
 {{< callout type="warning" >}}
-**Order matters here, and on a fresh checkout it bites.** `docs:render` runs its container as root, on
+**Order matters here, and on a fresh checkout it bites.** `build:documents` runs its container as root, on
 purpose and for a documented reason. Gradle, in this product, runs as the caller. On a tree where
 docToolchain went first, `build/` and `.gradle/` are then root-owned and the next Gradle run dies:
 
@@ -443,7 +443,7 @@ least names the path it could not create, which is more than most of this class 
 a Java product that runs both in CI has to put the build first, and nothing tells it so.
 {{< /callout >}}
 
-The Hugo side, `docs:site`, is the other documentation command and reads a `site:` section javademo does
+The Hugo side, `build:site`, is the other documentation command and reads a `site:` section javademo does
 not declare - row 13, *derived*. Which of the documentation commands produces what is
 [a table in the examples](../examples/#8-publish-the-documentation).
 

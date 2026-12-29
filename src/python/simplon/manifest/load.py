@@ -1050,7 +1050,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
                                                 getattr(catalogue, "commands", {}) or {}, areas=areas)
     # Placement or family (si#34): a coordinate whose namespace is one of the platform's own top-level
     # group names is a PLACEMENT (`build:image` is under `build`, always); any other namespace is a
-    # FAMILY, and the product places it where it likes (`docs:site` under `build` here, under `release`
+    # FAMILY, and the product places it where it likes (`toolchain:run` under `build` here, under `test`
     # elsewhere). Stated over GROUPS rather than phases on purpose: five of them are the loop's phases
     # and `support` is the group that supports those five, but `support:install` still has to be
     # governed. The set is the CATALOGUE's own top-level groups rather than a constant, so a loader
@@ -1841,7 +1841,7 @@ FETCH = "build:fetch"
 #: The coordinates that run an image's build, and the only ones its `secrets:` are handed to (si#1360).
 BUILDS_AN_IMAGE: tuple[str, ...] = ("build:image", "release:image")
 #: The coordinate that builds the website, and the only one an include's token is derived for (si#1298).
-SITE = "docs:site"
+SITE = "build:site"
 #: The coordinates whose `with: also:` names further tags of the digest they push (si#994, si#1163).
 TAKES_ALSO: tuple[str, ...] = ("release:image", "release:artifact")
 

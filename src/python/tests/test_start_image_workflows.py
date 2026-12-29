@@ -37,7 +37,7 @@ ci:
     tasks:
       build: { command: "build:image", produces: { image: app, archive: app-oci } }
       wheel: { command: "toolchain:run", unattended: true, produces: { out: dist }, with: { command: "true" } }
-      site: { command: "docs:site" }
+      site: { command: "build:site" }
   test:
     tasks:
       unit: { command: ship, ci: { python: ["3.14"] } }

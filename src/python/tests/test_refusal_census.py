@@ -1423,12 +1423,15 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#1422. The missing key is an EXPRESSION rule: a manifest in the old words could still be told by the places they
     # stand at and be read as it always was, and it is refused because two vocabularies for one thing would stay for
     # ever (decided by the maintainer; the way out is one command, named in the message). The rest are diagnoses: a
-    # version this kernel does not know, and an old word beside the key, which would load and have no effect.
+    # version this kernel does not know, an old word beside the key, which would load and have no effect, and a coordinate
+    # that got another name.
     ("treeform", "check_words", "does not say `{key}: {version}`"): EXPRESSION,
     ("treeform", "check_words", "it needs another version of simplon"): DIAGNOSIS,
     ("treeform", "check_words", "at the top level, where nothing reads it"): DIAGNOSIS,
     ("treeform", "check_words", "in these words a group holds"): DIAGNOSIS,
     ("treeform", "check_words", "`{yamlwords.OLD_RUNS}:` on "): DIAGNOSIS,
+    # si#1422: no kernel body has the old name, so it would be refused as unknown anyway; this one says the new one
+    ("treeform", "check_words", "and that command is called `"): DIAGNOSIS,
     ("treeform", "check_no_pre_si344_form", "A manifest maps its top-level keys"): DIAGNOSIS,
     # si#388. An empty document used to load as `{}` - a product with no name and only the catalogue's
     # commands, rc 0 for a file that says nothing.

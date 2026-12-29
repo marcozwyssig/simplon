@@ -168,7 +168,7 @@ def test_the_shipped_catalogue_parses_and_offers_the_namespaces_netctl_imports()
     # five products each said which version they were rolling out by not saying it. What the two tasks
     # add is that half - resolve a version, prove it exists, hand it on - while the rollout itself stays
     # the product's, through the backend it registers.
-    assert cat.namespaces() == ["build", "deploy", "docs", "monitor", "release", "runner", "support", "tasks", "test",
+    assert cat.namespaces() == ["build", "deploy", "monitor", "release", "runner", "support", "tasks", "test",
                                 "toolchain", "vcs"]
     assert sorted(cat.namespace("vcs")) == ["auth-scopes", "clean", "commit", "maven-pin", "prune-branches", "push",
                                             "submodules"]
@@ -188,7 +188,7 @@ def test_the_shipped_catalogue_parses_and_offers_the_namespaces_netctl_imports()
     # reads the product's own `.feature` files and writes the document of what is VERIFIED beside the one
     # saying what can be TYPED. Mechanism again - where the scenarios are and where the page goes are the
     # product's data and arrive as parameters.
-    assert sorted(cat.namespace("docs")) == ["acceptance", "reference", "render", "site", "workflows-census"]
+    # `docs:` was their namespace until si#1422; they build something, so they stand with `build:` below.
     # The container image, #31's whole subject. Neither half is PLACED (the assertion below walks the
     # tree and would catch it): both read an `images:` section naming the registry, the repository, the
     # Dockerfile and the build context, so a command declared in the catalogue's own `build:` group would
@@ -214,9 +214,10 @@ def test_the_shipped_catalogue_parses_and_offers_the_namespaces_netctl_imports()
     # takes the toolchains pinned by url and sha256 too since si#1233, which retired `native` (si#686). `msi` (si#547)
     # builds a Windows installer for one binary with the pinned WiX 3.14. `choco-pack` (si#530) packs a Chocolatey
     # package around that installer. `m2-library` (si#1272) writes the kernel's metamodel as a firn library jar.
-    assert sorted(cat.namespace("build")) == ["choco-pack", "cmake-files", "compile", "conan-cache", "dotnet-solution", "editor-binary", "fetch",
+    assert sorted(cat.namespace("build")) == ["acceptance-page", "choco-pack", "cli-reference", "cmake-files", "compile",
+                                              "conan-cache", "documents", "dotnet-solution", "editor-binary", "fetch",
                                               "homebrew-binary-formula", "homebrew-formula", "image", "image-file", "library", "m2-library", "maven-pack", "model", "model-binary", "model-decorate", "model-projects",
-                                              "msi", "nuget-config", "nuget-pack", "nuget-restore", "vsix-pack"]
+                                              "msi", "nuget-config", "nuget-pack", "nuget-restore", "site", "vsix-pack"]
     # `release:tag` (#32) is the newest, and the odd one out in its own namespace: `artifact` and `image`
     # publish what a build produced and both read a manifest section, while `tag` publishes NOTHING - it
     # cuts the name the release is made under and pushes it, which is what makes the workflows run at
@@ -355,11 +356,11 @@ words: 2
 ci:
   build:
     tasks:
-      site: { command: "docs:site" }
+      site: { command: "build:site" }
 """
 
     # act / assert
-    with pytest.raises(ValueError, match="docs:site"):
+    with pytest.raises(ValueError, match="build:site"):
         _loaded(text)
 
 

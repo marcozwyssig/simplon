@@ -9,8 +9,8 @@ SUPPORTS those five rather than a sixth phase. The rule still covers it, because
 otherwise be the one placed coordinate nothing governed, so the rule is stated over GROUPS and "phase"
 keeps meaning the five things it means in getting-started.md and in `bootstrap`.
 
-Two axes survive it, which is the whole reason this rule was chosen over the two cheaper ones. `docs:site`
-sits under `build` in simplon and could sit under `release` in another product; `build:image` sits under
+Two axes survive it, which is the whole reason this rule was chosen over the two cheaper ones. `toolchain:run`
+sits under `build` for a compiler and under `test` for its test runner; `build:image` sits under
 `build`, always. What the rule removes is the third state - a namespace that reads like a group and is
 placed somewhere else - because that is the only case where a reader cannot tell which of the two axes a
 name is on.
@@ -118,7 +118,7 @@ def test_a_group_named_coordinate_placed_in_another_group_is_rejected():
 def test_the_rejection_names_both_coordinates_the_allowed_group_and_the_way_out():
     """The repository's error form: a refusal that names only the offence leaves the reader to guess the
     fix. This one carries the placement it found, the coordinate that forbids it, the group it does
-    belong in, and the two ways out."""
+    belong in, the place to write it, and what is typed after that."""
     # arrange
     flat = {"test": {"image": {"command": "build:image"}}}
 
@@ -132,10 +132,9 @@ def test_the_rejection_names_both_coordinates_the_allowed_group_and_the_way_out(
     assert "'build:image'" in message
     # the allowed group, named where the manifest writes it (si#344)
     assert "`ci: build:`" in message
-    # and both ways out: move the command, or make the namespace a family
-    assert "`ci: build: tasks: image:`" in message
-    assert "names no group" in message
-    assert "docs:site" in message
+    # and the way out, with the word a person types after it
+    assert "Move the task to `ci: build: tasks: image:`" in message
+    assert "typed `build image` and no longer `test image`" in message
     # the group set itself, so "does my namespace name one?" is answerable from the message alone -
     # and the enumeration carries the difference rather than flattening six groups into six phases
     assert "build, deploy, monitor, release, support, test" in message
@@ -171,7 +170,7 @@ def test_the_rejection_spells_a_nested_group_the_way_the_manifest_does():
     message = str(caught.value)
 
     # assert
-    assert "command 'support git image'" in message
+    assert "task 'support git image'" in message
     assert "under 'support git'" in message
     assert "support.git" not in message
 
@@ -279,19 +278,19 @@ def test_the_same_coordinate_under_its_own_group_loads():
 
 
 def test_one_family_coordinate_placed_in_two_different_groups_passes():
-    """The capability the two rejected alternatives would have cost. `docs:site` is a family: it says
+    """The capability the two rejected alternatives would have cost. `toolchain:run` is a family: it says
     what the task IS and nothing about where it runs, so two products may file it differently and this
     check must have no opinion about either."""
     # arrange: the same coordinate, two groups - as it would look across two products
-    under_build = {"build": {"site": {"command": "docs:site"}}}
-    under_release = {"release": {"site": {"command": "docs:site"}}}
+    under_build = {"build": {"compile": {"command": "toolchain:run"}}}
+    under_test = {"test": {"unit": {"command": "toolchain:run"}}}
 
     # act
     ruled_build = treeform.check_coordinate_placement(under_build, PLATFORM_GROUPS)
-    ruled_release = treeform.check_coordinate_placement(under_release, PLATFORM_GROUPS)
+    ruled_test = treeform.check_coordinate_placement(under_test, PLATFORM_GROUPS)
 
     # assert: neither is rejected, and the count says the rule ruled on NEITHER - a family is outside it
-    assert (ruled_build, ruled_release) == (0, 0)
+    assert (ruled_build, ruled_test) == (0, 0)
 
 
 def test_a_group_named_coordinate_under_its_own_group_is_ruled_on_rather_than_merely_not_rejected():
@@ -533,7 +532,8 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
     against that shelf (38). Since si#1272 simplon places `build:m2-library`, `build:maven-pack`, `test:maven` and
     `release:maven`, and the catalogue `support:model-show` (si#1333) and `support:model-migrate` (si#1219).
     Since si#1399 simplon places `support:pins` on itself, and since si#1418 `build:model` and `test:model-verify` a second
-    time each, for its architecture, and `build:model-decorate`."""
+    time each, for its architecture, and `build:model-decorate`. Since si#1422 the four `docs:` tasks it places are
+    `build:` and `support:` ones, so the rule holds them too."""
     # arrange
     calls = []
     original = treeform.check_coordinate_placement
@@ -548,4 +548,4 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
         ownmanifest.loaded()
 
     # assert
-    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 32]
+    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 36]

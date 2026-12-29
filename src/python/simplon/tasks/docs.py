@@ -89,7 +89,7 @@ def _version(data: dict) -> str:
     not do: the output is committed-to prose, and a generator change rewrites it wholesale.
 
     THE TAG IS HELD TO THE SAME RULE AS A `site:` IMAGE (si#47). This used to demand only that a tag be
-    DECLARED, so `doctoolchain_version: latest` came through untouched - while `docs:site` refused
+    DECLARED, so `doctoolchain_version: latest` came through untouched - while `build:site` refused
     exactly that in a product's manifest, at length and in writing. Two documentation renders in one
     kernel, one of them arguing for a pin the other did not ask for, is not a rule; it is a rule and an
     exception. `simplon.adapters.docker.pinned_image` is now the one gate, and it is handed the COMPLETE
@@ -104,9 +104,9 @@ def _version(data: dict) -> str:
     them belonged to a repository that does not install this kernel at all (`simplon.cli.surface`, which
     names it). There are six:
 
-      * `netctl.yaml` declares `doctoolchain_version: v3.5.0` and places `docs:render` - passes;
+      * `netctl.yaml` declares `doctoolchain_version: v3.5.0` and places `build:documents` - passes;
       * `simplon.yaml`, `agile-cockpit.yaml`, `asbundle.yaml`, `biz-cockpit.yaml` and `cleon.yaml`
-        place no `docs:render`, so none of them reaches this gate at all.
+        place no `build:documents`, so none of them reaches this gate at all.
 
     So nothing that exists is refused, and what a product wanting the newest docToolchain does instead
     is what netctl already does: write the version it means and bump it. (Read from the repositories,

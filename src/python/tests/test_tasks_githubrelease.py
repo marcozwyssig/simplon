@@ -840,7 +840,7 @@ def test_a_manifest_attaching_a_site_loads_with_its_test_and_not_without():
     text = ("product: demo\nwords: 2\n"
             "ci:\n"
             "  build:\n    tasks:\n"
-            "      site: { command: \"docs:site\", produces: { site: site } }\n"
+            "      site: { command: \"build:site\", produces: { site: site } }\n"
             "  test:\n    tasks:\n"
             "      site: { command: \"test:directory\", consumes: { directory: site }, produces: { test-result: proof } }\n"
             "  release:\n    tasks:\n"

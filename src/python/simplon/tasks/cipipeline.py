@@ -2192,7 +2192,7 @@ def _job(manifest: Manifest, data: Mapping[str, object], key: str, selection: Se
 
 def scopes_of(spec: Task) -> Mapping[str, str]:
     """The token scopes a derived job gives `spec`: what the catalogue gives its task (`artifactschema.PERMISSIONS`),
-    and `packages: read` for a `docs:site` that holds the run's token - derived where the site includes an artifact
+    and `packages: read` for a `build:site` that holds the run's token - derived where the site includes an artifact
     from GitHub Packages (si#1298, `load._reads_its_includes`), which is what the token is for."""
     if spec.command == SITE and spec.token == "github":
         return {"packages": "read"}

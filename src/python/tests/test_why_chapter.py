@@ -99,13 +99,13 @@ KINDS_HEADER = "| the work |"
 CHOSEN_TERM = "kinds of work"
 
 #: The open costs the ticket refused to let the page leave out. si#45 was one of them and is no longer
-#: open: `docs:site` now renders every Mermaid block and is red when one does not draw, so the bullet
+#: open: `build:site` now renders every Mermaid block and is red when one does not draw, so the bullet
 #: stayed in the cost list - a second image and a version the reader's browser need not share are real
 #: costs - and the ticket link went, because a page that keeps pointing at a closed issue is the second
 #: source this repository keeps deleting.
 COST_ISSUES = ("https://github.com/marcozwyssig/simplon/issues/27",)
 
-#: A catalogue coordinate as the page writes one: `docs:site`.
+#: A catalogue coordinate as the page writes one: `build:site`.
 _COORD = re.compile(r"`([a-z][a-z0-9-]*:[a-z][a-z0-9-]*)`")
 
 
@@ -501,7 +501,7 @@ def test_the_page_quotes_every_catalogue_task_that_says_it_runs_in_a_container()
     quoted = _quotes(CONTAINER_HEADING)
 
     # assert: it is still exactly the two documentation renders, spelled from the catalogue
-    assert set(containerised) == {"docs:render", "docs:site"}
+    assert set(containerised) == {"build:documents", "build:site"}
 
     # assert: and each one's own sentence is on the page, unedited
     for coordinate, help_text in containerised.items():
@@ -525,8 +525,8 @@ def test_the_page_quotes_the_task_that_deliberately_stays_out_of_a_container():
 
 def test_which_tasks_die_on_a_missing_docker_and_which_only_hint():
     """The section makes two claims about the missing/failed split, and the first round of si#29 got the
-    second one wrong by omission: it introduced `docs:site` and `docs:render` as a pair, quoted both, and
-    then stated the hint verdict without saying that `docs:render` does not share it.
+    second one wrong by omission: it introduced `build:site` and `build:documents` as a pair, quoted both, and
+    then stated the hint verdict without saying that `build:documents` does not share it.
 
     EVERY module that could carry the gate is ruled on here rather than only the two the prose is about,
     because the defect was a task left OUT of the sentence, not a task described wrongly in it. Parsed
@@ -552,9 +552,9 @@ def test_which_tasks_die_on_a_missing_docker_and_which_only_hint():
     section = "\n".join(_section(CONTAINER_HEADING))
     assert {"build:image", "release:image"} <= set(_COORD.findall(section))
     costs = section[section.index("### What it costs"):]
-    assert "`docs:render`" in costs, ("the cost list states the hint verdict without saying that "
-                                      "docs:render does not share it - the omission review found")
-    assert "`docs:site`" in costs
+    assert "`build:documents`" in costs, ("the cost list states the hint verdict without saying that "
+                                      "build:documents does not share it - the omission review found")
+    assert "`build:site`" in costs
 
 
 def test_the_two_known_costs_are_linked_rather_than_left_out():

@@ -58,12 +58,12 @@ MANIFEST = ownmanifest.PATH
 #: matched on an impl string: a coordinate is the kernel's own vocabulary, the impl behind it is an
 #: implementation detail that `catalogue.yaml` may change without changing what the task does.
 #:
-#: A SET SINCE si#204, and the plural is what the ticket cost this helper. `docs:acceptance` writes
-#: `with-what/acceptance.md` exactly the way `docs:reference` writes `with-what/commands.md`, and with one
+#: A SET SINCE si#204, and the plural is what the ticket cost this helper. `build:acceptance-page` writes
+#: `with-what/acceptance.md` exactly the way `build:cli-reference` writes `with-what/commands.md`, and with one
 #: coordinate named here the second page would have been a dead link on every card that points at it -
 #: green in a working tree where the build had run, red in a fresh clone, which is the order-dependent
 #: verdict this whole function exists to rule out.
-GENERATING_TASKS = ("docs:reference", "docs:acceptance")
+GENERATING_TASKS = ("build:cli-reference", "build:acceptance-page")
 
 #: The `with:` key those tasks take for the file they write.
 REFERENCE_OUTPUT = "output"
@@ -240,7 +240,7 @@ def resolve(link: Link) -> Path | None:
     if not resolved.is_relative_to(CONTENT.resolve()):
         return None                            # a '../../..' that climbs out of the site is a dead link
     # A GENERATED page counts as present whether or not it has been built. That is si#67's decision, and
-    # without it this function would answer differently depending on whether `docs:reference` had run -
+    # without it this function would answer differently depending on whether `build:cli-reference` had run -
     # the order-dependent verdict the checker exists to avoid. `generated_pages()` is what makes the
     # answer a statement about the SOURCES rather than about the state of the working tree.
     promised = generated_pages()
@@ -263,7 +263,7 @@ def generated_pages() -> frozenset[Path]:
     """The content pages this product's manifest GENERATES, as paths in the content tree.
 
     THIS IS si#67'S DECISION, and it is the whole reason the function exists. `src/site/content/with-what/
-    commands.md` is written by `docs:reference` during the build and is gitignored, so a link checker
+    commands.md` is written by `build:cli-reference` during the build and is gitignored, so a link checker
     that walked the built tree would be green or red DEPENDING ON WHETHER THE REFERENCE HAD BEEN BUILT -
     an outcome that says nothing, which is the one shape this repository refuses everywhere else. The
     other two ways out are worse: exempting the target by name puts a blind spot in the checker, and

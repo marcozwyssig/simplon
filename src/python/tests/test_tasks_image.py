@@ -892,7 +892,7 @@ def test_a_build_that_exits_zero_without_producing_the_image_is_red(monkeypatch,
 
 
 def test_a_missing_docker_kills_the_build_rather_than_hinting(monkeypatch, capsys):
-    """The opposite decision from `docs:site`, and #31 acceptance 4. There a missing tool is a hint and
+    """The opposite decision from `build:site`, and #31 acceptance 4. There a missing tool is a hint and
     rc 0, because the output is not the point of the run; here it is the whole point."""
     # arrange: the real gate, with no docker anywhere and no bootstrap opt-in
     monkeypatch.setattr(docker, "ensure_docker", _REAL_ENSURE_DOCKER)

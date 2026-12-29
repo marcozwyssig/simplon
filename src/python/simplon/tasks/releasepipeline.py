@@ -57,7 +57,7 @@ from simplon.model.work import AggregateTask, CiMatrix, CiRelease, EnvValue, Rel
 from simplon.tasks import cachehandoff, cipipeline, handoff, homebrewbinary, hostnative, image, runreport, site, taskgen, vsix
 from simplon.tasks import workflowgen
 from simplon.tasks import release as release_task
-from simplon.tasks.docs_site import DocsSite
+from simplon.tasks.build_site import BuildSite
 
 if TYPE_CHECKING:
     from simplon.tasks import automerge
@@ -2836,7 +2836,7 @@ def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.
     self-hosted kind's steps and gets no reap step beside its `pages: write`.
 
     Every refusal is a DIAGNOSIS: `by:` naming nothing (`workflowgen.resolve_command`), a leaf of it that would
-    stop or be skipped with nobody watching, a plan with no `docs:site` leaf (the upload would publish a directory
+    stop or be skipped with nobody watching, a plan with no `build:site` leaf (the upload would publish a directory
     nothing built), and a declared job named `docs` or `pages` (the derived job's name, as for `release`).
 
     `pages: push` derives no job here: its two jobs are pages.yml's (`derive_pages`, si#995)."""
@@ -2872,7 +2872,7 @@ def _docs_job(manifest: Manifest, data: Mapping[str, object], pages: site.Pages,
               ) -> workflowschema.Job:
     """The `docs` job of release.yml (si#862) and of pages.yml (si#995): `opening`, the `website: by:` command, and
     the upload of the declared output LAST (si#851). With a `website: include:` from GitHub Packages (si#995) the command step gets the
-    run's GITHUB_TOKEN and the job `packages: read`, which `docs:site` fetches the included artifacts with; without
+    run's GITHUB_TOKEN and the job `packages: read`, which `build:site` fetches the included artifacts with; without
     one, neither. The refusals are `_website`'s, which it documents."""
     where = f"'{site.SECTION}: by: {pages.by}'"
     group, name = workflowgen.resolve_command(manifest, pages.by, where=where)
@@ -2884,10 +2884,10 @@ def _docs_job(manifest: Manifest, data: Mapping[str, object], pages: site.Pages,
                 f"{where}: '{line}' cannot run in the docs job unattended - it declares `unattended: false`, and "
                 f"the job would stop there or publish a site without it; name a command that plans only "
                 f"unattended leaves")
-    if not any(leaf.command == DocsSite.KEY for _, leaf in leaves):
+    if not any(leaf.command == BuildSite.KEY for _, leaf in leaves):
         raise ValueError(
-            f"{where}: '{pages.by}' plans no `{DocsSite.KEY}` leaf, so the docs job would upload a "
-            f"directory nothing built - name the command that builds the site (a `{DocsSite.KEY}` leaf, "
+            f"{where}: '{pages.by}' plans no `{BuildSite.KEY}` leaf, so the docs job would upload a "
+            f"directory nothing built - name the command that builds the site (a `{BuildSite.KEY}` leaf, "
             f"or an aggregate that plans one)")
     output = site.declared(data).output
     # si#1298: the run's token opens GitHub Packages only, so only an include from there needs it.

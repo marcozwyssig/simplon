@@ -48,7 +48,7 @@ def product():
 
 
 def test_the_site_section_is_declared_and_valid(product):
-    """The `site:` section parses through the very validator `docs:site` runs it through."""
+    """The `site:` section parses through the very validator `build:site` runs it through."""
     # Arrange: the raw manifest data, as simplon.manifest.context.manifest_data would hand it to the task.
     import yaml
     data = ownmanifest.document()
@@ -108,8 +108,8 @@ def test_the_image_and_the_theme_are_pinned(product):
 def test_the_reference_is_written_where_hugo_reads_it(product):
     """The generated page lands inside the Hugo project's content tree.
 
-    This is the join between the two commands, and it is a join by PATH: `docs:reference` writes a file
-    and `docs:site` renders a directory, and nothing connects them except that the first path is under
+    This is the join between the two commands, and it is a join by PATH: `build:cli-reference` writes a file
+    and `build:site` renders a directory, and nothing connects them except that the first path is under
     the second. Hugo renders only what lives under its content directory, so a page written anywhere
     else is a page that silently does not appear.
     """
@@ -174,8 +174,8 @@ def test_both_documentation_commands_are_real_commands(product):
 
     # Assert
     # since si#400 4c a coordinate's impl names its generated class
-    assert members["reference"].impl == "simplon.tasks.docs_reference:DocsReference"
-    assert members["site"].impl == "simplon.tasks.docs_site:DocsSite"
+    assert members["reference"].impl == "simplon.tasks.build_cli_reference:BuildCliReference"
+    assert members["site"].impl == "simplon.tasks.build_site:BuildSite"
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="git is not on PATH")

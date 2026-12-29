@@ -96,7 +96,7 @@ def _publish(ctx: ProductContext, tag: str) -> int:
 
 
 def _included(ctx: ProductContext, into: Path) -> str:
-    """What `docs:site` puts under p2/, by its own reader and its own fetch."""
+    """What `build:site` puts under p2/, by its own reader and its own fetch."""
     (include,) = site.includes(ctx.manifest_data())
     assert site._include(include, into)
     return (into / "p2" / "content.xml").read_text(encoding="utf-8")
