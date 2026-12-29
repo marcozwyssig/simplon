@@ -1,7 +1,7 @@
 """A leaf that plans (si#1126): one command word is both a task and the chain that ends in it.
 
 cleon-firn wanted `release tag` to be the catalogue's `release:tag` AND the release that builds, tests and pushes
-its image first. The v1 lock refused `task:` beside `depends_on:` because a plan runs every step as a process of
+its image first. The v1 lock refused `command:` beside `depends_on:` because a plan runs every step as a process of
 its own, and a leaf with dependencies, run as such a step, would plan them a second time. The lock's own forward
 path was a child-side guard, and these tests hold it - through the real plan runner: every step below is a real
 `python -m <module> <words>` process started by `run_command`, not a stub.
@@ -113,7 +113,8 @@ _SCRUBBING = {"plan_cli": "plan_scrub", "plan_gen": "plan_gen_scrub"}
 
 _MANIFEST = """
 product: demo
-tasks:
+words: 2
+commands:
   build: { impl: "plan_impls:build", help: "Build." }
   check: { impl: "plan_impls:check", help: "Check." }
   push: { impl: "plan_impls:push", help: "Push." }
@@ -121,17 +122,17 @@ tasks:
   fail: { impl: "plan_impls:fail", help: "Fail." }
 ci:
   build:
-    commands:
-      image: { task: "build" }
+    tasks:
+      image: { command: "build" }
   test:
-    commands:
-      image: { task: "check" }
-      broken: { task: "fail" }
+    tasks:
+      image: { command: "check" }
+      broken: { command: "fail" }
   release:
-    commands:
-      image: { task: "push", depends_on: [build image] }
+    tasks:
+      image: { command: "push", depends_on: [build image] }
       tag:
-        task: "cut"
+        command: "cut"
         depends_on: [release image, test image]
         passes: [tag]
         stop_on_failure: true

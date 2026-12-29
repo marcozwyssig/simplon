@@ -31,7 +31,7 @@ concurrency:
 jobs:
 
   # si#509: no command instantiates `test:report`, so this job archives no test results. Place it
-  # (`report: { task: "test:report" }` under `test`) and the job archives them.
+  # (`report: { command: "test:report" }` under `test`) and the job archives them.
   #
   # si#1167: no complete test runs before the publishing jobs: this product derives no nightly
   # the release can run, an aggregate under `ci build` or `ci test` with `ci: { cadence: nightly }` and no `gate:`.

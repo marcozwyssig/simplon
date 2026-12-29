@@ -53,7 +53,7 @@ def product(tmp_path: Path, monkeypatch) -> Path:
         (tmp_path / name / "model").mkdir(parents=True)
         (tmp_path / name / "firn.toml").write_text(f'name = "{name}"\nmodel = ["model"]\ntemplates = []\n{dependencies}')
         (tmp_path / name / "model" / f"{name}.firn").write_text(text)
-    (tmp_path / "sample.yaml").write_text("product: sample\n")
+    (tmp_path / "sample.yaml").write_text("product: sample\nwords: 2\n")
     monkeypatch.setattr(context_mod, "_current", ProductContext("sample", tmp_path, tmp_path / "sample.yaml"))
     return tmp_path
 

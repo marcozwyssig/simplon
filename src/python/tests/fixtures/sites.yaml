@@ -1,5 +1,6 @@
 # The repository of `sites-flat.yaml` with `sites:` (si#1419). Every name is invented.
 product: depot
+words: 2
 artifacts:
   app: { kind: image, registry: ghcr.io/example, repository: depot }
 deploy:
@@ -26,15 +27,15 @@ cd:
         north: { carrier: box-north }
         south: { carrier: box-south, deploys: v1.3.0, description: "The one that waits." }
   deploy:
-    commands:
-      up: { task: "deploy:up" }
-      down: { task: "deploy:down" }
-      version: { task: "deploy:version" }
+    tasks:
+      up: { command: "deploy:up" }
+      down: { command: "deploy:down" }
+      version: { command: "deploy:version" }
 support:
-  commands:
-    environments: { task: "support:environments" }
-    completion: { task: "support:completion" }
-    workflows: { task: "support:workflows" }
+  tasks:
+    environments: { command: "support:environments" }
+    completion: { command: "support:completion" }
+    workflows: { command: "support:workflows" }
 workflows:
   rollout:
     file: rollout.yml

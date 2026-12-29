@@ -43,6 +43,7 @@ def _product(tmp_path, monkeypatch, manifest: str) -> None:
 
 
 _GOOD = """
+words: 2
 artifacts:
   app:
     kind: image
@@ -70,7 +71,7 @@ def test_the_source_is_read_off_the_section_it_points_at(tmp_path, monkeypatch):
 
 def test_a_manifest_with_no_deploy_section_says_what_it_needs(tmp_path, monkeypatch):
     # Arrange
-    _product(tmp_path, monkeypatch, "artifacts:\n  app: { kind: image, registry: r, repository: d }\n")
+    _product(tmp_path, monkeypatch, "words: 2\nartifacts:\n  app: { kind: image, registry: r, repository: d }\n")
     # Act / Assert
     with pytest.raises(ValueError, match=r"`deploy:`"):
         deployment.declared()
@@ -78,7 +79,7 @@ def test_a_manifest_with_no_deploy_section_says_what_it_needs(tmp_path, monkeypa
 
 def test_a_deploy_section_with_no_source_says_so(tmp_path, monkeypatch):
     # Arrange
-    _product(tmp_path, monkeypatch, "deploy:\n  kind: server\n  default: latest\n")
+    _product(tmp_path, monkeypatch, "words: 2\ndeploy:\n  kind: server\n  default: latest\n")
     # Act / Assert
     with pytest.raises(ValueError, match=r"source:"):
         deployment.declared()
@@ -86,7 +87,7 @@ def test_a_deploy_section_with_no_source_says_so(tmp_path, monkeypatch):
 
 def test_a_source_naming_artifacts_where_the_manifest_declares_none_says_so(tmp_path, monkeypatch):
     # Arrange
-    _product(tmp_path, monkeypatch, "deploy:\n  kind: server\n  source: { artifacts: app }\n")
+    _product(tmp_path, monkeypatch, "words: 2\ndeploy:\n  kind: server\n  source: { artifacts: app }\n")
     # Act / Assert
     with pytest.raises(ValueError, match=r"names `artifacts:`, which this manifest does not declare as a section"):
         deployment.declared()
@@ -95,7 +96,7 @@ def test_a_source_naming_artifacts_where_the_manifest_declares_none_says_so(tmp_
 def test_a_source_naming_the_folded_images_section_is_told_the_one_key_it_takes(tmp_path, monkeypatch):
     # Arrange: the old spelling, read raw (the loader's cut refuses it by name earlier - Task 7)
     _product(tmp_path, monkeypatch,
-             "artifacts:\n  app: { kind: image, registry: r, repository: d }\n"
+             "words: 2\nartifacts:\n  app: { kind: image, registry: r, repository: d }\n"
              "deploy:\n  kind: server\n  source: { images: app }\n")
     # Act / Assert
     with pytest.raises(ValueError) as caught:
@@ -107,7 +108,7 @@ def test_a_source_naming_the_folded_images_section_is_told_the_one_key_it_takes(
 def test_a_source_naming_an_entry_the_section_does_not_carry_lists_the_entries(tmp_path, monkeypatch):
     # Arrange
     _product(tmp_path, monkeypatch,
-             "artifacts:\n  app: { kind: image, registry: r, repository: d }\n  sidecar: { kind: image }\n"
+             "words: 2\nartifacts:\n  app: { kind: image, registry: r, repository: d }\n  sidecar: { kind: image }\n"
              "deploy:\n  kind: server\n  source: { artifacts: web }\n")
     # Act / Assert
     with pytest.raises(ValueError, match=r"web.*app, sidecar"):
@@ -119,7 +120,7 @@ def test_an_entry_that_is_not_a_mapping_is_refused_by_name(tmp_path, monkeypatch
     `netctl:local`. The loader refuses that shape now; read raw, this reader still says why."""
     # Arrange
     _product(tmp_path, monkeypatch,
-             "artifacts:\n  web: netctl:local\ndeploy:\n  kind: server\n  source: { artifacts: web }\n")
+             "words: 2\nartifacts:\n  web: netctl:local\ndeploy:\n  kind: server\n  source: { artifacts: web }\n")
     # Act / Assert
     with pytest.raises(ValueError, match=r"artifacts: web"):
         deployment.declared()
@@ -130,7 +131,7 @@ def test_an_entry_without_a_registry_names_what_it_does_carry(tmp_path, monkeypa
     carry, measured): `context`, `dockerfile` and `name` - and no registry."""
     # Arrange
     _product(tmp_path, monkeypatch,
-             "artifacts:\n  backend: { kind: image, context: ., dockerfile: Dockerfile, name: bc-backend }\n"
+             "words: 2\nartifacts:\n  backend: { kind: image, context: ., dockerfile: Dockerfile, name: bc-backend }\n"
              "deploy:\n  kind: server\n  source: { artifacts: backend }\n")
     # Act / Assert: the keys it has are in the message, so the reader can see what to add
     with pytest.raises(ValueError, match=r"registry.*context, dockerfile, kind, name"):
@@ -208,6 +209,7 @@ def test_asking_for_nothing_is_refused_rather_than_defaulted(tmp_path, monkeypat
 
 
 _CLIENT = """
+words: 2
 artifacts:
   bundle: { registry: ghcr.io/acme, repository: demo-bundle }
 deploy:

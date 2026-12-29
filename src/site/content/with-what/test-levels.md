@@ -46,11 +46,11 @@ are data in a manifest section rather than code.
 ```yaml
 ci:
   test:
-    commands:
-      unit:       { task: "test:gate", with: { name: "unit" },       help: "Run the unit suite." }
-      system:     { task: "test:gate", with: { name: "system" },     help: "Run the system suite, against the lab." }
-      acceptance: { task: "test:gate", with: { name: "acceptance" }, help: "Run the acceptance journeys." }
-      all:        { task: "test:accept", help: "Every level in order, then the report." }
+    tasks:
+      unit:       { command: "test:gate", with: { name: "unit" },       help: "Run the unit suite." }
+      system:     { command: "test:gate", with: { name: "system" },     help: "Run the system suite, against the lab." }
+      acceptance: { command: "test:gate", with: { name: "acceptance" }, help: "Run the acceptance journeys." }
+      all:        { command: "test:accept", help: "Every level in order, then the report." }
 ```
 
 Four commands, two bodies. What each level actually *is* comes from the `suites:` section.
@@ -187,7 +187,7 @@ something that is not pytest".
 |---|---|---|---|
 | what it names | a pytest root, relative to the product | a `module:function` the kernel calls | a command in your own tree, as you type it |
 | who owns the argv | the kernel | you | your manifest, once, in that command |
-| what the kernel does | makes the level's venv, clears or appends the shared results, runs pytest with the allure and junit flags, streams it | calls it, takes its return value as the exit code, and nothing else | runs it the way the CLI runs it - its `task:`'s body with its own `with:` pinned - and takes the exit code, and nothing else |
+| what the kernel does | makes the level's venv, clears or appends the shared results, runs pytest with the allure and junit flags, streams it | calls it, takes its return value as the exit code, and nothing else | runs it the way the CLI runs it - its `command:`'s body with its own `with:` pinned - and takes the exit code, and nothing else |
 
 A `suite:` gate is the case where the kernel knows the runner. It builds the argv itself -
 `<python> -m pytest --alluredir=<results> --junit-xml=<junit> <extra>` - runs it with the level's own
@@ -246,7 +246,7 @@ gates:
     results: "clear"
 ```
 
-The kernel resolves it the way the CLI does - the body the command's `task:` names, called with that
+The kernel resolves it the way the CLI does - the body the command's `command:` names, called with that
 command's own `with:` pinned - so the image and the argv are stated **once** and the verdict is about the
 command a person actually runs. Nothing is copied into the `suites:` section, so there is nothing there
 to drift.
@@ -330,7 +330,7 @@ One key decides whether such a level can rule on anything, and leaving it out is
 
 ```yaml
       unit:
-        task: "toolchain:run"
+        command: "toolchain:run"
         with:
           image: "python:3.12"
           workdir: /src
@@ -862,8 +862,8 @@ Each gate gets one of:
   ```yaml
   ci:
     test:
-      commands:
-        failures: { task: "test:failures", with: { not_started: "#1935: suite budget" } }
+      tasks:
+        failures: { command: "test:failures", with: { not_started: "#1935: suite budget" } }
   ```
 
   The text is matched as a case-sensitive substring of the skip reason, so pick one nothing else says: a
@@ -953,9 +953,9 @@ them together with an [aggregate](../../how/task-and-command/#the-third-kind-of-
 
 ```yaml
 test:
-  commands:
-    unit-backend:  { task: pytest-backend }
-    unit-frontend: { task: vitest }
+  tasks:
+    unit-backend:  { command: pytest-backend }
+    unit-frontend: { command: vitest }
     all:           { depends_on: [unit-backend, unit-frontend] }
 ```
 
@@ -1030,8 +1030,8 @@ placing it is one line:
 ```yaml
 ci:
   test:
-    commands:
-      release-notes: { task: "test:release-notes" }
+    tasks:
+      release-notes: { command: "test:release-notes" }
 ```
 
 **Why it is in `test` at all.** Its verdict is red or green and nothing else, which is what the phase
@@ -1090,6 +1090,6 @@ fetches no tags unless you ask, so the message names `fetch-depth: 0` rather tha
    as a gap that looks like a pass.
 5. Give it a `preamble:` if it needs the environment prepared, and a `precondition:` if it should abort
    early rather than fail slowly. Both return an `int` on every path.
-6. Place the command: `{ task: "test:gate", with: { name: "<the gate name>" }, help: "..." }`.
+6. Place the command: `{ command: "test:gate", with: { name: "<the gate name>" }, help: "..." }`.
 7. Run it once on purpose against something broken, and check that the exit code is not 0. A gate is only
    worth having if it can go red.

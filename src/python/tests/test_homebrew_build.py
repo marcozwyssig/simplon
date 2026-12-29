@@ -21,7 +21,7 @@ from simplon.tasks.homebrewclosure import Dist
 from test_homebrew_render import make_wheel
 
 WHEEL = "simplon-0.36.0-py3-none-any.whl"
-MANIFEST = ("product: sample\nartifacts:\n"
+MANIFEST = ("product: sample\nwords: 2\nartifacts:\n"
             "  dist: { kind: directory, path: dist }\n"
             "  formula: { kind: homebrew-formula, path: build/homebrew/simplon.rb }\n")
 SHAPE = dict(shape="python", depends_on=["libsodium"], python="python@3.14", env={"SODIUM_INSTALL": "system"},
@@ -262,10 +262,11 @@ def test_an_empty_source_is_refused(product, pypi, source):
 
 def test_an_unknown_with_key_is_refused_at_load():
     text = """
+words: 2
 ci:
   build:
-    commands:
-      formula: { task: "build:homebrew-formula", with: { templat: x } }
+    tasks:
+      formula: { command: "build:homebrew-formula", with: { templat: x } }
 """
     with pytest.raises(ValueError, match="templat.*not parameters"):
         manifest.load(text, catalogue=catalogue.load(), validate_with=True)

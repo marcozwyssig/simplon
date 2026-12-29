@@ -164,7 +164,7 @@ def _counted(places: list[_Found]) -> tuple[str, ...]:
     """One line per key that names a list, and one for all entries."""
     keys = [f"{found.where} -> {found.becomes}:" for found in places if found.node.value not in _ENTRY]
     entries = len({found.node.start_mark.index for found in places if found.node.value in _ENTRY})
-    return (*dict.fromkeys(keys), *([f"task: -> command: on {entries} of the entries"] if entries else []))
+    return (*dict.fromkeys(keys), *([f"task: -> command: on {entries} entr{'y' if entries == 1 else 'ies'}"] if entries else []))
 
 
 def swap(text: str) -> Swap:

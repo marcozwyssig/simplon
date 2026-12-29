@@ -14,7 +14,7 @@ import posixpath
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
-from simplon.manifest import artifactsection
+from simplon.manifest import artifactsection, yamlwords
 
 from simplon.model import artifactschema
 from simplon.model.artifactschema import PORTS, Port
@@ -442,7 +442,7 @@ def _check_release_first(manifest: "Manifest", release_commands: Mapping[str, st
             raise ValueError(
                 f"the release aggregate '{words}' (it produces '{bundle}' and derives release.yml) starts its plan "
                 f"with '{plan[0] if plan else '(nothing)'}' - a dispatch release is checked before anything is cut; "
-                f'add `check: {{ task: "release:check" }}` and put it first in `depends_on`')
+                f'add `check: {{ {yamlwords.RUNS}: "release:check" }}` and put it first in `depends_on`')
 
 
 def _check_advisory_consumed(manifest: "Manifest") -> None:

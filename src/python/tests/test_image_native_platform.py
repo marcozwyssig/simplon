@@ -14,13 +14,14 @@ from simplon.tasks import image
 
 _MANIFEST = """
 product: demo
+words: 2
 artifacts:
   app: { kind: image, registry: ghcr.io/owner, repository: demo, dockerfile: Dockerfile, context: ., platforms: [linux/amd64, linux/arm64/v8] }
   plain: { kind: image, registry: ghcr.io/owner, repository: plain, dockerfile: Dockerfile, context: . }
 ci:
   test:
-    commands:
-      image: { task: "test:image", consumes: { image: app }, with: { platform: native } }
+    tasks:
+      image: { command: "test:image", consumes: { image: app }, with: { platform: native } }
 """
 
 

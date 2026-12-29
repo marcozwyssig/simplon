@@ -23,7 +23,8 @@ from simplon.tasks import cipipeline, workflowgen
 
 _JAR_PRODUCT = """
 product: app
-tasks:
+words: 2
+commands:
   jar: {{ impl: "simplon.test_impls:nullary", unattended: true, output: {{ jar: {{ accepts: file }} }} }}
   check-jar: {{ impl: "simplon.test_impls:nullary", unattended: true, input: {{ jar: {{ accepts: file }} }},
                output: {{ result: {{ accepts: test-result }} }} }}
@@ -36,17 +37,17 @@ artifacts:
   app-release: {{ kind: release }}
 ci:
   build:
-    commands:
-      jar: {{ task: jar, produces: {{ jar: app-jar }}, help: "The jar." }}
+    tasks:
+      jar: {{ command: jar, produces: {{ jar: app-jar }}, help: "The jar." }}
   test:
-    commands:
-      jar: {{ task: check-jar, consumes: {{ jar: app-jar }}, produces: {{ result: app-jar-check }}, help: "Checks it." }}
+    tasks:
+      jar: {{ command: check-jar, consumes: {{ jar: app-jar }}, produces: {{ result: app-jar-check }}, help: "Checks it." }}
   release:
-    commands:
-      check: {{ task: "release:check" }}
-      notes: {{ task: "release:notes", produces: {{ release-notes: app-notes }} }}
-      tag: {{ task: "release:tag", consumes: {{ release-notes: app-notes }}, produces: {{ tag: app-tag }} }}
-      publish: {{ task: publish{binds}, help: "Publishes the jar." }}
+    tasks:
+      check: {{ command: "release:check" }}
+      notes: {{ command: "release:notes", produces: {{ release-notes: app-notes }} }}
+      tag: {{ command: "release:tag", consumes: {{ release-notes: app-notes }}, produces: {{ tag: app-tag }} }}
+      publish: {{ command: publish{binds}, help: "Publishes the jar." }}
       all: {{ depends_on: [check, notes, build jar, test jar, tag], passes: [tag], produces: {{ release: app-release }},
              stop_on_failure: true, help: 'The release.' }}
 """
@@ -106,6 +107,7 @@ def test_a_catalogue_port_without_a_param_stays_allowed_unbound():
     # arrange: `release:image`'s `published` port has no `param:`; the leaf binds the rest
     text = """
 product: app
+words: 2
 artifacts:
   img: { kind: image, registry: ghcr.io, repository: owner/app, dockerfile: Dockerfile, context: ., platforms: [linux/amd64] }
   img-oci: { kind: directory, path: build/oci }
@@ -115,17 +117,17 @@ artifacts:
   app-release: { kind: release }
 ci:
   build:
-    commands:
-      image: { task: "build:image", produces: { image: img, archive: img-oci } }
+    tasks:
+      image: { command: "build:image", produces: { image: img, archive: img-oci } }
   test:
-    commands:
-      image: { task: "test:image", consumes: { image: img }, produces: { test-result: img-check } }
+    tasks:
+      image: { command: "test:image", consumes: { image: img }, produces: { test-result: img-check } }
   release:
-    commands:
-      check: { task: "release:check" }
-      notes: { task: "release:notes", produces: { release-notes: app-notes } }
-      tag: { task: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
-      push: { task: "release:image", consumes: { image: img, archive: img-oci, evidence: [img-check] } }
+    tasks:
+      check: { command: "release:check" }
+      notes: { command: "release:notes", produces: { release-notes: app-notes } }
+      tag: { command: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
+      push: { command: "release:image", consumes: { image: img, archive: img-oci, evidence: [img-check] } }
       all: { depends_on: [check, notes, build image, test image, tag], passes: [tag], produces: { release: app-release },
              stop_on_failure: true, help: 'The release.' }
 """

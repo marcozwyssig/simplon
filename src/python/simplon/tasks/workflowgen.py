@@ -72,7 +72,7 @@ from typing import NamedTuple, cast
 
 import yaml
 
-from simplon.manifest import artifactsection, context, launcherenv, results, runners, signatures, sources, treeform
+from simplon.manifest import artifactsection, context, launcherenv, results, runners, signatures, sources, treeform, yamlwords
 from simplon.model import work, workflowschema
 from simplon.adapters import disk, docker, estates, pins
 from simplon.model.work import EnvValue, Task, param_value
@@ -1833,7 +1833,7 @@ def _release_archive(manifest: Manifest, reports: "str | None" = None) -> "tuple
     if not leaves:
         return (), textwrap.fill(
             f"si#509: no command instantiates `{REPORT_TASK}`, so this job archives no test results. Place it "
-            f"(`report: {{ task: \"{REPORT_TASK}\" }}` under `test`) and the job archives them.", width=95)
+            f"(`report: {{ {yamlwords.RUNS}: \"{REPORT_TASK}\" }}` under `test`) and the job archives them.", width=95)
     if reports is None:
         reports = report_dir(context.current().manifest_data())
     group, name = leaves[0]
@@ -2419,7 +2419,7 @@ DOCKER_UNPLACED = """si#623: this job on a {kind} runner would start with a prob
 that this product runs a body of its own under the name the kernel places it at. To get it, place it under a name
 of its own beside the override and regenerate:
 
-    <name>: {{ task: "{coordinate}" }}"""
+    <name>: {{ {runs}: "{coordinate}" }}"""
 
 #: What the file says where nothing in the manifest says the job uses docker (si#1437, `needs_docker`).
 DOCKER_UNUSED = """si#1437: no command of this job names an image, so it does not start with the docker probe: it
@@ -2443,7 +2443,7 @@ def _docker_step(job: Job, manifest: Manifest, specs: Iterable[object] | None = 
         return None, ""
     placed = _placed(manifest, runners.DOCKER_PREFLIGHT[1])
     if not placed:
-        return None, DOCKER_UNPLACED.format(kind=runner.kind, coordinate=runners.DOCKER_PREFLIGHT[0])
+        return None, DOCKER_UNPLACED.format(kind=runner.kind, runs=yamlwords.RUNS, coordinate=runners.DOCKER_PREFLIGHT[0])
     if specs is not None and not needs_docker(manifest, specs):
         return None, DOCKER_UNUSED
     return Step(command=placed, note=DOCKER_NOTE), ""
@@ -2455,12 +2455,12 @@ SOURCES_TASK = "support:sources"
 SOURCES_NOTE = """si#873: the product declares `sources:`, so the job checks those submodules out at their pins
 right after the checkout, before anything else runs. A token reaches git through this step's env only."""
 
-SOURCES_UNPLACED = """si#873: this product declares `sources:`, and places no command that instantiates
+SOURCES_UNPLACED = f"""si#873: this product declares `sources:`, and places no command that instantiates
 `support:sources` (the kernel places it as `support sources`, so another body overrides that name here), so
 this job checks none of those submodules out and a step reading one finds it empty. To get it, place the
 coordinate under a name of its own beside the override and regenerate:
 
-    checkout-sources: { task: "support:sources" }"""
+    checkout-sources: {{ {yamlwords.RUNS}: "support:sources" }}"""
 
 
 def _sources_step(manifest: Manifest, declared: "Sequence[sources.Source]") -> "tuple[Step | None, str]":
@@ -2500,7 +2500,7 @@ def _disk_steps(job: Job, manifest: Manifest) -> "tuple[Step | None, Step | None
         missing = [coord for coord, impl in (runners.PREFLIGHT, runners.CLEANUP)
                    if not _placed(manifest, impl)]
         return None, None, DISK_UNPLACED.format(
-            kind=runner.kind, coordinates="\n    ".join(f"<name>: {{ task: \"{c}\" }}" for c in missing))
+            kind=runner.kind, coordinates="\n    ".join(f"<name>: {{ {yamlwords.RUNS}: \"{c}\" }}" for c in missing))
     note = DISK_NOTE.format(kind=runner.kind, min_free=disk.DEFAULT_MIN_FREE_PCT)
     return (Step(command=pre, note=note),
             # `always()` so a red job still gives its space back - the run that fails is often the run

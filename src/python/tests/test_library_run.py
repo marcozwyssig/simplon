@@ -38,8 +38,8 @@ def run():
 def run(product, tmp_path):     # noqa: F811
     """Install a library and return a function that runs a command line in an estate with the given file."""
     data = document()
-    data["cd"]["deploy"]["commands"]["greet"]["env"] = {"pass": ["SHOP_NAME", "SHOP_PLACE", "SHOP_COLOUR", "SHOP_KEY"]}
-    data["cd"]["deploy"]["commands"]["again"] = {"depends_on": ["down", "up"], "help": "Remove it and deploy it"}
+    data["cd"]["deploy"]["tasks"]["greet"]["env"] = {"pass": ["SHOP_NAME", "SHOP_PLACE", "SHOP_COLOUR", "SHOP_KEY"]}
+    data["cd"]["deploy"]["tasks"]["again"] = {"depends_on": ["down", "up"], "help": "Remove it and deploy it"}
     folder = product(data, requirements="simplon==0.93.0\n")
     (tmp_path / "deploy/orchestrator/shopcommands/greet.py").write_text(GREET)
     build(commands=["deploy greet", "deploy again"], files=["data"], secret=["SHOP_KEY"],

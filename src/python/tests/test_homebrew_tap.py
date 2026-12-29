@@ -17,7 +17,7 @@ from test_homebrew_build import _release, pypi  # noqa: F401 - `pypi` is a fixtu
 from test_homebrew_check import failing_index  # noqa: F401 - a fixture
 
 FORMULA = "build/homebrew/simplon.rb"
-MANIFEST = ("product: sample\nartifacts:\n"
+MANIFEST = ("product: sample\nwords: 2\nartifacts:\n"
             f"  formula: {{ kind: homebrew-formula, path: {FORMULA} }}\n"
             "  checked: { kind: test-result, path: build/results/homebrew.json }\n")
 TEXT = ('class Simplon < Formula\n'

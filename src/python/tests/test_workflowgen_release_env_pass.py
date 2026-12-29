@@ -40,14 +40,14 @@ def _product(passes: str = "[GRADLE_PUBLISH_KEY, GRADLE_PUBLISH_SECRET]", token:
              second: str = "") -> str:
     """The release fixture with firn's shape added: a publishing task, its command passing two names, and
     the command a member of `release all`. `second` adds a non-publishing member passing names of its own."""
-    task = ('tasks:\n  gradle: { impl: "test_workflowgen_release_env_pass:gradle", help: "Publish.", '
+    task = ('commands:\n  gradle: { impl: "test_workflowgen_release_env_pass:gradle", help: "Publish.", '
             f"publishes: true, unattended: true{token} }}\n"
             '  stamp: { impl: "test_workflowgen_release_env_pass:gradle", help: "Stamp.", unattended: true }\n'
             "ci:\n")
-    command = f"      publish-plugin: {{ task: gradle, env: {{ pass: {passes} }} }}\n"
+    command = f"      publish-plugin: {{ command: gradle, env: {{ pass: {passes} }} }}\n"
     member = ", publish-plugin"
     if second:
-        command += f"      stamp: {{ task: stamp, env: {{ pass: {second} }} }}\n"
+        command += f"      stamp: {{ command: stamp, env: {{ pass: {second} }} }}\n"
         member += ", stamp"
     product = _RELEASE_PRODUCT.replace("ci:\n", task, 1).replace("      all:\n", command + "      all:\n", 1)
     return product.replace("tag, gh-publish]", f"tag, gh-publish{member}]")
@@ -176,7 +176,7 @@ def test_a_token_app_leaf_keeps_the_minted_token_for_gh_app_token():
     container route needs to carry it, does not also fill it from a secret or check one."""
     # arrange
     product = _product(passes="[GH_APP_TOKEN, GRADLE_PUBLISH_KEY]", token=", token: app").replace(
-        "publish-plugin: { task: gradle,", "publish-plugin: { task: gradle, with: { repository: o/plugins },")
+        "publish-plugin: { command: gradle,", "publish-plugin: { command: gradle, with: { repository: o/plugins },")
 
     # act
     text = _render(product)

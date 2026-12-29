@@ -68,14 +68,14 @@ def _two_products() -> dict[str, object]:
         f"/repos/{alpha}/contents/{wf}/own.yaml": _file(GENERATED),
         f"/repos/{alpha}/contents/{wf}/stray.yml": _file("on: push\n"),
         f"/repos/{alpha}/contents/alpha.yaml": _file(
-            "product: alpha\n"
+            "product: alpha\nwords: 2\n"
             "workflows:\n"
             "  release: { jobs: {} }\n"
             "  pub: { handwritten: 'a dispatch input the kernel cannot derive (#277)' }\n"
             "  mine: { path: .github/workflows/own.yaml, exception: 'promotion is not derived (si#916, x/y#3)' }\n"
             "  gone: { exception: 'no ticket at all' }\n"),
         "/repos/me/swi-repo/contents/": [{"name": "swi.sh", "type": "file"}, {"name": "swi.yaml", "type": "file"}],
-        "/repos/me/swi-repo/contents/swi.yaml": _file("product: swi\n"),
+        "/repos/me/swi-repo/contents/swi.yaml": _file("product: swi\nwords: 2\n"),
         "/repos/me/notes/contents/": [{"name": "init.sh", "type": "file"}, {"name": "hiera.yaml", "type": "file"}],
         "/repos/me/notes/contents/init.sh": _file("#!/bin/sh\necho hello\n"),
     }
@@ -137,14 +137,14 @@ def test_a_reason_written_in_a_private_repository_stays_there(said):
 
 
 @pytest.mark.parametrize(("manifest", "estate"), [
-    ("cd: { environments: { home: {} } }\nartifacts: { app: { kind: image, repository: app } }\n", True),
-    ("carriers: { packages: {} }\n", True),
-    ("cd: { environments: { home: {} } }\nartifacts: { app: { kind: image, dockerfile: Dockerfile } }\n", False),
-    ("cd: { environments: { home: {} } }\nsuites: { unit: {} }\n", False),
-    ("cd: { environments: { home: {} } }\ntasks: { lab: {} }\n", False),
-    ("cd: { environments: { home: {} } }\nci: { build: { commands: { app: { task: 'toolchain:run' } } } }\n", False),
-    ("cd: { environments: { home: {} } }\nci: { build: { commands: {} } }\n", True),
-    ("product: swi\n", False),
+    ("words: 2\ncd: { environments: { home: {} } }\nartifacts: { app: { kind: image, repository: app } }\n", True),
+    ("words: 2\ncarriers: { packages: {} }\n", True),
+    ("words: 2\ncd: { environments: { home: {} } }\nartifacts: { app: { kind: image, dockerfile: Dockerfile } }\n", False),
+    ("words: 2\ncd: { environments: { home: {} } }\nsuites: { unit: {} }\n", False),
+    ("words: 2\ncd: { environments: { home: {} } }\ncommands: { lab: {} }\n", False),
+    ("words: 2\ncd: { environments: { home: {} } }\nci: { build: { tasks: { app: { command: 'toolchain:run' } } } }\n", False),
+    ("words: 2\ncd: { environments: { home: {} } }\nci: { build: { tasks: {} } }\n", True),
+    ("product: swi\nwords: 2\n", False),
 ])
 def test_an_estate_is_counted_and_not_named(monkeypatch, tmp_path, capsys, manifest, estate):
     # arrange
@@ -188,7 +188,7 @@ def firn(monkeypatch):
 
     def generated(product, root):
         given.append((product, modelfiles.model_files(root)))
-        return f"product: {product}\nworkflows:\n  pub: {{ exception: 'because (#1)' }}\n"
+        return f"product: {product}\nwords: 2\nworkflows:\n  pub: {{ exception: 'because (#1)' }}\n"
     monkeypatch.setattr(modelstart, "generated", generated)
     return given
 
@@ -245,7 +245,7 @@ def test_a_product_with_both_forms_is_red(firn):
     # arrange
     answers = _two_products()
     _moved(answers)
-    answers["/repos/me/swi-repo/contents/swi.yaml"] = _file("product: swi\n")
+    answers["/repos/me/swi-repo/contents/swi.yaml"] = _file("product: swi\nwords: 2\n")
     answers["/repos/me/swi-repo/contents/"].append({"name": "swi.yaml", "type": "file"})
 
     # act / assert
@@ -304,7 +304,7 @@ def test_a_full_page_of_repositories_asks_for_the_next_one():
     assert len(names) == workflowscensus.PER_PAGE + 1 and "me/z" in names
 
 
-@pytest.mark.parametrize("manifest", ["workflows: [ci]\n", "workflows: { ci: on-push }\n", "- a list\n", "a: [\n"])
+@pytest.mark.parametrize("manifest", ["words: 2\nworkflows: [ci]\n", "words: 2\nworkflows: { ci: on-push }\n", "- a list\n", "a: [\n"])
 def test_a_manifest_whose_workflows_cannot_be_read_is_red_not_an_empty_row(manifest):
     # act / assert
     with pytest.raises(github.Unanswered, match="cannot be classified|not YAML"):
@@ -345,7 +345,7 @@ def test_a_table_that_says_what_the_last_one_said_keeps_its_day(monkeypatch, tmp
     same = _run(monkeypatch, tmp_path, _two_products()), path.read_text()
     said = " ".join("".join(capsys.readouterr()).split())
     answers = _two_products()
-    answers["/repos/me/alpha/contents/alpha.yaml"] = _file("product: alpha\n")
+    answers["/repos/me/alpha/contents/alpha.yaml"] = _file("product: alpha\nwords: 2\n")
     other = _run(monkeypatch, tmp_path, answers), json.loads(path.read_text())
 
     # assert
@@ -605,7 +605,7 @@ def test_a_bound_owner_is_the_population_not_the_origins(monkeypatch, tmp_path):
     answers["/user"] = {"login": "you"}
     answers[f"/user/repos?affiliation=owner&per_page={workflowscensus.PER_PAGE}&page=1"] = [{"full_name": "you/x"}]
     answers["/repos/you/x/contents/"] = [{"name": "x.sh", "type": "file"}, {"name": "x.yaml", "type": "file"}]
-    answers["/repos/you/x/contents/x.yaml"] = _file("product: x\n")
+    answers["/repos/you/x/contents/x.yaml"] = _file("product: x\nwords: 2\n")
     monkeypatch.setattr(context, "_current", ProductContext("me", tmp_path, tmp_path / "me.yaml"))
     monkeypatch.setattr(gitops, "origin_url", lambda: "https://github.com/me/me.git")
     monkeypatch.delenv("GH_APP_TOKEN", raising=False)

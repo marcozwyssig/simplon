@@ -325,14 +325,14 @@ def test_build_model_is_build_model_on_simplons_own_project():
     """si#561 generates the catalogue whole, so the region guard that ran before gen went with its region:
     a hand edit is firn's W303, which `build:model` turns into rc 4 (measured on v0.11.0, see simplon.firn)."""
     # arrange
-    build = ownmanifest.document()["ci"]["build"]["commands"]
+    build = ownmanifest.document()["ci"]["build"]["tasks"]
 
     # act
     gen = build["model"]
 
     # assert: one leaf; wholeness and modes are build:model's own, from firn's report
     assert "depends_on" not in gen and "model-guard" not in build and "model-gen" not in build
-    assert gen["task"] == "build:model" and "cwd" not in gen["with"]
+    assert gen["command"] == "build:model" and "cwd" not in gen["with"]
 
 
 #: si#645: firn v0.2.0 kept the renamed task's old class file with rc 0 (W301) and only build:model refused it;
@@ -529,10 +529,11 @@ def test_expect_output_is_an_unquoted_true_in_the_manifest():
     from simplon.manifest import catalogue
     from simplon.manifest import load as manifest
     text = """
+words: 2
 ci:
   test:
-    commands:
-      model-verify: { task: "test:model-verify", with: { image: "firn:v0.27.1", expect_output: %s } }
+    tasks:
+      model-verify: { command: "test:model-verify", with: { image: "firn:v0.27.1", expect_output: %s } }
 """
 
     manifest.load(text % "true", catalogue=catalogue.load(), validate_with=True)
@@ -541,7 +542,7 @@ ci:
 
 
 def test_simplons_own_model_verify_expects_output():
-    assert ownmanifest.document()["ci"]["test"]["commands"]["model-verify"]["with"]["expect_output"] is True
+    assert ownmanifest.document()["ci"]["test"]["tasks"]["model-verify"]["with"]["expect_output"] is True
 
 
 def test_format_check_runs_fmt_check(ran):
@@ -700,7 +701,7 @@ def test_fmt_check_names_its_rc_1_as_unformatted_not_a_broken_model(ran, tmp_pat
     """Final review: `fmt --check`'s ordinary red is "not formatted", measured rc 1 on v0.2.0 and v0.5.0."""
     _, answer = ran
     _file(tmp_path, "firn/model/x.firn")
-    (tmp_path / "sample.yaml").write_text("product: sample\n")
+    (tmp_path / "sample.yaml").write_text("product: sample\nwords: 2\n")
     answer.update(rc=1, out="firn/model/x.firn\n")
 
     assert firngen.format_check(_Ctx(), image="firn:v0.2.0") == 1
@@ -755,10 +756,11 @@ def test_an_unquoted_bootstrap_true_is_refused_at_load_and_the_quoted_one_loads(
     from simplon.manifest import catalogue
     from simplon.manifest import load as manifest
     text = """
+words: 2
 ci:
   build:
-    commands:
-      binary: { task: "build:model-binary", with: { bootstrap: %s } }
+    tasks:
+      binary: { command: "build:model-binary", with: { bootstrap: %s } }
 """
 
     # act / assert
@@ -780,7 +782,7 @@ def test_a_client_that_cannot_reach_the_daemon_is_not_named_as_firns_exit(tmp_pa
     "firn exited 1, MODEL_ERROR". firn never ran. STAGED with the real toolchain line and the real client: the
     socket does not exist, nothing else is faked."""
     # arrange
-    (tmp_path / "sample.yaml").write_text("product: sample\n")
+    (tmp_path / "sample.yaml").write_text("product: sample\nwords: 2\n")
     (tmp_path / "m").mkdir()
     monkeypatch.setattr(context_mod, "_current", ProductContext("sample", tmp_path, tmp_path / "sample.yaml"))
     monkeypatch.setenv("DOCKER_HOST", f"unix://{tmp_path / 'no.sock'}")
@@ -1052,7 +1054,7 @@ def test_a_hanging_firn_is_stopped_at_its_limit_and_leaves_no_container(tmp_path
     import time
     from simplon.kernel.run import run
     product = f"si976-{os.getpid()}-{tmp_path.name}".lower()   # two sessions share tmp_path.name
-    (tmp_path / "sample.yaml").write_text(f"product: {product}\n")
+    (tmp_path / "sample.yaml").write_text(f"product: {product}\nwords: 2\n")
     hang = tmp_path / "m" / "hang"
     hang.parent.mkdir()
     hang.write_text("#!/bin/sh\nsleep 120\n")
@@ -1107,7 +1109,7 @@ def test_a_checkout_of_another_firn_output_is_no_hand_edit_and_a_hand_edit_still
                         ("GIT_COMMITTER_NAME", "Test"), ("GIT_COMMITTER_EMAIL", "test@example.invalid")):
         monkeypatch.setenv(name, value)
     product = f"si918-{tmp_path.name}".lower()
-    (tmp_path / "sample.yaml").write_text(f"product: {product}\n")
+    (tmp_path / "sample.yaml").write_text(f"product: {product}\nwords: 2\n")
     monkeypatch.setattr(context_mod, "_current", ProductContext(product, tmp_path, tmp_path / "sample.yaml"))
     project = tmp_path / "src"
     shutil.copytree(SRC / "firn", project / "firn")
@@ -1162,8 +1164,8 @@ def _formattable(root):
 
 
 def _manifest(root, *commands):
-    lines = "".join(f"      {name}: {{ task: \"support:firn-fmt\", with: {{ {pins} }} }}\n" for name, pins in commands)
-    (root / "sample.yaml").write_text("product: sample\nsupport:\n  groups:\n    firn:\n      commands:\n"
+    lines = "".join(f"      {name}: {{ command: \"support:firn-fmt\", with: {{ {pins} }} }}\n" for name, pins in commands)
+    (root / "sample.yaml").write_text("product: sample\nwords: 2\nsupport:\n  groups:\n    firn:\n      tasks:\n"
                                       + lines.replace("      ", "        "))
 
 
@@ -1255,7 +1257,7 @@ def test_the_check_calls_a_model_error_a_model_error(ran, capsys):
 def test_the_check_names_both_when_the_model_is_wrong_too(ran, tmp_path, capsys):
     _, answer = ran
     _formattable(tmp_path)
-    (tmp_path / "sample.yaml").write_text("product: sample\n")
+    (tmp_path / "sample.yaml").write_text("product: sample\nwords: 2\n")
     answer.update(rc=1, out=BROKEN_FILE + "model/a.firn\n")
 
     assert firngen.format_check(_Ctx(), cwd="m") == 1
@@ -1344,7 +1346,7 @@ def test_an_unknown_rc_1_does_not_claim_the_named_file_changed(ran, tmp_path, ca
 # --- si#1341: a library jar on firn's classpath ----------------------------------------------------------
 # firn v0.27.1 skips a classpath entry that is not there, is no archive or carries no description, in silence.
 
-ENTRY = "product: sample\nartifacts:\n  shop: { kind: file, path: build/lib/shop.jar }\n"
+ENTRY = "product: sample\nwords: 2\nartifacts:\n  shop: { kind: file, path: build/lib/shop.jar }\n"
 
 
 def _library(root, path="build/lib/shop.jar"):
@@ -1433,9 +1435,9 @@ def test_the_cited_format_command_gets_the_library_too(ran, tmp_path, capsys, bi
     _formattable(tmp_path)
     _library(tmp_path)
     command = "" if binding is None else (
-        "support:\n  groups:\n    firn:\n      commands:\n        tidy: { task: 'support:firn-fmt', "
+        "support:\n  groups:\n    firn:\n      tasks:\n        tidy: { command: 'support:firn-fmt', "
         f"with: {{ image: 'firn:1', cwd: m }}{binding} }}\n"
-        "ci:\n  build:\n    commands:\n      shop: { task: 'build:m2-library', with: { image: 'firn:1' }, "
+        "ci:\n  build:\n    tasks:\n      shop: { command: 'build:m2-library', with: { image: 'firn:1' }, "
         "produces: { library: shop } }\n")
     (tmp_path / "sample.yaml").write_text(ENTRY + command)
     answer.update(rc=1, out="model/a.firn\n")

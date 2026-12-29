@@ -118,11 +118,11 @@ def loads(text: str) -> Catalogue:
     # si#670: `yamlkeys`, so a coordinate written twice is refused rather than the first copy dropped.
     data = yamlkeys.load(text) or {}
     if not isinstance(data, dict):
-        raise ValueError(f"a catalogue is a mapping with 'tasks', 'taxonomy' and 'groups', not a "
+        raise ValueError(f"a catalogue is a mapping with '{yamlwords.BODIES}', 'taxonomy' and 'groups', not a "
                          f"{type(data).__name__}")
     tasks = data.get(yamlwords.BODIES) or {}
     if not isinstance(tasks, dict):
-        raise ValueError("catalogue 'tasks' must be a mapping of '<namespace>:<name>' to a declaration")
+        raise ValueError(f"catalogue '{yamlwords.BODIES}' must be a mapping of '<namespace>:<name>' to a declaration")
     taxonomy = data.get("taxonomy") or {}
     if not isinstance(taxonomy, dict):
         raise ValueError("catalogue 'taxonomy' must be a mapping of group name to its declaration")

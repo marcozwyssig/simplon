@@ -22,6 +22,7 @@ module level and nothing else about it is special.
 
 **In the product** (a module under the orchestrator block, which the launcher puts on `PYTHONPATH`) when it knows something about *this*
 product: which artefacts, which registry, which service. That is most of what a new product writes.
+words: 2
 
 **In the kernel's catalogue** when it knows nothing about any particular product. Rendering
 documentation, running a declared pytest suite, pushing a stack to Portainer, provisioning host tooling
@@ -169,13 +170,13 @@ tell a missing tool from a broken one. It is the same idiom `run.Result` uses, f
 **A product-local body:** declare the task, place the command.
 
 ```yaml
-tasks:
+commands:
   wheel: { impl: "orchestrator.cli:build_wheel", help: "Build the wheel" }
 
 ci:
   build:
-    commands:
-      wheel: { task: "wheel" }
+    tasks:
+      wheel: { command: "wheel" }
 ```
 
 **A kernel body:** it goes in the catalogue under a coordinate, with the help text as its fallback

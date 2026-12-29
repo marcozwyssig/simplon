@@ -26,7 +26,8 @@ from simplon.tasks import workflows as workflows_task
 _CI = ".github/workflows/ci.yml"
 
 _HEAD = """
-tasks:
+words: 2
+commands:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
 artifacts:
   doc: { kind: file, path: build/doc.txt }
@@ -35,13 +36,13 @@ _TREE = """
 ci:
   take_over: true
   build:
-    commands:
-      app: { task: "toolchain:run", unattended: true, produces: { out: doc } }
+    tasks:
+      app: { command: "toolchain:run", unattended: true, produces: { out: doc } }
   test:
-    commands:
-      one: { task: "toolchain:run", unattended: true, consumes: { source: doc } }
-      cells: { task: ship, unattended: true, ci: { python: ["3.13", "3.14"] } }
-      notes: { task: "test:release-notes" }
+    tasks:
+      one: { command: "toolchain:run", unattended: true, consumes: { source: doc } }
+      cells: { command: ship, unattended: true, ci: { python: ["3.13", "3.14"] } }
+      notes: { command: "test:release-notes" }
 """
 
 
@@ -82,7 +83,7 @@ def test_a_switch_that_is_no_boolean_is_refused(value):
 
 
 def test_the_switch_beside_a_ci_workflow_of_the_products_own_is_refused(tmp_path, monkeypatch):
-    text = _TREE.replace("      notes: { task: \"test:release-notes\" }\n", "") + textwrap.dedent("""
+    text = _TREE.replace("      notes: { command: \"test:release-notes\" }\n", "") + textwrap.dedent("""
         workflows:
           ci:
             exception: "a test fixture"
@@ -105,12 +106,12 @@ def test_the_catalogue_marks_the_tasks_that_read_the_history():
 @pytest.mark.parametrize("value", ["false", '"true"', "1"])
 def test_a_mark_that_is_not_true_is_refused(value):
     with pytest.raises(ValueError, match=r"'test one' declares `ci: after_take_over: .*is `true`"):
-        _load(_TREE.replace('one: { task: "toolchain:run", unattended: true,',
-                            f"one: {{ task: 'toolchain:run', unattended: true, ci: {{ after_take_over: {value} }},"))
+        _load(_TREE.replace('one: { command: "toolchain:run", unattended: true,',
+                            f"one: {{ command: 'toolchain:run', unattended: true, ci: {{ after_take_over: {value} }},"))
 
 
-_MARKED = _TREE.replace('one: { task: "toolchain:run", unattended: true, consumes: { source: doc } }',
-                        'one: { task: "toolchain:run", unattended: true, ci: { after_take_over: true } }')
+_MARKED = _TREE.replace('one: { command: "toolchain:run", unattended: true, consumes: { source: doc } }',
+                        'one: { command: "toolchain:run", unattended: true, ci: { after_take_over: true } }')
 
 
 @pytest.mark.parametrize("text", [
@@ -124,8 +125,8 @@ def test_a_mark_nothing_reads_is_refused(tmp_path, monkeypatch, text):
 
 
 def test_a_marked_command_that_takes_what_a_job_not_run_makes_is_refused(tmp_path, monkeypatch):
-    text = _TREE.replace('one: { task: "toolchain:run", unattended: true,',
-                         'one: { task: "toolchain:run", unattended: true, ci: { after_take_over: true },')
+    text = _TREE.replace('one: { command: "toolchain:run", unattended: true,',
+                         'one: { command: "toolchain:run", unattended: true, ci: { after_take_over: true },')
     with pytest.raises(ValueError, match=r"'test one' runs even where a run was taken over.*'doc'.*'build app'"):
         _ci(tmp_path, monkeypatch, text)
     # the way out it names: the maker marked too, and both run there
@@ -164,7 +165,7 @@ def test_every_other_job_waits_for_it_and_runs_unless_a_run_was_taken_over(tmp_p
 
 
 def test_a_product_with_nothing_that_reads_the_history_gets_no_job_for_it(tmp_path, monkeypatch):
-    doc, _ = _ci(tmp_path, monkeypatch, _TREE.replace("      notes: { task: \"test:release-notes\" }\n", ""))
+    doc, _ = _ci(tmp_path, monkeypatch, _TREE.replace("      notes: { command: \"test:release-notes\" }\n", ""))
     assert "takeover" in doc["jobs"] and "history" not in doc["jobs"]
 
 
@@ -181,13 +182,13 @@ _LEVELS = """
 ci:
   take_over: true
   build:
-    commands:
-      app: { task: "toolchain:run", unattended: true, produces: { out: doc } }
+    tasks:
+      app: { command: "toolchain:run", unattended: true, produces: { out: doc } }
   test:
-    commands:
-      suite: { task: "test:unit", with: { paths: [t], requirements: r.txt }, ci: { python: ["3.13", "3.14"] } }
-      mac: { task: "toolchain:run", unattended: true, consumes: { source: doc }, ci: { platforms: [macos-arm64] } }
-      report: { task: "test:report" }
+    tasks:
+      suite: { command: "test:unit", with: { paths: [t], requirements: r.txt }, ci: { python: ["3.13", "3.14"] } }
+      mac: { command: "toolchain:run", unattended: true, consumes: { source: doc }, ci: { platforms: [macos-arm64] } }
+      report: { command: "test:report" }
 """
 
 

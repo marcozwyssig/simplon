@@ -17,6 +17,7 @@ pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon
 
 MANIFEST = textwrap.dedent("""\
     product: demo
+    words: 2
     layout: { template: 1 }
     suites:
       gates:
@@ -24,8 +25,8 @@ MANIFEST = textwrap.dedent("""\
         - { name: acceptance, suite: tests/acceptance, junit: acceptance.xml }
     ci:
       test:
-        commands:
-          unit: { task: "toolchain:run", with: { image: "x:1", argv: [any] } }
+        tasks:
+          unit: { command: "toolchain:run", with: { image: "x:1", argv: [any] } }
     """)
 
 TRX = ('<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results><UnitTestResult executionId="1" testId="1" '

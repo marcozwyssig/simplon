@@ -61,14 +61,14 @@ artifacts:
   corelib-check: { kind: test-result, path: build/test/corelib.json }
 ci:
   build:
-    commands:
-      corelib: { task: "build:nuget-pack", produces: { nuget: corelib } }
+    tasks:
+      corelib: { command: "build:nuget-pack", produces: { nuget: corelib } }
   test:
-    commands:
-      corelib: { task: "test:nuget", consumes: { nuget: corelib }, produces: { test-result: corelib-check } }
+    tasks:
+      corelib: { command: "test:nuget", consumes: { nuget: corelib }, produces: { test-result: corelib-check } }
   release:
-    commands:
-      corelib: { task: "release:nuget", consumes: { nuget: corelib, evidence: [corelib-check] } }
+    tasks:
+      corelib: { command: "release:nuget", consumes: { nuget: corelib, evidence: [corelib-check] } }
 ```
 
 **`test:nuget`** (si#1315) does the smallest thing a consumer does. In the artifact's SDK image, an otherwise empty
@@ -246,14 +246,14 @@ artifacts:
   ext-check: { kind: test-result, path: build/test/ext.json }
 ci:
   build:
-    commands:
-      extension: { task: "build:vsix-pack", produces: { vsix: ext } }
+    tasks:
+      extension: { command: "build:vsix-pack", produces: { vsix: ext } }
   test:
-    commands:
-      vsix: { task: "test:vsix", consumes: { vsix: ext }, produces: { test-result: ext-check } }
+    tasks:
+      vsix: { command: "test:vsix", consumes: { vsix: ext }, produces: { test-result: ext-check } }
   release:
-    commands:
-      open-vsx: { task: "release:open-vsx", consumes: { vsix: ext, evidence: [ext-check] },
+    tasks:
+      open-vsx: { command: "release:open-vsx", consumes: { vsix: ext, evidence: [ext-check] },
                   env: { pass: [OVSX_PAT] } }
 ```
 

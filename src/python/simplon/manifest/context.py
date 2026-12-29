@@ -272,15 +272,25 @@ class ProductContext:
         if self.from_model():
             text = self.manifest_text()
             try:
-                return yaml.load(text, Loader=yamlkeys.UniqueKeyLoader) or {}
+                return self.in_these_words(yaml.load(text, Loader=yamlkeys.UniqueKeyLoader) or {})
             except yaml.YAMLError as exc:
                 raise ManifestUnreadable(f"simplon: cannot read the manifest firn made of {self.manifest_path}: "
                                          f"{exc}") from exc
         try:
             with self.manifest_path.open(encoding="utf-8") as stream:
-                return yaml.load(stream, Loader=yamlkeys.UniqueKeyLoader) or {}
+                return self.in_these_words(yaml.load(stream, Loader=yamlkeys.UniqueKeyLoader) or {})
         except (OSError, yaml.YAMLError) as exc:
             raise ManifestUnreadable(f"simplon: cannot read manifest {self.manifest_path}: {exc}") from exc
+
+    def in_these_words(self, data: dict) -> dict:
+        """`data`, once it says which words it is written in (si#1422): a product that reads `commands:` at import
+        would else read the old list of that name. An empty document says nothing a word could be wrong in."""
+        if data:
+            try:
+                _treeform.check_words(data, str(self.manifest_path))
+            except ValueError as refused:
+                raise ManifestUnreadable(self.with_the_launchers_paths(str(refused))) from None
+        return data
 
     def from_model(self) -> bool:
         """Whether this product's manifest is a firn model (si#1333). One with a hand-written YAML and a model is
@@ -347,10 +357,10 @@ class ProductContext:
         except ValueError as exc:
             message = str(exc)
             if _treeform.MIGRATE_COMMAND in message:
-                message = self._with_the_launchers_paths(message)
+                message = self.with_the_launchers_paths(message)
             raise ManifestRefused(message) from None
 
-    def _with_the_launchers_paths(self, message: str) -> str:
+    def with_the_launchers_paths(self, message: str) -> str:
         """The si#344 cut's way out, with the two placeholders the loader could not fill filled in.
 
         HERE AND NOT IN `simplon.cli.main`, which is where it was first planned: a product's composition

@@ -737,7 +737,7 @@ def _refused_state(product, *, address: str = ADDRESS, index: int = 2) -> walk_m
 def _manifest(product, section: dict | None) -> None:
     """Give the registered product a real manifest, with or without a `tracker:` section."""
     document = {"ci": {}} if section is None else {"ci": {}, "tracker": section}
-    (product / "demo.yaml").write_text(json.dumps(document), encoding="utf-8")
+    (product / "demo.yaml").write_text(json.dumps({"words": 2, **document}), encoding="utf-8")
 
 
 TRACKER = {"kind": "github", "repo": "acme/demo", "labels": ["bug"],

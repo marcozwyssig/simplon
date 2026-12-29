@@ -17,6 +17,7 @@ from simplon.tasks import nuget
 
 _MANIFEST = """
 product: demo
+words: 2
 artifacts:
   corelib:
     kind: nuget

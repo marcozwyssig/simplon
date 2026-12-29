@@ -377,7 +377,7 @@ class _CommandSpecModel(BaseModel):
     before_all: bool = False
     advisory: bool = False
     token: str = ""
-    task: str = ""
+    command: str = ""
     produces: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     consumes: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     # si#492: raw, validated in `_command` by `launcherenv.of_command`, where the command's path is known.
@@ -605,7 +605,7 @@ class _ManifestModel(BaseModel):
                 # si#1248: `advisory` makes a derived job's STEP for this leaf tolerated; an aggregate has no step of
                 # its own, so the key would do nothing where it is written - parallel's trap above - while it reads
                 # as "this whole run decides nothing" (the job-level form Marco rejected, A3).
-                if spec.advisory and spec.depends_on and not (spec.impl or spec.task):
+                if spec.advisory and spec.depends_on and not (spec.impl or spec.command):
                     raise ValueError(
                         f"command '{group}.{name}': advisory applies to a leaf, whose step a derived job runs; an "
                         f"aggregate has no step of its own, so it would make nothing advisory - write `advisory: "
@@ -941,6 +941,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # The form si#344 replaced is refused FIRST, by name, with the migration that rewrites it - ahead of
     # `check_no_old_form` too: a flat-form manifest is a `groups:` manifest, its first way out is this
     # migration, and the flat groups it carries across are found in the areas afterwards.
+    treeform.check_words(data, manifest_path)
     treeform.check_no_pre_si344_form(data, manifest_path)
     # The flat form is gone (netctl#1469 plan 3, si#33) and a manifest still written in it is refused
     # HERE - before any of the checks below can report a symptom of it instead. `impl:` on a command
@@ -987,17 +988,17 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     tasks_block = data.get(yamlwords.BODIES)
     if tasks_block is not None and not isinstance(tasks_block, dict):
         raise ValueError(
-            f"`tasks:` is not a mapping: found {type(tasks_block).__name__} instead. It maps each "
-            f"task's bare name to its declaration - check the indentation under this key")
+            f"`{yamlwords.BODIES}:` is not a mapping: found {type(tasks_block).__name__} instead. It maps each "
+            f"command's bare name to its declaration - check the indentation under this key")
     product_tasks = dict(tasks_block or {})
     # The command tree (netctl#1469) is a FRONT END: merge the product's tree onto the platform's,
-    # resolve each command's `task:`, and hand the rest of this function exactly the two structures it
+    # resolve each task's `command:`, and hand the rest of this function exactly the two structures it
     # already consumes - a taxonomy mapping and a flat group -> members mapping. Nothing below this seam
     # knows the difference, which is what made every migration step provable as a zero-diff on the
     # product's CLI-surface golden while both forms still existed.
     #
     # `product_tasks`/`catalogue_tasks` are passed through for no reason but a collision message:
-    # `_merge_commands` needs both `impl:` to tell a human which two bodies a `task:` clash actually
+    # `_merge_commands` needs both `impl:` to tell a human which two bodies a `command:` clash actually
     # names.
     #
     # `locked` is the group lock, and it belongs to the CATALOGUE's own tree: a catalogue that declares
@@ -1845,52 +1846,52 @@ SITE = "docs:site"
 TAKES_ALSO: tuple[str, ...] = ("release:image", "release:artifact")
 
 
-def _reads_its_mirror(command: TaskBase, mirrored: frozenset[str]) -> TaskBase:
-    """`command`, with `token: github` where it fetches one of `mirrored` and declares no token (si#1299). Derived and
+def _reads_its_mirror(task: TaskBase, mirrored: frozenset[str]) -> TaskBase:
+    """`task`, with `token: github` where it fetches one of `mirrored` and declares no token (si#1299). Derived and
     not the catalogue's, so a fetch of a public file runs without a token it has no use for."""
-    if (isinstance(command, Task) and command.command == FETCH and not command.token
+    if (isinstance(task, Task) and task.command == FETCH and not task.token
             and any(isinstance(name, str) and name in mirrored
-                    for name in (command.with_.get("name"), command.ci.params.get("name")))):
-        return replace(command, token="github")
-    return command
+                    for name in (task.with_.get("name"), task.ci.params.get("name")))):
+        return replace(task, token="github")
+    return task
 
 
-def _reads_its_secret(command: TaskBase, named: Mapping[str, str]) -> TaskBase:
-    """`command`, with the secret its entry's `token_from:` names among its `env: pass:` names where it fetches one
+def _reads_its_secret(task: TaskBase, named: Mapping[str, str]) -> TaskBase:
+    """`task`, with the secret its entry's `token_from:` names among its `env: pass:` names where it fetches one
     (si#1057), so the name goes the one way they go: into the derived step's `env:` from the secret of its name, past
     `launcherenv.confine`, and registered before the body runs. A command that pins no entry may be asked for any, by
     hand alone (a derived step without one is refused), and keeps every name."""
-    if not isinstance(command, Task) or command.command != FETCH:
-        return command
-    pinned = [name for name in (command.with_.get("name"), command.ci.params.get("name")) if name]
+    if not isinstance(task, Task) or task.command != FETCH:
+        return task
+    pinned = [name for name in (task.with_.get("name"), task.ci.params.get("name")) if name]
     wanted = [named[name] for name in pinned if isinstance(name, str) and name in named] if pinned else named.values()
-    return replace(command, env_pass=tuple(dict.fromkeys((*command.env_pass, *wanted))))
+    return replace(task, env_pass=tuple(dict.fromkeys((*task.env_pass, *wanted))))
 
 
-def _reads_its_build_secrets(command: TaskBase, named: Mapping[str, tuple[str, ...]], baked: frozenset[str]) -> TaskBase:
-    """`command`, with the secrets its image's `secrets:` names among its `env: pass:` names where it builds one
+def _reads_its_build_secrets(task: TaskBase, named: Mapping[str, tuple[str, ...]], baked: frozenset[str]) -> TaskBase:
+    """`task`, with the secrets its image's `secrets:` names among its `env: pass:` names where it builds one
     (si#1360), the way `_reads_its_secret` hands a fetch its own. `release:image` builds too, where it pushes several
     platforms (`baked`) out of the builder and not from an archive. GITHUB_TOKEN stays out: the two tasks are
     `token: github`, which hands it over already."""
-    if not isinstance(command, Task) or command.command not in BUILDS_AN_IMAGE:
-        return command
-    port = "consumes" if command.command == "release:image" else "produces"
-    images = [*getattr(command, port).get("image", ()), command.with_.get("name")]
-    if command.command == "release:image" and command.consumes.get("archive"):
-        return command
-    wanted = [each for name in images if isinstance(name, str) and (command.command == "build:image" or name in baked)
+    if not isinstance(task, Task) or task.command not in BUILDS_AN_IMAGE:
+        return task
+    port = "consumes" if task.command == "release:image" else "produces"
+    images = [*getattr(task, port).get("image", ()), task.with_.get("name")]
+    if task.command == "release:image" and task.consumes.get("archive"):
+        return task
+    wanted = [each for name in images if isinstance(name, str) and (task.command == "build:image" or name in baked)
               for each in named.get(name, ()) if each != "GITHUB_TOKEN"]
-    return replace(command, env_pass=tuple(dict.fromkeys((*command.env_pass, *wanted)))) if wanted else command
+    return replace(task, env_pass=tuple(dict.fromkeys((*task.env_pass, *wanted)))) if wanted else task
 
 
-def _reads_its_includes(command: TaskBase, included: bool) -> TaskBase:
-    """`command`, with `token: github` where it builds the site, the site includes an artifact from GitHub Packages
+def _reads_its_includes(task: TaskBase, included: bool) -> TaskBase:
+    """`task`, with `token: github` where it builds the site, the site includes an artifact from GitHub Packages
     (`included`) and the command declares no token (si#1298). Derived and not the catalogue's, as a mirror's token
     is: a site that includes nothing is built without a token it has no use for. `cipipeline.scopes_of` gives the
     job `packages: read` beside it."""
-    if isinstance(command, Task) and command.command == SITE and included and not command.token:
-        return replace(command, token="github")
-    return command
+    if isinstance(task, Task) and task.command == SITE and included and not task.token:
+        return replace(task, token="github")
+    return task
 
 
 def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: CommandTaxonomy,
@@ -1967,8 +1968,8 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
                 depends_on=spec.depends_on, passes=spec.passes, stop_on_failure=spec.stop_on_failure,
                 parallel=spec.parallel, keep_awake=spec.keep_awake,
                 publishes=bool(spec.publishes), publishes_said=spec.publishes is not None, after_all=spec.after_all, before_all=spec.before_all, advisory=spec.advisory, token=spec.token, env_pass=env_pass,
-                ci=ci, command=spec.task, produces=spec.produces, consumes=spec.consumes,
-                ports=ports.of(spec.task, product_tasks) if spec.task else (),
+                ci=ci, command=spec.command, produces=spec.produces, consumes=spec.consumes,
+                ports=ports.of(spec.command, product_tasks) if spec.command else (),
                 params={pname: ParamPresentation(help=p.help, short=p.short, argument=p.argument,
                                                  metavar=p.metavar, short_first=p.short_first)
                         for pname, p in spec.params.items()})

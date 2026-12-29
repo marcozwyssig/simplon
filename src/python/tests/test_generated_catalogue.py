@@ -1,5 +1,5 @@
 """si#344 B1: the kernel's catalogue is written by firn, and firn v0.1.0 loses data with rc 0. Since si#561 it is
-written whole: `kinds:`, `groups:` and `tasks:` all come from the model, and there is no region left.
+written whole: `kinds:`, `groups:` and `commands:` all come from the model, and there is no region left.
 
 Measured on v0.1.0, 2026-10-12: a deleted region marker wipes the hand-written region (819 -> 17 lines,
 rc 0), and a `kinds` selector that answers nothing writes an empty `kinds:` (rc 0). Neither is visible to
@@ -27,7 +27,7 @@ def _lines() -> list[str]:
 
 
 def test_the_catalogue_is_generated_whole_with_no_hand_written_region():
-    """si#561: `groups:` and `tasks:` are generated too, so nothing is left for a region to keep - and a region
+    """si#561: `groups:` and `commands:` are generated too, so nothing is left for a region to keep - and a region
     would keep a hand edit that `test generated` could not see."""
     # act
     lines = _lines()
@@ -42,9 +42,9 @@ def test_every_task_in_the_model_is_in_the_generated_section():
                        TASKS_MODEL.read_text(), re.M)
 
     # act
-    tasks = yaml.safe_load(CATALOGUE.read_text(encoding="utf-8")).get("tasks") or {}
+    tasks = yaml.safe_load(CATALOGUE.read_text(encoding="utf-8")).get("commands") or {}
 
-    # assert: an empty selector writes `tasks:` with rc 0, so the set must be compared, not just present
+    # assert: an empty selector writes `commands:` with rc 0, so the set must be compared, not just present
     assert len(model) > 0, "the model regex found no tasks - this test would pass over nothing"
     assert list(tasks) == model, "the generated section lists the model's tasks, in the model's order"
 

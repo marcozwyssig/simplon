@@ -21,6 +21,7 @@ from simplon.tasks import cipipeline, deploy, image
 VALUE = "s3cr3t-value"
 _MANIFEST = """
 product: demo
+words: 2
 artifacts:
   plain: { kind: image, registry: ghcr.io/owner, repository: plain, dockerfile: Dockerfile, context: . }
   app: { kind: image, registry: ghcr.io/owner, repository: app, dockerfile: Dockerfile, context: ., secrets: [MAVEN_TOKEN] }
@@ -31,19 +32,19 @@ artifacts:
   seen-many: { kind: test-result, path: build/seen-many.json }
 ci:
   build:
-    commands:
-      plain: { task: "build:image", produces: { image: plain } }
-      app: { task: "build:image", produces: { image: app } }
-      many: { task: "build:image", produces: { image: many, archive: many-oci } }
+    tasks:
+      plain: { command: "build:image", produces: { image: plain } }
+      app: { command: "build:image", produces: { image: app } }
+      many: { command: "build:image", produces: { image: many, archive: many-oci } }
   test:
-    commands:
-      app: { task: "test:image", consumes: { image: app }, produces: { test-result: seen } }
-      many: { task: "test:image", consumes: { image: many }, produces: { test-result: seen-many } }
+    tasks:
+      app: { command: "test:image", consumes: { image: app }, produces: { test-result: seen } }
+      many: { command: "test:image", consumes: { image: many }, produces: { test-result: seen-many } }
   release:
-    commands:
-      app: { task: "release:image", consumes: { image: app, evidence: [seen] } }
-      many: { task: "release:image", consumes: { image: many, evidence: [seen-many] } }
-      many-archive: { task: "release:image", consumes: { image: many, archive: many-oci, evidence: [seen-many] } }
+    tasks:
+      app: { command: "release:image", consumes: { image: app, evidence: [seen] } }
+      many: { command: "release:image", consumes: { image: many, evidence: [seen-many] } }
+      many-archive: { command: "release:image", consumes: { image: many, archive: many-oci, evidence: [seen-many] } }
 """
 
 

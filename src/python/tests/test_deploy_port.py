@@ -17,13 +17,13 @@ artifacts:
   bundle: { kind: directory, registry: ghcr.io/o, repository: b, media_type: text/plain, path: build/b }
 """
 
-UP = '  deploy:\n    commands:\n      up: { task: "deploy:up" }\n'
+UP = '  deploy:\n    tasks:\n      up: { command: "deploy:up" }\n'
 
 
 def _load(cd: str = UP, *, deploy: str = "deploy: { kind: server, source: { artifacts: kernel } }\n",
           ci: str = "", artifacts: str = ARTIFACTS) -> manifest_mod.Manifest:
-    text = (f"product: demo\nci:\n  build:\n    commands:\n"
-            f'      image: {{ task: "build:image", produces: {{ image: kernel }} }}\n{ci}'
+    text = (f"product: demo\nwords: 2\nci:\n  build:\n    tasks:\n"
+            f'      image: {{ command: "build:image", produces: {{ image: kernel }} }}\n{ci}'
             f"cd:\n{cd}{deploy}{artifacts}")
     return manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
 
@@ -49,7 +49,7 @@ def test_a_client_deploy_binds_the_directory_it_installs():
 
 def test_deploy_down_takes_no_binding():
     # act: removing a deployment consumes nothing
-    m = _load(UP + '      down: { task: "deploy:down" }\n')
+    m = _load(UP + '      down: { command: "deploy:down" }\n')
 
     # assert
     assert m.spec_for("deploy", "down").consumes == {}
@@ -67,7 +67,7 @@ def test_without_a_deploy_section_the_port_stays_unbound_and_the_manifest_loads(
 def test_consumes_on_deploy_up_is_refused_and_names_the_section():
     # act
     with pytest.raises(ValueError) as caught:
-        _load('  deploy:\n    commands:\n      up: { task: "deploy:up", consumes: { source: kernel } }\n')
+        _load('  deploy:\n    tasks:\n      up: { command: "deploy:up", consumes: { source: kernel } }\n')
 
     # assert: the same refusal as before the port existed, now saying where the binding is written
     assert str(caught.value) == (
@@ -78,7 +78,7 @@ def test_consumes_on_deploy_up_is_refused_and_names_the_section():
 def test_consumes_on_deploy_up_is_refused_even_without_a_deploy_section():
     # act: the refusal is about where the fact is said, not about whether the section is there yet
     with pytest.raises(ValueError) as caught:
-        _load('  deploy:\n    commands:\n      up: { task: "deploy:up", consumes: { source: kernel } }\n',
+        _load('  deploy:\n    tasks:\n      up: { command: "deploy:up", consumes: { source: kernel } }\n',
               deploy="")
 
     # assert
@@ -121,7 +121,7 @@ def test_the_manifest_page_quotes_the_refusal_as_it_is_raised():
     page = (Path(__file__).resolve().parents[3] / "src" / "site" / "content" / "how" / "manifest.md").read_text(
         encoding="utf-8")
     with pytest.raises(ValueError) as caught:
-        _load('  deploy:\n    commands:\n      up: { task: "deploy:up", consumes: { source: kernel } }\n')
+        _load('  deploy:\n    tasks:\n      up: { command: "deploy:up", consumes: { source: kernel } }\n')
 
     # act: the page's quote block after "The section is also the binding", unwrapped
     section = page.split("**The section is also the binding**", 1)[1]

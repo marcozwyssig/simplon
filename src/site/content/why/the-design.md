@@ -80,13 +80,13 @@ not a change to six manifests.
 
 Between the vocabulary and the technologies sits the manifest, and the linking is not a metaphor for
 "gluing things together" - it is one function. `treeform.resolve` walks every command in the tree and
-replaces its `task:` with the `impl:` the template names. On one side of that step there is a group path
+replaces its `command:` with the `impl:` the template names. On one side of that step there is a group path
 and a command name; on the other there is a `module:function`. Nothing in between is inferred:
 
 | what you wrote | what the step does |
 |---|---|
-| `task: "wheel"` — no colon | looks it up in **this manifest's** own `tasks:` |
-| `task: "docs:site"` — a colon | looks it up in the **platform catalogue** |
+| `command: "wheel"` (no colon) | looks it up in **this manifest's** own `commands:` |
+| `command: "docs:site"` (a colon) | looks it up in the **platform catalogue** |
 
 One resolution rule, two sources, and the two name spaces cannot intersect - so nothing shadows anything
 and there is no precedence to remember. A name that resolves in neither is a load error that lists what
@@ -105,7 +105,7 @@ removes one way for a command line to lie about itself.
   offers, which your tree never mentions, is dropped from the assembled CLI instead - a menu entry that
   leads nowhere is worse than no entry.
 - **A command is an instance, never a body.** A command that writes `impl:` is refused with *"declare the
-  body once under `tasks:` and point this command at it with `task:`"*. There is one place a body is
+  body once under `commands:` and point this command at it with `command:`"*. There is one place a body is
   declared, so there is one place to change it.
 - **A collision breaks loudly.** Two different bodies under one command name is a load error that prints
   both by their real `module:function`, not a silent win for whichever dictionary was merged last.
@@ -129,9 +129,9 @@ in one product or in twenty:
 ```yaml
 ci:
   test:
-    commands:
-      unit:   { task: "test:gate", with: { name: "unit" },   help: "Run the unit suite." }
-      system: { task: "test:gate", with: { name: "system" }, help: "Run the system suite." }
+    tasks:
+      unit:   { command: "test:gate", with: { name: "unit" },   help: "Run the unit suite." }
+      system: { command: "test:gate", with: { name: "system" }, help: "Run the system suite." }
 ```
 
 Two commands, one body, and the difference between them is data. What a product supplies is exactly

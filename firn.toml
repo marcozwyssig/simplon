@@ -9,7 +9,7 @@ templates = ["src/firn/templates"]
 
 # The kernel's catalogue, whose hand-written part is one protected region firn keeps, the artifact
 # schema (si#344 B2), a whole generated module, and one class per catalogue task in `simplon/tasks/`
-# (si#400 4b), and simplon/model/command.py, whose Ci* classes firn writes around two protected regions
+# (si#400 4b), and simplon/model/work.py, whose Ci* classes firn writes around two protected regions
 # (si#1021).
 [target.simplon]
 path = "src/python/simplon"

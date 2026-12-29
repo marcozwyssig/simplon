@@ -273,7 +273,7 @@ def test_release_notes_prints_the_list_and_keeps_it_out_of_the_notes(tmp_path, m
     after["adapters/vm.py"] = BEFORE["adapters/vm.py"].replace("def warn() -> tuple[str, ...]: ...\n", "")
     _tree(root, after, "after")
     (root / "sample.yaml").write_text(
-        "product: sample\nartifacts:\n  notes: { kind: release-notes, path: build/notes.md }\n", encoding="utf-8")
+        "product: sample\nwords: 2\nartifacts:\n  notes: { kind: release-notes, path: build/notes.md }\n", encoding="utf-8")
     monkeypatch.setattr(context, "_current", context.ProductContext("sample", root, root / "sample.yaml"))
 
     # act
@@ -419,7 +419,7 @@ def test_release_notes_keeps_its_exit_code_when_the_diff_itself_breaks(tmp_path,
     root = _repo(tmp_path)
     _tree(root, BEFORE, "before", tag="v0.1.0")
     (root / "sample.yaml").write_text(
-        "product: sample\nartifacts:\n  notes: { kind: release-notes, path: build/notes.md }\n", encoding="utf-8")
+        "product: sample\nwords: 2\nartifacts:\n  notes: { kind: release-notes, path: build/notes.md }\n", encoding="utf-8")
     monkeypatch.setattr(context, "_current", context.ProductContext("sample", root, root / "sample.yaml"))
 
     def boom(*_args: object) -> None:

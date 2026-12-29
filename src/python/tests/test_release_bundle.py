@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 HEAD = """
 product: demo
+words: 2
 artifacts:
   app: { kind: image, registry: ghcr.io/o, repository: app, dockerfile: Dockerfile, context: . }
   app-checked: { kind: test-result, path: build/test/app.json }
@@ -24,17 +25,17 @@ artifacts:
   app-release: { kind: release }
 ci:
   build:
-    commands:
-      image: { task: "build:image", produces: { image: app } }
+    tasks:
+      image: { command: "build:image", produces: { image: app } }
   test:
-    commands:
-      image: { task: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
+    tasks:
+      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
   release:
-    commands:
-      check: { task: "release:check" }
-      notes: { task: "release:notes", produces: { release-notes: app-notes } }
-      publish:  { task: "release:image", consumes: { image: app, evidence: [app-checked] } }
-      tag:   { task: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
+    tasks:
+      check: { command: "release:check" }
+      notes: { command: "release:notes", produces: { release-notes: app-notes } }
+      publish:  { command: "release:image", consumes: { image: app, evidence: [app-checked] } }
+      tag:   { command: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
 """
 # The publish leaf is `publish`: `depends_on` names a leaf by a bare name that one group owns (#519), and
 # `image` is also `build image` and `test image` here, while `support git push` owns `push`.
@@ -67,7 +68,7 @@ def test_an_aggregate_outside_ci_release_naming_an_output_is_refused():
     # arrange
     stray = ("      all: { depends_on: [publish], help: 'h', stop_on_failure: true,"
              " produces: { release: app-release } }\n")
-    text = HEAD.replace("  test:\n    commands:\n", "  test:\n    commands:\n" + stray)
+    text = HEAD.replace("  test:\n    tasks:\n", "  test:\n    tasks:\n" + stray)
 
     # act / assert
     with pytest.raises(ValueError, match="only an aggregate under `ci: release:` does"):
@@ -177,6 +178,17 @@ def _raised_in(*functions):
     return texts
 
 
+def _piece(part):
+    """A piece of a message as a reader sees it: `{}` for what only a run knows, a key of `yamlwords` as it is written."""
+    import ast
+
+    from simplon.manifest import yamlwords
+    if isinstance(part, ast.Constant):
+        return part.value
+    value = part.value
+    return getattr(yamlwords, value.attr) if isinstance(value, ast.Attribute) and ast.unparse(value.value) == "yamlwords" else "{}"
+
+
 def _raises(body):
     import ast
     texts = []
@@ -184,7 +196,7 @@ def _raises(body):
         if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call) and node.exc.args:
             arg = node.exc.args[0]
             parts = arg.values if isinstance(arg, ast.JoinedStr) else [arg]
-            texts.append("".join(p.value if isinstance(p, ast.Constant) else "{}" for p in parts))
+            texts.append("".join(_piece(p) for p in parts))
     return texts
 
 
@@ -219,7 +231,7 @@ def test_every_refusal_the_manifest_page_quotes_is_the_real_message(rule, functi
 
 GH = HEAD.replace("  app-release: { kind: release }\n",
                   "  app-release: { kind: release }\n  app-gh: { kind: github-release }\n") + \
-    "      gh-publish: { task: \"release:github-publish\", produces: { github-release: app-gh } }\n"
+    "      gh-publish: { command: \"release:github-publish\", produces: { github-release: app-gh } }\n"
 
 
 def test_a_github_release_produced_by_a_leaf_is_in_the_model_export():
@@ -305,7 +317,7 @@ def test_a_release_aggregate_that_does_not_start_with_the_check_is_refused():
     message = str(refused.value)
     assert "release:check" in message and "first" in message
     assert "the release aggregate 'release all'" in message
-    assert 'check: { task: "release:check" }' in message
+    assert 'check: { command: "release:check" }' in message
 
 
 def test_the_check_second_is_refused_too():
@@ -379,12 +391,12 @@ def test_a_bad_release_ci_value_gets_the_existing_readers_message(written, messa
 
 
 # --- si#1181: a release cannot be folded into the tag's own command word (si#1126) -------------------------
-# A leaf that plans runs its own task LAST, and only a command without `task:` names the release bundle. Both are
+# A leaf that plans runs its own task LAST, and only a task without `command:` names the release bundle. Both are
 # refused at load with the two-word form as the way out, where the fold used to load and fail at run time (the tag
 # after `release:github-publish`) or lose release.yml (the port refusal, or no ReleaseTask at all).
 
 def _fold(deps: str, extra: str = "", head: str = GH) -> str:
-    return head + (f"      fold: {{ task: \"release:tag\", consumes: {{ release-notes: app-notes }}, depends_on: [{deps}], "
+    return head + (f"      fold: {{ command: \"release:tag\", consumes: {{ release-notes: app-notes }}, depends_on: [{deps}], "
                    f"passes: [tag], stop_on_failure: true, help: 'h'{extra} }}\n")
 
 
@@ -393,8 +405,8 @@ def test_a_leaf_that_plans_naming_the_release_bundle_is_refused_with_the_two_wor
     with pytest.raises(ValueError) as refused:
         _load(_fold("check, notes, publish", ", produces: { release: app-release }"))
     message = str(refused.value)
-    assert "command 'release fold' runs task 'release:tag' and plans `depends_on:`" in message
-    assert "only a command without `task:` names the release bundle" in message
+    assert "task 'release fold' runs command 'release:tag' and plans `depends_on:`" in message
+    assert "only a task without `command:` names the release bundle" in message
     assert "list it in `depends_on:`" in message
 
 
@@ -430,9 +442,9 @@ def test_a_leaf_that_plans_its_tag_without_a_github_publish_still_loads():
 
 FILE = (HEAD.replace("  app-release: { kind: release }\n",
                      "  app-release: { kind: release }\n  app-bin: { kind: file, path: build/app, platform: linux/amd64 }\n")
-        .replace("      image: { task: \"build:image\", produces: { image: app } }\n",
-                 "      image: { task: \"build:image\", produces: { image: app } }\n"
-                 "      bin: { task: \"build:image-file\", consumes: { image: app }, produces: { file: app-bin }, "
+        .replace("      image: { command: \"build:image\", produces: { image: app } }\n",
+                 "      image: { command: \"build:image\", produces: { image: app } }\n"
+                 "      bin: { command: \"build:image-file\", consumes: { image: app }, produces: { file: app-bin }, "
                  "with: { inside: /app__PIN__ } }\n"))
 
 
@@ -484,8 +496,8 @@ def test_an_aggregate_that_hands_no_tag_may_copy_from_the_build_before_the_push(
 def test_the_fold_refusal_the_task_page_quotes_is_the_real_message():
     # arrange: the page quotes the refusal of cleon-firn's fold, `release tag`
     text = HEAD.replace(
-        '      tag:   { task: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }\n',
-        '      tag: { task: "release:tag", consumes: { release-notes: app-notes }, depends_on: [check, notes, publish], '
+        '      tag:   { command: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }\n',
+        '      tag: { command: "release:tag", consumes: { release-notes: app-notes }, depends_on: [check, notes, publish], '
         "passes: [tag], stop_on_failure: true, produces: { release: app-release } }\n")
     page = ROOT / "src" / "site" / "content" / "how" / "task-and-command.md"
 
@@ -495,5 +507,5 @@ def test_the_fold_refusal_the_task_page_quotes_is_the_real_message():
 
     # assert
     said = " ".join(str(refused.value).split())
-    assert said.startswith("command 'release tag' runs task 'release:tag'")
+    assert said.startswith("task 'release tag' runs command 'release:tag'")
     assert said in " ".join(page.read_text(encoding="utf-8").replace("> ", "").split())

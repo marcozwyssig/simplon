@@ -264,7 +264,7 @@ class Deploy(Task):
 
 @dataclass(frozen=True)
 class AggregateTask(TaskBase):
-    """A command that runs other commands: `simplon.pipeline.AggregateTask`. It moved here from
+    """A task that runs other tasks: `simplon.pipeline.AggregateTask`. It moved here from
     `CommandSpec` with si#400 4d; the reasoning for each field is what it was there.
 
     `depends_on` (#895) names the commands this one depends on: the runner resolves them transitively,

@@ -7,13 +7,13 @@ needs them here, or its starter manifest would have no body to name.
 from __future__ import annotations
 
 from simplon.kernel import log
-from simplon.manifest import context
+from simplon.manifest import context, yamlwords
 
 
 def _placeholder(task: str) -> int:
     ctx = context.current()
     log.error(f"{ctx.name}: {task} is still the scaffold's placeholder and did nothing - "
-              f"say what it runs under `tasks: {task}:` in {ctx.manifest_path.name}")
+              f"say what it runs under `{yamlwords.BODIES}: {task}:` in {ctx.manifest_path.name}")
     return 1
 
 

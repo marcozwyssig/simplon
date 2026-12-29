@@ -35,8 +35,8 @@ def _project(root: Path, rel: str, name: str, java: bool) -> None:
 
 @pytest.fixture
 def product(tmp_path, monkeypatch):
-    manifest = {"product": "sample", "toolchains": ["firn"],
-                "ci": {"build": {"commands": {"model": {"task": "build:model", "with": {"image": IMAGE}}}}}}
+    manifest = {"product": "sample", "words": 2, "toolchains": ["firn"],
+                "ci": {"build": {"tasks": {"model": {"command": "build:model", "with": {"image": IMAGE}}}}}}
     path = tmp_path / "sample.yaml"
     path.write_text(yaml.safe_dump(manifest), encoding="utf-8")
     _project(tmp_path, "src/firn/common/xml", "common-xml", java=True)

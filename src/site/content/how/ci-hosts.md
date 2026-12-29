@@ -28,10 +28,10 @@ A product places the others its hosts need beside them:
 support:
   groups:
     runner:
-      commands:
-        privileges: { task: "runner:privileges" }
-        disk-hygiene: { task: "runner:disk-hygiene" }
-        arm64: { task: "runner:arm64" }
+      tasks:
+        privileges: { command: "runner:privileges" }
+        disk-hygiene: { command: "runner:disk-hygiene" }
+        arm64: { command: "runner:arm64" }
 ```
 
 A `runner:` task placed anywhere else (under `test`, say) is refused at load, naming this group as the way out.
@@ -214,7 +214,7 @@ what your own code does. If that starts a container, write the command under `su
 such job starts with it:
 
 ```yaml
-docker-probe: { task: "runner:docker-preflight" }
+docker-probe: { command: "runner:docker-preflight" }
 ```
 
 ### What a cancelled job left running (si#756)

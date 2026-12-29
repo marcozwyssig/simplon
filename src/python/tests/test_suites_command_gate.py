@@ -25,7 +25,7 @@ with the body NEVER RUN - the same rule a pytest gate's preamble has always had,
 sentence this case needs: the suite did not run, so the run has learned nothing about the product.
 
 Every command here resolves through the product's real manifest, deliberately: the gate runs a command
-the way the CLI runs it - the impl the `task:` names, with the command's own `with:` pinned - so a test
+the way the CLI runs it - the impl the `command:` names, with the command's own `with:` pinned - so a test
 that stubbed the resolution would verify the stub and not the seam.
 
 AND THAT WAS ONLY HALF TRUE, WHICH IS si#136. The manifest is real; every command in it resolved to
@@ -56,7 +56,8 @@ RESULTS = testrun.RESULTS
 #: that a command did NOT run - which is half of what the wrong green is about.
 MANIFEST = """
 product: cppdemo
-tasks:
+words: 2
+commands:
   toolchain: {{ impl: "simplon.test_impls:pinned_rc", help: "Run a pinned toolchain image." }}
   gate:      {{ impl: "simplon.tasks.testrun:gate", help: "Run a declared level.", passthrough_args: true }}
   accept:    {{ impl: "simplon.tasks.testrun:accept_cmd", help: "Run every level.", passthrough_args: true }}
@@ -65,20 +66,20 @@ tasks:
   framed:    {{ impl: "test_suites_command_gate:framed_body", help: "A body with a typer default." }}
 ci:
   build:
-    commands:
-      compile: {{ task: toolchain, with: {{ rc: {compile_rc}, tag: "compile" }}, help: "Compile." }}
-      unit:    {{ task: toolchain, with: {{ rc: {unit_rc}, tag: "unit", marker: "{marker}" }}, help: "ctest." }}
-      loose:   {{ task: strict, help: "Nothing pinned at all." }}
-      framed:  {{ task: framed, help: "A body whose default is a typer declaration." }}
-      typo:    {{ task: toolchain, with: {{ rc: 0, tagg: "unit" }}, help: "A `with:` key with a typo in it." }}
-      mistyped: {{ task: toolchain, with: {{ rc: 0, tag: true }}, help: "A `with:` value YAML typed as a bool." }}
+    tasks:
+      compile: {{ command: toolchain, with: {{ rc: {compile_rc}, tag: "compile" }}, help: "Compile." }}
+      unit:    {{ command: toolchain, with: {{ rc: {unit_rc}, tag: "unit", marker: "{marker}" }}, help: "ctest." }}
+      loose:   {{ command: strict, help: "Nothing pinned at all." }}
+      framed:  {{ command: framed, help: "A body whose default is a typer declaration." }}
+      typo:    {{ command: toolchain, with: {{ rc: 0, tagg: "unit" }}, help: "A `with:` key with a typo in it." }}
+      mistyped: {{ command: toolchain, with: {{ rc: 0, tag: true }}, help: "A `with:` value YAML typed as a bool." }}
       all:     {{ depends_on: ["compile"], help: "Plans other commands, runs none of its own." }}
-      planned: {{ task: toolchain, with: {{ rc: 0, tag: "planned" }}, depends_on: ["compile"], help: "Plans, then runs." }}
+      planned: {{ command: toolchain, with: {{ rc: 0, tag: "planned" }}, depends_on: ["compile"], help: "Plans, then runs." }}
   test:
-    commands:
-      unit:   {{ task: gate, with: {{ name: "unit" }}, help: "The gate itself." }}
-      accept: {{ task: accept, help: "Every gate, in order." }}
-      ctx:    {{ task: ctxbody, with: {{ rc: 0 }}, help: "A body whose first parameter is a context." }}
+    tasks:
+      unit:   {{ command: gate, with: {{ name: "unit" }}, help: "The gate itself." }}
+      accept: {{ command: accept, help: "Every gate, in order." }}
+      ctx:    {{ command: ctxbody, with: {{ rc: 0 }}, help: "A body whose first parameter is a context." }}
 """
 
 
@@ -201,7 +202,7 @@ def test_a_red_command_gate_names_the_command_and_claims_nothing_about_a_suite(m
 
 def test_the_gate_runs_the_command_with_the_with_block_the_manifest_pinned(monkeypatch, tmp_path):
     """THE SEAM, stated as a measurement: the gate runs the command the way the CLI runs it - the body
-    its `task:` names, with its own `with:` pinned - so the verdict is about the command a person types
+    its `command:` names, with its own `with:` pinned - so the verdict is about the command a person types
     and the two cannot drift into meaning different things."""
     # arrange: the manifest pins a different rc and tag per command over ONE body
     _product(monkeypatch, tmp_path, compile_rc=0, unit_rc=3)

@@ -86,11 +86,12 @@ def test_the_operator_directory_may_be_left_out_of_the_section(tmp_path):
 
 def test_the_loader_reads_the_section_as_data_and_not_as_a_group():
     text = textwrap.dedent("""
+        words: 2
         cd:
           estates: { paths: { lab: estates/lab.yml } }
           deploy:
-            commands:
-              up: { task: "deploy:up" }
+            tasks:
+              up: { command: "deploy:up" }
         """)
 
     loaded = manifest_mod.load(text, catalogue=catalogue_mod.load())
@@ -356,19 +357,21 @@ def test_the_flag_without_a_name_is_refused(monkeypatch, tmp_path, argv):
 # --- the literal in a derived run line ----------------------------------------------------------------
 
 _PRODUCT = """
-tasks:
+words: 2
+commands:
   gate: { impl: "simplon.test_impls:nullary", help: "Gate.", unattended: true }
 ci:
   test:
-    commands:
-      gate: { task: gate }
+    tasks:
+      gate: { command: gate }
 cd:
   deploy:
-    commands:
-      up: { task: "deploy:up" }
+    tasks:
+      up: { command: "deploy:up" }
 """
 
 _WORKFLOWS = """
+words: 2
 workflows:
   ci:
     exception: "a test fixture"

@@ -19,13 +19,14 @@ from simplon.manifest import context
 from simplon.tasks import workflows as workflows_task
 
 _MANIFEST = """
-tasks:
+words: 2
+commands:
   suite: { impl: "simplon.test_impls:nullary", help: "Run every test." }
 
 ci:
   test:
-    commands:
-      all: { task: suite }
+    tasks:
+      all: { command: suite }
 
 workflows:
   ci:
@@ -310,12 +311,13 @@ def test_a_product_with_no_workflows_section_gets_a_derived_ci(tmp_path, monkeyp
     # Arrange
     manifest_path = tmp_path / "bare.yaml"
     manifest_path.write_text(textwrap.dedent("""
-        tasks:
+        words: 2
+        commands:
           suite: { impl: "simplon.test_impls:nullary", help: "Run every test." }
         ci:
           test:
-            commands:
-              all: { task: suite, unattended: true }
+            tasks:
+              all: { command: suite, unattended: true }
     """), encoding="utf-8")
     monkeypatch.setattr(context, "_current",
                         context.ProductContext(name="bare", root=tmp_path,

@@ -117,7 +117,7 @@ def test_the_catalogue_names_each_coordinates_class_and_no_function():
 def test_a_catalogue_file_whose_task_writes_impl_is_refused(tmp_path):
     # arrange: the body lives in the task's class (si#400 4c); a written `impl:` is a second source of it
     path = tmp_path / "catalogue.yaml"
-    path.write_text("tasks:\n  vcs:push:\n    impl: simplon.tasks.vcs:push\n    help: x\n", encoding="utf-8")
+    path.write_text("commands:\n  vcs:push:\n    impl: simplon.tasks.vcs:push\n    help: x\n", encoding="utf-8")
 
     # act / assert
     with pytest.raises(ValueError, match=r"`impl:` is written on vcs:push"):
@@ -126,24 +126,25 @@ def test_a_catalogue_file_whose_task_writes_impl_is_refused(tmp_path):
 
 def test_a_catalogue_built_from_text_keeps_the_impl_it_writes():
     # arrange: test catalogues name bodies no model generates (`build:wheel` is no catalogue task)
-    text = "tasks:\n  build:wheel:\n    impl: orchestrator.cli:build_wheel\n    help: x\n"
+    text = "commands:\n  build:wheel:\n    impl: orchestrator.cli:build_wheel\n    help: x\n"
 
     # act / assert
     assert catalogue.loads(text).commands["build:wheel"]["impl"] == "orchestrator.cli:build_wheel"
 
 
 _RAW = """product: demo
-tasks:
+words: 2
+commands:
   pre: { impl: "simplon.tasks.cidisk:preflight", help: x }
   gate-a: { impl: "simplon.tasks.testrun:gate", help: y }
 ci:
   build:
-    commands:
-      pre: { task: pre }
+    tasks:
+      pre: { command: pre }
   test:
-    commands:
-      gate-a: { task: gate-a }
-      gate-b: { task: "test:gate" }
+    tasks:
+      gate-a: { command: gate-a }
+      gate-b: { command: "test:gate" }
 """
 
 

@@ -326,7 +326,7 @@ def test_a_second_scaffold_appends_nothing_and_changes_nothing(tmp_path):
     # assert: the hand-edited block survives a FORCED re-scaffold, which overwrites every other file
     assert (repo / bootstrap.GITIGNORE).read_text(encoding="utf-8") == edited
     assert (repo / bootstrap.GITIGNORE) not in written
-    assert "product: fooctl" in (repo / "fooctl.yaml").read_text(encoding="utf-8"), "force did not run"
+    assert "product: fooctl\nwords: 2" in (repo / "fooctl.yaml").read_text(encoding="utf-8"), "force did not run"
 
 
 def test_the_block_never_lands_glued_to_an_unterminated_last_line(tmp_path):

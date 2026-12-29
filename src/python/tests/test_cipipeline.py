@@ -35,7 +35,8 @@ def test_a_self_hosted_runner_without_labels_is_refused() -> None:
 # --- the leaves, and their order (si#858 task 5) ---------------------------------------------------------
 
 _HEAD = """
-tasks:
+words: 2
+commands:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
 artifacts:
   doc: { kind: file, path: build/doc.txt }
@@ -63,12 +64,12 @@ def test_leaves_come_in_manifest_order():
     loaded = _load("""
         ci:
           build:
-            commands:
-              one: { task: ship, unattended: true }
-              two: { task: ship, unattended: true }
+            tasks:
+              one: { command: ship, unattended: true }
+              two: { command: ship, unattended: true }
           test:
-            commands:
-              three: { task: ship, unattended: true }
+            tasks:
+              three: { command: ship, unattended: true }
         """)
     assert _words(cipipeline.select(loaded, artifacts=_DECLARED, data={})) == ["build one", "build two", "test three"]
 
@@ -76,11 +77,11 @@ def test_leaves_come_in_manifest_order():
 _PORTS = """
         ci:
           build:
-            commands:
-              t-consume: { task: "toolchain:run", unattended: true, consumes: { source: doc } }
-              a: { task: ship, unattended: true }
-              b-produce: { task: "toolchain:run", unattended: true, produces: { out: doc } }
-              c: { task: ship, unattended: true }
+            tasks:
+              t-consume: { command: "toolchain:run", unattended: true, consumes: { source: doc } }
+              a: { command: ship, unattended: true }
+              b-produce: { command: "toolchain:run", unattended: true, produces: { out: doc } }
+              c: { command: ship, unattended: true }
         """
 
 
@@ -94,8 +95,8 @@ def test_aggregates_are_not_leaves():
     loaded = _load("""
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
+            tasks:
+              one: { command: ship, unattended: true }
               all: { depends_on: [one], help: "All." }
         """)
     assert _words(cipipeline.select(loaded, artifacts=_DECLARED, data={})) == ["test one"]
@@ -105,9 +106,9 @@ def test_an_attended_leaf_is_skipped_with_the_reason():
     loaded = _load("""
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              walk: { task: ship, unattended: false }
+            tasks:
+              one: { command: ship, unattended: true }
+              walk: { command: ship, unattended: false }
         """)
     selection = cipipeline.select(loaded, artifacts=_DECLARED, data={})
     assert _words(selection) == ["test one"]
@@ -118,10 +119,10 @@ def test_a_ci_skip_is_skipped_with_its_reason():
     loaded = _load("""
         ci:
           test:
-            commands:
-              lab: { task: ship, unattended: true, ci: { skip: "needs the lab" } }
-              walk: { task: ship, unattended: false }
-              one: { task: ship, unattended: true }
+            tasks:
+              lab: { command: ship, unattended: true, ci: { skip: "needs the lab" } }
+              walk: { command: ship, unattended: false }
+              one: { command: ship, unattended: true }
         """)
     selection = cipipeline.select(loaded, artifacts=_DECLARED, data={})
     assert _words(selection) == ["test one"]
@@ -133,8 +134,8 @@ def test_an_undeclared_unattended_is_refused():
     loaded = _load("""
         ci:
           test:
-            commands:
-              one: { task: ship }
+            tasks:
+              one: { command: ship }
         """)
     with pytest.raises(ValueError, match="'test one' does not say whether it can run with nobody watching"):
         cipipeline.select(loaded, artifacts=_DECLARED, data={})
@@ -155,12 +156,12 @@ def test_a_nested_group_leaf_is_selected():
     loaded = manifest_mod.load(_text("""
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
+            tasks:
+              one: { command: ship, unattended: true }
             groups:
               lab:
-                commands:
-                  smoke: { task: ship, unattended: true }
+                tasks:
+                  smoke: { command: ship, unattended: true }
         """), catalogue=nested, manifest_path="demo.yaml")
     assert _words(cipipeline.select(loaded, artifacts=_DECLARED, data={})) == ["test one", "test lab smoke"]
 
@@ -169,13 +170,13 @@ def test_cd_groups_are_not_selected():
     loaded = _load("""
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
+            tasks:
+              one: { command: ship, unattended: true }
         cd:
           deploy:
-            commands:
-              up: { task: ship, unattended: true }
-              walk: { task: ship, unattended: false }
+            tasks:
+              up: { command: ship, unattended: true }
+              walk: { command: ship, unattended: false }
         """)
     selection = cipipeline.select(loaded, artifacts=_DECLARED, data={})
     assert _words(selection) == ["test one"]
@@ -186,9 +187,9 @@ def test_a_port_cycle_is_refused_naming_the_loop():
     loaded = _load("""
         ci:
           build:
-            commands:
-              pack: { task: "toolchain:run", unattended: true, consumes: { source: img }, produces: { out: doc } }
-              image: { task: "toolchain:run", unattended: true, consumes: { source: doc }, produces: { out: img } }
+            tasks:
+              pack: { command: "toolchain:run", unattended: true, consumes: { source: img }, produces: { out: doc } }
+              image: { command: "toolchain:run", unattended: true, consumes: { source: doc }, produces: { out: img } }
         """)
     with pytest.raises(ValueError, match="cycle") as raised:
         cipipeline.select(loaded, artifacts=_DECLARED, data={})
@@ -199,12 +200,12 @@ def test_a_port_cycle_is_refused_naming_the_loop():
 _SKIPPED_PRODUCER = """
         ci:
           test:
-            commands:
-              t-consume: { task: "test:file", unattended: true, consumes: { file: doc } }
+            tasks:
+              t-consume: { command: "test:file", unattended: true, consumes: { file: doc } }
           build:
-            commands:
+            tasks:
               b-produce:
-                { task: "build:fetch", unattended: true, produces: { file: doc }, ci: { skip: "needs the lab" } }
+                { command: "build:fetch", unattended: true, produces: { file: doc }, ci: { skip: "needs the lab" } }
         """
 
 
@@ -227,9 +228,9 @@ def test_a_skip_wins_over_an_undeclared_unattended():
     loaded = _load("""
         ci:
           test:
-            commands:
-              lab: { task: ship, ci: { skip: "needs the lab" } }
-              one: { task: ship, unattended: true }
+            tasks:
+              lab: { command: ship, ci: { skip: "needs the lab" } }
+              one: { command: ship, unattended: true }
         """)
     selection = cipipeline.select(loaded, artifacts=_DECLARED, data={})
     assert _words(selection) == ["test one"]
@@ -240,12 +241,12 @@ def test_a_consumer_whose_only_producer_is_in_cd_is_refused():
     loaded = _load("""
         ci:
           test:
-            commands:
-              t-consume: { task: "test:file", unattended: true, consumes: { file: doc } }
+            tasks:
+              t-consume: { command: "test:file", unattended: true, consumes: { file: doc } }
         cd:
           deploy:
-            commands:
-              b-produce: { task: "toolchain:run", unattended: true, produces: { out: doc } }
+            tasks:
+              b-produce: { command: "toolchain:run", unattended: true, produces: { out: doc } }
         """)
     with pytest.raises(ValueError, match="'test t-consume' consumes 'doc'.*'deploy b-produce'.*not a CI leaf "
                                          r"\(it is in the 'deploy' group\)"):
@@ -256,8 +257,8 @@ def test_a_leaf_that_consumes_what_it_produces_is_a_one_leaf_cycle():
     loaded = _load("""
         ci:
           build:
-            commands:
-              loop: { task: "toolchain:run", unattended: true, consumes: { source: doc }, produces: { out: doc } }
+            tasks:
+              loop: { command: "toolchain:run", unattended: true, consumes: { source: doc }, produces: { out: doc } }
         """)
     with pytest.raises(ValueError, match="cycle.*'build loop' consumes 'doc' from 'build loop'"):
         cipipeline.select(loaded, artifacts=_DECLARED, data={})
@@ -277,10 +278,10 @@ runner: { kind: self-hosted-debian, labels: ghr-8 }
 support:
   groups:
     runner:
-      commands:
-        docker-preflight: { task: "runner:docker-preflight" }
-        disk-preflight: { task: "runner:disk-preflight" }
-        disk-cleanup: { task: "runner:disk-cleanup" }
+      tasks:
+        docker-preflight: { command: "runner:docker-preflight" }
+        disk-preflight: { command: "runner:disk-preflight" }
+        disk-cleanup: { command: "runner:disk-cleanup" }
 """
 
 _TOOLCHAINS = """
@@ -323,12 +324,12 @@ def _step(doc: dict, words: str) -> dict:
 _THREE = """
         ci:
           build:
-            commands:
-              one: { task: ship, unattended: true }
+            tasks:
+              one: { command: ship, unattended: true }
           test:
-            commands:
-              two: { task: ship, unattended: true }
-              three: { task: ship, unattended: true }
+            tasks:
+              two: { command: ship, unattended: true }
+              three: { command: ship, unattended: true }
         """
 
 
@@ -385,14 +386,14 @@ def test_a_consumer_waits_for_the_preparation_and_its_producer():
 _CHAIN = """
         ci:
           build:
-            commands:
-              fetch: { task: ship, unattended: true }
-              compile: { task: ship, unattended: true }
-              package: { task: ship, unattended: true }
+            tasks:
+              fetch: { command: ship, unattended: true }
+              compile: { command: ship, unattended: true }
+              package: { command: ship, unattended: true }
               chain: { depends_on: [fetch, compile, package], help: "The chain."%s }
           test:
-            commands:
-              unit: { task: ship, unattended: true }
+            tasks:
+              unit: { command: ship, unattended: true }
         """
 
 
@@ -434,7 +435,7 @@ def test_a_stop_on_failure_aggregate_outside_ci_build_and_test_changes_nothing()
     body = (_CHAIN % "") + """
         cd:
           deploy:
-            commands:
+            tasks:
               up: { depends_on: [fetch, compile], help: "Up.", stop_on_failure: true }
         """
     doc, _ = _rendered(body)
@@ -447,13 +448,13 @@ def test_a_leaf_that_plans_chains_its_plan_in_ci_as_the_aggregate_it_folds():
     folded = """
         ci:
           build:
-            commands:
-              fetch: { task: ship, unattended: true }
-              compile: { task: ship, unattended: true }
-              package: { task: ship, unattended: true, depends_on: [fetch, compile], stop_on_failure: true }
+            tasks:
+              fetch: { command: ship, unattended: true }
+              compile: { command: ship, unattended: true }
+              package: { command: ship, unattended: true, depends_on: [fetch, compile], stop_on_failure: true }
           test:
-            commands:
-              unit: { task: ship, unattended: true }
+            tasks:
+              unit: { command: ship, unattended: true }
         """
 
     def gates(doc: dict) -> dict[str, tuple[str | None, str | None]]:
@@ -466,9 +467,9 @@ def test_a_stop_on_failure_member_that_also_consumes_waits_for_both_once():
     body = """
         ci:
           build:
-            commands:
-              make: { task: "toolchain:run", unattended: true, produces: { out: doc } }
-              use: { task: "toolchain:run", unattended: true, consumes: { source: doc } }
+            tasks:
+              make: { command: "toolchain:run", unattended: true, produces: { out: doc } }
+              use: { command: "toolchain:run", unattended: true, consumes: { source: doc } }
               chain: { depends_on: [make, use], help: "Chain.", stop_on_failure: true }
         """
     doc, _ = _rendered(body)
@@ -480,10 +481,10 @@ def test_a_gated_member_of_a_stop_on_failure_gate_waits_for_the_member_before_it
     body = """
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              x: { task: ship, unattended: true }
-              y: { task: ship, unattended: true }
+            tasks:
+              one: { command: ship, unattended: true }
+              x: { command: ship, unattended: true }
+              y: { command: ship, unattended: true }
               lab: { depends_on: [x, y], help: "Lab.", stop_on_failure: true, ci: { gate: { label: lab } } }
         """
     doc, _ = _gate_file(body)
@@ -498,9 +499,9 @@ def test_an_after_all_consumer_still_runs_always():
     body = """
         ci:
           build:
-            commands:
-              make: { task: "toolchain:run", unattended: true, produces: { out: doc } }
-              late: { task: "toolchain:run", unattended: true, after_all: true, consumes: { source: doc } }
+            tasks:
+              make: { command: "toolchain:run", unattended: true, produces: { out: doc } }
+              late: { command: "toolchain:run", unattended: true, after_all: true, consumes: { source: doc } }
         """
     doc, _ = _rendered(body)
     assert _step(doc, "build late")["if"] == "always()"
@@ -529,10 +530,10 @@ def test_the_report_runs_last_and_always():
     body = """
         ci:
           test:
-            commands:
-              report: { task: "test:report" }
-              one: { task: ship, unattended: true }
-              two: { task: ship, unattended: true }
+            tasks:
+              report: { command: "test:report" }
+              one: { command: ship, unattended: true }
+              two: { command: ship, unattended: true }
         """
     doc, _ = _rendered(body, _SUITES)
     assert _runs(doc) == ["test one", "test two", "test report"]
@@ -565,10 +566,10 @@ def test_every_skipped_leaf_is_named_with_its_reason_in_the_file():
     body = """
         ci:
           test:
-            commands:
-              lab: { task: ship, unattended: true, ci: { skip: "needs the lab" } }
-              walk: { task: ship, unattended: false }
-              one: { task: ship, unattended: true }
+            tasks:
+              lab: { command: ship, unattended: true, ci: { skip: "needs the lab" } }
+              walk: { command: ship, unattended: false }
+              one: { command: ship, unattended: true }
         """
     doc, text = _rendered(body)
     assert _runs(doc) == ["test one"]
@@ -585,18 +586,18 @@ def test_every_skipped_leaf_is_named_with_its_reason_in_the_file():
 _PRODUCER = """
         ci:
           build:
-            commands:
-              x: { task: ship, unattended: true }
-              other: { task: ship, unattended: true }
+            tasks:
+              x: { command: ship, unattended: true }
+              other: { command: ship, unattended: true }
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              walk: { task: ship, unattended: false }
+            tasks:
+              one: { command: ship, unattended: true }
+              walk: { command: ship, unattended: false }
 %s
         """
 
 #: The `test:generated` leaf, named by a word of the product's own so the derivation has to match the task.
-_STALENESS = "              check-contract: { task: \"test:generated\", unattended: true }"
+_STALENESS = "              check-contract: { command: \"test:generated\", unattended: true }"
 
 
 def _generated_by(by: str) -> str:
@@ -638,14 +639,14 @@ def test_a_generated_producer_outside_the_ci_leaves_changes_nothing():
 _VERIFIED = """
         ci:
           build:
-            commands:
-              binary: { task: ship, unattended: true }
-              model: { task: "build:model", unattended: true, with: { image: "ghcr.io/o/firn:v1", cwd: %s } }
+            tasks:
+              binary: { command: ship, unattended: true }
+              model: { command: "build:model", unattended: true, with: { image: "ghcr.io/o/firn:v1", cwd: %s } }
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              check: { task: "test:generated", unattended: true }
-              drift: { task: "test:model-verify", unattended: true, with: { image: "ghcr.io/o/firn:v1", cwd: src } }
+            tasks:
+              one: { command: ship, unattended: true }
+              check: { command: "test:generated", unattended: true }
+              drift: { command: "test:model-verify", unattended: true, with: { image: "ghcr.io/o/firn:v1", cwd: src } }
         """
 
 
@@ -668,12 +669,12 @@ def test_a_check_of_every_firn_project_runs_before_what_regenerates_one_of_them(
     """si#692: `test:model-projects` with `verify` compares what `build:model-projects` with `gen`, and `build:model` in
     any directory, write."""
     text = _VERIFIED % "other"
-    text = text.replace("              model:", """              all: { task: "build:model-projects", unattended: true, with: { image: "ghcr.io/o/firn:v1", steps: [gen] } }
+    text = text.replace("              model:", """              all: { command: "build:model-projects", unattended: true, with: { image: "ghcr.io/o/firn:v1", steps: [gen] } }
               model:""")
-    text = text[:text.index("              drift:")] + f"""              every: {{ task: "test:model-projects", unattended: true, with: {{ image: "ghcr.io/o/firn:v1", steps: {steps} }} }}
-              check: {{ task: "test:generated", unattended: true }}
+    text = text[:text.index("              drift:")] + f"""              every: {{ command: "test:model-projects", unattended: true, with: {{ image: "ghcr.io/o/firn:v1", steps: {steps} }} }}
+              check: {{ command: "test:generated", unattended: true }}
         """
-    text = text.replace("""              check: { task: "test:generated", unattended: true }
+    text = text.replace("""              check: { command: "test:generated", unattended: true }
               every""", "              every")
     doc, _ = _rendered(text, _generated_by("support completion"))
     assert _runs(doc) == runs
@@ -681,7 +682,7 @@ def test_a_check_of_every_firn_project_runs_before_what_regenerates_one_of_them(
 
 def test_model_verify_runs_before_what_regenerates_in_a_gates_file():
     """si#1242: a gate's members share one checkout too."""
-    doc, _ = _gate_file(_GATED_PRODUCER.replace("""              lab:""", """              drift: { task: "test:model-verify", unattended: true, with: { image: "ghcr.io/o/firn:v1" } }
+    doc, _ = _gate_file(_GATED_PRODUCER.replace("""              lab:""", """              drift: { command: "test:model-verify", unattended: true, with: { image: "ghcr.io/o/firn:v1" } }
               lab:""").replace("[x, check]", "[x, check, drift]"), _generated_by("support completion"))
     runs = [words for words in _job_runs(doc, "test-lab") if words.startswith("test ")]
     assert runs == ["test x", "test drift", "test check"]
@@ -690,10 +691,10 @@ def test_model_verify_runs_before_what_regenerates_in_a_gates_file():
 _GATED_PRODUCER = """
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              x: { task: ship, unattended: true }
-              check: { task: "test:generated", unattended: true }
+            tasks:
+              one: { command: ship, unattended: true }
+              x: { command: ship, unattended: true }
+              check: { command: "test:generated", unattended: true }
               lab: { depends_on: [x, check], help: "Lab.", ci: { gate: { label: lab } } }
         """
 
@@ -724,11 +725,11 @@ def test_a_gate_member_consuming_from_a_left_out_member_is_refused():
     body = """
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              x: { task: "toolchain:run", unattended: true, produces: { out: doc } }
-              use: { task: "toolchain:run", unattended: true, consumes: { source: doc } }
-              check: { task: "test:generated", unattended: true }
+            tasks:
+              one: { command: ship, unattended: true }
+              x: { command: "toolchain:run", unattended: true, produces: { out: doc } }
+              use: { command: "toolchain:run", unattended: true, consumes: { source: doc } }
+              check: { command: "test:generated", unattended: true }
               lab: { depends_on: [x, use, check], help: "Lab.", ci: { gate: { label: lab } } }
         """
     with pytest.raises(ValueError) as refused:
@@ -759,9 +760,9 @@ def test_a_malformed_generated_section_is_not_read_without_the_staleness_gate(se
 _BINARY = """
         ci:
           build:
-            commands:
-              one: { task: ship, unattended: true }
-              binary: { task: "build:model-binary"%s }
+            tasks:
+              one: { command: ship, unattended: true }
+              binary: { command: "build:model-binary"%s }
         """
 
 
@@ -797,8 +798,8 @@ def test_a_required_parameter_bound_only_through_a_port_renders():
     doc, _ = _rendered("""
         ci:
           build:
-            commands:
-              image: { task: "build:image", produces: { image: img } }
+            tasks:
+              image: { command: "build:image", produces: { image: img } }
         """)
     assert _runs(doc) == ["build image"]
 
@@ -813,8 +814,8 @@ def test_a_leaf_the_derivation_leaves_out_is_not_asked_for_its_required_paramete
     """si#887 over si#886: a `generated:` producer the derivation leaves out runs nowhere, so nothing is asked of it."""
     doc, _ = _rendered(_BINARY % "" + """
           test:
-            commands:
-              check: { task: "test:generated", unattended: true }
+            tasks:
+              check: { command: "test:generated", unattended: true }
         """, _generated_by("build binary"))
     assert _runs(doc) == ["build one", "test check"]
 
@@ -826,8 +827,8 @@ def test_test_unit_without_with_is_refused():
         _rendered("""
             ci:
               test:
-                commands:
-                  unit: { task: "test:unit" }
+                tasks:
+                  unit: { command: "test:unit" }
             """)
 
 
@@ -836,11 +837,11 @@ def test_a_gate_member_whose_required_parameter_nothing_binds_is_refused():
     loaded = _load("""
         ci:
           build:
-            commands:
-              one: { task: ship, unattended: true }
+            tasks:
+              one: { command: ship, unattended: true }
           test:
-            commands:
-              unit: { task: "test:unit" }
+            tasks:
+              unit: { command: "test:unit" }
               all: { depends_on: [unit], help: "All.", ci: { gate: { label: lab } } }
         """)
     (run,) = cipipeline.gates(loaded)
@@ -859,9 +860,9 @@ def test_a_gate_member_whose_required_parameter_nothing_binds_is_refused():
 _PRODUCT_PICK = """
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              pick: { task: pick, unattended: true%s }
+            tasks:
+              one: { command: ship, unattended: true }
+              pick: { command: pick, unattended: true%s }
         """
 
 
@@ -899,12 +900,12 @@ def test_a_skipped_product_task_is_not_asked_for_its_parameters():
 
 def test_a_product_task_whose_parameters_all_have_defaults_renders():
     """si#903: only a parameter without a default is asked for; `pruner(dry_run=False, remote=False)` runs bare."""
-    text = _HEAD.replace("tasks:\n", 'tasks:\n  prune: { impl: "simplon.test_impls:pruner", help: "Prune." }\n')
+    text = _HEAD.replace("commands:\n", 'commands:\n  prune: { impl: "simplon.test_impls:pruner", help: "Prune." }\n')
     loaded = manifest_mod.load(text + textwrap.dedent("""
         ci:
           test:
-            commands:
-              prune: { task: prune, unattended: true }
+            tasks:
+              prune: { command: prune, unattended: true }
         """), catalogue=catalogue.load(), manifest_path="demo.yaml")
     selection = cipipeline.derive(loaded, {}).selection
     assert _words(selection) == ["test prune"]
@@ -915,11 +916,11 @@ def test_a_gate_member_running_a_product_task_whose_parameter_nothing_binds_is_r
     text = _PICK + textwrap.dedent("""
         ci:
           build:
-            commands:
-              one: { task: ship, unattended: true }
+            tasks:
+              one: { command: ship, unattended: true }
           test:
-            commands:
-              pick: { task: pick, unattended: true }
+            tasks:
+              pick: { command: pick, unattended: true }
               all: { depends_on: [pick], help: "All.", ci: { gate: { label: lab } } }
         """)
     loaded = manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
@@ -986,8 +987,8 @@ def test_the_product_runners_python_puts_a_setup_python_step_in_the_derived_job(
 
 def test_the_product_runners_python_reaches_a_gated_job_and_not_its_decide_job():
     # arrange: a gate's job runs the launcher on the product runner; its decide job runs a bash script only
-    text = _text(_THREE.replace("three: { task: ship, unattended: true }",
-                                "three: { task: ship, unattended: true }\n"
+    text = _text(_THREE.replace("three: { command: ship, unattended: true }",
+                                "three: { command: ship, unattended: true }\n"
                                 "              all: { depends_on: [three], help: \"All.\", "
                                 "ci: { gate: { label: lab } } }"))
     text += textwrap.dedent(_PINNED)
@@ -1008,8 +1009,8 @@ def test_the_product_runners_python_reaches_a_gated_job_and_not_its_decide_job()
 
 def test_a_python_cell_keeps_its_own_version_beside_the_product_runners():
     # arrange: matrix cells keep their own `ci: python:` (the decision)
-    doc, _ = _rendered(_THREE.replace("two: { task: ship, unattended: true }",
-                                      'two: { task: ship, unattended: true, ci: { python: ["3.12"] } }'), _PINNED)
+    doc, _ = _rendered(_THREE.replace("two: { command: ship, unattended: true }",
+                                      'two: { command: ship, unattended: true, ci: { python: ["3.12"] } }'), _PINNED)
 
     # act
     cells = {key: job for key, job in doc["jobs"].items() if key != "ci"}
@@ -1091,16 +1092,16 @@ def test_the_model_carries_the_steps_and_no_conditions():
     """
         ci:
           test:
-            commands:
-              walk: { task: ship, unattended: false }
-              lab: { task: ship, unattended: true, ci: { skip: "needs the lab" } }
+            tasks:
+              walk: { command: ship, unattended: false }
+              lab: { command: ship, unattended: true, ci: { skip: "needs the lab" } }
               all: { depends_on: [walk], help: "All." }
         """,
     """
         cd:
           deploy:
-            commands:
-              up: { task: ship, unattended: true }
+            tasks:
+              up: { command: ship, unattended: true }
         """,
 ])
 def test_a_product_with_no_runnable_leaf_is_refused(body):
@@ -1119,8 +1120,8 @@ def test_the_release_archive_uploads_with_report_upload():
     loaded = _load("""
         ci:
           test:
-            commands:
-              report: { task: "test:report" }
+            tasks:
+              report: { command: "test:report" }
         """)
     archive, _ = workflowgen._release_archive(loaded, "tests/reports/")
     assert archive[-2:] == workflowgen.report_upload("tests/reports/")
@@ -1150,9 +1151,9 @@ def test_an_after_all_leaf_that_produces_for_a_leaf_is_refused():
     loaded = _load("""
         ci:
           build:
-            commands:
-              late: { task: "toolchain:run", unattended: true, after_all: true, produces: { out: doc } }
-              use: { task: "toolchain:run", unattended: true, consumes: { source: doc } }
+            tasks:
+              late: { command: "toolchain:run", unattended: true, after_all: true, produces: { out: doc } }
+              use: { command: "toolchain:run", unattended: true, consumes: { source: doc } }
         """)
     with pytest.raises(ValueError, match="'build use' consumes 'doc', which 'build late' produces.*after_all"):
         cipipeline.derive(loaded, {})
@@ -1163,9 +1164,9 @@ def test_a_report_without_suites_is_uploaded_from_the_build_output():
     doc, _ = _rendered("""
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              report: { task: "test:report" }
+            tasks:
+              one: { command: ship, unattended: true }
+              report: { command: "test:report" }
         """)
     (upload,) = [step for step in _steps(doc) if step.get("uses") == workflowgen.UPLOAD_ACTION]
     assert upload["with"]["path"] == "build/reports/*.html"
@@ -1176,9 +1177,9 @@ def test_a_report_without_suites_is_uploaded_from_the_build_output():
 _UNIT_ON_TWO = """
         ci:
           test:
-            commands:
-              unit: { task: "test:unit", with: { paths: [t], requirements: r.txt }, unattended: true, ci: { python: ["3.12", "3.13"] } }
-              report: { task: "test:report" }
+            tasks:
+              unit: { command: "test:unit", with: { paths: [t], requirements: r.txt }, unattended: true, ci: { python: ["3.12", "3.13"] } }
+              report: { command: "test:report" }
         """
 
 
@@ -1237,7 +1238,7 @@ def test_a_run_whose_levels_are_in_one_job_keeps_its_report_step_there():
 
 
 def test_a_product_without_a_report_command_gets_no_report_job():
-    doc, _ = _rendered(_UNIT_ON_TWO.replace('              report: { task: "test:report" }\n', ""))
+    doc, _ = _rendered(_UNIT_ON_TWO.replace('              report: { command: "test:report" }\n', ""))
     assert "test-report" not in doc["jobs"]
     assert "DELIVERY_TEST_JOB" not in yaml.safe_dump(doc)
 
@@ -1346,8 +1347,8 @@ def test_check_reports_a_stale_derived_file(tmp_path, monkeypatch, capsys):
 _NO_LEAF = """
         ci:
           test:
-            commands:
-              walk: { task: ship, unattended: false }
+            tasks:
+              walk: { command: ship, unattended: false }
         """
 
 _OTHER_WORKFLOW = """
@@ -1388,8 +1389,8 @@ def test_declared_workflows_do_not_swallow_the_other_refusals_of_the_derivation(
     _product(tmp_path, monkeypatch, """
         ci:
           build:
-            commands:
-              loop: { task: "toolchain:run", unattended: true, consumes: { source: doc }, produces: { out: doc } }
+            tasks:
+              loop: { command: "toolchain:run", unattended: true, consumes: { source: doc }, produces: { out: doc } }
         """ + _OTHER_WORKFLOW)
 
     with pytest.raises(ValueError, match="cycle"):
@@ -1616,8 +1617,8 @@ def test_a_product_command_at_a_kernel_coordinates_words_is_still_named(tmp_path
     """The product's own `support install` (its own task, not the catalogue's) is no kernel step: dropping it is named."""
     _product(tmp_path, monkeypatch, _THREE + """
         support:
-          commands:
-            install: { task: ship, unattended: true, override: true }
+          tasks:
+            install: { command: ship, unattended: true, override: true }
         """)
     target = tmp_path / _CI_PATH
     target.parent.mkdir(parents=True)
@@ -1637,8 +1638,8 @@ def test_a_kernel_step_placed_under_the_products_own_name_is_not_named(tmp_path,
         support:
           groups:
             runner:
-              commands:
-                disk-check: { task: "runner:disk-preflight" }
+              tasks:
+                disk-check: { command: "runner:disk-preflight" }
         """)
     target = tmp_path / _CI_PATH
     target.parent.mkdir(parents=True)
@@ -1701,9 +1702,9 @@ def _comments(text: str) -> str:
 _NIGHTLY = """
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              late: { task: ship, unattended: true, ci: { cadence: nightly } }
+            tasks:
+              one: { command: ship, unattended: true }
+              late: { command: ship, unattended: true, ci: { cadence: nightly } }
         """
 
 
@@ -1739,11 +1740,11 @@ def test_cron_strings_share_one_file_one_job_each(tmp_path, monkeypatch):
     body = """
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              a: { task: ship, unattended: true, ci: { cadence: "0 3 * * *" } }
-              b: { task: ship, unattended: true, ci: { cadence: "*/30 4 * * 1" } }
-              c: { task: ship, unattended: true, ci: { cadence: "0  3 * * *" } }
+            tasks:
+              one: { command: ship, unattended: true }
+              a: { command: ship, unattended: true, ci: { cadence: "0 3 * * *" } }
+              b: { command: ship, unattended: true, ci: { cadence: "*/30 4 * * 1" } }
+              c: { command: ship, unattended: true, ci: { cadence: "0  3 * * *" } }
         """
     files = _generated(tmp_path, monkeypatch, body)
 
@@ -1768,10 +1769,10 @@ def test_cadence_workflow_carries_the_report_last(tmp_path, monkeypatch):
     body = """
         ci:
           test:
-            commands:
-              report: { task: "test:report" }
-              one: { task: ship, unattended: true }
-              late: { task: ship, unattended: true, ci: { cadence: nightly } }
+            tasks:
+              report: { command: "test:report" }
+              one: { command: ship, unattended: true }
+              late: { command: ship, unattended: true, ci: { cadence: nightly } }
         """ + textwrap.indent(textwrap.dedent(_SUITES), " " * 8)
     files = _generated(tmp_path, monkeypatch, body)
 
@@ -1869,8 +1870,8 @@ def test_a_main_queue_beside_a_declared_ci_workflow_is_refused(tmp_path, monkeyp
         ci:
           main_queue: single
           build:
-            commands:
-              one: { task: ship, unattended: true }
+            tasks:
+              one: { command: ship, unattended: true }
         """ + _DECLARED_CI)
 
     with pytest.raises(ValueError, match=r"`ci: main_queue: single` shapes the derived ci.yml, and the manifest "
@@ -1946,8 +1947,8 @@ def test_a_trigger_beside_a_declared_ci_workflow_is_refused(tmp_path, monkeypatc
         ci:
           trigger: push
           build:
-            commands:
-              one: { task: ship, unattended: true }
+            tasks:
+              one: { command: ship, unattended: true }
         """ + _DECLARED_CI)
 
     with pytest.raises(ValueError, match=r"`ci: trigger: push` shapes the derived ci.yml, and the manifest "
@@ -1960,10 +1961,10 @@ def test_consumer_of_a_nightly_producer_is_refused():
     loaded = _load("""
         ci:
           build:
-            commands:
+            tasks:
               b-produce:
-                { task: "toolchain:run", unattended: true, produces: { out: doc }, ci: { cadence: nightly } }
-              t-consume: { task: "toolchain:run", unattended: true, consumes: { source: doc } }
+                { command: "toolchain:run", unattended: true, produces: { out: doc }, ci: { cadence: nightly } }
+              t-consume: { command: "toolchain:run", unattended: true, consumes: { source: doc } }
         """)
     with pytest.raises(ValueError, match=r"'build t-consume' consumes 'doc', which 'build b-produce' produces.*"
                                          r"cadence: nightly"):
@@ -1975,12 +1976,12 @@ def test_consumers_on_different_crons_are_refused():
     loaded = _load("""
         ci:
           build:
-            commands:
-              one: { task: ship, unattended: true }
+            tasks:
+              one: { command: ship, unattended: true }
               b-produce:
-                { task: "toolchain:run", unattended: true, produces: { out: doc }, ci: { cadence: "0 3 * * *" } }
+                { command: "toolchain:run", unattended: true, produces: { out: doc }, ci: { cadence: "0 3 * * *" } }
               t-consume:
-                { task: "toolchain:run", unattended: true, consumes: { source: doc }, ci: { cadence: "0 4 * * *" } }
+                { command: "toolchain:run", unattended: true, consumes: { source: doc }, ci: { cadence: "0 4 * * *" } }
         """)
     with pytest.raises(ValueError, match=r"'build t-consume' consumes 'doc'.*'build b-produce'.*0 3 \* \* \*"):
         cipipeline.derive_all(loaded, {})
@@ -1991,8 +1992,8 @@ def test_all_leaves_scheduled_refuses_the_push_workflow():
     loaded = _load("""
         ci:
           test:
-            commands:
-              late: { task: ship, unattended: true, ci: { cadence: nightly } }
+            tasks:
+              late: { command: ship, unattended: true, ci: { cadence: nightly } }
         """)
     with pytest.raises(ValueError, match="the push path verifies nothing") as raised:
         cipipeline.derive(loaded, {})
@@ -2015,11 +2016,11 @@ def test_derive_all_puts_the_push_workflow_first():
     loaded = _load("""
         ci:
           test:
-            commands:
-              d: { task: ship, unattended: true, ci: { cadence: "0 3 * * *" } }
-              m: { task: ship, unattended: true, ci: { cadence: manual } }
-              one: { task: ship, unattended: true }
-              n: { task: ship, unattended: true, ci: { cadence: nightly } }
+            tasks:
+              d: { command: ship, unattended: true, ci: { cadence: "0 3 * * *" } }
+              m: { command: ship, unattended: true, ci: { cadence: manual } }
+              one: { command: ship, unattended: true }
+              n: { command: ship, unattended: true, ci: { cadence: nightly } }
         """)
     derivations = cipipeline.derive_all(loaded, {})
     assert [d.model.path for d in derivations] == [
@@ -2035,8 +2036,8 @@ def test_declared_workflows_and_only_cadence_leaves_still_derive_them(tmp_path, 
     _product(tmp_path, monkeypatch, """
         ci:
           test:
-            commands:
-              late: { task: ship, unattended: true, ci: { cadence: nightly } }
+            tasks:
+              late: { command: ship, unattended: true, ci: { cadence: nightly } }
         """ + _OTHER_WORKFLOW)
     release = tmp_path / ".github/workflows/release.yml"
     release.parent.mkdir(parents=True)
@@ -2053,11 +2054,11 @@ def test_each_scheduled_job_uploads_its_report_under_its_own_name(tmp_path, monk
     body = """
         ci:
           test:
-            commands:
-              report: { task: "test:report" }
-              one: { task: ship, unattended: true }
-              a: { task: ship, unattended: true, ci: { cadence: "0 3 * * *" } }
-              b: { task: ship, unattended: true, ci: { cadence: "0 4 * * *" } }
+            tasks:
+              report: { command: "test:report" }
+              one: { command: ship, unattended: true }
+              a: { command: ship, unattended: true, ci: { cadence: "0 3 * * *" } }
+              b: { command: ship, unattended: true, ci: { cadence: "0 4 * * *" } }
         """ + textwrap.indent(textwrap.dedent(_SUITES), " " * 8)
     files = _generated(tmp_path, monkeypatch, body)
 
@@ -2077,17 +2078,17 @@ def test_each_scheduled_job_uploads_its_report_under_its_own_name(tmp_path, monk
 _PYTHON = """
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              suite: { task: ship, unattended: true, ci: { python: ["3.12", "3.13"] } }
+            tasks:
+              one: { command: ship, unattended: true }
+              suite: { command: ship, unattended: true, ci: { python: ["3.12", "3.13"] } }
         """
 
 _PLATFORMS = """
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              suite: { task: ship, unattended: true, ci: { platforms: [linux-x64, macos-arm64, windows-x64] } }
+            tasks:
+              one: { command: ship, unattended: true }
+              suite: { command: ship, unattended: true, ci: { platforms: [linux-x64, macos-arm64, windows-x64] } }
         """
 
 
@@ -2252,11 +2253,11 @@ def test_cell_consumer_of_a_main_job_artifact(tmp_path, monkeypatch, variant, jo
     body = f"""
         ci:
           build:
-            commands:
-              b-produce: {{ task: "toolchain:run", unattended: true, produces: {{ out: doc }} }}
+            tasks:
+              b-produce: {{ command: "toolchain:run", unattended: true, produces: {{ out: doc }} }}
           test:
-            commands:
-              t-consume: {{ task: "test:file", unattended: true, consumes: {{ file: doc }}, ci: {{ {variant} }} }}
+            tasks:
+              t-consume: {{ command: "test:file", unattended: true, consumes: {{ file: doc }}, ci: {{ {variant} }} }}
         """
 
     files = _generated(tmp_path, monkeypatch, body)
@@ -2277,10 +2278,10 @@ def test_a_cell_job_on_a_cron_carries_its_schedule_gate(tmp_path, monkeypatch):
     body = """
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              a: { task: ship, unattended: true, ci: { cadence: "0 3 * * *" } }
-              suite: { task: ship, unattended: true, ci: { cadence: "0 3 * * *", python: ["3.13"] } }
+            tasks:
+              one: { command: ship, unattended: true }
+              a: { command: ship, unattended: true, ci: { cadence: "0 3 * * *" } }
+              suite: { command: ship, unattended: true, ci: { cadence: "0 3 * * *", python: ["3.13"] } }
         """
     files = _generated(tmp_path, monkeypatch, body)
 
@@ -2306,10 +2307,10 @@ def test_a_run_with_no_main_job_names_what_it_does_not_run(tmp_path, monkeypatch
     body = """
         ci:
           test:
-            commands:
-              report: { task: "test:report" }
-              idle: { task: ship, unattended: false }
-              suite: { task: ship, unattended: true, ci: { platforms: [linux-x64] } }
+            tasks:
+              report: { command: "test:report" }
+              idle: { command: ship, unattended: false }
+              suite: { command: ship, unattended: true, ci: { platforms: [linux-x64] } }
         """ + _top(_SUITES)
 
     files = _generated(tmp_path, monkeypatch, body)
@@ -2326,12 +2327,12 @@ def test_a_windows_cell_that_downloads_a_handoff_says_the_unpack_is_unmeasured(t
     body = """
         ci:
           build:
-            commands:
-              b-produce: { task: "toolchain:run", unattended: true, produces: { out: doc } }
+            tasks:
+              b-produce: { command: "toolchain:run", unattended: true, produces: { out: doc } }
           test:
-            commands:
+            tasks:
               t-consume:
-                { task: "test:file", unattended: true, consumes: { file: doc }, ci: { platforms: [PLATS] } }
+                { command: "test:file", unattended: true, consumes: { file: doc }, ci: { platforms: [PLATS] } }
         """
     unmeasured = " ".join(cipipeline.WINDOWS_HANDOFF_UNMEASURED.split())
     for sub in "wln":
@@ -2350,20 +2351,20 @@ def test_a_windows_cell_that_downloads_a_handoff_says_the_unpack_is_unmeasured(t
 _TIMEOUT = """
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              lab: { task: ship, unattended: true, ci: { timeout_minutes: 95 } }
+            tasks:
+              one: { command: ship, unattended: true }
+              lab: { command: ship, unattended: true, ci: { timeout_minutes: 95 } }
         """
 
 _EMULATES = """
         ci:
           build:
-            commands:
-              one: { task: ship, unattended: true }
+            tasks:
+              one: { command: ship, unattended: true }
           test:
-            commands:
-              arm: { task: ship, unattended: true, ci: { emulates: [linux/arm64] } }
-              more: { task: ship, unattended: true, ci: { emulates: [linux/arm64, linux/arm/v7] } }
+            tasks:
+              arm: { command: ship, unattended: true, ci: { emulates: [linux/arm64] } }
+              more: { command: ship, unattended: true, ci: { emulates: [linux/arm64, linux/arm/v7] } }
         """
 
 
@@ -2391,9 +2392,9 @@ def test_timeout_is_the_job_limit_in_a_cell_job(tmp_path, monkeypatch):
     body = """
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              suite: { task: ship, unattended: true, ci: { timeout_minutes: 40, platforms: [linux-x64, macos-arm64] } }
+            tasks:
+              one: { command: ship, unattended: true }
+              suite: { command: ship, unattended: true, ci: { timeout_minutes: 40, platforms: [linux-x64, macos-arm64] } }
         """
     files = _generated(tmp_path, monkeypatch, body)
 
@@ -2437,9 +2438,9 @@ def test_emulation_in_the_python_cell_job(tmp_path, monkeypatch):
     body = """
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              suite: { task: ship, unattended: true, ci: { python: ["3.14"], emulates: [linux/arm64] } }
+            tasks:
+              one: { command: ship, unattended: true }
+              suite: { command: ship, unattended: true, ci: { python: ["3.14"], emulates: [linux/arm64] } }
         """
     files = _generated(tmp_path, monkeypatch, body)
 
@@ -2505,9 +2506,9 @@ def test_a_declared_ci_keeps_the_derived_cadence_files(tmp_path, monkeypatch):
     body = """
         ci:
           build:
-            commands:
-              one: { task: ship, unattended: true }
-              late: { task: ship, unattended: true, ci: { cadence: nightly } }
+            tasks:
+              one: { command: ship, unattended: true }
+              late: { command: ship, unattended: true, ci: { cadence: nightly } }
         """ + _DECLARED_CI
     ctx = _product(tmp_path, monkeypatch, body)
     (declared,) = workflowgen.parse(ctx.manifest_data())
@@ -2529,8 +2530,8 @@ def test_a_variant_key_on_a_push_leaf_under_a_declared_ci_is_refused(tmp_path, m
     _product(tmp_path, monkeypatch, f"""
         ci:
           build:
-            commands:
-              one: {{ task: ship, unattended: true, ci: {{ {key} }} }}
+            tasks:
+              one: {{ command: ship, unattended: true, ci: {{ {key} }} }}
         """ + _DECLARED_CI)
 
     with pytest.raises(ValueError) as refused:
@@ -2547,12 +2548,12 @@ def test_a_cadence_leaf_keeps_its_variant_keys_under_a_declared_ci(tmp_path, mon
     body = """
         ci:
           build:
-            commands:
-              one: { task: ship, unattended: true }
-              late: { task: ship, unattended: true, ci: { cadence: nightly, timeout_minutes: 20 } }
+            tasks:
+              one: { command: ship, unattended: true }
+              late: { command: ship, unattended: true, ci: { cadence: nightly, timeout_minutes: 20 } }
           test:
-            commands:
-              report: { task: "test:report", ci: { timeout_minutes: 5 } }
+            tasks:
+              report: { command: "test:report", ci: { timeout_minutes: 5 } }
         """ + textwrap.indent(textwrap.dedent(_SUITES), " " * 8) + _DECLARED_CI
     _product(tmp_path, monkeypatch, body)
 
@@ -2568,9 +2569,9 @@ def test_a_push_run_emptied_by_cadences_says_where_the_leaves_went():
     loaded = _load("""
         ci:
           test:
-            commands:
-              late: { task: ship, unattended: true, ci: { cadence: nightly } }
-              weekly: { task: ship, unattended: true, ci: { cadence: "0 3 * * 1" } }
+            tasks:
+              late: { command: ship, unattended: true, ci: { cadence: nightly } }
+              weekly: { command: ship, unattended: true, ci: { cadence: "0 3 * * 1" } }
         """)
 
     with pytest.raises(ValueError) as refused:
@@ -2590,10 +2591,10 @@ def test_scheduled_concurrency_is_keyed_on_the_schedule(tmp_path, monkeypatch):
     body = """
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              a: { task: ship, unattended: true, ci: { cadence: "0 3 * * *" } }
-              b: { task: ship, unattended: true, ci: { cadence: "0 4 * * *" } }
+            tasks:
+              one: { command: ship, unattended: true }
+              a: { command: ship, unattended: true, ci: { cadence: "0 3 * * *" } }
+              b: { command: ship, unattended: true, ci: { cadence: "0 4 * * *" } }
         """
     files = _generated(tmp_path, monkeypatch, body)
 
@@ -2611,11 +2612,11 @@ _DATA = yaml.safe_load(_HEAD)
 _CELL_PRODUCER = """
         ci:
           build:
-            commands:
-              b-produce: {{ task: "toolchain:run", unattended: true, produces: {{ out: {artifact} }}, ci: {{ {variant} }} }}
+            tasks:
+              b-produce: {{ command: "toolchain:run", unattended: true, produces: {{ out: {artifact} }}, ci: {{ {variant} }} }}
           test:
-            commands:
-              t-consume: {{ task: "test:file", unattended: true, consumes: {{ file: {artifact} }}{consumer} }}
+            tasks:
+              t-consume: {{ command: "test:file", unattended: true, consumes: {{ file: {artifact} }}{consumer} }}
         """
 
 
@@ -2649,7 +2650,7 @@ def test_a_cell_leaf_producing_a_fetched_artifact_is_not_refused():
 
 # --- si#863: `ci: params:`, a parameter bound where the kernel derives the leaf -----------------------------
 
-_PICK = _HEAD.replace("tasks:\n", 'tasks:\n  pick: { impl: "simplon.test_impls:target_and_mode", help: "Pick." }\n')
+_PICK = _HEAD.replace("commands:\n", 'commands:\n  pick: { impl: "simplon.test_impls:target_and_mode", help: "Pick." }\n')
 
 
 def _rendered_with_pick(body: str) -> tuple[dict, manifest_mod.Manifest]:
@@ -2669,9 +2670,9 @@ def test_ci_params_render_as_a_declared_step_s_params_in_every_job_the_leaf_runs
     doc, loaded = _rendered_with_pick("""
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              pick: { task: pick, unattended: true, ci: { params: { mode: slow, target: "a b" }, python: ["3.14"] } }
+            tasks:
+              one: { command: ship, unattended: true }
+              pick: { command: pick, unattended: true, ci: { params: { mode: slow, target: "a b" }, python: ["3.14"] } }
         """)
 
     declared = workflowgen._parameters(loaded, "test", "pick", {"mode": "slow", "target": "a b"}, where="declared")
@@ -2685,8 +2686,8 @@ def test_a_leaf_without_ci_params_renders_bare():
     doc, _ = _rendered_with_pick("""
         ci:
           test:
-            commands:
-              pick: { task: pick, unattended: true, with: { target: "a" } }
+            tasks:
+              pick: { command: pick, unattended: true, with: { target: "a" } }
         """)
     assert _runs(doc) == ["test pick"]
 
@@ -2696,8 +2697,8 @@ def test_ci_params_on_a_push_leaf_under_a_declared_ci_is_refused(tmp_path, monke
     _product(tmp_path, monkeypatch, """
         ci:
           build:
-            commands:
-              one: { task: ship, unattended: true, ci: { params: { anything: x } } }
+            tasks:
+              one: { command: ship, unattended: true, ci: { params: { anything: x } } }
         """ + _DECLARED_CI)
 
     with pytest.raises(ValueError, match=r"'build one' declares `ci: params:` and has no `cadence:`"):
@@ -2709,8 +2710,8 @@ def test_an_env_ci_param_naming_a_variable_github_sets_renders_as_the_shell_expa
     doc, _ = _rendered_with_pick("""
         ci:
           test:
-            commands:
-              pick: { task: pick, unattended: true, ci: { params: { target: { env: GITHUB_SHA } } } }
+            tasks:
+              pick: { command: pick, unattended: true, ci: { params: { target: { env: GITHUB_SHA } } } }
         """)
     assert _runs(doc) == ['test pick -- "$GITHUB_SHA"']
 
@@ -2721,8 +2722,8 @@ def test_an_env_ci_param_naming_a_variable_nothing_sets_is_guarded_on_the_runner
     doc, _ = _rendered_with_pick("""
         ci:
           test:
-            commands:
-              pick: { task: pick, unattended: true, ci: { params: { target: { env: NOPE } } } }
+            tasks:
+              pick: { command: pick, unattended: true, ci: { params: { target: { env: NOPE } } } }
         """)
     runs = [str(step.get("run", "")) for job in doc["jobs"].values() for step in job["steps"]]
     assert any(f'"${{NOPE?{workflowgen.UNSET_NOTE}}}"' in run for run in runs), runs
@@ -2733,8 +2734,8 @@ def test_the_model_step_carries_the_params():
     loaded = manifest_mod.load(_PICK + textwrap.dedent("""
         ci:
           test:
-            commands:
-              pick: { task: pick, unattended: true, ci: { params: { mode: slow, target: { env: GITHUB_SHA } } } }
+            tasks:
+              pick: { command: pick, unattended: true, ci: { params: { mode: slow, target: { env: GITHUB_SHA } } } }
         """), catalogue=catalogue.load(), manifest_path="demo.yaml")
     (job,) = cipipeline.derive(loaded, {}).model.job
     (step,) = [step for step in job.step if step.task is not None]
@@ -2757,13 +2758,13 @@ def test_the_job_says_which_members_a_stop_on_failure_aggregate_binds():
 _TOKENED = """
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              fetch: { task: ship, unattended: true, token: github }
-              late: { task: ship, unattended: true, token: github, ci: { cadence: nightly } }
-              cell: { task: ship, unattended: true, token: github, ci: { python: ["3.12", "3.13"] } }
-              plain: { task: ship, unattended: true }
-              gated: { task: ship, unattended: true, token: github }
+            tasks:
+              one: { command: ship, unattended: true }
+              fetch: { command: ship, unattended: true, token: github }
+              late: { command: ship, unattended: true, token: github, ci: { cadence: nightly } }
+              cell: { command: ship, unattended: true, token: github, ci: { python: ["3.12", "3.13"] } }
+              plain: { command: ship, unattended: true }
+              gated: { command: ship, unattended: true, token: github }
               lab: { depends_on: [plain, gated], help: "Lab.", ci: { gate: { label: lab } } }
         """
 
@@ -2819,7 +2820,7 @@ def test_env_pass_follows_the_token_into_every_derived_file(tmp_path, monkeypatc
 def test_a_github_name_in_env_pass_is_refused_in_a_derived_ci_file(tmp_path, monkeypatch):
     # arrange: GitHub refuses a secret named GITHUB_*, in ci.yml as in release.yml
     _product(tmp_path, monkeypatch, _TOKENED.replace(
-        "one: { task: ship, unattended: true }", "one: { task: ship, unattended: true, env: { pass: [GITHUB_PAT] } }"))
+        "one: { command: ship, unattended: true }", "one: { command: ship, unattended: true, env: { pass: [GITHUB_PAT] } }"))
 
     # act / assert
     with pytest.raises(ValueError, match=r"'test one' passes GITHUB_PAT in `env: pass:`.*GitHub refuses a secret"):
@@ -2831,9 +2832,9 @@ def test_a_github_name_in_env_pass_is_refused_in_a_derived_ci_file(tmp_path, mon
 _ROUTES = """
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              suite: { task: ship, unattended: true, ci: { routes: [venv, container] } }
+            tasks:
+              one: { command: ship, unattended: true }
+              suite: { command: ship, unattended: true, ci: { routes: [venv, container] } }
         """
 
 
@@ -2894,9 +2895,9 @@ def test_a_route_cell_producing_for_another_leaf_is_refused():
     loaded = _load("""
         ci:
           test:
-            commands:
-              make: { task: "toolchain:run", unattended: true, produces: { out: doc }, ci: { routes: [venv, container] } }
-              use: { task: "toolchain:run", unattended: true, consumes: { source: doc } }
+            tasks:
+              make: { command: "toolchain:run", unattended: true, produces: { out: doc }, ci: { routes: [venv, container] } }
+              use: { command: "toolchain:run", unattended: true, consumes: { source: doc } }
         """)
     with pytest.raises(ValueError, match=r"declares `ci: routes:`, so it runs once per cell"):
         cipipeline.derive(loaded, {})
@@ -2905,9 +2906,9 @@ def test_a_route_cell_producing_for_another_leaf_is_refused():
 _ENV = """
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true, ci: { env: { COCKPIT_TESTLAB_READY_MINUTES: "35" } } }
-              two: { task: ship, unattended: true }
+            tasks:
+              one: { command: ship, unattended: true, ci: { env: { COCKPIT_TESTLAB_READY_MINUTES: "35" } } }
+              two: { command: ship, unattended: true }
         """
 
 
@@ -2948,8 +2949,8 @@ def test_a_leaf_env_reaches_its_own_env_param():
     doc, _ = _rendered_with_pick("""
         ci:
           test:
-            commands:
-              pick: { task: pick, unattended: true, ci: { env: { WHICH: "a" }, params: { target: { env: WHICH } } } }
+            tasks:
+              pick: { command: pick, unattended: true, ci: { env: { WHICH: "a" }, params: { target: { env: WHICH } } } }
         """)
     assert _runs(doc) == ['test pick -- "$WHICH"']
 
@@ -2958,8 +2959,8 @@ def _ci_leaf(ci: str):
     return _load(f"""
         ci:
           test:
-            commands:
-              one: {{ task: ship, unattended: true, ci: {ci} }}
+            tasks:
+              one: {{ command: ship, unattended: true, ci: {ci} }}
         """)
 
 
@@ -2993,8 +2994,8 @@ def test_a_gate_member_with_routes_is_refused():
     loaded = _load("""
         ci:
           test:
-            commands:
-              lab: { task: ship, unattended: true, ci: { routes: [container] } }
+            tasks:
+              lab: { command: ship, unattended: true, ci: { routes: [container] } }
               gated: { depends_on: [lab], help: "Gated.", ci: { gate: { label: lab } } }
         """)
     with pytest.raises(ValueError, match=r"declares `ci: routes:` - the gate's file decides when and where it runs"):
@@ -3006,8 +3007,8 @@ def test_routes_or_env_on_a_push_leaf_of_a_handwritten_ci_is_refused(tmp_path, m
     body = f"""
         ci:
           build:
-            commands:
-              one: {{ task: ship, unattended: true, ci: {{ {key} }} }}
+            tasks:
+              one: {{ command: ship, unattended: true, ci: {{ {key} }} }}
         """ + _DECLARED_CI
     _product(tmp_path, monkeypatch, body)
     with pytest.raises(ValueError, match=r"`ci: (routes|env):` and has no `cadence:`.*the key would do nothing"):
@@ -3021,8 +3022,8 @@ def test_an_aggregates_matrix_job_hands_a_member_its_token_and_literal_env():
     """A member of an aggregate's matrix job (si#993) is built by `_leaf_step` like every other leaf step, so its
     `token: github` (si#1017) and its `ci: env:` literals (si#1018) reach its own step there too."""
     body = (_CHAIN % ', ci: { platforms: [linux-x64] }').replace(
-        "compile: { task: ship, unattended: true }",
-        'compile: { task: ship, unattended: true, token: github, ci: { env: { K: "v" } } }')
+        "compile: { command: ship, unattended: true }",
+        'compile: { command: ship, unattended: true, token: github, ci: { env: { K: "v" } } }')
     doc, _ = _rendered(body)
     steps = doc["jobs"]["build-chain-platforms"]["steps"]
     (compile_,) = [step for step in steps if str(step.get("run", "")).endswith("build compile")]
@@ -3037,14 +3038,14 @@ _ROUTE_CHAIN = """
         ci:
           prepare: [support install]
           build:
-            commands:
-              fetch: { task: ship, unattended: true }
-              compile: { task: ship, unattended: true }
-              package: { task: ship, unattended: true }
+            tasks:
+              fetch: { command: ship, unattended: true }
+              compile: { command: ship, unattended: true }
+              package: { command: ship, unattended: true }
               chain: { depends_on: [fetch, compile, package], help: "The chain."%s }
           test:
-            commands:
-              unit: { task: ship, unattended: true }
+            tasks:
+              unit: { command: ship, unattended: true }
         """
 
 
@@ -3149,8 +3150,8 @@ def test_a_member_of_a_route_aggregate_setting_the_route_is_refused():
     """A member's own `ci: env:` is its step's, and a step's env wins over its job's: DELIVERY_ROUTE there would run
     that member on one route in every cell of its aggregate."""
     loaded = _load((_CHAIN % ", ci: { routes: [venv, container] }").replace(
-        "compile: { task: ship, unattended: true }",
-        "compile: { task: ship, unattended: true, ci: { env: { DELIVERY_ROUTE: venv } } }"))
+        "compile: { command: ship, unattended: true }",
+        "compile: { command: ship, unattended: true, ci: { env: { DELIVERY_ROUTE: venv } } }"))
     with pytest.raises(ValueError, match=r"'build compile' is a member of `build chain`, which declares "
                                          r"`ci: routes:`, and sets DELIVERY_ROUTE in `ci: env:`"):
         cipipeline.chains(loaded)
@@ -3158,7 +3159,7 @@ def test_a_member_of_a_route_aggregate_setting_the_route_is_refused():
 
 def test_a_member_of_a_route_aggregate_with_routes_of_its_own_is_refused():
     loaded = _load((_CHAIN % ", ci: { routes: [container] }").replace(
-        "compile: { task: ship, unattended: true }", "compile: { task: ship, unattended: true, ci: { routes: [venv] } }"))
+        "compile: { command: ship, unattended: true }", "compile: { command: ship, unattended: true, ci: { routes: [venv] } }"))
     with pytest.raises(ValueError, match=r"'build compile' is a member of `build chain`.*declares `ci: routes:` - "
                                          r"the aggregate's matrix job decides"):
         cipipeline.chains(loaded)
@@ -3168,11 +3169,11 @@ def test_a_route_aggregate_in_a_gate_is_refused():
     loaded = _load("""
         ci:
           build:
-            commands:
-              fetch: { task: ship, unattended: true }
+            tasks:
+              fetch: { command: ship, unattended: true }
               chain: { depends_on: [fetch], help: "The chain.", ci: { routes: [container] } }
           test:
-            commands:
+            tasks:
               lab: { depends_on: [build chain], help: "Lab.", ci: { gate: { label: lab } } }
         """)
     with pytest.raises(ValueError, match=r"'build chain' is a member of the gate of `test lab`, and declares "
@@ -3185,11 +3186,11 @@ def test_a_route_aggregate_in_a_gate_is_refused():
 _GHCR_PINNED = """
         ci:
           test:
-            commands:
-              one: { task: ship, unattended: true }
-              model: { task: "test:model", unattended: true, with: { image: "%s" } }
-              suite: { task: ship, unattended: true, ci: { python: ["3.13"] } }
-              routed: { task: ship, unattended: true, ci: { routes: [venv, container] } }
+            tasks:
+              one: { command: ship, unattended: true }
+              model: { command: "test:model", unattended: true, with: { image: "%s" } }
+              suite: { command: ship, unattended: true, ci: { python: ["3.13"] } }
+              routed: { command: ship, unattended: true, ci: { routes: [venv, container] } }
         """
 
 
@@ -3247,13 +3248,13 @@ def test_no_ghcr_pin_no_login_and_no_packages_scope(tmp_path, monkeypatch, image
 _GATE_IMAGE = """
         ci:
           build:
-            commands:
-              gate-image: { task: "build:image", produces: { image: img }, with: { tag: "0.1.0" }, unattended: true }
+            tasks:
+              gate-image: { command: "build:image", produces: { image: img }, with: { tag: "0.1.0" }, unattended: true }
           test:
-            commands:
-              lint: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/img:0.1.0" } }
-              model: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v1" } }
-              alone: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/img:0.1.0" },
+            tasks:
+              lint: { command: "test:model", unattended: true, with: { image: "ghcr.io/o/img:0.1.0" } }
+              model: { command: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v1" } }
+              alone: { command: "test:model", unattended: true, with: { image: "ghcr.io/o/img:0.1.0" },
                        ci: { python: ["3.13"] } }
         """
 
@@ -3278,14 +3279,14 @@ def test_an_image_a_ci_prepare_aggregate_builds_is_not_probed(tmp_path, monkeypa
         ci:
           prepare: [build toolchain]
           build:
-            commands:
+            tasks:
               toolchain: { depends_on: [toolchain-image], help: "Toolchain." }
-              toolchain-image: { task: "build:image", produces: { image: img }, with: { tag: "25" },
+              toolchain-image: { command: "build:image", produces: { image: img }, with: { tag: "25" },
                                  ci: { skip: "a preparation" } }
           test:
-            commands:
-              lint: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/img:25" } }
-              model: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v1" } }
+            tasks:
+              lint: { command: "test:model", unattended: true, with: { image: "ghcr.io/o/img:25" } }
+              model: { command: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v1" } }
         """)
 
     push, _ = files[_CI_PATH]
@@ -3298,11 +3299,11 @@ def test_a_job_that_pulls_only_what_it_builds_gets_no_login(tmp_path, monkeypatc
     files = _generated(tmp_path, monkeypatch, """
         ci:
           build:
-            commands:
-              gate-image: { task: "build:image", produces: { image: img }, with: { tag: "0.1.0" }, unattended: true }
+            tasks:
+              gate-image: { command: "build:image", produces: { image: img }, with: { tag: "0.1.0" }, unattended: true }
           test:
-            commands:
-              lint: { task: "test:model", unattended: true, with: { image: "GHCR.IO/o/img:0.1.0" } }
+            tasks:
+              lint: { command: "test:model", unattended: true, with: { image: "GHCR.IO/o/img:0.1.0" } }
         """)
 
     push, text = files[_CI_PATH]
@@ -3319,11 +3320,11 @@ def test_a_built_image_of_another_tag_or_of_no_constant_tag_is_still_probed(tmp_
     files = _generated(tmp_path, monkeypatch, f"""
         ci:
           build:
-            commands:
-              gate-image: {{ task: "build:image", produces: {{ image: img }}{with_tag}, unattended: true }}
+            tasks:
+              gate-image: {{ command: "build:image", produces: {{ image: img }}{with_tag}, unattended: true }}
           test:
-            commands:
-              lint: {{ task: "test:model", unattended: true, with: {{ image: "{pinned}" }} }}
+            tasks:
+              lint: {{ command: "test:model", unattended: true, with: {{ image: "{pinned}" }} }}
         """)
 
     push, _ = files[_CI_PATH]
@@ -3338,15 +3339,15 @@ _FIRN_SHAPED = """
         ci:
           {prepare}
           build:
-            commands:
+            tasks:
               toolchain: {{ depends_on: [toolchain-image], help: "Toolchain." }}
-              toolchain-image: {{ task: "build:image", produces: {{ image: img }}, with: {{ tag: "25" }},
+              toolchain-image: {{ command: "build:image", produces: {{ image: img }}, with: {{ tag: "25" }},
                                  ci: {{ skip: "a preparation" }} }}
           test:
-            commands:
-              all: {{ task: "test:model", unattended: true, with: {{ image: "ghcr.io/o/img:25" }} }}
-              host-a: {{ task: ship, unattended: true }}
-              host-b: {{ task: ship, unattended: true }}
+            tasks:
+              all: {{ command: "test:model", unattended: true, with: {{ image: "ghcr.io/o/img:25" }} }}
+              host-a: {{ command: ship, unattended: true }}
+              host-b: {{ command: ship, unattended: true }}
               native-macos: {{ depends_on: [host-a, host-b], stop_on_failure: true, help: "Native.",
                               ci: {{ cadence: manual, runner: github-macos-arm64 }} }}
               native-windows: {{ depends_on: [host-a, host-b], stop_on_failure: true, help: "Native.",
@@ -3384,11 +3385,11 @@ def test_a_platforms_cell_asks_only_for_the_images_its_leaf_names(tmp_path, monk
     files = _generated(tmp_path, monkeypatch, """
         ci:
           test:
-            commands:
-              model: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v1" } }
-              named: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/img:25" },
+            tasks:
+              model: { command: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v1" } }
+              named: { command: "test:model", unattended: true, with: { image: "ghcr.io/o/img:25" },
                        ci: { platforms: [linux-x64] } }
-              bare: { task: ship, unattended: true, ci: { platforms: [linux-x64, macos-arm64] } }
+              bare: { command: ship, unattended: true, ci: { platforms: [linux-x64, macos-arm64] } }
         """)
 
     push, _ = files[_CI_PATH]
@@ -3413,11 +3414,11 @@ def test_the_pins_are_each_image_once_and_sorted():
     loaded = _load("""
         ci:
           test:
-            commands:
-              b: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v2" } }
-              a: { task: "test:model", unattended: true, with: { image: "GHCR.io/o/firn:v1" } }
-              c: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v2" } }
-              d: { task: "test:model", unattended: true, with: { image: "quay.io/o/firn:v2" } }
+            tasks:
+              b: { command: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v2" } }
+              a: { command: "test:model", unattended: true, with: { image: "GHCR.io/o/firn:v1" } }
+              c: { command: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v2" } }
+              d: { command: "test:model", unattended: true, with: { image: "quay.io/o/firn:v2" } }
         """)
     assert cipipeline.registry_pins(loaded) == ("GHCR.io/o/firn:v1", "ghcr.io/o/firn:v2")
 

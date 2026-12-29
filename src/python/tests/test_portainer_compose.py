@@ -13,7 +13,7 @@ COMPOSE = 'services:\n  app:\n    image: "registry.example.org/shop:${SIMPLON_VE
 
 
 def _document(**environment) -> dict:
-    return {"product": "shop", "carriers": {"box": {"portainer": {"url_from": "BOX"}}},
+    return {"product": "shop", "words": 2, "carriers": {"box": {"portainer": {"url_from": "BOX"}}},
             "cd": {"default": "prod", "environments": {"prod": {
                 "backend": "portainer", "carrier": "box", "stack": "shop", "compose": "deploy/compose.yml", **environment}}}}
 
@@ -189,7 +189,7 @@ def test_a_container_that_ended_with_an_error_is_named(product, calls, monkeypat
 def test_the_logs_of_an_ended_container_are_named_by_the_command_a_user_types(product, calls, monkeypatch):
     # arrange
     document = _document()
-    document["cd"]["monitor"] = {"commands": {"logs": {"task": "monitor:collect-logs"}}}
+    document["cd"]["monitor"] = {"tasks": {"logs": {"command": "monitor:collect-logs"}}}
     env = product(document)
     monkeypatch.setattr(portainer, "_docker_json", lambda *_: [{"Names": ["/shop-app-1"], "State": "dead", "Status": "Dead"}])
     warned: list[str] = []

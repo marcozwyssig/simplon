@@ -166,8 +166,8 @@ Port typeOf firn.core.Class extends simplon.pipeline.Keyed {
   }
 }
 
-// A task's `key` is its coordinate, and a task without one is firn's E004 (si#400 part 4, decision 4): two
-// tasks on one coordinate, or one on none, could not be told apart. A diagnosis, and it binds the catalogue too.
+// A command's `key` is its coordinate, and a command without one is firn's E004 (si#400 part 4, decision 4): two
+// commands on one coordinate, or one on none, could not be told apart. A diagnosis, and it binds the catalogue too.
 CommandBase typeOf firn.core.Class extends simplon.pipeline.Keyed {
   allowRoot = true
   property body typeOf firn.core.Attribute {
@@ -186,11 +186,11 @@ CommandBase typeOf firn.core.Class extends simplon.pipeline.Keyed {
   }
 }
 
-// A task the PLATFORM offers (si#344 C.1): a catalogue coordinate in `key`, its body in `body`. Its own
+// A command the PLATFORM offers (si#344 C.1): a catalogue coordinate in `key`, its body in `body`. Its own
 // class, because every product model declares plain CommandBases in the same firn project (`support manifest
-// model`), and a template over `CommandBase` would gather theirs too. Since si#400 4a it holds every catalogue task, ported or not.
+// model`), and a template over `CommandBase` would gather theirs too. Since si#400 4a it holds every catalogue command, ported or not.
 //
-// si#561: what catalogue.yaml's `tasks:` says of a task beyond its coordinate, its body and its ports, so firn
+// si#561: what catalogue.yaml's `commands:` says of a command beyond its coordinate, its body and its ports, so firn
 // generates that section from here. `help` and `unattended` are on every task (`unattended` is false, true, or
 // absent - and absent is refused at load, so it is 1..1 here); the other three are written only where they are
 // true or set. `params` is the task's `params:`, one CommandParam per parameter presented.
@@ -259,7 +259,7 @@ Command typeOf firn.core.Class extends simplon.pipeline.CommandBase {
   }
 }
 
-// One token scope of a catalogue task (si#916): `packages`, `write`, and why the task needs it. Its own class and
+// One token scope of a catalogue command (si#916): `packages`, `write`, and why the command needs it. Its own class and
 // not `simplon.workflow.Permission`: this package is loaded without the workflow package (the manifest check and
 // the firn pipeline fixtures read it alone).
 CommandPermission typeOf firn.core.Class extends firn.core.NamedResource {
@@ -315,8 +315,8 @@ CommandParam typeOf firn.core.Class extends firn.core.NamedResource {
   }
 }
 
-// A task the PRODUCT declares, one entry of the manifest's `tasks:` (si#1219): the body and the ports of CommandBase, `body`
-// written as `impl:`, and what a command inherits from its task. A Command says more and needs more, so this is
+// A command the PRODUCT declares, one entry of the manifest's `commands:` (si#1219): the body and the ports of CommandBase,
+// `body` written as `impl:`, and what a task inherits from its command. A Command says more and needs more, so this is
 // a class beside it. Its name is its key, so `key` is needed only where firn cannot spell the name.
 ProductCommand typeOf firn.core.Class extends simplon.pipeline.CommandBase {
   allowRoot = true
@@ -412,9 +412,9 @@ CatalogueGroup typeOf firn.core.Class extends firn.core.NamedResource {
   }
 }
 
-// A command the catalogue PLACES in every product's tree (si#561): its name is the command word with `_` for
-// `-` (as a kind's is: firn v0.2.0, which a product may still pin, refuses a `-` in a name), `task` the
-// catalogue task it runs, `params` the presentation it adds.
+// A task the catalogue PLACES in every product's tree (si#561): its name is the word a person types with `_` for
+// `-` (as a kind's is: firn v0.2.0, which a product may still pin, refuses a `-` in a name), `command` the
+// catalogue command it runs, `params` the presentation it adds.
 PlacedTask typeOf firn.core.Class extends firn.core.NamedResource {
   property command typeOf firn.core.Association {
     range = simplon.pipeline.Command
@@ -428,8 +428,8 @@ PlacedTask typeOf firn.core.Class extends firn.core.NamedResource {
   }
 }
 
-// A command of the tree (si#400 4d). THE PROPERTIES ARE THE MANIFEST'S KEYS (si#1021): every key the loader reads on
-// a command (`_CommandSpecModel`) is a property of this class or of one of its kinds, spelt as the manifest writes
+// A task of the tree (si#400 4d). THE PROPERTIES ARE THE MANIFEST'S KEYS (si#1021): every key the loader reads on
+// a task (`_CommandSpecModel`) is a property of this class or of one of its kinds, spelt as the manifest writes
 // it, and src/python/tests/test_firn_manifest_coverage.py is red on a key with none. `help`, `hidden`, `unattended` and
 // `ci` are every kind's; a key only one kind may carry is that kind's.
 TaskBase typeOf firn.core.Class extends simplon.pipeline.Keyed {

@@ -1,6 +1,7 @@
 # An operator's repository as it was before si#1419: each site is an environment of its own, `<environment>-<site>`,
 # and what belongs to the stack stands there again. Every name is invented; `sites.yaml` says the same with `sites:`.
 product: depot
+words: 2
 artifacts:
   app: { kind: image, registry: ghcr.io/example, repository: depot }
 deploy:
@@ -36,15 +37,15 @@ cd:
       secret: [DEPOT_PASSWORD]
       directories: [{ path: "${DEPOT_DATA}/db", owner: "70:70", mode: "0700" }]
   deploy:
-    commands:
-      up: { task: "deploy:up" }
-      down: { task: "deploy:down" }
-      version: { task: "deploy:version" }
+    tasks:
+      up: { command: "deploy:up" }
+      down: { command: "deploy:down" }
+      version: { command: "deploy:version" }
 support:
-  commands:
-    environments: { task: "support:environments" }
-    completion: { task: "support:completion" }
-    workflows: { task: "support:workflows" }
+  tasks:
+    environments: { command: "support:environments" }
+    completion: { command: "support:completion" }
+    workflows: { command: "support:workflows" }
 workflows:
   rollout:
     file: rollout.yml

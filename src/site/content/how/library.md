@@ -27,6 +27,7 @@ for it, and the `compose:` of the environment.
 
 ```yaml
 product: shop
+words: 2
 deploy: { kind: server, source: { artifacts: app } }
 artifacts:
   app: { kind: image, registry: ghcr.io/example, repository: shop, dockerfile: Dockerfile, context: . }
@@ -41,10 +42,10 @@ carriers:
   box: { portainer: { url_from: BOX } }     # BOX_URL, BOX_TOKEN
 ci:
   build:
-    commands:
-      image: { task: "build:image", produces: { image: app } }
+    tasks:
+      image: { command: "build:image", produces: { image: app } }
       library:
-        task: "build:library"
+        command: "build:library"
         produces: { library: shop-library }
         with:
           environments: [prod]
@@ -53,20 +54,20 @@ ci:
             - SHOP_DATA the folder on the host that holds the orders
             - SHOP_PASSWORD the password of the database
   test:
-    commands:
-      image: { task: "test:image", consumes: { image: app }, produces: { test-result: app-check } }
+    tasks:
+      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-check } }
       library:
-        task: "test:directory"
+        command: "test:directory"
         consumes: { directory: shop-library }
         produces: { test-result: library-check }
   release:
-    commands:
-      check: { task: "release:check" }
-      notes: { task: "release:notes", produces: { release-notes: notes } }
-      image-push: { task: "release:image", consumes: { image: app, evidence: [app-check] } }
-      library-push: { task: "release:library", consumes: { directory: shop-library, evidence: [library-check] } }
-      tag: { task: "release:tag", consumes: { release-notes: notes }, produces: { tag: tag } }
-      gh-publish: { task: "release:github-publish", produces: { github-release: gh } }
+    tasks:
+      check: { command: "release:check" }
+      notes: { command: "release:notes", produces: { release-notes: notes } }
+      image-push: { command: "release:image", consumes: { image: app, evidence: [app-check] } }
+      library-push: { command: "release:library", consumes: { directory: shop-library, evidence: [library-check] } }
+      tag: { command: "release:tag", consumes: { release-notes: notes }, produces: { tag: tag } }
+      gh-publish: { command: "release:github-publish", produces: { github-release: gh } }
       all:
         depends_on: [check, notes, build image, test image, build library, test library, image-push, library-push, tag,
                      gh-publish]
@@ -84,8 +85,8 @@ cd:
       compose: deploy/compose.yml     # sent by the kernel, no repository for Portainer to clone
       required: [SHOP_NAME, SHOP_DATA, SHOP_PASSWORD]
       secret: [SHOP_PASSWORD]
-  deploy: { commands: { up: { task: "deploy:up" }, down: { task: "deploy:down" } } }
-  monitor: { commands: { status: { task: "monitor:status" } } }
+  deploy: { tasks: { up: { command: "deploy:up" }, down: { command: "deploy:down" } } }
+  monitor: { tasks: { status: { command: "monitor:status" } } }
 ```
 
 And its `deploy/compose.yml`:

@@ -91,7 +91,7 @@ def _recorded(tmp_path, gate: str, rc: int = 0) -> None:
 
 def _product(monkeypatch, tmp_path, gates: str):
     (tmp_path / "demo.yaml").write_text(
-        f"suites:\n  reports: {REPORTS}\n  gates:\n{textwrap.indent(gates, '    ')}", encoding="utf-8")
+        f"words: 2\nsuites:\n  reports: {REPORTS}\n  gates:\n{textwrap.indent(gates, '    ')}", encoding="utf-8")
     monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     # si#1112: a derived workflow's step sets it; a test that wants check runs sets it itself.
@@ -318,8 +318,8 @@ def test_a_mark_pinned_with_with_reaches_the_body_through_the_generated_command(
     _real_junit(tmp_path, "system.xml", GREEN)
     manifest = manifest_mod.load(
         f"product: demo\n{(tmp_path / 'demo.yaml').read_text(encoding='utf-8')}\n"
-        "ci:\n  test:\n    commands:\n"
-        "      failures: { task: \"test:failures\", with: { not_started: \"#1935: suite budget\" } }\n",
+        "ci:\n  test:\n    tasks:\n"
+        "      failures: { command: \"test:failures\", with: { not_started: \"#1935: suite budget\" } }\n",
         catalogue=catalogue_mod.load())
     path = tmp_path / "_generated_cli.py"
     path.write_text(taskgen.render(manifest, source="demo.yaml", product="demo"), encoding="utf-8")

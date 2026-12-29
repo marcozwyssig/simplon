@@ -16,7 +16,7 @@ def _registered_context(monkeypatch, tmp_path):
     monkeypatch.setattr(context, "_current",
                         ProductContext("sample", tmp_path / "repo", tmp_path / "sample.yaml"))
     # si#525: `support install` now reads the manifest for the `claude` toolchain, so it has to exist
-    (tmp_path / "sample.yaml").write_text("product: sample\n", encoding="utf-8")
+    (tmp_path / "sample.yaml").write_text("product: sample\nwords: 2\n", encoding="utf-8")
 
 
 def test_it_provisions_oras(monkeypatch):
@@ -54,8 +54,8 @@ from simplon.tasks import claudeplugins, profiles  # noqa: E402
 
 def _declare(tmp_path, *names):
     lines = "".join(f"  - {name}\n" for name in names)
-    (tmp_path / "sample.yaml").write_text(f"product: sample\ntoolchains:\n{lines}" if names
-                                          else "product: sample\n", encoding="utf-8")
+    (tmp_path / "sample.yaml").write_text(f"product: sample\nwords: 2\ntoolchains:\n{lines}" if names
+                                          else "product: sample\nwords: 2\n", encoding="utf-8")
 
 
 @pytest.fixture
@@ -169,7 +169,7 @@ def test_github_plugin_requires_gh():
 def test_an_unreadable_manifest_is_reported_and_the_other_gates_still_run(gates, tmp_path):
     # arrange: final review - manifest_data() raises RuntimeError, not ValueError, on broken YAML
     order, _ = gates
-    (tmp_path / "sample.yaml").write_text("product: sample\ntoolchains: [gh\n", encoding="utf-8")
+    (tmp_path / "sample.yaml").write_text("product: sample\nwords: 2\ntoolchains: [gh\n", encoding="utf-8")
 
     # act
     rc = hosttools.install()
@@ -186,7 +186,7 @@ from simplon.adapters import hostinstall  # noqa: E402
 
 def _declare_extensions(tmp_path, toolchains, extensions):
     (tmp_path / "sample.yaml").write_text(yaml.safe_dump(
-        {"product": "sample", "toolchains": list(toolchains), "gh": {"extensions": list(extensions)}}),
+        {"product": "sample", "words": 2, "toolchains": list(toolchains), "gh": {"extensions": list(extensions)}}),
         encoding="utf-8")
 
 
@@ -410,9 +410,9 @@ FIRN_TAG = "v0.19.0"
 
 
 def _declare_firn(tmp_path, toolchains=("firn",), image=f"ghcr.io/marcozwyssig/firn:{FIRN_TAG}"):
-    manifest = {"product": "sample", "toolchains": list(toolchains),
-                "ci": {"build": {"commands": {"model": {"task": "build:model", "with": {"image": image}}}}}}
-    (tmp_path / "sample.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
+    manifest = {"product": "sample", "words": 2, "toolchains": list(toolchains),
+                "ci": {"build": {"tasks": {"model": {"command": "build:model", "with": {"image": image}}}}}}
+    (tmp_path / "sample.yaml").write_text(yaml.safe_dump({"words": 2, **manifest}), encoding="utf-8")
     # si#930: no firn-workspace.toml, so the model command's folder is read for a `[java] registry`; it holds
     # no firn.toml at all here, as simplon's own root does not, and that is "no project", not "could not tell"
     (tmp_path / "repo").mkdir(exist_ok=True)
@@ -965,10 +965,10 @@ from simplon.adapters import nodetool, uvtool  # noqa: E402
 
 
 def _declare_node(tmp_path, toolchains, node=None):
-    data = {"product": "sample", "toolchains": list(toolchains)}
+    data = {"product": "sample", "words": 2, "toolchains": list(toolchains)}
     if node is not None:
         data["node"] = node
-    (tmp_path / "sample.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
+    (tmp_path / "sample.yaml").write_text(yaml.safe_dump({"words": 2, **data}), encoding="utf-8")
 
 
 @pytest.fixture
@@ -1131,8 +1131,8 @@ from simplon.adapters import systempackages  # noqa: E402
 
 
 def _declare_system_packages(tmp_path, toolchains, section):
-    data = {"product": "sample", "toolchains": list(toolchains), "system_packages": section}
-    (tmp_path / "sample.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
+    data = {"product": "sample", "words": 2, "toolchains": list(toolchains), "system_packages": section}
+    (tmp_path / "sample.yaml").write_text(yaml.safe_dump({"words": 2, **data}), encoding="utf-8")
 
 
 @pytest.fixture

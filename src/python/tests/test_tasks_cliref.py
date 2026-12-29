@@ -52,16 +52,16 @@ groups:
     groups:
       git:
         help: "Version-control helpers."
-        commands:
+        tasks:
           commit:
-            task: "vcs:commit"
+            command: "vcs:commit"
             params:
               message: { help: "commit message", argument: true }
           prune-branches:
-            task: "vcs:prune-branches"
+            command: "vcs:prune-branches"
             params:
               dry_run: { help: "preview only", short: "-n" }
-tasks:
+commands:
   vcs:commit:
     impl: "cliref_impls:commit"
     help: "git add -A + git commit -m."
@@ -78,16 +78,17 @@ tasks:
 
 _MANIFEST = """
 product: sample
+words: 2
 ci:
   build:
-    commands:
-      wheel: { task: "wheel" }
+    tasks:
+      wheel: { command: "wheel" }
 cd:
   default: dev
   deploy:
-    commands:
-      up: { task: "up" }
-tasks:
+    tasks:
+      up: { command: "up" }
+commands:
   wheel:
     impl: "cliref_impls:wheel"
     help: "Build the wheel."
@@ -216,7 +217,7 @@ def test_a_hidden_flat_alias_is_documented_as_a_second_spelling_and_not_as_a_sec
 
 def test_a_command_the_manifest_hides_stays_out_of_the_reference(impls):
     # arrange: `hidden: true` is a declaration that the command is not part of the surface
-    text = _MANIFEST.replace('up: { task: "up" }', 'up: { task: "up", hidden: true }')
+    text = _MANIFEST.replace('up: { command: "up" }', 'up: { command: "up", hidden: true }')
 
     # act
     root, mf = _built(manifest_text=text)
@@ -231,17 +232,18 @@ def test_a_group_that_runs_without_a_subcommand_is_documented_as_a_command_too(i
     # arrange: a multi-member group whose name is one of its members runs that member on the bare token
     text = """
 product: sample
-tasks:
+words: 2
+commands:
   build: { impl: "cliref_impls:wheel", help: "Run the build pipeline." }
   docs: { impl: "cliref_impls:site", help: "Render the docs." }
 
 ci:
   build:
-    commands:
-      build: { task: "build" }
-      docs: { task: "docs" }
+    tasks:
+      build: { command: "build" }
+      docs: { command: "docs" }
 """
-    root, mf = _built(manifest_text=text, catalogue_text="tasks: {}\n")
+    root, mf = _built(manifest_text=text, catalogue_text="commands: {}\n")
 
     # act
     paths = [entry.path for entry in _entries(root, mf)]
@@ -268,26 +270,27 @@ def test_the_env_first_distinction_comes_from_the_taxonomy_and_not_from_a_help_p
 
 _FLAT = """
 product: sample
-tasks:
+words: 2
+commands:
   package: { impl: "cliref_impls:wheel", help: "Package the artefacts." }
   wheel: { impl: "cliref_impls:up", help: "Build the wheel." }
 
 # a non-phase group under cd: loads only because this manifest is loaded without a catalogue
 cd:
   package:
-    commands:
-      package: { task: "package" }
+    tasks:
+      package: { command: "package" }
 ci:
   build:
-    commands:
-      wheel: { task: "wheel" }
+    tasks:
+      wheel: { command: "wheel" }
 """
 
 
 def test_a_single_member_group_that_collapses_is_never_described_as_a_group(impls):
     # arrange: `is_flat_command_group` - a first-class, documented manifest shape. `sample package` IS the
     # command; there is no `sample package <command>` to type, and claiming one is a lie on the page.
-    root, mf = _built(manifest_text=_FLAT, catalogue_text="tasks: {}\n")
+    root, mf = _built(manifest_text=_FLAT, catalogue_text="commands: {}\n")
     assert mf.taxonomy().is_flat_command_group("package")
 
     # act
@@ -622,7 +625,7 @@ def test_a_command_newly_placed_in_the_catalogue_appears_with_no_hand_editing(im
     # and certainly not the page.
     before = _page(*_built())
     grown = _CATALOGUE.replace("          prune-branches:",
-                               "          push: { task: \"vcs:push\" }\n          prune-branches:")
+                               "          push: { command: \"vcs:push\" }\n          prune-branches:")
 
     # act
     root, mf = _built(catalogue_text=grown)

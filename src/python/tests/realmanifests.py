@@ -135,10 +135,10 @@ def answer_release_rule(product: str, migrated: str) -> str:
     leaf, image = RELEASE_RULE_ANSWERS[product]
     data = yaml.safe_load(migrated)
     result = f"{image}-checked"
-    commands = data["ci"]["test"].setdefault("commands", {})
+    commands = data["ci"]["test"].setdefault("tasks", {})
     assert ADDED_TEST_COMMAND not in commands and result not in data["artifacts"]
-    commands[ADDED_TEST_COMMAND] = {"task": "test:image", "consumes": {"image": image},
+    commands[ADDED_TEST_COMMAND] = {"command": "test:image", "consumes": {"image": image},
                                     "produces": {"test-result": result}}
     data["artifacts"][result] = {"kind": "test-result", "path": f"build/test/{result}.json"}
-    data["ci"]["release"]["commands"][leaf]["consumes"]["evidence"] = [result]
+    data["ci"]["release"]["tasks"][leaf]["consumes"]["evidence"] = [result]
     return yaml.safe_dump(data, sort_keys=False)

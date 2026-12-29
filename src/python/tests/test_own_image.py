@@ -96,11 +96,11 @@ def test_the_declared_dockerfile_and_context_are_on_the_disk():
 def test_both_verbs_are_placed_and_pin_the_one_image(group):
     # arrange / act
     # si#344 C.3 renamed the release leaf `push-image`: an aggregate plans a leaf by a name one group owns
-    command = _manifest()["ci"][group]["commands"][{"build": "image", "release": "push-image"}[group]]
+    command = _manifest()["ci"][group]["tasks"][{"build": "image", "release": "push-image"}[group]]
 
     # assert: the catalogue coordinate, not a body of its own, and the image bound to its port (si#344 C.2),
     # so the command line carries no argument a caller has to remember
-    assert command["task"] == f"{group}:image"
+    assert command["command"] == f"{group}:image"
     assert command[{"build": "produces", "release": "consumes"}[group]]["image"] == IMAGE
     assert "with" not in command
 

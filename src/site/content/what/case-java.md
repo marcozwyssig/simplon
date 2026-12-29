@@ -113,13 +113,13 @@ BUILD SUCCESSFUL in 9s
 The manifest line behind it names a callable, not a tool:
 
 ```yaml
-tasks:
+commands:
   build:   { impl: "orchestrator.gradle:build", help: "Compile and jar the product (gradle, in Docker)." }
 ci:
   build:
-    commands:
-      jar:  { task: build }
-      docs: { task: "docs:render", help: "Render the architecture documentation to HTML and PDF." }
+    tasks:
+      jar:  { command: build }
+      docs: { command: "docs:render", help: "Render the architecture documentation to HTML and PDF." }
 ```
 
 and the callable is a short function that ends in a `docker run`. What is worth reading in it is its

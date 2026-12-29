@@ -55,7 +55,7 @@ def _stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, services: str) -> st
     (tmp_path / "testlab").mkdir()
     (tmp_path / "testlab" / "compose.yaml").write_text(
         f"name: {project}\nservices:{textwrap.indent(services, '')}\nvolumes:\n  data: {{}}\n")
-    (tmp_path / "democtl.yaml").write_text("product: democtl\n")
+    (tmp_path / "democtl.yaml").write_text("product: democtl\nwords: 2\n")
     monkeypatch.setattr(context, "_current", context.ProductContext("democtl", tmp_path, tmp_path / "democtl.yaml"))
     monkeypatch.delenv("DELIVERY_ROUTE", raising=False)
     return project

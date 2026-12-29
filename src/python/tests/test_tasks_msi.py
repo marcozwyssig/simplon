@@ -57,6 +57,7 @@ MSI_BYTES = msi.OLE_SIGNATURE + b"an installer"
 def _manifest(platform: str = WIN, bin_platform: str = WIN, bin_path: str = BIN, wix_sha: str = WIX_SHA) -> str:
     return f"""
 product: demo
+words: 2
 artifacts:
   wix:
     kind: file

@@ -60,21 +60,22 @@ DOWN = ("HAUS_URL", "HAUS_TOKEN")
 def _document(commands: str = "", environments: str = _PROD, carriers: str = _CARRIER) -> dict:
     return yaml.safe_load(f"""\
 product: demo
-tasks:
+words: 2
+commands:
   smoke: {{ impl: "test_deploy_env_derived:smoke", help: "Look." }}
 ci:
   build:
-    commands:
-      smoke: {{ task: smoke }}
+    tasks:
+      smoke: {{ command: smoke }}
 cd:
   default: dev
   environments:
     dev: {{ backend: local }}
 {environments}
   deploy:
-    commands:
-      rollout: {{ task: "deploy:up" }}
-      teardown: {{ task: "deploy:down" }}
+    tasks:
+      rollout: {{ command: "deploy:up" }}
+      teardown: {{ command: "deploy:down" }}
 {commands}
 {carriers}""")
 
@@ -184,7 +185,7 @@ def test_the_launchers_list_carries_the_derived_names():
 def test_a_manifest_that_binds_no_deploy_task_derives_nothing_for_its_launcher():
     # arrange: the same carrier and environment, and no command bound to deploy:up or deploy:down
     document = _document()
-    document["cd"]["deploy"]["commands"] = {"status": {"task": "toolchain:run"}}
+    document["cd"]["deploy"]["tasks"] = {"status": {"command": "toolchain:run"}}
 
     # act / assert
     assert launcherenv.declared(document, derive=lambda task: deploy.variables_read(document, task)) == ()
@@ -208,11 +209,11 @@ def _rendered(tmp_path, carriers: str = _CARRIER, prod: str = _PROD):
     path = root / "democtl.yaml"
     text = path.read_text(encoding="utf-8")
     environments = "    dev: { backend: local, description: \"Local development environment (the default).\" }\n"
-    commands = "      up:   { task: up }\n"
+    commands = "      up:   { command: up }\n"
     assert text.count(environments) == 1 and text.count(commands) == 1
     text = (text.replace(environments, environments + prod)
-                .replace(commands, commands + "      rollout: { task: \"deploy:up\" }\n"
-                                              "      teardown: { task: \"deploy:down\" }\n")
+                .replace(commands, commands + "      rollout: { command: \"deploy:up\" }\n"
+                                              "      teardown: { command: \"deploy:down\" }\n")
             + carriers)
     path.write_text(text, encoding="utf-8")
     assert bootstrap.main(["init", "democtl", "--dir", str(root), "--launchers-only"]) == 0

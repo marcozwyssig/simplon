@@ -17,6 +17,7 @@ _DIGEST = "a" * 64
 
 _MANIFEST = f"""
 product: demo
+words: 2
 artifacts:
   ext:
     kind: vsix

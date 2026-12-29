@@ -778,11 +778,8 @@ def _manifest_migrate(args: list[str]) -> int:
     candidates = [p for p in sorted(Path.cwd().glob("*.yaml"))
                   if re.search(r"(?m)^product:", p.read_text(encoding="utf-8", errors="replace"))]
     if not candidates and modelfiles.model_files(Path.cwd()):
-        # si#1346: "found no *.yaml" would read as a broken checkout.
-        print(f"simplon manifest migrate: nothing to migrate - the manifest here is the firn model below "
-              f"{modelfiles.PROJECT_DIR}/, and this command rewrites the older forms of a YAML manifest",
-              file=sys.stderr)
-        return 2
+        from simplon.tasks import migratefirn
+        return migratefirn.migrate(Path.cwd())
     if len(candidates) != 1:
         print(f"simplon manifest migrate: name the manifest - found "
               f"{', '.join(p.name for p in candidates) or 'no *.yaml with a top-level product:'} here",

@@ -436,10 +436,10 @@ def _task_of(step: workflowschema.Step) -> str:
 def _hands_newest(step: workflowschema.Step) -> bool:
     """Whether `step` publishes a versioned thing beside a pointer (`HANDS_NEWEST`): a task that takes
     `also:` only with it."""
-    command = step.task
-    if not isinstance(command, Task) or command.command not in HANDS_NEWEST:
+    task = step.task
+    if not isinstance(task, Task) or task.command not in HANDS_NEWEST:
         return False
-    return command.command not in release_task.TAKES_ALSO or bool(command.with_.get("also"))
+    return task.command not in release_task.TAKES_ALSO or bool(task.with_.get("also"))
 
 
 def _moves_latest(step: workflowschema.Step) -> bool:
@@ -2068,9 +2068,9 @@ def _refuse_what_cannot_move(manifest: Manifest, data: Mapping[str, object], pla
     artifacts = artifactsection.declared(data)
     parted = {name for on in natives.values() for leaf, _ in on if leaf.spec.command == "build:image"
               for name in leaf.spec.produces.get("image", ())}
-    for line, command in planned:
-        for name in command.consumes.get("image", ()):
-            if command.command == PUBLISHER_AND_PORT[0] and name in parted and not command.consumes.get("archive"):
+    for line, task in planned:
+        for name in task.consumes.get("image", ()):
+            if task.command == PUBLISHER_AND_PORT[0] and name in parted and not task.consumes.get("archive"):
                 raise ValueError(
                     f"{where} declares `ci: native: [{', '.join(natives)}]`, and '{line}' publishes '{name}' without "
                     f"`archive:`, so it would build every platform again on its own machine, emulated. Bind one `kind: "

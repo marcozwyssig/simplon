@@ -374,7 +374,7 @@ COMMAND = "democtl deploy dev"
 def _product(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manifest: str = "") -> SimpleNamespace:
     """A product rooted at `tmp_path` with `manifest` as its whole manifest, registered for this test only,
     and the stand-in context a body is handed: `command_path` is all it asks of one."""
-    (tmp_path / "democtl.yaml").write_text(manifest or "product: democtl\n")
+    (tmp_path / "democtl.yaml").write_text(manifest or "product: democtl\nwords: 2\n")
     monkeypatch.setattr(context, "_current",
                         context.ProductContext("democtl", tmp_path, tmp_path / "democtl.yaml"))
     monkeypatch.delenv("DELIVERY_ROUTE", raising=False)
@@ -428,6 +428,7 @@ def test_a_malformed_block_is_refused_by_the_body(tmp_path: Path, monkeypatch: p
 
 _MATRIX = """\
 product: democtl
+words: 2
 cd:
   default: dev
   environments:
@@ -614,7 +615,7 @@ servers = {
     "web": {"argv": [sys.executable, "-c", "open(sys.argv[1], 'w')", str(tmp / "started")],
             "prepare": [sys.executable, "-c", prep, str(tmp / "prepare.pid")], "port": 8000},
 }
-(tmp / "democtl.yaml").write_text("product: democtl\\ncd: " + json.dumps(
+(tmp / "democtl.yaml").write_text("product: democtl\\nwords: 2\\ncd: " + json.dumps(
     {"default": "dev", "environments": {"dev": {"backend": "local", "servers": servers}}}) + "\\n")
 context.set_current(context.ProductContext("democtl", tmp, tmp / "democtl.yaml"))
 devservers.ports.free = lambda port: (open(tmp / "freed", "w"), [])[1]
@@ -721,6 +722,7 @@ def test_provided_by_is_the_hint_table() -> None:
 
 _CLI_MANIFEST = """\
 product: democtl
+words: 2
 cd:
   default: dev
   environments:
@@ -734,9 +736,9 @@ cd:
         other:
           argv: [PYTHON, "-c", "print('other ran'); raise SystemExit(9)"]
   deploy:
-    commands:
+    tasks:
       dev:
-        task: "deploy:dev-servers"
+        command: "deploy:dev-servers"
         with: { servers: [web] }
 """
 

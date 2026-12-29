@@ -34,7 +34,7 @@ were really run, and which did not.
 The [Java chapter](../case-java/) walks one delivery loop over a toolchain the kernel has never met, and
 its product pays for that with a task body: `impl: orchestrator.gradle:build`, a function that ends in a
 `docker run`, written by hand because there was nothing else to write. This one walks the same loop with
-**no task body for the build at all**. `compile`, `unit` and `analyse` are `toolchain:run` commands: a
+**no task body for the build at all**. `compile`, `unit` and `analyse` are `toolchain:run` tasks: a
 pinned `mcr.microsoft.com/dotnet/sdk:9.0`, one argv each, and the argv are the kernel's rather than the
 product's.
 
@@ -138,7 +138,7 @@ The declaration behind it names no callable at all:
 
 ```yaml
       compile:
-        task: "toolchain:run"
+        command: "toolchain:run"
         help: "Compile in the containerised toolchain."
         with:
           body:
@@ -343,7 +343,7 @@ command it already has** ([simplon#106](https://github.com/marcozwyssig/simplon/
 declares `command:` - a command in this product's own tree, `build unit` as it is typed - and
 `preamble:` for the build that has to succeed first, and the third row above then stops at the compile
 as `setup-failed` instead of arriving as the same `rc 1` the second row carries. The gate resolves that
-command the way the CLI does, the body its `task:` names with its own `with:` pinned, so the image and
+command the way the CLI does, the body its `command:` names with its own `with:` pinned, so the image and
 the argv stay declared once and the verdict is about the line a person runs.
 
 That shape has been driven, on a C++ product rather than on this one: a real test command in a pinned

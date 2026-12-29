@@ -33,7 +33,7 @@ def _register(monkeypatch, tmp_path, document: dict) -> None:
     test module that runs after this one in the same process.
     """
     path = tmp_path / "sample.yaml"
-    path.write_text(json.dumps(document), encoding="utf-8")   # JSON is YAML, and needs no dumper
+    path.write_text(json.dumps({"words": 2, **document}), encoding="utf-8")   # JSON is YAML, and needs no dumper
     monkeypatch.setattr(context, "_current", ProductContext("sample", tmp_path, path))
 
 

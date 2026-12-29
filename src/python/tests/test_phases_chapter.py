@@ -191,8 +191,8 @@ def _placed_words(cat) -> dict[str, str]:
     found: dict[str, str] = {}
 
     def walk(node: dict, words: tuple[str, ...]) -> None:
-        for name, spec in (node.get("commands") or {}).items():
-            found[spec["task"]] = " ".join((*words, name))
+        for name, spec in (node.get("tasks") or {}).items():
+            found[spec["command"]] = " ".join((*words, name))
         for name, child in (node.get("groups") or {}).items():
             walk(child, (*words, name))
 

@@ -56,6 +56,7 @@ http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Hello).serve_forever()
 
 _MANIFEST = """\
 product: democtl
+words: 2
 artifacts:
   app: {{ kind: image, registry: ghcr.io/example, repository: democtl, dockerfile: Dockerfile, context: "." }}
 deploy:
@@ -74,9 +75,9 @@ cd:
           venv: {{ path: env, requirements: requirements.txt }}
           ready: {{ http: "http://127.0.0.1:{port}/" }}
   deploy:
-    commands:
-      up: {{ task: "deploy:up" }}
-      down: {{ task: "deploy:down" }}
+    tasks:
+      up: {{ command: "deploy:up" }}
+      down: {{ command: "deploy:down" }}
 """
 
 

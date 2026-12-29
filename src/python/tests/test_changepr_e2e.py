@@ -20,7 +20,7 @@ from simplon.manifest import context
 from simplon.tasks import gitops, maven, mavenpin, pinpr
 
 TOKEN = "ghs_not-a-real-token"
-MANIFEST = "product: app\nartifacts:\n  pushed: { kind: pushed, path: build/image.json }\n"
+MANIFEST = "product: app\nwords: 2\nartifacts:\n  pushed: { kind: pushed, path: build/image.json }\n"
 CATALOG = b"""# massiv = "0.1.0" stays in this comment\r
 [versions]\r
 other = "0.1.0"   # not this one\r

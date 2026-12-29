@@ -9,19 +9,20 @@ from simplon.manifest import load as manifest_mod
 
 _PRODUCT = """
 product: app
+words: 2
 artifacts:
   app: { kind: image, registry: ghcr.io/owner, repository: app, tag: "1", dockerfile: Dockerfile }
   site: { kind: directory, path: build/site, media_type: application/zip, registry: ghcr.io/owner, repository: s, tag: a }
   checked: { kind: test-result, path: build/test/u.json }
-tasks:
+commands:
   probe: { impl: "simplon.test_impls:nullary", help: probe, input: { it: { accepts: %(kind)s } }, output: { res: { accepts: test-result } } }
 ci:
   test:
-    commands:
-      it: { task: probe, consumes: { it: %(name)s }, produces: { res: checked } }
+    tasks:
+      it: { command: probe, consumes: { it: %(name)s }, produces: { res: checked } }
   release:
-    commands:
-      push: { task: "release:%(task)s", consumes: { %(kind)s: %(name)s, evidence: [checked] }, with: { also: %(also)s } }
+    tasks:
+      push: { command: "release:%(task)s", consumes: { %(kind)s: %(name)s, evidence: [checked] }, with: { also: %(also)s } }
 """
 TASKS = [("image", "image", "app"), ("artifact", "directory", "site")]
 

@@ -51,23 +51,24 @@ PAGE = sitepages.chapter("test-levels.md")
 #: point is that these refusals come from THIS shape - the one a reader copies off the page.
 MANIFEST = textwrap.dedent("""\
     product: cppdemo
-    tasks:
+    words: 2
+    commands:
       gate:   { impl: "simplon.tasks.testrun:gate", help: "Run a level.", passthrough_args: true }
       accept: { impl: "simplon.tasks.testrun:accept_cmd", help: "Run them all.", passthrough_args: true }
     ci:
       build:
-        commands:
+        tasks:
           compile:
-            task: "toolchain:run"
+            command: "toolchain:run"
             with: { image: "silkeh/clang:19", workdir: "/src", argv: ["cmake", "--build", "build"] }
             help: "Compile."
           unit:
-            task: "toolchain:run"
+            command: "toolchain:run"
             with: {IMAGE} workdir: "/src", argv: ["ctest", "--test-dir", "build"] }
             help: "ctest."
       test:
-        commands:
-          accept: { task: accept, help: "Every gate, in order." }
+        tasks:
+          accept: { command: accept, help: "Every gate, in order." }
     """)
 
 

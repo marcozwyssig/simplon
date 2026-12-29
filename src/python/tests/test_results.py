@@ -16,6 +16,7 @@ from simplon.manifest.context import ProductContext
 
 _MANIFEST = """
 product: demo
+words: 2
 artifacts:
   app: { kind: image, registry: ghcr.io/o, repository: app, dockerfile: Dockerfile, context: . }
   checked: { kind: test-result, path: build/test/app.json }

@@ -12,7 +12,8 @@ import yaml
 
 TEXT = """
 product: demo
-tasks:
+words: 2
+commands:
   copy:
     impl: "simplon.test_impls:nullary"
     help: "Copy one directory into another."
@@ -29,17 +30,17 @@ artifacts:
   right: { kind: directory, path: build/right }
 ci:
   build:
-    commands:
-      image: { task: "build:image", produces: { image: app } }
-      left: { task: "seed", produces: { target: left } }
-      right: { task: "copy", consumes: { source: left }, produces: { target: right } }
-      back: { task: "copy", consumes: { source: right }, produces: { target: left } }
+    tasks:
+      image: { command: "build:image", produces: { image: app } }
+      left: { command: "seed", produces: { target: left } }
+      right: { command: "copy", consumes: { source: left }, produces: { target: right } }
+      back: { command: "copy", consumes: { source: right }, produces: { target: left } }
   test:
-    commands:
-      image: { task: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
+    tasks:
+      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
   release:
-    commands:
-      push-image: { task: "release:image", consumes: { image: app, evidence: [app-checked] } }
+    tasks:
+      push-image: { command: "release:image", consumes: { image: app, evidence: [app-checked] } }
 """
 
 LOADED = manifest.load(TEXT, catalogue=catalogue.load(), manifest_path="demo.yaml")
@@ -201,12 +202,12 @@ def test_an_image_whose_consumer_does_not_take_its_archive_is_still_refused():
 
 #: si#997: firn's shape (si#893) - two commands build the one image in one job, and only the later one writes the
 #: archive beside it. si#1004: the job leaves the later build's image behind, so that is the build the hand-off reads.
-TWO_BUILDS = ARCHIVED.replace("      image: { task: \"build:image\"",
-                              "      bare: { task: \"build:image\", produces: { image: app } }\n"
-                              "      image: { task: \"build:image\"", 1)
+TWO_BUILDS = ARCHIVED.replace("      image: { command: \"build:image\"",
+                              "      bare: { command: \"build:image\", produces: { image: app } }\n"
+                              "      image: { command: \"build:image\"", 1)
 #: si#1004: both builds write the archive.
-BOTH_ARCHIVED = TWO_BUILDS.replace('bare: { task: "build:image", produces: { image: app } }',
-                                   'bare: { task: "build:image", produces: { image: app, archive: app-oci } }', 1)
+BOTH_ARCHIVED = TWO_BUILDS.replace('bare: { command: "build:image", produces: { image: app } }',
+                                   'bare: { command: "build:image", produces: { image: app, archive: app-oci } }', 1)
 
 
 def _two_builds(text: str, *order: str) -> dict[str, handoff.Handoff]:
@@ -361,10 +362,10 @@ def test_an_archive_crosses_unordered_when_the_source_job_produces_none_of_the_e
     # was refused as "not tested", archive on `build image` planned)
     text = TWO_BUILDS.replace("app-checked: { kind: test-result, path: build/test/app.json }", FROM_REGISTRY, 1)
     if archived == "build bare":
-        text = text.replace('bare: { task: "build:image", produces: { image: app } }',
-                            'bare: { task: "build:image", produces: { image: app, archive: app-oci } }', 1) \
-            .replace('image: { task: "build:image", produces: { image: app, archive: app-oci } }',
-                     'image: { task: "build:image", produces: { image: app } }', 1)
+        text = text.replace('bare: { command: "build:image", produces: { image: app } }',
+                            'bare: { command: "build:image", produces: { image: app, archive: app-oci } }', 1) \
+            .replace('image: { command: "build:image", produces: { image: app, archive: app-oci } }',
+                     'image: { command: "build:image", produces: { image: app } }', 1)
     at = ["build bare", "build image"].index(archived)
 
     # act
@@ -389,12 +390,12 @@ def test_an_image_with_no_archive_and_registry_evidence_is_still_refused():
 
 #: A product task that takes the image and its archive on ports the catalogue does not declare
 #: `verifies_against_evidence`: nothing says its body holds the archive against anything.
-UNVERIFIED = ARCHIVED.replace("tasks:\n", """tasks:
+UNVERIFIED = ARCHIVED.replace("commands:\n", """commands:
   inspect:
     impl: "simplon.test_impls:nullary"
     help: "Read an image and a directory."
     input: { image: { accepts: image }, bundle: { accepts: directory } }
-""", 1).replace("  release:\n", "      inspect: { task: \"inspect\", consumes: { image: app, bundle: app-oci } }\n  release:\n", 1)
+""", 1).replace("  release:\n", "      inspect: { command: \"inspect\", consumes: { image: app, bundle: app-oci } }\n  release:\n", 1)
 
 
 def test_an_image_crosses_with_its_archive_only_into_a_port_that_verifies_against_the_evidence():
@@ -537,8 +538,8 @@ def test_a_loop_of_declared_needs_alone_is_not_blamed_on_artifacts():
 #: si#1094: `build image` pins the one platform the image declares - a pin that narrows nothing, so the build
 #: writes the archive, and the way out must not tell the product to move the pin.
 ONE_PLATFORM_PINNED = TEXT.replace("  app: { kind: image,", "  app: { kind: image, platforms: [' linux/amd64', linux/amd64],", 1) \
-    .replace('image: { task: "build:image", produces: { image: app } }',
-             'image: { task: "build:image", produces: { image: app }, with: { platform: linux/amd64 } }', 1)
+    .replace('image: { command: "build:image", produces: { image: app } }',
+             'image: { command: "build:image", produces: { image: app }, with: { platform: linux/amd64 } }', 1)
 
 
 def test_a_pin_to_the_one_declared_platform_gets_the_plain_way_out():

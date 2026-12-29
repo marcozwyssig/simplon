@@ -10,7 +10,8 @@ import yaml
 import realmanifests
 from simplon.manifest import catalogue, yamlkeys
 from simplon.manifest import load as manifest
-from simplon.tasks.migrate import migrate_text
+from simplon.tasks.migrate import areas_text as migrate_text  # the words are test_migratewords.py's
+from simplon.tasks.migrate import migrate_text as with_the_words
 from manifestsurface import cli_surface
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures" / "manifests"
@@ -913,7 +914,7 @@ NEW_MEMBERS_IN_EVERY_PRODUCT = (("support", "toolchain"), ("support", "sources")
 def test_a_migrated_real_manifest_assembles_the_cli_it_always_did(product):
     # arrange
     golden = json.loads((FIXTURES / "golden" / f"{product}.json").read_text())
-    migrated = migrate_text(realmanifests.text(product))
+    migrated = with_the_words(realmanifests.text(product))
 
     # act: a product the release rule refuses is answered in memory (realmanifests), so its surface is still held
     surface = cli_surface(manifest.load(realmanifests.answer_release_rule(product, migrated.text),
@@ -980,7 +981,7 @@ def test_the_release_rule_refuses_exactly_the_products_that_release_untested():
     # arrange / act
     refused = set()
     for product in PRODUCTS:
-        migrated = migrate_text(realmanifests.text(product))
+        migrated = with_the_words(realmanifests.text(product))
         try:
             manifest.load(migrated.text, catalogue=catalogue.load(), manifest_path=f"{product}.yaml")
         except ValueError as exc:
@@ -995,7 +996,7 @@ def test_the_release_rule_refuses_exactly_the_products_that_release_untested():
 @pytest.mark.parametrize("product", PRODUCTS)
 def test_the_unmigrated_real_manifest_is_refused_by_the_cut(product):
     # arrange: cleon writes two groups twice, and a duplicate is refused before any key is read
-    expected = "found `release:` a second time" if product == "cleon" else "which si#344 replaced"
+    expected = "found `release:` a second time" if product == "cleon" else "does not say `words: 2`"
 
     # act / assert
     with pytest.raises(ValueError, match=re.escape(expected)):
@@ -1003,7 +1004,9 @@ def test_the_unmigrated_real_manifest_is_refused_by_the_cut(product):
 
 
 # --- the task body: migrate() -----------------------------------------------------------------------
-from simplon.tasks import migrate as migrate_mod  # noqa: E402
+from simplon.tasks import migrate as migrate_mod, migratewords  # noqa: E402
+
+IN_WORDS = migratewords.swap(NEW).text
 
 
 def test_migrate_writes_the_file_and_says_what_moved(tmp_path, capsys):
@@ -1016,10 +1019,10 @@ def test_migrate_writes_the_file_and_says_what_moved(tmp_path, capsys):
 
     # assert
     assert rc == 0
-    assert path.read_text() == NEW
+    assert path.read_text() == IN_WORDS
     out = capsys.readouterr().out
     assert "groups: build -> ci: build" in out
-    assert f"demo.yaml: migrated to the current form ({len(migrate_text(OLD).moved)} change(s))" in out
+    assert f"demo.yaml: migrated to the current form ({len(migrate_mod.migrate_text(OLD).moved)} change(s))" in out
 
 
 def test_migrate_warns_about_each_comment_to_check_and_counts_them(tmp_path, capsys):
@@ -1036,22 +1039,22 @@ def test_migrate_warns_about_each_comment_to_check_and_counts_them(tmp_path, cap
     out = capsys.readouterr().out
     assert any("  !" in line and "line 3: a column-0 comment moved with groups: deploy into cd:" in line
                for line in out.splitlines())
-    assert "migrated to the current form (1 change(s), 1 to check above)" in out
+    assert "migrated to the current form (4 change(s), 1 to check above)" in out
 
 
 def test_migrate_on_a_current_manifest_is_rc_0_with_its_own_sentence(tmp_path, capsys):
     # arrange
     path = tmp_path / "demo.yaml"
-    path.write_text(NEW)
+    path.write_text(IN_WORDS)
 
     # act
     rc = migrate_mod.migrate(str(path))
 
     # assert
     assert rc == 0
-    assert path.read_text() == NEW
-    assert ("demo.yaml: already in the current form (ci / cd / support, every artifact with its kind) "
-            "- nothing to migrate") in capsys.readouterr().out
+    assert path.read_text() == IN_WORDS
+    assert ("demo.yaml: already in the current form (ci / cd / support, every artifact with its kind, "
+            "`words: 2`) - nothing to migrate") in capsys.readouterr().out
 
 
 def test_migrate_refused_is_rc_1_and_writes_nothing(tmp_path, capsys):
@@ -1112,7 +1115,7 @@ def test_a_failed_write_is_rc_1_with_a_reason_whoever_runs_it(tmp_path, capsys, 
     def refuse(self, *args, **kwargs):
         raise PermissionError(13, "Permission denied", str(self))
 
-    monkeypatch.setattr(_pathlib.Path, "write_text", refuse)
+    monkeypatch.setattr(_pathlib.Path, "write_bytes", refuse)
 
     # act
     rc = migrate_mod.migrate(str(path))
@@ -1173,7 +1176,7 @@ def test_the_migrations_areas_are_the_catalogues():
 
 def test_support_manifest_migrate_is_placed_for_every_product():
     # act
-    mf = manifest.load("product: demo\n", catalogue=catalogue.load())
+    mf = manifest.load("product: demo\nwords: 2\n", catalogue=catalogue.load())
 
     # assert
     assert "migrate" in mf.groups["support.manifest"]
@@ -1200,11 +1203,11 @@ def test_an_empty_images_that_is_renamed_or_deleted_says_so(text, new, move, tmp
     rc = migrate_mod.migrate(str(path))
 
     # assert
-    assert rc == 0 and path.read_text() == new
+    assert rc == 0 and path.read_text() == migratewords.swap(new).text
     assert migrate_text(text).moved == (move,)
     out = capsys.readouterr()
     assert move in out.out + out.err
-    assert "(1 change(s))" in out.out + out.err
+    assert "(2 change(s))" in out.out + out.err  # and the key of the words
 
 
 def test_an_image_entry_that_is_neither_a_mapping_nor_a_reference_is_told_what_to_write():

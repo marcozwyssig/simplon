@@ -1,5 +1,6 @@
 """`support manifest migrate` - rewrite a manifest into the current form: `groups:` to `ci:` / `cd:` /
-`support:`, and `images:` into `artifacts:` with a kind on every entry (si#344).
+`support:`, `images:` into `artifacts:` with a kind on every entry (si#344), and the words `tasks:`, `commands:` and
+`task:` into the ones of si#1422, with the line `words: 2`.
 
 A TEXT SPLICE, the way `toolchain scaffold` writes (si#110): every byte the move does not have to touch
 is the byte that was there - comments first among them, then flow style and key order. A manifest is a
@@ -10,7 +11,7 @@ AND NOTHING IS TRUSTED THAT WAS NOT PARSED BACK. The spliced text is loaded agai
 the original says the new form must contain. If they differ, nothing is written and the difference is
 named. A splice that is wrong in a way nobody reads is worse than no splice.
 
-FOUR PASSES, ONE COMMAND (si#344 B2, C.2). `_dedupe` runs first: a key written twice is dropped when the second
+FIVE PASSES, ONE COMMAND (si#344 B2, C.2, si#1422). `_dedupe` runs first: a key written twice is dropped when the second
 copy is the first line for line, and refused when they differ (si#344 B2, decision 4). `_shape` is cut 1
 (`groups:` into `ci:` / `cd:` / `support:`); `_fold` is cut 2 (`images:` into `artifacts:` with `kind: image`,
 a `kind:` on every artifacts entry, `source:` into `path:`, `deploy: source: { images: }` into
@@ -18,7 +19,12 @@ a `kind:` on every artifacts entry, `source:` into `path:`, `deploy: source: { i
 already ran cut 1 reruns the same command for cut 2. Each pass is spliced, parsed back against its own oracle and
 line-accounted on its own; a refusal in any pass writes nothing, so no pass is ever half-applied. `_bind` is si#344 C.2:
 `with: { name: X }` on a port task becomes `produces:`/`consumes:`; what it cannot rewrite safely stays, and the
-loader reads it as the same binding.
+loader reads it as the same binding. The fifth, `simplon.tasks.migratewords`, comes last and swaps the words by their
+position in the text; the four before it are `areas_text`. They read an entry's `task:` under its new name too, so a
+manifest that already says `words: 2` and still holds an older form comes through.
+
+LINE ENDINGS STAY. The file is read and written as it is. The passes that work on lines get them with a plain newline and
+hand them back with the file's own; a file with both kinds is refused only when one of those passes has to change it.
 
 THREE OUTCOMES, AND THEY STAY THREE: migrated, already current, refused. "Nothing to migrate" is rc 0
 with its own sentence - it is not the same green as "migrated", and it is not a failure either.
@@ -52,6 +58,7 @@ from simplon.manifest.artifactsection import READERS, REFINES
 from simplon.manifest.treeform import DOCS_SITE_KEYS
 from simplon.manifest import yamllines
 from simplon.manifest.yamlkeys import UniqueKeyLoader, duplicates
+from simplon.tasks import migratewords
 
 #: The phase groups each area holds. A second statement of the catalogue's `ci` / `cd` groups, kept here
 #: because this module reads a manifest the catalogue-backed loader refuses;
@@ -315,7 +322,7 @@ def _kinds_read(old: dict) -> dict[str, dict[str, str]]:
 
     def walk(node: object) -> None:
         if isinstance(node, dict):
-            task, bound = node.get("task"), node.get("with")
+            task, bound = node.get("task", node.get("command")), node.get("with")
             if isinstance(task, str) and task in READERS and isinstance(bound, dict) \
                     and isinstance(bound.get("name"), str):
                 found.setdefault(bound["name"], {})[task] = READERS[task]
@@ -611,7 +618,7 @@ def _fold(text: str) -> Migration:
 #: Each catalogue coordinate whose port binds `name` -> (that port, the command key that binds it).
 _BINDS_NAME = {coordinate: (p.name, "produces" if p.direction == "output" else "consumes")
                for coordinate, ports in PORTS.items() for p in ports if p.param == "name"}
-_TASK_LINE = re.compile(r"""^(?P<indent> *)task:\s*(?P<q>["']?)(?P<coordinate>[^"'\s#]+)(?P=q)\s*(?:#.*)?$""")
+_TASK_LINE = re.compile(r"""^(?P<indent> *)(?:task|command):\s*(?P<q>["']?)(?P<coordinate>[^"'\s#]+)(?P=q)\s*(?:#.*)?$""")
 _WITH_FLOW = re.compile(r"^(?P<indent> *)with:\s*\{(?P<body>[^{}&*<]*)\}(?P<comment>\s+#.*)?$")
 _WITH_BLOCK = re.compile(r"^(?P<indent> *)with:(?P<comment>\s+#.*)?$")
 _NAME_LINE = re.compile(r"^(?P<indent> *)name:\s*(?P<value>[^\s#&*|>][^#]*?)(?P<comment>\s+#.*)?$")
@@ -625,7 +632,7 @@ def _bound(node: object) -> object:
     if not isinstance(node, dict):
         return node
     out = {key: _bound(value) for key, value in node.items()}
-    task, pinned = out.get("task"), out.get("with")
+    task, pinned = out.get("task", out.get("command")), out.get("with")
     if isinstance(task, str) and task in _BINDS_NAME and isinstance(pinned, dict) \
             and isinstance(pinned.get("name"), str):
         port, key = _BINDS_NAME[task]
@@ -962,9 +969,9 @@ def _shape(text: str, *, unknown_groups_into: str | None = None) -> Migration:
     return Migration("migrated", new, tuple(moved), checks=tuple(checks))
 
 
-def migrate_text(text: str, *, unknown_groups_into: str | None = None) -> Migration:
-    """Rewrite `text` into the current form: `_dedupe`, then `_shape`, then `_fold` - see the module head.
-    "current" only when no pass changed a byte; a refusal in any pass hands back the input untouched."""
+def areas_text(text: str, *, unknown_groups_into: str | None = None) -> Migration:
+    """The passes of si#344: `_dedupe`, `_shape`, `_fold` and `_bind` - see the module head. "current" only when no
+    pass changed a byte; a refusal in any pass hands back the input untouched."""
     if unknown_groups_into not in (None, "ci", "cd"):
         raise ValueError(f"unknown_groups_into must be 'ci' or 'cd', not {unknown_groups_into!r}")
     document, invalid = _parse(text)
@@ -972,7 +979,7 @@ def migrate_text(text: str, *, unknown_groups_into: str | None = None) -> Migrat
         # si#388: "current" would tell the person there is nothing to do with a file the loader refuses.
         found = "nothing" if document is None else f"a {type(document).__name__}"
         return Migration("refused", text, (), f"it is not a manifest: the document holds {found}, not a "
-                         "mapping of top-level keys (product, tasks, ci, cd, support, ...)")
+                         "mapping of top-level keys (product, commands, ci, cd, support, ...)")
     current, moved, checks = text, list[str](), list[str]()
     for step in (_dedupe, lambda t: _shape(t, unknown_groups_into=unknown_groups_into), _fold, _bind):
         result = step(current)
@@ -985,48 +992,74 @@ def migrate_text(text: str, *, unknown_groups_into: str | None = None) -> Migrat
     return Migration("migrated", current, tuple(moved), checks=tuple(checks))
 
 
+def migrate_text(text: str, *, unknown_groups_into: str | None = None) -> Migration:
+    """Rewrite `text` into the current form: `areas_text`, then the words (`migratewords.swap`). "current" only when
+    neither changed a byte; a refusal hands back the input untouched, however far the other pass came."""
+    windows = "\r\n" in text
+    plain = text.replace("\r\n", "\n")
+    areas = areas_text(plain, unknown_groups_into=unknown_groups_into)
+    if areas.status == "refused":
+        return areas._replace(text=text)
+    if areas.status == "migrated" and windows and plain.count("\n") != text.count("\r\n"):
+        return Migration("refused", text, (), "its lines end in two ways (CRLF and LF), and lines have to move - make "
+                         "them one, and run again")
+    current = text if areas.status == "current" else areas.text.replace("\n", "\r\n") if windows else areas.text
+    try:
+        words = migratewords.swap(current)
+    except migratewords.Unjudged as reason:
+        return Migration("refused", text, (), str(reason))
+    if words.text == text:
+        return Migration("current", text)
+    return Migration("migrated", words.text, (*areas.moved, *words.moved), checks=(*areas.checks, *words.checks))
+
+
 def migrate(manifest: str = "") -> int:
-    """Rewrite THIS product's manifest (or the one named) into the current form: ci / cd / support, and
-    every artifact with its kind.
+    """Rewrite THIS product's manifest (or the one named) into the current form: ci / cd / support, every artifact
+    with its kind, and the words of si#1422.
 
     rc 0 when it migrated and when there was nothing to migrate - with a different sentence each, because
     those are two answers. rc 1 when it could not, with nothing written.
     """
+    # Imported here, not at the top: `simplon.manifest.context` imports the manifest LOADER, and the package
+    # route (`simplon manifest migrate`) exists for a manifest that loader refuses.
+    from simplon.manifest import context
+    from simplon.tasks import migratefirn
     if manifest:
         path = Path(manifest)
     else:
-        # Imported here, not at the top: `simplon.manifest.context` imports the manifest LOADER, and the package
-        # route (`simplon manifest migrate`) exists for a manifest that loader refuses.
-        from simplon.manifest import context
-        path = context.current().manifest_path
+        product = context.current()
+        if product.from_model():
+            return migratefirn.migrate(product.root)
+        path = product.manifest_path
     if path.suffix == ".firn":
-        log.error(f"{path.name}: not migrated, nothing written - it is a firn model, and this command rewrites the "
-                  "older forms of a YAML manifest")
+        log.error(f"{path.name}: not migrated, nothing written - it is one file of a firn model, and a model is migrated "
+                  "as a whole: run the same command without a file, at the product's root")
         return 1
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_bytes().decode("utf-8")   # not `read_text`, which would make every CRLF a plain newline
     except (OSError, UnicodeDecodeError) as error:
         log.error(f"{path.name}: not migrated, nothing written - cannot read it: {error}")
         return 1
     result = migrate_text(text)
     if result.status == "current":
-        log.ok(f"{path.name}: already in the current form (ci / cd / support, every artifact with its kind) "
-               "- nothing to migrate")
+        log.ok(f"{path.name}: already in the current form (ci / cd / support, every artifact with its kind, "
+               f"`{migratewords.KEY}: {migratewords.VERSION}`) - nothing to migrate")
         return 0
     if result.status == "refused":
         log.error(f"{path.name}: not migrated, nothing written - {result.reason}")
-        return 1
-    try:
-        path.write_text(result.text, encoding="utf-8")
-    except OSError as error:
-        # A read-only file or directory: said with rc 1, like every other way this run can fail to
-        # migrate, not as a traceback. Nothing is claimed about the file beyond the reason the OS gave.
-        log.error(f"{path.name}: not migrated - cannot write {path.name}: {error}")
         return 1
     for line in result.moved:
         log.info(line)
     for line in result.checks:
         log.warn(line)
+    try:
+        path.write_bytes(result.text.encode("utf-8"))
+    except OSError as error:
+        # A read-only file or directory: said with rc 1, like every other way this run can fail to
+        # migrate, not as a traceback. Nothing is claimed about the file beyond the reason the OS gave.
+        log.error(f"{path.name}: not migrated - cannot write {path.name}: {error}")
+        return 1
     to_check = f", {len(result.checks)} to check above" if result.checks else ""
+    migratefirn.say_leftovers(path.resolve().parent)
     log.ok(f"{path.name}: migrated to the current form ({len(result.moved)} change(s){to_check})")
     return 0

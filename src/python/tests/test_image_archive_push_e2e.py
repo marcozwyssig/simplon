@@ -68,22 +68,22 @@ artifacts:
   hello-checked: {{ kind: test-result, path: build/test/hello.json }}
 ci:
   build:
-    commands:
+    tasks:
       image:
-        task: "build:image"
+        command: "build:image"
         produces: {{ image: hello-image, archive: hello-oci }}
         ci: {{ params: {{ platform: linux/amd64 }} }}
   test:
-    commands:
+    tasks:
       image:
-        task: "test:image"
+        command: "test:image"
         consumes: {{ image: hello-image }}
         produces: {{ test-result: hello-checked }}
         with: {{ argv: "/hello --version", expect: "hello {{tag}}", timeout: 120 }}
   release:
-    commands:
+    tasks:
       push-image:
-        task: "release:image"
+        command: "release:image"
         consumes: {{ image: hello-image, archive: hello-oci, evidence: [hello-checked] }}
 """
 

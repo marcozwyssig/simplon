@@ -579,11 +579,11 @@ def _document(name: str, target: Path, who: str) -> tuple[object, Path]:
     try:
         if product.from_model():
             path = context.model_path(name, target) or path
-            return yaml.load(product.manifest_text(), Loader=yamlkeys.UniqueKeyLoader) or {}, path
+            return product.in_these_words(yaml.load(product.manifest_text(), Loader=yamlkeys.UniqueKeyLoader) or {}), path
         if not path.is_file():
             return None, path
         with path.open(encoding="utf-8") as stream:
-            return yaml.load(stream, Loader=yamlkeys.UniqueKeyLoader) or {}, path
+            return product.in_these_words(yaml.load(stream, Loader=yamlkeys.UniqueKeyLoader) or {}), path
     except context.ManifestUnreadable as unreadable:
         raise ValueError(f"{who}: {unreadable}") from None
     except yaml.YAMLError as exc:

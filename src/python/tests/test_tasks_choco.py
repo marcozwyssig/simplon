@@ -39,6 +39,7 @@ PE = b"MZ an exe"
 def _manifest(platform: str = WIN, pkg_path: str = PKG_DIR) -> str:
     return f"""
 product: demo
+words: 2
 artifacts:
   demo-msi:
     kind: msi

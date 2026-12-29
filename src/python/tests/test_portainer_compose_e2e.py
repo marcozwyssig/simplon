@@ -30,7 +30,7 @@ COMPOSE = """services:
 def test_the_file_is_sent_updated_and_removed(tmp_path, monkeypatch):
     # arrange
     stack = f"si1149-e2e-{uuid.uuid4().hex[:8]}"
-    document = {"product": "shop", "carriers": {"box": {"portainer": {"url_from": "BOX"}}},
+    document = {"product": "shop", "words": 2, "carriers": {"box": {"portainer": {"url_from": "BOX"}}},
                 "cd": {"default": "prod", "environments": {"prod": {
                     "backend": "portainer", "carrier": "box", "stack": stack, "compose": "compose.yml",
                     "required": ["SHOP_PLACE"]}}}}

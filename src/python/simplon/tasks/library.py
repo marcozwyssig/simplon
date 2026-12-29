@@ -252,7 +252,7 @@ def _cut(data: Mapping[str, Any], named: list[str], commands: list[str]) -> tupl
             "the manifest's `deploy: kind:` is client, which installs a version on the machine in front of "
             "you and reads no value of an estate")
     entry = data[SECTION][source.name]
-    packed = {"product": context.current().name, "deploy": data["deploy"], "cd": cd,
+    packed = {"product": context.current().name, yamlwords.KEY: yamlwords.VERSION, "deploy": data["deploy"], "cd": cd,
               SECTION: {source.name: {key: entry[key] for key in ("kind", "registry", "repository") if key in entry}}}
     if carriers:
         packed["carriers"] = carriers

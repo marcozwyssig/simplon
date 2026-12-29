@@ -24,15 +24,16 @@ def test_groups_is_refused_with_the_new_form_and_both_routes():
     with pytest.raises(ValueError) as caught:
         _load("""\
             product: demo
+            words: 2
             groups:
               build:
-                commands:
-                  w: { task: "build:image" }
+                tasks:
+                  w: { command: "build:image" }
         """)
     assert str(caught.value) == (
         "demo.yaml declares `groups:`, which si#344 replaced: commands stand under `ci:` (build, test, "
         "release), `cd:` (deploy, monitor) and `support:`, and the command line does not change:\n"
-        "  ci:\n    build:\n      commands: { ... }\n" + MIGRATE)
+        "  ci:\n    build:\n      tasks: { ... }\n" + MIGRATE)
 
 
 def test_groups_beside_ci_is_refused_too_not_merged():
@@ -40,20 +41,21 @@ def test_groups_beside_ci_is_refused_too_not_merged():
     with pytest.raises(ValueError, match="declares `groups:`, which si#344 replaced"):
         _load("""\
             product: demo
+            words: 2
             ci:
               build:
-                commands:
-                  w: { task: "build:image", with: { name: k } }
+                tasks:
+                  w: { command: "build:image", with: { name: k } }
             groups:
               test:
-                commands:
-                  t: { task: "test:typecheck-python" }
+                tasks:
+                  t: { command: "test:typecheck-python" }
         """)
 
 
 def test_env_groups_is_refused():
     with pytest.raises(ValueError) as caught:
-        _load("product: demo\nenv_groups: [deploy]\nci:\n  build:\n    commands:\n      w: { task: \"build:image\" }\n")
+        _load("product: demo\nwords: 2\nenv_groups: [deploy]\nci:\n  build:\n    tasks:\n      w: { command: \"build:image\" }\n")
     assert str(caught.value) == (
         "demo.yaml declares `env_groups:`, which si#344 deleted: everything under `cd:` takes an "
         "environment and nothing under `ci:` does, so the structure says it. Delete the key.\n" + MIGRATE)
@@ -62,7 +64,7 @@ def test_env_groups_is_refused():
 @pytest.mark.parametrize("key", ["default", "environments"])
 def test_a_top_level_matrix_key_is_refused(key):
     with pytest.raises(ValueError) as caught:
-        _load(f"product: demo\n{key}: x\nci:\n  build:\n    commands:\n      w: {{ task: \"build:image\" }}\n")
+        _load(f"product: demo\nwords: 2\n{key}: x\nci:\n  build:\n    tasks:\n      w: {{ command: \"build:image\" }}\n")
     assert str(caught.value) == (
         f"demo.yaml declares `{key}:` at the top level; since si#344 it stands under `cd:`, beside the "
         f"commands that take an environment.\n" + MIGRATE)
@@ -70,7 +72,7 @@ def test_a_top_level_matrix_key_is_refused(key):
 
 def test_a_docs_site_section_is_refused_as_website():
     with pytest.raises(ValueError) as caught:
-        _load("product: demo\nsite:\n  theme: x\nci:\n  build:\n    commands:\n      w: { task: \"build:image\" }\n")
+        _load("product: demo\nwords: 2\nsite:\n  theme: x\nci:\n  build:\n    tasks:\n      w: { command: \"build:image\" }\n")
     assert str(caught.value) == (
         "demo.yaml declares a top-level `site:` with the documentation site's keys; since si#344 that "
         "section is `website:`.\n" + MIGRATE)
@@ -79,7 +81,7 @@ def test_a_docs_site_section_is_refused_as_website():
 def test_a_location_site_at_the_top_level_is_refused_toward_cd():
     # act / assert (Review Focus 2)
     with pytest.raises(ValueError) as caught:
-        _load("product: demo\nsite:\n  central: {}\nci:\n  build:\n    commands:\n      w: { task: \"build:image\" }\n")
+        _load("product: demo\nwords: 2\nsite:\n  central: {}\nci:\n  build:\n    tasks:\n      w: { command: \"build:image\" }\n")
     assert str(caught.value) == (
         "demo.yaml declares a top-level `site:`. The sites of an environment stand in it, under `sites:` "
         "(`cd: environments: prod: sites:`), and the documentation site is `website:` - move it to whichever it is")
@@ -87,7 +89,7 @@ def test_a_location_site_at_the_top_level_is_refused_toward_cd():
 
 def test_a_manifest_with_no_commands_anywhere_says_where_they_go():
     with pytest.raises(ValueError) as caught:
-        manifest_mod.load("product: demo\n")
+        manifest_mod.load("product: demo\nwords: 2\n")
     assert str(caught.value) == "manifest declares no commands under ci:, cd: or support:"
 
 
@@ -100,7 +102,7 @@ def test_a_document_that_is_not_a_mapping_is_refused_by_name(document, found):
         manifest_mod.load(document, manifest_path="demo.yaml")
     assert str(caught.value) == (
         f"demo.yaml is not a mapping: found {found} instead. A manifest maps its top-level keys "
-        f"(product, tasks, ci, cd, support, ...) to their values")
+        f"(product, commands, ci, cd, support, ...) to their values")
 
 
 def test_images_is_refused_toward_artifacts_with_both_routes():
@@ -108,6 +110,7 @@ def test_images_is_refused_toward_artifacts_with_both_routes():
     with pytest.raises(ValueError) as caught:
         _load("""\
             product: demo
+            words: 2
             images:
               web: demo:local
         """)
@@ -123,6 +126,7 @@ def test_an_artifact_with_source_is_refused_toward_path():
     with pytest.raises(ValueError) as caught:
         _load("""\
             product: demo
+            words: 2
             artifacts:
               site: { kind: directory, source: build/site }
         """)
@@ -137,6 +141,7 @@ def test_an_artifact_with_no_kind_is_refused_listing_the_kinds():
     with pytest.raises(ValueError) as caught:
         _load("""\
             product: demo
+            words: 2
             artifacts:
               site: { path: build/site }
         """)
@@ -151,6 +156,7 @@ def test_a_deploy_source_naming_images_is_refused_toward_artifacts():
     with pytest.raises(ValueError) as caught:
         _load("""\
             product: demo
+            words: 2
             artifacts:
               app: { kind: image, registry: r, repository: d }
             deploy:

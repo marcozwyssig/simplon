@@ -34,21 +34,22 @@ from simplon.kernel.steps import (
 )
 
 _MANIFEST = """
-tasks:
+words: 2
+commands:
   install: { impl: "demo.impls:install", help: "Install host prereqs." }
   compile: { impl: "demo.impls:compile", help: "Compile the artefacts." }
   up: { impl: "demo.impls:up", help: "Deploy up." }
 
 ci:
   build:
-    commands:
-      install: { task: "install" }
-      compile: { task: "compile" }
+    tasks:
+      install: { command: "install" }
+      compile: { command: "compile" }
       prep: { help: "Install + compile.", depends_on: ["install", "compile"], stop_on_failure: true }
 cd:
   deploy:
-    commands:
-      up: { task: "up" }
+    tasks:
+      up: { command: "up" }
       bringup: { help: "Full bring-up.", depends_on: ["prep", "up"] }
 """
 
@@ -231,7 +232,7 @@ def test_an_environment_nobody_selected_is_said_rather_than_guessed(monkeypatch)
 def test_the_header_names_the_lab_instance(monkeypatch, tmp_path):
     # arrange: a manifest that declares the section `labinstance.spec` reads
     (tmp_path / "cleon.yaml").write_text(
-        "instance:\n  env_var: CLEON_INSTANCE\n  default: dev\n  max_id_len: 2\n", encoding="utf-8")
+        "words: 2\ninstance:\n  env_var: CLEON_INSTANCE\n  default: dev\n  max_id_len: 2\n", encoding="utf-8")
     monkeypatch.setenv("CLEON_INSTANCE", "a1")
     # act
     lines = steplog.run_header("bringup", _STARTED)
@@ -243,7 +244,7 @@ def test_a_product_that_declares_no_instance_section_is_said_rather_than_raised(
     """`labinstance.spec` fails loudly on a missing section, which is right for a lab command and wrong
     here: simplon's own manifest declares none, and a transcript that refuses to be written because the
     run had no lab is a courtesy that raises."""
-    (tmp_path / "cleon.yaml").write_text("product: cleon\n", encoding="utf-8")
+    (tmp_path / "cleon.yaml").write_text("product: cleon\nwords: 2\n", encoding="utf-8")
     assert "instance:     not declared" in steplog.run_header("bringup", _STARTED)
 
 

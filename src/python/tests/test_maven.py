@@ -203,7 +203,7 @@ def test_pack_refuses_a_declared_task_before_docker_is_touched(monkeypatch, tmp_
     # arrange: a complete entry that still carries the 0.24.0 key, read the way `pack` reads it. The
     # refusal has to come before a container could start - a helper nobody calls refuses nothing.
     path = tmp_path / "firn.yaml"
-    path.write_text("artifacts:\n  firn:\n    kind: maven\n    registry: maven.pkg.github.com/o/r\n"
+    path.write_text("words: 2\nartifacts:\n  firn:\n    kind: maven\n    registry: maven.pkg.github.com/o/r\n"
                     "    image: gradle:9.7.1-jdk21\n    group: g.h\n    modules: [core]\n    tag: '1.0'\n"
                     "    task: publishToMavenLocal\n", encoding="utf-8")
     monkeypatch.setattr(context, "_current", ProductContext("firn", tmp_path, path))
@@ -239,7 +239,7 @@ def test_held_refuses_to_compare_nothing_rather_than_calling_it_all_there():
 def _publishable(monkeypatch, tmp_path):
     """A complete jar entry and every outside call `pack` and `push` make, answered - so only the line is left."""
     path = tmp_path / "firn.yaml"
-    path.write_text("artifacts:\n  firn:\n    kind: maven\n    registry: maven.pkg.github.com/o/r\n"
+    path.write_text("words: 2\nartifacts:\n  firn:\n    kind: maven\n    registry: maven.pkg.github.com/o/r\n"
                     "    image: gradle:9.7.1-jdk21\n    group: g.h\n    modules: [core]\n    tag: '1.0'\n    path: build/maven\n"
                     "  firn-check: { kind: test-result, path: build/firn-check.json }\n",
                     encoding="utf-8")

@@ -122,7 +122,7 @@ def test_a_puml_file_without_a_diagram_is_noted(tmp_path):
 
 @pytest.fixture
 def product(tmp_path, monkeypatch):
-    (tmp_path / "sample.yaml").write_text("product: sample\n")
+    (tmp_path / "sample.yaml").write_text("product: sample\nwords: 2\n")
     monkeypatch.setattr(context_mod, "_current", ProductContext("sample", tmp_path, tmp_path / "sample.yaml"))
     return tmp_path
 

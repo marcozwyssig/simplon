@@ -60,7 +60,7 @@ def baget():
 def product(tmp_path, monkeypatch, baget):
     """A product with one library entry, its id fresh, so no test meets another's version on the feed."""
     id_ = f"Demo.L{uuid.uuid4().hex[:8]}"
-    manifest = {"product": "e2enuget", "artifacts": {
+    manifest = {"product": "e2enuget", "words": 2, "artifacts": {
         "lib": {"kind": "nuget", "registry": "nuget.pkg.github.com/o", "image": SDK, "project": "lib/lib.csproj",
                 "path": "build/nuget"},
         "lib-check": {"kind": "test-result", "path": "build/test/lib.json"}}}

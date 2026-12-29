@@ -41,7 +41,7 @@ def _boom(msg="boom", *a, **k):
 
 def _product(monkeypatch, tmp_path, name="netctl"):
     from simplon.manifest import context
-    (tmp_path / f"{name}.yaml").write_text("ci: {}\n", encoding="utf-8")
+    (tmp_path / f"{name}.yaml").write_text("words: 2\nci: {}\n", encoding="utf-8")
     monkeypatch.setattr(context, "_current", context.ProductContext(name, tmp_path, tmp_path / f"{name}.yaml"))
 
 
@@ -472,7 +472,7 @@ def _drive(entry: dict, base: Path) -> subprocess.CompletedProcess:
     import json
     tree = base / "tree"
     tree.mkdir()
-    (tree / "sicache.yaml").write_text("ci: {}\ninstance: { env_var: SICACHE_INSTANCE, default: main, max_id_len: 12 }\n", encoding="utf-8")
+    (tree / "sicache.yaml").write_text("words: 2\nci: {}\ninstance: { env_var: SICACHE_INSTANCE, default: main, max_id_len: 12 }\n", encoding="utf-8")
     env, drop = _as_a_caller(base)
     src = str(Path(simplon.__file__).resolve().parents[1])
     environ = {**os.environ, **env, "PYTHONPATH": src, "DELIVERY_DIR_CACHE": str(base / "caches"),

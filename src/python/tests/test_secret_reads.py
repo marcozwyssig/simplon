@@ -670,6 +670,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.runreport", "_grouped"): "the test tools' own result files, copied under their level's name",
     ("simplon.tasks.runreport", "_rendered"): _RECORD,
     ("simplon.tasks.buildfiles", "_written"): _GENERATED,
+    ("simplon.tasks.migratefirn", "_written"): "si#1422: the product's own model in git, with other words",
     ("simplon.tasks.carrier", "_ansible"):
         "the plays, the inventory and the `!unsafe` vars file: names and manifest values (`manifest_values`); "
         "the secrets cross by `docker run -e NAME` (si#819)",

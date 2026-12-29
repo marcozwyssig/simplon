@@ -37,10 +37,11 @@ def test_only_the_report_and_the_failure_list_run_after_all():
 def test_a_quoted_after_all_is_refused():
     with pytest.raises(ValueError, match="'after_all' is true or false"):
         _loaded("""
-            tasks:
+            words: 2
+            commands:
               ship: { impl: "simplon.test_impls:nullary", help: "Ship.", after_all: "yes" }
             ci:
               release:
-                commands:
-                  ship: { task: ship }
+                tasks:
+                  ship: { command: ship }
             """)

@@ -49,6 +49,7 @@ from conftest import Recorder
 #: the three secrets its session confirmed.
 _BIZ = yaml.safe_load("""\
 product: biz
+words: 2
 cd:
   default: test
   environments:
@@ -69,13 +70,13 @@ cd:
                  O365_TENANT_ID, O365_CLIENT_ID, O365_CLIENT_SECRET]
       secret: [SMALLINVOICE_CLIENT_SECRET, TOGGL_API_TOKEN, O365_CLIENT_SECRET]
   deploy:
-    commands:
-      up: { task: "deploy:up" }
-      down: { task: "deploy:down" }
+    tasks:
+      up: { command: "deploy:up" }
+      down: { command: "deploy:down" }
 ci:
   release:
-    commands:
-      publish: { task: "deploy:up", env: { pass: [VSCE_PAT] } }
+    tasks:
+      publish: { command: "deploy:up", env: { pass: [VSCE_PAT] } }
 carriers:
   hausportainer:
     portainer: { url_from: PORTAINER }
@@ -84,13 +85,14 @@ carriers:
 #: A carrier the kernel makes, with every half: the only shape `deploy:carrier` derives a name for.
 _CARRIER = yaml.safe_load("""\
 product: demo
+words: 2
 cd:
   default: prod
   environments:
     prod: { backend: portainer, carrier: haus, stack: demo }
   deploy:
-    commands:
-      carrier: { task: "deploy:carrier" }
+    tasks:
+      carrier: { command: "deploy:carrier" }
 carriers:
   haus:
     proxmox: { node: pve, kind: lxc, token_from: PVE }
@@ -119,16 +121,18 @@ artifacts:
 #: derivation is ruled on here.
 _ALSO = yaml.safe_load("""\
 product: demo
+words: 2
 ci:
   release:
-    commands:
-      push-image: { task: "release:image", with: { also: [latest] } }
-      push-site: { task: "release:artifact", with: { also: [latest] } }
+    tasks:
+      push-image: { command: "release:image", with: { also: [latest] } }
+      push-site: { command: "release:artifact", with: { also: [latest] } }
 """)
 
 #: si#1393: no frozen manifest declares the network's package server yet.
 _NEXUS = yaml.safe_load("""\
 product: estate
+words: 2
 carriers:
   packages:
     kind: ubuntu

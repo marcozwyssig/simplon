@@ -74,6 +74,7 @@ OTHER = b"MZ" + bytes(0x3A) + struct.pack("<I", 0x40) + b"PE\0\0" + struct.pack(
 def _manifest(platform: str = HERE, sha: str = SHA) -> str:
     return f"""
 product: demo
+words: 2
 artifacts:
   jdk:
     kind: file
@@ -1252,7 +1253,7 @@ for name, body in (("tests/case/a", "tracked"), ("expected/a", "one"), ("build/b
     (root / name).parent.mkdir(parents=True, exist_ok=True)
     (root / name).write_text(body + "\n")
 (root / "build/bin/demo").chmod(0o755)
-(root / "demo.yaml").write_text("product: demo\nartifacts:\n  demo: { kind: binary, path: build/bin/demo, "
+(root / "demo.yaml").write_text("product: demo\nwords: 2\nartifacts:\n  demo: { kind: binary, path: build/bin/demo, "
                                 f"platform: {hostnative.host_platform()} }}\n")
 subprocess.run(["git", "init", "-q", str(root)], check=True)
 subprocess.run(["git", "-C", str(root), "add", "tests"], check=True)

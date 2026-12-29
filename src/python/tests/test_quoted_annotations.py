@@ -56,9 +56,9 @@ def product(monkeypatch):
         for name, function in functions.items():
             setattr(module, name, function)
         monkeypatch.setitem(sys.modules, "annotated_impls", module)
-        return ('product: demo\ntasks:\n' + "".join(
+        return ('product: demo\nwords: 2\ncommands:\n' + "".join(
             f'  {name}: {{ impl: "annotated_impls:{name}", help: "A function." }}\n' for name in functions)
-            + "ci:\n  build:\n    commands:\n" + "".join(f"      {n}: {{ task: \"{n}\" }}\n" for n in functions))
+            + "ci:\n  build:\n    tasks:\n" + "".join(f"      {n}: {{ command: \"{n}\" }}\n" for n in functions))
     return made
 
 
@@ -70,11 +70,12 @@ def _run(app, *words):
 
 _RESTORE = """
 product: demo
+words: 2
 cd:
   deploy:
-    commands:
+    tasks:
       restore:
-        task: "deploy:run"
+        command: "deploy:run"
         with: { service: backend, argv: [python, -m, app.backup, restore] }
 """
 
@@ -136,8 +137,8 @@ def test_the_tails_are_the_catalogues_variadic_positionals() -> None:
         while nodes:
             node = nodes.pop()
             nodes += (node.get("groups") or {}).values()
-            found += [each.get("params") or {} for each in (node.get("commands") or {}).values()
-                      if each["task"] == coordinate]
+            found += [each.get("params") or {} for each in (node.get("tasks") or {}).values()
+                      if each["command"] == coordinate]
         return any((params.get(name) or {}).get("argument") for params in found)
 
     # act
@@ -162,7 +163,7 @@ def test_every_task_with_a_tail_gets_words_and_its_help_shows_a_list(build, monk
         seen.append(kwargs[name])
         return 0
     monkeypatch.setattr(cls, "run", staticmethod(record))
-    app = build(f'product: demo\ncd:\n  deploy:\n    commands:\n      it:\n        task: "{coordinate}"\n'
+    app = build(f'product: demo\nwords: 2\ncd:\n  deploy:\n    tasks:\n      it:\n        command: "{coordinate}"\n'
                 f'        params: {{ {name}: {{ help: "The tail.", argument: true }} }}\n')
 
     # act

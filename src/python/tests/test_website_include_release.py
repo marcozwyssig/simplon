@@ -25,29 +25,30 @@ UPDATESITE = "registry: ghcr.io/owner, repository: app-updatesite, tag: latest"
 #: release aggregate, and the website includes it under p2/.
 PRODUCT = """
 product: app
+words: 2
 artifacts:
   updatesite: { kind: directory, path: build/p2, media_type: application/zip, %s }
   u-check: { kind: test-result, path: build/test/u.json }
   app-notes: { kind: release-notes, path: build/release/notes.md }
   app-tag: { kind: tag }
   app-release: { kind: release }
-tasks:
+commands:
   pack: { impl: "simplon.test_impls:nullary", help: pack, unattended: true, output: { out: { accepts: directory } } }
   probe: { impl: "simplon.test_impls:nullary", help: probe, unattended: true, input: { dir: { accepts: directory } }, output: { res: { accepts: test-result } } }
 ci:
   build:
-    commands:
-      p2: { task: pack, produces: { out: updatesite } }
-      site: { task: "docs:site" }
+    tasks:
+      p2: { command: pack, produces: { out: updatesite } }
+      site: { command: "docs:site" }
   test:
-    commands:
-      p2: { task: probe, consumes: { dir: updatesite }, produces: { res: u-check } }
+    tasks:
+      p2: { command: probe, consumes: { dir: updatesite }, produces: { res: u-check } }
   release:
-    commands:
-      check: { task: "release:check" }
-      notes: { task: "release:notes", produces: { release-notes: app-notes } }
-      updatesite: { task: "release:artifact", consumes: { directory: updatesite, evidence: [u-check] }, with: { also: [latest] } }
-      tag: { task: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
+    tasks:
+      check: { command: "release:check" }
+      notes: { command: "release:notes", produces: { release-notes: app-notes } }
+      updatesite: { command: "release:artifact", consumes: { directory: updatesite, evidence: [u-check] }, with: { also: [latest] } }
+      tag: { command: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
       all: { depends_on: [check, notes, tag], passes: [tag], produces: { release: app-release }, stop_on_failure: true, help: R }
 website: { image: "hugomods/hugo:exts-0.148.2", pages: push, by: "build site", include: { p2: updatesite } }
 """ % UPDATESITE
@@ -187,7 +188,7 @@ def test_a_declared_job_of_the_derived_jobs_name_is_refused():
 
 def test_a_publishing_command_of_the_derived_jobs_name_is_refused():
     with pytest.raises(ValueError, match="'refresh-pages' is the derived job that starts pages.yml"):
-        _files(PRODUCT.replace("      updatesite: { task", "      refresh-pages: { task"))
+        _files(PRODUCT.replace("      updatesite: { command", "      refresh-pages: { command"))
 
 
 def test_the_job_is_built_for_a_workflow_with_no_release_job_no_version_and_no_newest_gate():

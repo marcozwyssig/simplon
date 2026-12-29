@@ -941,7 +941,7 @@ def test_a_product_that_only_places_the_task_types_the_member_as_its_help_says()
     from simplon.manifest import load as manifest_mod
     from simplon.tasks import taskgen
     # arrange
-    text = 'product: demo\nsupport:\n  commands:\n    nexus: { task: "support:nexus" }\n'
+    text = 'product: demo\nwords: 2\nsupport:\n  tasks:\n    nexus: { command: "support:nexus" }\n'
     loaded = manifest_mod.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
     # act
     rendered = taskgen.render(loaded, source="demo.yaml", product="demo")

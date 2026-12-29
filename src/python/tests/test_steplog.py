@@ -95,7 +95,7 @@ def test_a_declared_output_root_moves_the_step_logs(tmp_path):
     out of another root takes its run protocol with it rather than leaving it in a `build/` nothing else
     uses."""
     # arrange
-    (tmp_path / "cleon.yaml").write_text("output: build-out\n", encoding="utf-8")
+    (tmp_path / "cleon.yaml").write_text("words: 2\noutput: build-out\n", encoding="utf-8")
 
     # act
     written = steplog.write("build.compile", "BUILD SUCCESSFUL")
@@ -113,7 +113,7 @@ def test_an_impossible_output_root_keeps_the_log_in_the_default_place_and_says_s
     # arrange: a root that would be cleaned somewhere else entirely, and a fresh process's memory of
     # what it has already said
     monkeypatch.setattr(outputs, "_SAID", set())
-    (tmp_path / "cleon.yaml").write_text("output: /var/tmp/x\n", encoding="utf-8")
+    (tmp_path / "cleon.yaml").write_text("words: 2\noutput: /var/tmp/x\n", encoding="utf-8")
 
     # act
     written = steplog.write("build.compile", "BUILD SUCCESSFUL")
@@ -127,7 +127,7 @@ def test_an_impossible_output_root_keeps_the_log_in_the_default_place_and_says_s
 def test_the_fallback_is_said_once_and_not_once_per_step(tmp_path, capsys, monkeypatch):
     # arrange
     monkeypatch.setattr(outputs, "_SAID", set())
-    (tmp_path / "cleon.yaml").write_text("output: /var/tmp/x\n", encoding="utf-8")
+    (tmp_path / "cleon.yaml").write_text("words: 2\noutput: /var/tmp/x\n", encoding="utf-8")
 
     # act: three steps of one run
     for step in ("build.compile", "build.jar", "test.unit"):

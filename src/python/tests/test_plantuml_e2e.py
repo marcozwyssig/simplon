@@ -23,7 +23,7 @@ class _Ctx:
 
 @pytest.fixture
 def product(tmp_path: Path, monkeypatch) -> Path:
-    (tmp_path / "sample.yaml").write_text("product: sample\n")
+    (tmp_path / "sample.yaml").write_text("product: sample\nwords: 2\n")
     monkeypatch.setattr(context_mod, "_current", ProductContext("sample", tmp_path, tmp_path / "sample.yaml"))
     for name, text in {
             "doc/a/same.puml": "@startuml same\nA -> B\n@enduml\n",

@@ -424,7 +424,7 @@ class _Export:
     def top(self) -> _Block:
         root = _keyed("", self.product, self.key, ("product",))
         document = self.document
-        left = [key for key in document if key != "product"]
+        left = [key for key in document if key not in ("product", yamlwords.KEY)]  # the template writes the key line
         for area in _AREAS:
             node = document.get(area)
             if not isinstance(node, Mapping) or not node:

@@ -36,6 +36,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 from typing import NoReturn
 
@@ -44,7 +45,7 @@ import yaml
 from simplon.adapters import docker, hostpath, pins
 from simplon.kernel import limits
 from simplon.kernel.run import Result, run
-from simplon.manifest import context, modelfiles, outputs
+from simplon.manifest import context, modelfiles, modelwords, outputs, treeform
 
 #: The firn every product starts with: the version this kernel's own model is built and checked with
 #: (`src/firn/delivery/simplon.firn`; `test_modelstart` holds the two together). A product names another in
@@ -74,6 +75,11 @@ _OFFLINE = re.compile(r"no such host|connection refused|network is unreachable|n
 #: What `firn gen` says when nothing is wrong, measured with v0.27.1 and v0.30.0: its count of the files it wrote.
 _TALLY = re.compile(r"^\d+ output files?: .*$", re.MULTILINE)
 _NO_SUCH_TAG = re.compile(r": not found\s*$|manifest unknown", re.MULTILINE)
+
+
+class ModelWrong(context.ManifestUnreadable):
+    """firn read the model and refused it, as against a start that did not come that far."""
+
 
 _Key = tuple[str, str]
 _lock = threading.RLock()
@@ -221,32 +227,42 @@ def _show(product: str, root: Path, said: str) -> None:
           file=sys.stderr)
 
 
-def _packed(product: str, root: Path) -> tuple[str, str]:
-    """The project as firn reads it, a tar in base64, and the path of the file it writes: the model by its path in the
-    checkout and the kernel's files beside it, taken from the kernel and never from the copy `modelfiles.stage` made.
-    Base64, because `run` hands on text."""
-    supplied, output = modelfiles.kernel_files()
-    files = {**supplied, **modelfiles.model_files(root)}
+def _packed(files: Mapping[str, bytes]) -> str:
+    """The project as firn reads it, a tar in base64, because `run` hands on text."""
     packed = io.BytesIO()
     with tarfile.open(fileobj=packed, mode="w") as tar:
         for name, data in sorted(files.items()):
             entry = tarfile.TarInfo(name)
             entry.size = len(data)
             tar.addfile(entry, io.BytesIO(data))
-    return base64.b64encode(packed.getvalue()).decode("ascii"), output
+    return base64.b64encode(packed.getvalue()).decode("ascii")
 
 
 def _generated(product: str, root: Path) -> tuple[str, str]:
+    """`_rendered` for the model as it stands in the checkout, with the kernel's files beside it: the kernel's own, and
+    never the copy `modelfiles.stage` made."""
+    try:
+        return _rendered(product, root, modelfiles.kernel_files(), modelfiles.model_files(root))
+    except OSError as failed:
+        _refuse(f"cannot read the model of {product}: {failed}")
+    except context.ManifestUnreadable:
+        raise
+    except RuntimeError as missing:
+        _refuse(f"the model of {product} cannot be read: {missing}")
+
+
+def rendered(product: str, root: Path, kernel: modelfiles.KernelFiles, model: Mapping[str, bytes]) -> str:
+    """The manifest firn makes of a `model` that need not be the one on disk, with a `kernel` that need not be today's
+    (si#1422): nothing is handed on and nothing is shown. `ModelWrong` when firn refuses the model."""
+    return _rendered(product, root, kernel, model)[0]
+
+
+def _rendered(product: str, root: Path, kernel: modelfiles.KernelFiles, files: Mapping[str, bytes]) -> tuple[str, str]:
     """Run firn on the model: the manifest, and what firn said beside it. Four things can be wrong, and each has
     its own message: the docker client and its daemon, the image, the model, and a firn that does not answer."""
     firn = image(root)
     model = root / modelfiles.PROJECT_DIR
-    try:
-        project, output = _packed(product, root)
-    except OSError as failed:
-        _refuse(f"cannot read the model of {product}: {failed}")
-    except RuntimeError as missing:
-        _refuse(f"the model of {product} cannot be read: {missing}")
+    project, output = _packed({**kernel.files, **files}), kernel.output
     if docker.bootstrap_here():
         docker.ensure_docker()
     if shutil.which("docker") is None:
@@ -266,7 +282,8 @@ def _generated(product: str, root: Path) -> tuple[str, str]:
     if result.not_started:
         _refuse(f"docker could not be started: {result.not_started}")
     if result.rc == _FIRN + 1:
-        _refuse(f"the model of {product} is wrong (paths are below {root}):\n{said}")
+        raise ModelWrong(f"simplon: {_old_words(product, root, kernel, files)}"
+                         f"the model of {product} is wrong (paths are below {root}):\n{said}")
     if (result.rc < _NOT_UNPACKED or result.rc == 125) and not docker.reachable():
         state = "running, but this user may not use it" if "permission denied" in said else "installed but not running"
         _refuse(f"docker is {state}, and every command of {product} needs it to read the model. "
@@ -277,6 +294,18 @@ def _generated(product: str, root: Path) -> tuple[str, str]:
     ended = f"firn ended with exit code {result.rc - _FIRN}" if _FIRN < result.rc < 125 \
         else f"the container of firn ended with exit code {result.rc}"
     _refuse(f"{ended} on the model of {product} ({firn}):\n{said}")
+
+
+def _old_words(product: str, root: Path, kernel: modelfiles.KernelFiles, files: Mapping[str, bytes]) -> str:
+    """What stands before firn's errors when the model is still in the words of before si#1422: those errors name each
+    word it cannot resolve, and no reader can tell from them that one command answers all."""
+    old = modelwords.first_old(files) if kernel == modelfiles.kernel_files() else ""
+    if not old:
+        return ""
+    how = context.ProductContext(product, root, root / modelfiles.PROJECT_DIR).with_the_launchers_paths(
+        treeform.MIGRATE_MODEL)
+    return (f"the model of {product} is written in the words of before si#1422, first on {old}\n{how}\n"
+            f"What firn says about it as it stands: ")
 
 
 def _run_firn(product: str, firn: str, project: str, output: str) -> Result:

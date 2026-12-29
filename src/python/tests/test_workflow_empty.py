@@ -18,16 +18,17 @@ from simplon.tasks import workflowgen
 
 MANIFEST = """
 product: sample
-tasks:
+words: 2
+commands:
   suite: { impl: "simplon.test_impls:nullary", help: "Run the suite.", unattended: true }
   send: { impl: "simplon.test_impls:nullary", help: "Send it.", unattended: true, publishes: true }
 ci:
   build:
-    commands:
-      suite: { task: suite }
+    tasks:
+      suite: { command: suite }
   release:
-    commands:
-      send: { task: send }
+    tasks:
+      send: { command: send }
 """
 
 

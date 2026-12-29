@@ -42,22 +42,23 @@ from simplon.kernel.steps import (
 #         build.compile
 #       deploy.up
 _NESTED_MANIFEST = """
-tasks:
+words: 2
+commands:
   install: { impl: "demo.impls:install", help: "Install host prereqs." }
   compile: { impl: "demo.impls:compile", help: "Compile the artefacts." }
   up: { impl: "demo.impls:up", help: "Deploy up." }
 
 ci:
   build:
-    commands:
-      install: { task: "install" }
-      compile: { task: "compile" }
+    tasks:
+      install: { command: "install" }
+      compile: { command: "compile" }
       prep: { help: "Install + compile.", depends_on: ["install", "compile"] }
       build: { help: "The full build.", depends_on: ["prep"] }
 cd:
   deploy:
-    commands:
-      up: { task: "up" }
+    tasks:
+      up: { command: "up" }
       bringup: { help: "Full bring-up.", depends_on: ["prep", "build", "install", "up"] }
 """
 
@@ -82,16 +83,17 @@ def _planned_pipeline() -> Pipeline:
 
 
 _STOPPING_MANIFEST = """
-tasks:
+words: 2
+commands:
   install: { impl: "demo.impls:install", help: "Install host prereqs." }
   compile: { impl: "demo.impls:compile", help: "Compile the artefacts." }
 
 # a non-phase group under cd: loads only because this manifest is loaded without a catalogue
 cd:
   build:
-    commands:
-      install: { task: "install" }
-      compile: { task: "compile" }
+    tasks:
+      install: { command: "install" }
+      compile: { command: "compile" }
       prep:
         help: "Install + compile."
         depends_on: ["install", "compile"]

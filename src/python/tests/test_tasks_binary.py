@@ -56,6 +56,7 @@ HOST = binary.host_platform() or "unknown/unknown"
 def _manifest(platform: str) -> str:
     return f"""
 product: demo
+words: 2
 artifacts:
   tool:
     kind: binary
@@ -421,17 +422,18 @@ def test_a_manifest_binds_a_compiled_binary_from_build_compile_to_a_gate():
     # arrange: the shape a product writes - one command compiles, the gate consumes what it produced
     text = """
 product: demo
+words: 2
 ci:
   build:
-    commands:
+    tasks:
       native:
-        task: "build:compile"
+        command: "build:compile"
         produces: { binary: tool }
         with: { tool: gradle, target: ":cli:nativeCompile" }
   test:
-    commands:
+    tasks:
       unit:
-        task: "test:gate"
+        command: "test:gate"
         consumes: { binary: tool }
         with: { name: unit }
 artifacts:
@@ -451,10 +453,11 @@ def test_a_gate_consuming_a_binary_no_command_compiles_is_refused_at_load():
     with pytest.raises(ValueError, match="consumes 'tool', and no command produces it"):
         manifest_mod.load("""
 product: demo
+words: 2
 ci:
   test:
-    commands:
-      unit: { task: "test:gate", consumes: { binary: tool }, with: { name: unit } }
+    tasks:
+      unit: { command: "test:gate", consumes: { binary: tool }, with: { name: unit } }
 artifacts:
   tool: { kind: binary, path: build/tool, platform: linux/amd64 }
 """, catalogue=catalogue.load(), manifest_path="demo.yaml")

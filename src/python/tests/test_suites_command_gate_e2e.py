@@ -91,18 +91,19 @@ DOES_NOT_COMPILE = PASSES.replace("if (argc < 2) return 1;", 'int broken = "not 
 #: `toolchain:run` commands, and a `suites:` section that names them. No Python anywhere in it.
 MANIFEST = textwrap.dedent("""\
     product: gatedemo
+    words: 2
     ci:
       build:
-        commands:
+        tasks:
           compile:
-            task: "toolchain:run"
+            command: "toolchain:run"
             with:
               image: "silkeh/clang:19"
               workdir: "/src"
               argv: ["sh", "-c", "cmake -S . -B build && cmake --build build -j"]
             help: "Configure and compile."
           unit:
-            task: "toolchain:run"
+            command: "toolchain:run"
             with:
               image: "silkeh/clang:19"
               workdir: "/src"

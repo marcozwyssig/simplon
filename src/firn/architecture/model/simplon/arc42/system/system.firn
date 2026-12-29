@@ -565,6 +565,10 @@ manifest_code typeOf ComponentCode {
   module m_manifest_yamlwords typeOf Module {
     path = "manifest.yamlwords"
   }
+  // si#1422: the same words in a firn model, and the metamodel of the last release that had the old ones.
+  module m_manifest_modelwords typeOf Module {
+    path = "manifest.modelwords"
+  }
   module m_manifest_artifactsection typeOf Module {
     path = "manifest.artifactsection"
   }
@@ -1006,6 +1010,9 @@ tasks_code typeOf ComponentCode {
   }
   module m_tasks_migrate typeOf Module {
     path = "tasks.migrate"
+  }
+  module m_tasks_migratefirn typeOf Module {
+    path = "tasks.migratefirn"
   }
   module m_tasks_migratewords typeOf Module {
     path = "tasks.migratewords"

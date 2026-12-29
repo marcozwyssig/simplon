@@ -73,7 +73,7 @@ import yaml
 
 from simplon.adapters import github, githubpackages, modelstart
 from simplon.kernel import log, secrets
-from simplon.manifest import context, modelfiles, yamlwords
+from simplon.manifest import context, modelfiles, treeform, yamlwords
 from simplon.manifest.layout import validate_relative_dir
 from simplon.tasks import gitops, workflowgen
 
@@ -156,6 +156,10 @@ def classify(manifest: str, workflows: Mapping[str, str], where: str) -> tuple[R
         raise github.Unanswered(f"{where} is not YAML, so its workflows cannot be classified: {broken}") from None
     if not isinstance(data, Mapping):
         raise github.Unanswered(f"{where} is not a mapping, so its workflows cannot be classified")
+    try:
+        treeform.check_words(data, where)
+    except ValueError as other:
+        raise github.Unanswered(f"its workflows cannot be classified: {other}") from None
     section = data.get("workflows") or {}
     if not isinstance(section, Mapping):
         raise github.Unanswered(f"{where}: `workflows:` is not a mapping, so its workflows cannot be classified")

@@ -35,11 +35,11 @@ An environment that stands in several places has `sites:`, and each site is an e
 ```yaml
 cd:
   deploy:
-    commands:
-      up: { task: up }
+    tasks:
+      up: { command: up }
   monitor:
-    commands:
-      status: { task: status }
+    tasks:
+      status: { command: status }
 ```
 
 What stands under `cd:` is env-first, and nothing else is. Only `deploy` and `monitor` stand there - the
@@ -112,8 +112,8 @@ shadowed.
 
 ```yaml
 support:
-  commands:
-    environments: { task: "support:environments" }
+  tasks:
+    environments: { command: "support:environments" }
 ```
 
 ```text

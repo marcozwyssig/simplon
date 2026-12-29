@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import warnings
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ import pytest
 import simplon
 from simplon.kernel import log, moved
 from simplon.cli import surface
+from simplon.manifest import modelwords
 
 import sitepages
 from conftest import ROOT
@@ -370,10 +372,10 @@ def test_the_innards_under_tasks_are_exactly_the_modules_no_coordinate_names():
     # assert: every module the catalogue names is really there, and the innards are exactly these
     assert named <= present, f"the catalogue names {sorted(named - present)}, which is not in tasks/"
     assert innards == {"allure", "automerge", "binary", "buildcopy", "cachehandoff", "changepr", "cipipeline", "dockercontainer", "firneditor", "firnscreen", "gitops",
-                       "handoff", "homebrewclosure", "librarycode", "migratewords", "packageserver", "profiles", "proxmoxapi", "pythonlock", "releasecells", "releasepipeline",
+                       "handoff", "homebrewclosure", "librarycode", "migratefirn", "migratewords", "packageserver", "profiles", "proxmoxapi", "pythonlock", "releasecells", "releasepipeline",
                        "runreport", "surfacediff", "takeover", "uptodate"}, (
         f"the innards of simplon/tasks/ are now {sorted(innards)}; the website names allure, automerge, binary, "
-        f"buildcopy, changepr, cipipeline, dockercontainer, firneditor, firnscreen, gitops, handoff, homebrewclosure, librarycode, migratewords, packageserver, profiles, proxmoxapi, pythonlock, releasecells, releasepipeline, runreport, surfacediff, takeover and uptodate, and one of the two has to change - the page "
+        f"buildcopy, changepr, cipipeline, dockercontainer, firneditor, firnscreen, gitops, handoff, homebrewclosure, librarycode, migratefirn, migratewords, packageserver, profiles, proxmoxapi, pythonlock, releasecells, releasepipeline, runreport, surfacediff, takeover and uptodate, and one of the two has to change - the page "
         f"FIRST, then this list")
 
 
@@ -471,6 +473,10 @@ def test_the_tombstones_of_removed_paths_go_by_their_own_deadline():
         f"this is {simplon.__version__}, past {'.'.join(map(str, moved.GONE_DUE_AFTER))}, and "
         f"{len(moved.GONE)} tombstones still stand. Removing them is: empty simplon.kernel.moved.GONE and "
         f"GONE_PACKAGES, and drop the tombstone paragraph from {PAGE.relative_to(sitepages.ROOT)}.")
+
+    # si#1422: the metamodel frozen for `support:migrate` goes with them, and the pass that needs it
+    assert not (due and (modelwords.OLD_KERNEL in {f.name for f in (files("simplon") / "templates" / "delivery").iterdir()})), (
+        f"remove templates/delivery/{modelwords.OLD_KERNEL}, manifest/modelwords.py and tasks/migratefirn.py")
 
 
 def test_the_release_page_sends_a_minor_release_to_the_record():

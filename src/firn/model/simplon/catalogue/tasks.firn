@@ -3874,11 +3874,11 @@ support_migrate typeOf simplon.pipeline.Command {
   key = "support:migrate"
   body = "simplon.tasks.migrate:migrate"
   help = "Rewrite this manifest into the current form"
-  details = "`groups:` into `ci:` / `cd:` / `support:`, `images:` into `artifacts:`, and `with: name` into `produces:` / `consumes:`."
+  details = "`groups:` into `ci:` / `cd:` / `support:`, `images:` into `artifacts:`, `with: name` into `produces:` / `consumes:`, and the words of before si#1422, with the line `words: 2`. In a firn model the words, proved by two starts of firn."
   unattended = true
   params p_manifest typeOf simplon.pipeline.CommandParam {
     key = "manifest"
-    help = "the manifest to rewrite (default: this product's own)"
+    help = "the YAML manifest to rewrite (default: this product's own, or its model)"
     argument = true
   }
 }

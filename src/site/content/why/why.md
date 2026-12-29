@@ -22,8 +22,8 @@ an argument parser:
 
 ```yaml
 build:
-  commands:
-    docs: { task: "docs:site", help: "Build the documentation website." }
+  tasks:
+    docs: { command: "docs:site", help: "Build the documentation website." }
 ```
 
 `simplon init` writes the launcher, and the launcher provisions its own virtual environment and installs

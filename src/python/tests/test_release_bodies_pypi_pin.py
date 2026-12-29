@@ -25,6 +25,7 @@ from simplon.tasks import gitops, image, pinpr, pypi, wheeltest
 
 _MANIFEST = """
 product: app
+words: 2
 artifacts:
   dist: { kind: directory, path: dist }
   wheel-check: { kind: test-result, path: build/test/wheel.json }

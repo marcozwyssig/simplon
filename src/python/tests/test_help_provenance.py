@@ -29,14 +29,15 @@ from simplon.manifest import load as manifest
 
 _MANIFEST = """
 product: demo
-tasks:
+words: 2
+commands:
   fmt: { impl: "demo_impls:fmt", help: "Format the sources." }
   lint: { impl: "demo_impls:lint", help: "Lint the sources." }
 ci:
   code:
-    commands:
-      fmt: { task: "fmt" }
-      lint: { task: "lint" }
+    tasks:
+      fmt: { command: "fmt" }
+      lint: { command: "lint" }
 """
 
 #: A plausible released-wheel layout, spelled once so the assertions read as one shape with one fact

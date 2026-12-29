@@ -28,14 +28,14 @@ needs_docker = pytest.mark.skipif(not docker_is_usable(), reason="no docker daem
 #: that it is written in full and needs one import less.
 _COMMAND = """ci:
   build:
-    commands:
-      pack: { task: pack }
-tasks:
+    tasks:
+      pack: { command: pack }
+commands:
   pack: { impl: "simplon.cli.placeholder:build", help: "Pack" }
 """
 SMALL = {
-    "web": f"product: web\nartifacts:\n  page: {{ kind: site, path: build/site }}\n{_COMMAND}",
-    "Product": "product: Product\n" + _COMMAND,
+    "web": f"product: web\nwords: 2\nartifacts:\n  page: {{ kind: site, path: build/site }}\n{_COMMAND}",
+    "Product": "product: Product\nwords: 2\n" + _COMMAND,
 }
 
 
@@ -185,7 +185,7 @@ def test_a_product_with_a_model_is_not_migrated_again(tmp_path, monkeypatch, cap
 
 
 def test_a_manifest_the_kernel_refuses_is_not_migrated(tmp_path, monkeypatch, capfd):
-    source = _product(monkeypatch, tmp_path, "shapes", SHAPES.replace("task: pack\n", "task: gone\n"))
+    source = _product(monkeypatch, tmp_path, "shapes", SHAPES.replace("command: pack\n", "command: gone\n"))
 
     assert _migrate() == 1
     assert "gone" in "".join(capfd.readouterr()) and source.exists() and not (tmp_path / "src").exists()
@@ -236,7 +236,7 @@ def test_every_key_of_every_kind_goes_through_the_model(tmp_path):
     # arrange: one artifact per kind with all of its keys, so a kind or a key the template forgets is a difference here
     artifacts = {kind: {"kind": kind, **{key: OF_SHAPE[shape] for key, shape in schema.SHAPES.items() if key != "kind"}}
                  for kind in artifactschema.REFINES for schema in (artifactschema.validate(kind, {"kind": kind}),)}
-    text = yaml.safe_dump({"product": "demo", "artifacts": artifacts}, sort_keys=False)
+    text = yaml.safe_dump({"product": "demo", "words": 2, "artifacts": artifacts}, sort_keys=False)
 
     # act
     exported = deliverymodel.export(text, yaml.safe_load(text), catalogue.load())
@@ -277,7 +277,7 @@ demo typeOf simplon.manifest.Product {
 
 @needs_docker
 def test_a_port_takes_the_kind_it_accepts_and_every_kind_below_it(tmp_path):
-    assert yaml.safe_load(_generated(tmp_path, KINDS_DEMO))["ci"]["build"]["commands"]["pack"]["consumes"] == {
+    assert yaml.safe_load(_generated(tmp_path, KINDS_DEMO))["ci"]["build"]["tasks"]["pack"]["consumes"] == {
         "file": "formula"}
 
 
@@ -324,7 +324,7 @@ def test_a_port_is_one_name_and_a_list_for_evidence_or_several(tmp_path):
              f"    output evidence {{ artifact = product.demo.demo.b }} }} }}\n}}\n")
 
     # act
-    command = yaml.safe_load(_generated(tmp_path, model))["ci"]["build"]["commands"]["go"]
+    command = yaml.safe_load(_generated(tmp_path, model))["ci"]["build"]["tasks"]["go"]
 
     # assert
     assert command == {"produces": {"one": "a", "two": ["a", "b"], "evidence": ["b"]}}

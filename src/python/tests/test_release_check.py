@@ -351,7 +351,7 @@ def _cancelled_behind_the_tip(lab, monkeypatch, queue: str | None, *, behind: bo
     _git(lab.work, "push", "-q", "origin", "main")
     if behind:
         _git(lab.work, "checkout", "-q", "HEAD~1")
-    (lab.work / "sample.yaml").write_text("product: sample\n" + ("" if queue is None else f"ci:\n  main_queue: {queue}\n"),
+    (lab.work / "sample.yaml").write_text("product: sample\nwords: 2\n" + ("" if queue is None else f"ci:\n  main_queue: {queue}\n"),
                                           encoding="utf-8")
     _verdict(monkeypatch, "red", "https://github.com/o/r/actions/runs/8", "cancelled")
     return "rc=%d" % release.check("v1.2.0")

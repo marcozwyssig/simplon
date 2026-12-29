@@ -10,6 +10,7 @@ import ownmanifest
 
 HEAD = """
 product: demo
+words: 2
 artifacts:
   app: { kind: image, registry: ghcr.io/o, repository: app, dockerfile: Dockerfile, context: . }
   app-checked: { kind: test-result, path: build/test/app.json }
@@ -25,11 +26,11 @@ def test_a_test_result_without_a_path_is_refused_by_name():
     text = HEAD.replace("{ kind: test-result, path: build/test/app.json }", "{ kind: test-result }") + """
 ci:
   build:
-    commands:
-      image: { task: "build:image", produces: { image: app } }
+    tasks:
+      image: { command: "build:image", produces: { image: app } }
   test:
-    commands:
-      image: { task: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
+    tasks:
+      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
 """
 
     # act / assert
@@ -42,9 +43,9 @@ def test_a_test_result_produced_outside_ci_test_is_refused():
     text = HEAD + """
 ci:
   build:
-    commands:
-      image: { task: "build:image", produces: { image: app } }
-      check: { task: "toolchain:run", consumes: { source: app }, produces: { out: app-checked } }
+    tasks:
+      image: { command: "build:image", produces: { image: app } }
+      check: { command: "toolchain:run", consumes: { source: app }, produces: { out: app-checked } }
 """
 
     # act / assert
@@ -55,14 +56,14 @@ ci:
 CHAIN = HEAD + """
 ci:
   build:
-    commands:
-      image: { task: "build:image", produces: { image: app } }
+    tasks:
+      image: { command: "build:image", produces: { image: app } }
   test:
-    commands:
-      image: { task: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
+    tasks:
+      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
   release:
-    commands:
-      image: { task: "release:image", consumes: { image: app, evidence: [app-checked] } }
+    tasks:
+      image: { command: "release:image", consumes: { image: app, evidence: [app-checked] } }
 """
 
 
@@ -95,7 +96,7 @@ def test_a_directory_another_command_wrote_is_not_covered_by_the_images_test():
     # arrange: the same bindings on the release, but the directory comes from a command of its own, so no test
     # of the image says anything about it
     text = ARCHIVED.replace("produces: { image: app, archive: app-oci } }", """produces: { image: app } }
-      pack: { task: pack, produces: { out: app-oci } }""", 1) + """tasks:
+      pack: { command: pack, produces: { out: app-oci } }""", 1) + """commands:
   pack: { impl: "simplon.test_impls:nullary", help: pack, output: { out: { accepts: directory } } }
 """
 
@@ -109,8 +110,8 @@ def test_a_sibling_pair_under_a_port_that_does_not_verify_it_is_refused_as_on_ma
     sibling against the evidence (`release:image`'s `archive`). A product task taking the same pair on ports
     that declare nothing gets rule 6 exactly as strict as before."""
     # arrange
-    text = ARCHIVED.replace('image: { task: "release:image", consumes: { image: app, archive: app-oci, evidence: [app-checked] } }',
-                            "image: { task: ship, consumes: { image: app, archive: app-oci, evidence: [app-checked] } }") + """tasks:
+    text = ARCHIVED.replace('image: { command: "release:image", consumes: { image: app, archive: app-oci, evidence: [app-checked] } }',
+                            "image: { command: ship, consumes: { image: app, archive: app-oci, evidence: [app-checked] } }") + """commands:
   ship: { impl: "simplon.test_impls:nullary", help: ship, unattended: true,
           input: { image: { accepts: image }, archive: { accepts: directory }, evidence: { accepts: test-result } } }
 """
@@ -140,11 +141,11 @@ def test_an_untested_release_is_refused_naming_the_artifact():
     text = HEAD + """
 ci:
   build:
-    commands:
-      image: { task: "build:image", produces: { image: app } }
+    tasks:
+      image: { command: "build:image", produces: { image: app } }
   release:
-    commands:
-      image: { task: "release:image", consumes: { image: app } }
+    tasks:
+      image: { command: "release:image", consumes: { image: app } }
 """
 
     # act / assert
@@ -156,7 +157,7 @@ def test_a_release_leaving_out_one_result_is_refused_naming_it():
     # arrange: a second test on `app`, and the release consumes only the first result
     text = CHAIN.replace("artifacts:\n", "artifacts:\n  app-ran: { kind: test-result, path: build/test/ran.json }\n").replace(
         "  release:\n",
-        '      ran: { task: "test:image", consumes: { image: app }, produces: { test-result: app-ran } }\n  release:\n')
+        '      ran: { command: "test:image", consumes: { image: app }, produces: { test-result: app-ran } }\n  release:\n')
 
     # act / assert
     with pytest.raises(ValueError, match=r"without the test result\(s\) app-ran about it"):
@@ -169,14 +170,14 @@ def test_a_test_of_what_the_artifact_was_built_from_is_not_about_it():
     text = HEAD.replace("artifacts:\n", "artifacts:\n  src: { kind: directory, path: src, registry: ghcr.io/o }\n") + """
 ci:
   build:
-    commands:
-      image: { task: "build:image", produces: { image: app } }
+    tasks:
+      image: { command: "build:image", produces: { image: app } }
   test:
-    commands:
-      unit: { task: "toolchain:run", consumes: { source: src }, produces: { out: app-checked } }
+    tasks:
+      unit: { command: "toolchain:run", consumes: { source: src }, produces: { out: app-checked } }
   release:
-    commands:
-      image: { task: "release:image", consumes: { image: app, evidence: [app-checked] } }
+    tasks:
+      image: { command: "release:image", consumes: { image: app, evidence: [app-checked] } }
 """
 
     # act / assert
@@ -187,14 +188,14 @@ ci:
 def test_a_release_command_consuming_only_its_own_kinds_needs_no_evidence():
     # arrange: a product task with an input port accepting release-notes stands in for release:tag
     text = HEAD.replace("artifacts:\n", "artifacts:\n  notes: { kind: release-notes, path: build/notes.md }\n") + """
-tasks:
+commands:
   announce: { impl: "simplon.test_impls:nullary", help: announce, input: { notes: { accepts: release-notes } } }
   write:    { impl: "simplon.test_impls:nullary", help: write, output: { notes: { accepts: release-notes } } }
 ci:
   release:
-    commands:
-      notes:    { task: write, produces: { notes: notes } }
-      announce: { task: announce, consumes: { notes: notes } }
+    tasks:
+      notes:    { command: write, produces: { notes: notes } }
+      announce: { command: announce, consumes: { notes: notes } }
 """
 
     # act / assert: loads
@@ -204,12 +205,12 @@ ci:
 # si#938 (Marco, 2026-12-07): rule 6 starts from what a release consumes, so a release task with an evidence port
 # and no `consumes:` at all loaded and reached a body that refuses with nothing bound. Now said at load.
 @pytest.mark.parametrize("release", [
-    '      image: { task: "release:image" }\n',
-    '      image: { task: "release:image", with: { tag: "1.0" } }\n',
+    '      image: { command: "release:image" }\n',
+    '      image: { command: "release:image", with: { tag: "1.0" } }\n',
 ], ids=["no-consumes", "with-but-no-consumes"])
 def test_a_release_task_with_an_evidence_port_and_nothing_bound_to_it_is_refused(release):
     # arrange
-    text = CHAIN.replace('      image: { task: "release:image", consumes: { image: app, evidence: [app-checked] } }\n',
+    text = CHAIN.replace('      image: { command: "release:image", consumes: { image: app, evidence: [app-checked] } }\n',
                          release)
 
     # act / assert
@@ -221,12 +222,12 @@ def test_a_release_task_with_an_evidence_port_and_nothing_bound_to_it_is_refused
 def test_a_product_task_with_an_evidence_port_and_nothing_bound_to_it_loads():
     # arrange: no product body is known to compare bytes, so the rule does not reach it (si#938, narrowed)
     text = HEAD + """
-tasks:
+commands:
   ship: { impl: "simplon.test_impls:nullary", help: ship, input: { proof: { accepts: test-result } } }
 ci:
   release:
-    commands:
-      ship: { task: ship }
+    tasks:
+      ship: { command: ship }
 """
 
     # act / assert: loads
@@ -243,8 +244,8 @@ def test_a_release_task_whose_body_compares_nothing_loads_without_evidence(task,
     text = HEAD + f"""  bundle: {{ kind: {kind}, registry: ghcr.io/o, repository: b, media_type: text/plain, path: build/b }}
 ci:
   release:
-    commands:
-      publish: {{ task: "{task}" }}
+    tasks:
+      publish: {{ command: "{task}" }}
 """
 
     # act / assert: loads

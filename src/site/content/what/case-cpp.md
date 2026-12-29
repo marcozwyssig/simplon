@@ -39,7 +39,7 @@ it. The [Java chapter](../case-java/) walks the same loop with no Python in the 
 product still writes a build body of its own, a Python function ending in a `docker run`, because when it
 was written there was nothing else to write.
 
-This one is the same loop again with **no task body at all**. cppdemo's manifest has no `tasks:` block:
+This one is the same loop again with **no task body at all**. cppdemo's manifest has no `commands:` block:
 every command in it is an instance of a catalogue coordinate, and the four that build the product are the
 *same* coordinate, `toolchain:run`, differing only in the argv they hand a pinned `silkeh/clang:19`.
 
@@ -64,7 +64,7 @@ in this checkout rather than a released wheel. That is not a detail: `simplon in
 small as a C++ product gets:
 
 ```text
-cppdemo.yaml                           the manifest - and there is no `tasks:` block in it
+cppdemo.yaml                           the manifest - and there is no `commands:` block in it
 CMakeLists.txt                         the CMake project, three targets
 src/calculator.h  src/calculator.cpp   three functions
 src/main.cpp                           what `deploy up` runs
@@ -155,7 +155,7 @@ product writes about compiling C++:
 
 ```yaml
       compile:
-        task: "toolchain:run"
+        command: "toolchain:run"
         help: "Compile the product in the containerised toolchain."
         with:
           body:
@@ -173,7 +173,7 @@ run by the same task that compiled it:
 
 ```yaml
       up:
-        task: "toolchain:run"
+        command: "toolchain:run"
         help: "Run the compiled binary on this host (si#5: there is no further target)."
         with:
           body:
@@ -208,7 +208,7 @@ scaffolder does its job and writes four commands in the design's own shape:
 
 ```text
       compile:
-        task: toolchain:run
+        command: toolchain:run
         with:
           image: silkeh/clang:19
           workdir: /src

@@ -47,7 +47,7 @@ def product(tmp_path, monkeypatch):
             f'name = "{name}"\nmodel = ["model"]\ntemplates = ["templates"]\n\n[target.out]\npath = "out"\n'
             f'templates = ["T_{name}"]\n' + ('\n[dependencies]\n"a" = { path = "../a" }\n' if name == "b" else ""))
     (tmp_path / "firn-workspace.toml").write_text('projects = ["a", "b", "c"]\n')
-    (tmp_path / "p.yaml").write_text("product: p\n")
+    (tmp_path / "p.yaml").write_text("product: p\nwords: 2\n")
     monkeypatch.setattr(context, "_current", ProductContext("p", tmp_path, tmp_path / "p.yaml"))
     for name in ("a", "b", "c"):
         made = firn_result(tmp_path, "fmt", cwd=name)

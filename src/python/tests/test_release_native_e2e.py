@@ -66,15 +66,15 @@ ADDED = (
     ("path: build/fixture }", "path: build/fixture, registry: \"{address}\", repository: owner/fixture, media_type: application/vnd.demo.fixture.v1+zip }"),
     ("  assets: {", "  cross-arm64: { kind: file, path: build/bin/cross-arm64, asset_name: cross-arm64, platform: linux/arm64 }\n"
                     "  cross-check: { kind: test-result, path: build/test/cross.json }\n  assets: {"),
-    ("  test:\n    commands:\n", "      cross: { task: \"toolchain:run\", produces: { out: cross-arm64 }, ci: { skip: \"the release\" }, "
+    ("  test:\n    tasks:\n", "      cross: { command: \"toolchain:run\", produces: { out: cross-arm64 }, ci: { skip: \"the release\" }, "
      "with: { image: \"busybox:1\", argv: [sh, -c, \"mkdir -p build/bin && cp /bin/busybox build/bin/made && "
      "printf '#!/bin/sh\\necho crossed on $(uname -m)\\n' > build/bin/cross-arm64 && chmod 0755 build/bin/cross-arm64\"] } }\n"
-     "  test:\n    commands:\n      cross: { task: \"test:file\", consumes: { file: cross-arm64 }, "
+     "  test:\n    tasks:\n      cross: { command: \"test:file\", consumes: { file: cross-arm64 }, "
      "produces: { test-result: cross-check }, with: { expect: \"on aarch64\", timeout: 60 }, ci: { skip: \"the release\" } }\n"),
     ("consumes: { image: app }, produces: { test-result: runs-amd64 }",
      "consumes: { image: app, source: fixture }, produces: { test-result: runs-amd64 }"),
     ("files: [bin-amd64, bin-arm64], evidence: [", "files: [bin-amd64, bin-arm64, cross-arm64], evidence: [cross-check, "),
-    ("      push: {", "      package: { task: \"release:artifact\", consumes: { directory: fixture, evidence: [runs-amd64] } }\n      push: {"),
+    ("      push: {", "      package: { command: \"release:artifact\", consumes: { directory: fixture, evidence: [runs-amd64] } }\n      push: {"),
     ("test bin-arm64, attach, tag, release push,",
      "test bin-arm64, build cross, test cross, release package, attach, tag, release push,"),
 )

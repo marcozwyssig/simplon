@@ -14,6 +14,7 @@ from simplon.tasks import release as release_task
 
 _MANIFEST = """
 product: demo
+words: 2
 artifacts:
   updatesite:
     kind: directory

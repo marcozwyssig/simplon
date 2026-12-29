@@ -26,6 +26,7 @@ from nugetpackage import nupkg
 HOST = "https://nuget.pkg.github.com"
 MANIFEST = """
 product: demo
+words: 2
 artifacts:
   lib: { kind: nuget, registry: nuget.pkg.github.com/Owner, path: build/nuget, tag: 1.4.0 }
 """

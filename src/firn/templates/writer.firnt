@@ -60,13 +60,7 @@ template Writer {
     if p.fullName() == "simplon.pipeline.CommandBase.body" {
       |impl
     }
-    if p.fullName() == "simplon.pipeline.Task.command" {
-      |task
-    }
-    if p.fullName() == "simplon.manifest.Product.commands" {
-      |tasks
-    }
-    if p.fullName() != "simplon.pipeline.CommandBase.body" and p.fullName() != "simplon.pipeline.Task.command" and p.fullName() != "simplon.manifest.Product.commands" and p.range.name != "Binding" {
+    if p.fullName() != "simplon.pipeline.CommandBase.body" and p.range.name != "Binding" {
       |${p.name}
     }
     if p.range.name == "Binding" and p.name == "input" {
@@ -306,7 +300,7 @@ template Writer {
     |      |${"${"}@pairValue("", v)}
     |    }
     |    if `simplon.pipeline.TaskBase`[.owner() == x] {
-    |      |commands:
+    |      |tasks:
     |      for v : `simplon.pipeline.TaskBase`[.owner() == x] {
     |        for r : v:ReleaseTask {
     |          |  ${"${"}@pairReleaseTask("", r)}
@@ -418,6 +412,7 @@ template Writer {
     |    file "manifest.yaml" language yaml {
     |      |# GENERATED from the product's delivery model by the Simplon kernel. Do not edit: change the model.
     |      |product: ${"${"}@quoted(p.key else p.name())}
+    |      |words: 2
     |      if (p.ci union p.main_queue union p.trigger union p.take_over union p.prepare).count() > 0 {
     |        |ci:
     |        for v : p.main_queue {

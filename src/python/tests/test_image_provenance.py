@@ -18,6 +18,7 @@ from simplon.tasks import image, imageprovenance
 
 _MANIFEST = """
 product: demo
+words: 2
 artifacts:
   lab: { kind: image, dockerfile: Dockerfile, context: ., local: "demo-lab:local" }
   app: { kind: image, registry: ghcr.io/owner, repository: demo, dockerfile: Dockerfile, context: ., tag: "1", platforms: [linux/amd64, linux/arm64] }
@@ -193,6 +194,7 @@ def test_each_image_of_a_bake_is_handed_the_state_its_own_dockerfile_asks_for(tm
     monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
     (tmp_path / "demo.yaml").write_text("""
 product: demo
+words: 2
 artifacts:
   base: { kind: image, dockerfile: base.Dockerfile, context: ., local: "demo-base:local" }
   app: { kind: image, registry: ghcr.io/owner, repository: demo, dockerfile: Dockerfile, context: ., tag: "1", platforms: [linux/amd64], contexts: [base] }

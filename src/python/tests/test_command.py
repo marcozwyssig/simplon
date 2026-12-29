@@ -110,15 +110,16 @@ def test_a_task_command_in_a_nested_env_first_group_is_a_deploy_as_the_cli_gates
     # arrange: env-first inherited from a node below the top level, which the CLI's gate honours
     from simplon.manifest import load as manifest
     text = """
-tasks:
+words: 2
+commands:
   fix: { impl: "m:f", help: "Fix it." }
 
 support:
   groups:
     cluster:
       env_first: true
-      commands:
-        fix: { task: "fix" }
+      tasks:
+        fix: { command: "fix" }
 """
     mf = manifest.load(text)
     assert mf.taxonomy().group_requires_env("support.cluster")

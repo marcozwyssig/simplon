@@ -72,7 +72,7 @@ def world(monkeypatch, tmp_path):
 
 def _manifest(monkeypatch, world, body):
     manifest = world["root"].parent / "sample.yaml"
-    manifest.write_text("product: sample\n" + body, encoding="utf-8")
+    manifest.write_text("product: sample\nwords: 2\n" + body, encoding="utf-8")
     monkeypatch.setattr(context, "_current", ProductContext("sample", world["root"], manifest))
 
 

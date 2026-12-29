@@ -21,6 +21,7 @@ from nugetpackage import nupkg
 
 MANIFEST = """
 product: demo
+words: 2
 artifacts:
   lib:
     kind: nuget

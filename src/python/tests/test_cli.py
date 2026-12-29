@@ -39,7 +39,8 @@ def _impls_module():
 
 _MANIFEST = """
 product: demo
-tasks:
+words: 2
+commands:
   fmt: { impl: "demo_impls:fmt", help: "Format the sources." }
   lint: { impl: "demo_impls:lint", help: "Lint the sources." }
   build: { impl: "demo_impls:build", help: "Build the artefacts." }
@@ -50,21 +51,21 @@ tasks:
 
 ci:
   code:
-    commands:
-      fmt: { task: "fmt" }
-      lint: { task: "lint" }
+    tasks:
+      fmt: { command: "fmt" }
+      lint: { command: "lint" }
   build:
-    commands:
-      build: { task: "build" }
+    tasks:
+      build: { command: "build" }
   test:
-    commands:
-      unit: { task: "unit" }
-      all: { task: "all" }
+    tasks:
+      unit: { command: "unit" }
+      all: { command: "all" }
 cd:
   deploy:
-    commands:
-      up: { task: "up" }
-      all: { task: "deploy-all" }
+    tasks:
+      up: { command: "up" }
+      all: { command: "deploy-all" }
 """
 
 
@@ -174,7 +175,8 @@ def test_the_assembled_app_compiles_to_a_click_tree_with_the_expected_top_level_
 
 _GD_MANIFEST = """
 product: demo
-tasks:
+words: 2
+commands:
   build: { impl: "gd_impls:build", help: "Build the images." }
   diff: { impl: "gd_impls:diff", help: "Show the schema diff." }
   docs: { impl: "gd_impls:docs", help: "Render the docs." }
@@ -182,13 +184,13 @@ tasks:
 
 ci:
   build:
-    commands:
-      build: { task: "build" }
-      diff: { task: "diff" }
-      docs: { task: "docs" }
+    tasks:
+      build: { command: "build" }
+      diff: { command: "diff" }
+      docs: { command: "docs" }
   package:
-    commands:
-      package: { task: "package" }
+    tasks:
+      package: { command: "package" }
 """
 
 
@@ -240,7 +242,8 @@ def test_the_words_a_qualified_dependency_runs_reach_its_own_command_on_the_asse
             return _fn
         setattr(mod, fn_name, make(fn_name))
     text = """
-tasks:
+words: 2
+commands:
   toolchain: { impl: "q_impls:toolchain", help: "t" }
   pin: { impl: "q_impls:pin", help: "p" }
   lint: { impl: "q_impls:lint", help: "l" }
@@ -250,23 +253,23 @@ tasks:
   diff: { impl: "q_impls:diff", help: "d" }
 ci:
   build:
-    commands:
-      toolchain: { task: toolchain }
+    tasks:
+      toolchain: { command: toolchain }
       all: { help: "All.", depends_on: ["build toolchain", "lint lint", "pack pack"] }
   lint:
-    commands:
-      lint: { task: lint }
+    tasks:
+      lint: { command: lint }
   pack:
-    commands:
-      pack: { task: pack }
-      diff: { task: diff }
+    tasks:
+      pack: { command: pack }
+      diff: { command: diff }
   test:
-    commands:
-      lint: { task: lint-tests }
-      pack: { task: pack-tests }
+    tasks:
+      lint: { command: lint-tests }
+      pack: { command: pack-tests }
 support:
-  commands:
-    toolchain: { task: pin }
+  tasks:
+    toolchain: { command: pin }
 """
     sys.modules["q_impls"] = mod
     try:
@@ -351,19 +354,20 @@ def test_a_group_default_namesake_is_neither_a_subcommand_nor_a_separate_flat_co
 
 _HIDDEN_MANIFEST = """
 product: demo
-tasks:
+words: 2
+commands:
   fmt: { impl: "hidden_impls:fmt", help: "Format the sources." }
   lint: { impl: "hidden_impls:lint", help: "Lint the sources." }
   package: { impl: "hidden_impls:package", help: "Package the artefacts." }
 
 ci:
   code:
-    commands:
-      fmt: { task: "fmt" }
-      lint: { task: "lint", hidden: true }
+    tasks:
+      fmt: { command: "fmt" }
+      lint: { command: "lint", hidden: true }
   package:
-    commands:
-      package: { task: "package", hidden: true }
+    tasks:
+      package: { command: "package", hidden: true }
 """
 
 
@@ -452,7 +456,8 @@ def test_a_hidden_single_member_flat_group_hides_its_one_and_only_registration(h
 
 _AGG_MANIFEST = """
 product: demo
-tasks:
+words: 2
+commands:
   install: { impl: "agg_impls:install", help: "Install host prereqs." }
   build: { impl: "agg_impls:build", help: "Build the artefacts." }
   up: { impl: "agg_impls:up", help: "Deploy up." }
@@ -460,14 +465,14 @@ tasks:
 
 ci:
   build:
-    commands:
-      install: { task: "install" }
-      build: { task: "build" }
+    tasks:
+      install: { command: "install" }
+      build: { command: "build" }
 cd:
   deploy:
-    commands:
-      up: { task: "up" }
-      seed: { task: "seed" }
+    tasks:
+      up: { command: "up" }
+      seed: { command: "seed" }
       bringup: { help: "Full bring-up.", depends_on: ["build", "up", "seed"] }
 """
 
@@ -600,7 +605,7 @@ def test_bound_turns_a_body_that_exits_0_without_writing_its_test_result_into_rc
     from simplon.manifest import context
     from simplon.manifest.context import ProductContext
     (tmp_path / "demo.yaml").write_text(
-        "product: demo\nartifacts:\n  checked: { kind: test-result, path: build/test/app.json }\n",
+        "product: demo\nwords: 2\nartifacts:\n  checked: { kind: test-result, path: build/test/app.json }\n",
         encoding="utf-8")
     monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
 
@@ -649,7 +654,8 @@ def test_bound_hands_a_body_the_names_bound_to_its_list_port(tmp_path, monkeypat
 
 _SHARED_MANIFEST = """
 product: demo
-tasks:
+words: 2
+commands:
   system:
     impl: "demo_impls:unit"
     help: "SYSTEM gate: the system suite against the running lab."
@@ -658,10 +664,10 @@ tasks:
 
 ci:
   test:
-    commands:
-      system: { task: "system" }
-      smoke: { task: "smoke" }
-      lint: { task: "lint" }
+    tasks:
+      system: { command: "system" }
+      smoke: { command: "smoke" }
+      lint: { command: "lint" }
 """
 
 
@@ -715,19 +721,20 @@ def test_assemble_leaves_an_unshared_impls_help_to_its_docstring(shared_impl_app
 # --- assemble(skip=...): the hybrid while the migration runs (netctl#1444) ----------------------------
 
 _HYBRID = """
-tasks:
+words: 2
+commands:
   unit: { impl: "simplon.test_impls:nullary", help: "One gate." }
   report: { impl: "simplon.test_impls:no_context", help: "Merge the results." }
   commit: { impl: "simplon.test_impls:no_context", help: "Commit." }
 
 ci:
   test:
-    commands:
-      unit: { task: "unit" }
-      report: { task: "report" }
+    tasks:
+      unit: { command: "unit" }
+      report: { command: "report" }
   git:
-    commands:
-      commit: { task: "commit" }
+    tasks:
+      commit: { command: "commit" }
 """
 
 
@@ -785,17 +792,18 @@ def test_skipping_nothing_is_the_default_and_assembles_everything():
 
 _RC_MANIFEST = """
 product: demo
-tasks:
+words: 2
+commands:
   ok: { impl: "rc_impls:ok", help: "Succeed." }
   fail: { impl: "rc_impls:fail", help: "Fail with 3." }
   chatty: { impl: "rc_impls:chatty", help: "Return something that is not an exit code." }
 
 ci:
   code:
-    commands:
-      ok: { task: "ok" }
-      fail: { task: "fail" }
-      chatty: { task: "chatty" }
+    tasks:
+      ok: { command: "ok" }
+      fail: { command: "fail" }
+      chatty: { command: "chatty" }
 """
 
 
@@ -850,7 +858,8 @@ def test_a_body_returning_something_that_is_not_an_exit_code_is_ignored_rather_t
 
 _PRESENTED_MANIFEST = """
 product: demo
-tasks:
+words: 2
+commands:
   commit:
     impl: "pres_impls:commit"
     help: "Commit."
@@ -859,9 +868,9 @@ tasks:
 
 ci:
   code:
-    commands:
-      commit: { task: "commit" }
-      pin: { task: "pin", with: { site: "be" } }
+    tasks:
+      commit: { command: "commit" }
+      pin: { command: "pin", with: { site: "be" } }
 """
 
 
@@ -929,17 +938,18 @@ def test_a_with_key_naming_no_parameter_of_the_impl_is_rejected():
 
 _NESTED_MANIFEST = """
 product: demo
-tasks:
+words: 2
+commands:
   doctor: { impl: "demo_impls:lint", help: "Check the host." }
   push: { impl: "demo_impls:up", help: "Push." }
 
 support:
-  commands:
-    doctor: { task: "doctor" }
+  tasks:
+    doctor: { command: "doctor" }
   groups:
     git:
-      commands:
-        push: { task: "push" }
+      tasks:
+        push: { command: "push" }
 """
 
 
@@ -1010,8 +1020,8 @@ def test_a_bare_plan_word_whose_alias_a_subgroup_also_spells_runs_by_its_group_p
     # `manifest-model` in `test all` must still run the command, by its group path.
     text = _NESTED_MANIFEST.replace("support:", """ci:
   code:
-    commands:
-      git-push: { task: "doctor" }
+    tasks:
+      git-push: { command: "doctor" }
 support:""", 1)
     mf = manifest.load(text)
     sys.modules["demo_impls"] = _impls_module()
@@ -1037,8 +1047,8 @@ def test_assembly_does_not_warn_about_a_lost_shortcut_on_every_invocation(capsys
     # the warning belongs to generate time (`taskgen.render`, decided 2026-12-11)
     text = _NESTED_MANIFEST.replace("support:", """ci:
   code:
-    commands:
-      git-push: { task: "doctor" }
+    tasks:
+      git-push: { command: "doctor" }
 support:""", 1)
     sys.modules["demo_impls"] = _impls_module()
     try:
@@ -1072,9 +1082,9 @@ def test_a_flat_alias_that_would_shadow_a_top_level_group_is_refused_at_assembly
     # arrange: the top-level group `git-push` and `support git push`'s shortcut are one root word
     text = _NESTED_MANIFEST.replace("support:", """ci:
   git-push:
-    commands:
-      doctor: { task: "doctor" }
-      push: { task: "push" }
+    tasks:
+      doctor: { command: "doctor" }
+      push: { command: "push" }
 support:""", 1)
     sys.modules["demo_impls"] = _impls_module()
     try:
@@ -1098,28 +1108,29 @@ support:""", 1)
 
 _DECLARED_HELP_MANIFEST = """
 product: demo
-tasks:
+words: 2
+commands:
   fmt: { impl: "demo_impls:fmt", help: "Format the sources." }
   up: { impl: "demo_impls:up", help: "Bring it up." }
   push: { impl: "demo_impls:up", help: "Push." }
 
 ci:
   code:
-    commands:
-      fmt: { task: "fmt" }
+    tasks:
+      fmt: { command: "fmt" }
 cd:
   deploy:
     help: "Put them into an environment."
     env_first: true
-    commands:
-      up: { task: "up" }
+    tasks:
+      up: { command: "up" }
 support:
   help: "Host preflight, environment introspection and host tooling."
   groups:
     git:
       help: "Version-control helpers."
-      commands:
-        push: { task: "push" }
+      tasks:
+        push: { command: "push" }
 """
 
 
@@ -1201,21 +1212,22 @@ def test_every_group_the_shipped_catalogue_describes_renders_that_description():
     cat = catalogue_mod.load()
     text = """
     product: demo
-    tasks:
+    words: 2
+    commands:
       one: { impl: "demo_impls:fmt", help: "One." }
     ci:
-      build:   { commands: { one: { task: one } } }
-      test:    { commands: { one: { task: one } } }
-      release: { commands: { one: { task: one } } }
+      build:   { tasks: { one: { command: one } } }
+      test:    { tasks: { one: { command: one } } }
+      release: { tasks: { one: { command: one } } }
     cd:
-      deploy:  { commands: { one: { task: one } } }
-      monitor: { commands: { one: { task: one } } }
+      deploy:  { tasks: { one: { command: one } } }
+      monitor: { tasks: { one: { command: one } } }
     support:
       groups:
         # si#1194: declared with help and no command, so it renders only where a product places a member
-        runner: { commands: { one: { task: one } } }
+        runner: { tasks: { one: { command: one } } }
         # si#1061: likewise
-        firn: { commands: { one: { task: one } } }
+        firn: { tasks: { one: { command: one } } }
     """
     sys.modules["demo_impls"] = _impls_module()
     try:
@@ -1238,16 +1250,17 @@ def test_every_group_the_shipped_catalogue_describes_renders_that_description():
 
 @pytest.mark.parametrize("line,rc", [("", 2), ("""
       groups:
-        firn: { commands: { editor: { task: "support:firn-editor" } } }
+        firn: { tasks: { editor: { command: "support:firn-editor" } } }
     """, 0)], ids=["not-placed", "placed"])
 def test_support_firn_editor_is_there_only_where_the_product_places_it(line, rc):
     """si#1061: a product that had it from the catalogue and does not place it hears that the word is gone."""
     from simplon.manifest import catalogue as catalogue_mod
     text = textwrap.dedent("""
     product: demo
+    words: 2
     support:
-      commands:
-        install: { task: "support:install" }
+      tasks:
+        install: { command: "support:install" }
     """) + textwrap.indent(textwrap.dedent(line).strip("\n"), "  ")
     mf = manifest.load(text, catalogue=catalogue_mod.load())
     app = typer.Typer(add_completion=False, no_args_is_help=True)
@@ -1279,15 +1292,16 @@ def test_a_group_default_groups_blurb_stays_its_namesake_members_help():
     try:
         text = """
         product: demo
-        tasks:
+        words: 2
+        commands:
           build: { impl: "demo_impls:build", help: "Build every image, unit gates first." }
           lint: { impl: "demo_impls:lint", help: "Lint the sources." }
         ci:
           build:
             help: "Produce the artefacts."
-            commands:
-              build: { task: "build" }
-              lint: { task: "lint" }
+            tasks:
+              build: { command: "build" }
+              lint: { command: "lint" }
         """
         app = typer.Typer(add_completion=False, no_args_is_help=True)
         cli.assemble(app, manifest.load(textwrap.dedent(text)), product="demo")
@@ -1319,13 +1333,13 @@ def test_an_annotation_the_generator_cannot_write_is_dropped_rather_than_handed_
 
     mod.mapped = mapped
     sys.modules["annot_impls"] = mod
-    text = ('product: demo\n'
-            'tasks:\n'
+    text = ('product: demo\nwords: 2\n'
+            'commands:\n'
             '  mapped: { impl: "annot_impls:mapped", help: "A body with a mapping parameter." }\n'
             'ci:\n'
             '  build:\n'
-            '    commands:\n'
-            '      mapped: { task: "mapped" }\n')
+            '    tasks:\n'
+            '      mapped: { command: "mapped" }\n')
     try:
         app = typer.Typer(add_completion=False, no_args_is_help=True, help="demo root")
         cli.assemble(app, manifest.load(text), product="demo")
@@ -1349,18 +1363,19 @@ def test_an_annotation_the_generator_cannot_write_is_dropped_rather_than_handed_
 
 _PASS_MANIFEST = """
 product: demo
-tasks:
+words: 2
+commands:
   notes: { impl: "pass_impls:notes", help: "Write the notes." }
   push: { impl: "pass_impls:push", help: "Push the image." }
   other: { impl: "pass_impls:other", help: "Takes no tag." }
   cut: { impl: "pass_impls:cut", help: "Cut the tag." }
 ci:
   release:
-    commands:
-      notes: { task: "notes", with: { name: "kernel-notes" } }
-      push: { task: "push" }
-      other: { task: "other" }
-      cut: { task: "cut" }
+    tasks:
+      notes: { command: "notes", with: { name: "kernel-notes" } }
+      push: { command: "push" }
+      other: { command: "other" }
+      cut: { command: "cut" }
       all: { help: "Release.", depends_on: [notes, push, other, cut], passes: [tag], stop_on_failure: true }
 """
 

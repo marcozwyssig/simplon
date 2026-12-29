@@ -140,11 +140,11 @@ def refusal(root: Path, found: list[Member], folders: list[str], workspace: bool
 #: The task that writes the aggregate's files, and what is said when no command places it (si#1061).
 WRITE_TASK = "support:firn-editor"
 NO_WRITER = (f"no command places {WRITE_TASK}: add one with `support toolchain firn <version>`, or the line "
-             f"`editor: {{ task: \"{WRITE_TASK}\" }}` under `support: groups: firn: commands:`, and run it")
+             f"`editor: {{ {yamlwords.RUNS}: \"{WRITE_TASK}\" }}` under `support: groups: firn: {yamlwords.MEMBERS}:`, and run it")
 
 #: What the workspace gate says when no command places `build:editor-binary` (D2).
 NO_BUILDER = (f"no command places {TASK}: add one with `support toolchain firn-binary`, or a command with "
-              f"`task: {TASK}` and `with: image: {BUILDER_REPOSITORY}:<tag>`")
+              f"`{yamlwords.RUNS}: {TASK}` and `with: image: {BUILDER_REPOSITORY}:<tag>`")
 
 
 def placed(data: Mapping[str, object], task: str = TASK) -> list[tuple[str, str]]:

@@ -86,7 +86,7 @@ def test_only_the_words_at_their_places_change_and_the_key_is_added():
         "words: 2 added", "tasks: -> commands:", "ci: build: commands: -> tasks:",
         "ci: build: groups: deep: commands: -> tasks:", "cd: deploy: commands: -> tasks:",
         "support: commands: -> tasks:", "support: groups: git: commands: -> tasks:",
-        "task: -> command: on 5 of the entries")
+        "task: -> command: on 5 entries")
     assert done.checks == ("comments that name a key are as they were, on the new line(s) 1",)
 
 
@@ -150,9 +150,9 @@ def test_a_text_that_would_say_something_else_is_not_handed_out(monkeypatch):
 @pytest.mark.parametrize("path", sorted(realmanifests.FIXTURES.glob("*.yaml")), ids=lambda path: path.stem)
 def test_the_frozen_manifests_change_in_the_words_alone(path):
     """Read back word by word: the same lines but for the three keys and the key line."""
-    from simplon.tasks.migrate import migrate_text
+    from simplon.tasks.migrate import areas_text
 
-    text = migrate_text(realmanifests.text(path.stem)).text
+    text = areas_text(realmanifests.text(path.stem)).text
     done = swap(text)
     back = [line for line in done.text.split("\n") if line != "words: 2"]
     before = text.split("\n")
@@ -161,3 +161,34 @@ def test_the_frozen_manifests_change_in_the_words_alone(path):
     assert changed and all(re.sub(r"\b(tasks|commands|command|task)\b", "_", old)
                            == re.sub(r"\b(tasks|commands|command|task)\b", "_", new) for old, new in changed)
     assert yaml.safe_load(done.text)["words"] == 2
+
+
+@pytest.mark.parametrize("path", sorted(realmanifests.FIXTURES.glob("*.yaml")), ids=lambda path: path.stem)
+def test_every_word_that_stays_old_is_refused(path):
+    """One at a time, so a place the check does not reach is found: there the task, or the command it names, would vanish
+    without a word."""
+    from simplon.manifest import treeform, yamlkeys
+    from simplon.tasks.migrate import areas_text
+
+    text = areas_text(realmanifests.text(path.stem)).text
+    places = migratewords._found(yaml.compose(text))
+    treeform.check_words(yamlkeys.load(swap(text).text), None)
+    for left in places:
+        kept = text
+        for one in sorted(places, key=lambda place: place.node.start_mark.index, reverse=True):
+            if one is not left:
+                start, end = one.node.start_mark.index, one.node.end_mark.index
+                kept = kept[:start] + one.becomes + kept[end:]
+        with pytest.raises(ValueError, match="says `words: 2` and writes"):
+            treeform.check_words({"words": 2, **yaml.safe_load(kept)}, None)
+    assert len(places) > 10
+
+
+@pytest.mark.parametrize("path", sorted(realmanifests.FIXTURES.glob("*.yaml")), ids=lambda path: path.stem)
+def test_a_frozen_manifest_is_current_after_one_run(path):
+    from simplon.tasks.migrate import migrate_text
+
+    once = migrate_text(realmanifests.text(path.stem))
+    assert once.status == "migrated"
+    twice = migrate_text(once.text)
+    assert (twice.status, twice.text) == ("current", once.text)

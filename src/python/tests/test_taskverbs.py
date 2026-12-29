@@ -20,14 +20,15 @@ from simplon.tasks import taskverbs
 # `support.git`, so reusing one of those names here would be a second body under a placed name - which
 # `treeform.merge` refuses by design, and which has nothing to do with what these tests are about.
 _MANIFEST = """
-tasks:
+words: 2
+commands:
   stamp: { impl: "simplon.test_impls:nullary", help: "Stamp the tree." }
 
 support:
   groups:
     git:
-      commands:
-        stamp: { task: "stamp" }
+      tasks:
+        stamp: { command: "stamp" }
 generate: [support.git]
 """
 
@@ -155,8 +156,8 @@ def test_a_held_back_group_is_named_on_generate_and_on_check(product, capsys, ch
             '  stamp: { impl: "simplon.test_impls:nullary", help: "Stamp the tree." }\n',
             '  stamp: { impl: "simplon.test_impls:nullary", help: "Stamp the tree." }\n'
             '  old: { impl: "simplon.test_impls:legacy", help: "Old." }\n').replace(
-            '        stamp: { task: "stamp" }\n',
-            '        stamp: { task: "stamp" }\n        old: { task: "old" }\n'), encoding="utf-8")
+            '        stamp: { command: "stamp" }\n',
+            '        stamp: { command: "stamp" }\n        old: { command: "old" }\n'), encoding="utf-8")
         if check:
             taskverbs.generate("pkg/_generated_cli.py")
             capsys.readouterr()
@@ -201,12 +202,13 @@ def test_catalogue_prints_every_namespace_the_kernel_offers(product, capsys):
 
 
 def test_catalogue_marks_the_namespace_a_task_coordinate_reaches(tmp_path, monkeypatch, capsys):
-    # arrange: a new-form command tree naming a platform coordinate under `task:` (netctl#1469 plan 2)
+    # arrange: a new-form command tree naming a platform coordinate under `command:` (netctl#1469 plan 2)
     manifest_path = tmp_path / "sample.yaml"
     manifest_path.write_text(textwrap.dedent("""
+        words: 2
         support:
-          commands:
-            push: { task: "vcs:push", help: "Push." }
+          tasks:
+            push: { command: "vcs:push", help: "Push." }
         generate: [support]
     """), encoding="utf-8")
     monkeypatch.setattr(context, "_current", context.ProductContext(
@@ -232,12 +234,13 @@ def test_catalogue_marks_a_namespace_the_platform_places_with_no_task_ref_anywhe
     # because the reference lives in the KERNEL's catalogue.yaml, never in this file.
     manifest_path = tmp_path / "sample.yaml"
     manifest_path.write_text(textwrap.dedent("""
-        tasks:
+        words: 2
+        commands:
           lab-image: { impl: "demo.tooling:image", help: "Build an image." }
         ci:
           build:
-            commands:
-              frr-image: { task: lab-image, help: "Build the FRR image." }
+            tasks:
+              frr-image: { command: lab-image, help: "Build the FRR image." }
         generate: [build]
     """), encoding="utf-8")
     monkeypatch.setattr(context, "_current", context.ProductContext(
@@ -265,22 +268,23 @@ def test_catalogue_marks_a_namespace_the_platform_places_with_no_task_ref_anywhe
 def test_catalogue_marks_a_namespace_reached_via_a_raw_impl_naming_a_kernel_module(
         tmp_path, monkeypatch, capsys):
     # arrange: a product task that inlines the kernel's module path as its own `impl:` rather than
-    # naming `task: "test:report"`. There is no coordinate anywhere for `report` - `test` is reached only
+    # naming `command: "test:report"`. There is no coordinate anywhere for `report` - `test` is reached only
     # because the ASSEMBLED command resolves to the same impl the catalogue's `test:report` coordinate
     # names, which is the case that keeps this listing honest about what a product actually runs.
     manifest_path = tmp_path / "sample.yaml"
     manifest_path.write_text(textwrap.dedent("""
-        tasks:
+        words: 2
+        commands:
           local-task: { impl: "demo.tooling:noop", help: "Do nothing." }
           report: { impl: "simplon.tasks.testrun:report_cmd", help: "Merge results." }
 
         ci:
           build:
-            commands:
-              noop: { task: "local-task", help: "Do nothing." }
+            tasks:
+              noop: { command: "local-task", help: "Do nothing." }
           test:
-            commands:
-              report: { task: "report" }
+            tasks:
+              report: { command: "report" }
         generate: [test]
     """), encoding="utf-8")
     monkeypatch.setattr(context, "_current", context.ProductContext(
@@ -297,20 +301,21 @@ def test_catalogue_marks_a_namespace_reached_via_a_raw_impl_naming_a_kernel_modu
 
 
 def test_catalogue_marks_a_namespace_a_command_names_a_coordinate_from(tmp_path, monkeypatch, capsys):
-    # arrange: the one remaining way in - a command names a coordinate with `task: "vcs:push"`. It is
+    # arrange: the one remaining way in - a command names a coordinate with `command: "vcs:push"`. It is
     # marked because the coordinate is actually PLACED, not merely offered.
     manifest_path = tmp_path / "sample.yaml"
     manifest_path.write_text(textwrap.dedent("""
-        tasks:
+        words: 2
+        commands:
           frr-image: { impl: "simplon.test_impls:nullary", help: "Build the FRR image." }
 
         ci:
           build:
-            commands:
-              frr-image: { task: "frr-image" }
+            tasks:
+              frr-image: { command: "frr-image" }
         support:
-          commands:
-            push: { task: "vcs:push" }
+          tasks:
+            push: { command: "vcs:push" }
         generate: [build]
     """), encoding="utf-8")
     monkeypatch.setattr(context, "_current", context.ProductContext(

@@ -20,18 +20,18 @@ for every placement of it, everywhere.
 ## The two declarations, side by side
 
 ```yaml
-tasks:
+commands:
   wheel:
     impl: "orchestrator.cli:build_wheel"
     help: "Build the wheel."
 
 ci:
   build:
-    commands:
-      wheel: { task: "wheel" }
+    tasks:
+      wheel: { command: "wheel" }
 ```
 
-The `tasks:` entry is the template: a name, a body, and the wording that goes with the body. The
+The `commands:` entry is the template: a name, a body, and the wording that goes with the body. The
 `ci:` entry is the placement: this template, under this group, called this. They are two entries
 because they answer two questions, and a product very often wants the same answer to the first one and a
 different answer to the second one twice over.
@@ -39,7 +39,7 @@ different answer to the second one twice over.
 | | **task** | **command** |
 |---|---|---|
 | answers | *what does this do* | *what is it called, where does it live, with what data* |
-| declared under | `tasks:` | `<group>: commands:`, under `ci:`, `cd:` or `support:` |
+| declared under | `commands:` | `<group>: tasks:`, under `ci:`, `cd:` or `support:` |
 | how many of the other | any number of commands | exactly one task (or none, if it is an aggregate) |
 | may name a body | yes, and must | never |
 | may pin a value | never | yes, with `with:` |
@@ -118,8 +118,8 @@ are worth reading as a group, because together they are the whole of the rule.
 
 **A command that declares a body.**
 
-> command 'build wheel' declares `impl:`. A command is an instance of a task: declare the body once under
-> `tasks:` and point this command at it with `task:`.
+> task 'build wheel' declares `impl:`. A task is an instance of a command: declare the body once under
+> `commands:` and point this task at it with `command:`.
 
 **A task that declares a command's key.**
 
@@ -143,7 +143,7 @@ represents is reaching for the wrong construct:
 > task 'wheel' is declared and no command instantiates it. A template nobody uses is a dead declaration:
 > add a command for it under `groups:`, or delete it.
 
-That last one is scoped to the *product's* own `tasks:` on purpose. The kernel's catalogue deliberately
+That last one is scoped to the *product's* own `commands:` on purpose. The kernel's catalogue deliberately
 declares more than it places: a task that needs a manifest section or a running lab must not become a
 baseline command that dies on its first line in every product that has neither.
 
@@ -155,14 +155,14 @@ expensive kind of nothing. There is [a rule about exactly this](../../with-what/
 up most often.
 {{< /callout >}}
 
-## The colon tells you which `tasks:` is meant
+## The colon tells you which `commands:` is meant
 
-A command's `task:` value is resolved by one function against two sources, and the colon is the whole of
+A command's `command:` value is resolved by one function against two sources, and the colon is the whole of
 the decision:
 
-| `task:` value | Where the template comes from |
+| `command:` value | Where the template comes from |
 |---|---|
-| `wheel` — no colon | a task **this manifest** declares under its own `tasks:` |
+| `wheel` (no colon) | a task **this manifest** declares under its own `commands:` |
 | `docs:site` — a colon | a **catalogue coordinate**: the template lives in the kernel |
 
 The two name spaces cannot intersect - a bare name can never contain a colon - so nothing shadows
@@ -170,8 +170,8 @@ anything and there is no precedence rule to memorise. A bare name is yours; a co
 platform's. A value that resolves in neither is a load error that lists what *is* available in the source
 it looked in:
 
-> command 'build site' names no task: 'docs:website' is not declared by the platform catalogue. A name
-> with a colon is a platform coordinate, a name without one is a task in this manifest's `tasks:`.
+> task 'build site' names no command: 'docs:website' is not declared by the platform catalogue. A name
+> with a colon is a platform coordinate, a name without one is a command in this manifest's `commands:`.
 > Available there: docs:reference, docs:render, docs:site, support:claude-plugins, ...
 
 A coordinate is deliberately not a module path. The body behind `docs:site` can move inside the kernel
@@ -185,10 +185,10 @@ This is the payoff, and it is the reason the split earns its keep:
 ```yaml
 ci:
   test:
-    commands:
-      unit:   { task: "test:gate", with: { name: "unit" },   help: "Run the unit suite." }
-      system: { task: "test:gate", with: { name: "system" }, help: "Run the system suite." }
-      smoke:  { task: "test:gate", with: { name: "smoke" },  help: "Run the smoke suite." }
+    tasks:
+      unit:   { command: "test:gate", with: { name: "unit" },   help: "Run the unit suite." }
+      system: { command: "test:gate", with: { name: "system" }, help: "Run the system suite." }
+      smoke:  { command: "test:gate", with: { name: "smoke" },  help: "Run the smoke suite." }
 ```
 
 Three commands. One body. The only difference between them is a value the manifest pinned.
@@ -211,7 +211,7 @@ sibling command that leaves it unpinned still gets the documentation.
 
 ## The third kind of command: an aggregate
 
-A command need not instantiate a task at all. It can instead be a plan over other commands:
+A command need not instantiate a task at all. It can instead be a plan over other tasks:
 
 ```yaml
 docs:
@@ -219,17 +219,17 @@ docs:
   depends_on: [reference, site]
 ```
 
-A command needs at least one of `task:` and `depends_on:`:
+A command needs at least one of `command:` and `depends_on:`:
 
-> command 'build docs' declares neither `task:` nor `depends_on:`. A command either instantiates a task or
-> is an aggregate that plans other commands.
+> task 'build docs' declares neither `command:` nor `depends_on:`. A task either instantiates a command or
+> is an aggregate that plans other tasks.
 
 It may have both (si#1126). Such a command is a leaf that plans its dependencies before its own task, so one
 word is both the task and the chain that ends in it:
 
 ```yaml
 tag:
-  task: "release:tag"
+  command: "release:tag"
   depends_on: [build image, test image, release image]
   passes: [tag]
   stop_on_failure: true
@@ -243,12 +243,12 @@ plans that take it. A generated task module does not bind such a command; `simpl
 
 Such a leaf is no release aggregate (si#1181): it names no bundle, so it derives no release.yml, and its own
 task runs last, after everything it plans. A release that drafts, attaches and publishes a GitHub Release, or
-that wants its release.yml, stays two words - `cut: { task: "release:tag" }` and an aggregate that lists `release
+that wants its release.yml, stays two words - `cut: { command: "release:tag" }` and an aggregate that lists `release
 cut` before `release:github-publish` and names the bundle. The load refuses the fold that tries either:
 
-> command 'release tag' runs task 'release:tag' and plans `depends_on:`, and binds `produces: release` - only a
-> command without `task:` names the release bundle and derives release.yml, and a leaf that plans runs its own
-> task last. Put `task: "release:tag"` on a command of its own, list it in `depends_on:`, and take `task:` off
+> task 'release tag' runs command 'release:tag' and plans `depends_on:`, and binds `produces: release` - only a
+> task without `command:` names the release bundle and derives release.yml, and a leaf that plans runs its own
+> command last. Put `command: "release:tag"` on a task of its own, list it in `depends_on:`, and take `command:` off
 > 'release tag'
 
 An aggregate is still a command - it has a name, a group, a help text and a place in the tree. What it
@@ -270,14 +270,14 @@ simplon's publish leaf was named `push-image` and not `image` before the path fo
 Because the catalogue *places* some commands itself, a product's tree and the platform's can name the same
 command. Merging is per key, not per node, so a product refining one thing keeps everything else:
 
-- point at the **same** `task:` (or name none) and change `help:`, `params:` or `with:` - that is a
+- point at the **same** `command:` (or name none) and change `help:`, `params:` or `with:` - that is a
   **refinement**, and it is silent, because it is the mechanism working;
-- point at a **different** `task:` and it is not a refinement. It is a second, different body under one
+- point at a **different** `command:` and it is not a refinement. It is a second, different body under one
   name, and the loader stops rather than letting one dictionary win over the other.
 
 The rejection names both bodies by their real `module:function` rather than by the coordinate they share:
 
-> command 'support install' redeclares `task:` from 'support:install' to 'install' - two different bodies
+> task 'support install' redeclares `command:` from 'support:install' to 'install' - two different bodies
 > placed under one name: the platform's is `simplon.tasks.hosttools:install`, the product's is
 > `orchestrator.cli:install`. Which one runs is exactly the silent choice this loader refuses to make -
 > `install` and `install` look the same, `simplon.tasks.hosttools:install` and `orchestrator.cli:install`
@@ -376,13 +376,13 @@ products genuinely answer them differently:
 ```yaml
 # one product builds its site as part of the build
 build:
-  commands:
-    site: { task: "docs:site" }
+  tasks:
+    site: { command: "docs:site" }
 
 # another publishes it, and files the very same task there
 release:
-  commands:
-    site: { task: "docs:site" }
+  tasks:
+    site: { command: "docs:site" }
 ```
 
 Both are right, and no rule should have to pick. That is exactly what the two alternatives on the table
@@ -412,8 +412,8 @@ one in the tree and the one in the catalogue - the group that is allowed, and th
 
 > command 'test image' places the coordinate 'build:image', and 'build' is one of the platform's own group
 > names. A coordinate that starts with one says where the task belongs, so 'build:image' belongs under
-> `ci: build:` and nowhere else - this places it under 'test'. Move the command to `ci: build:
-> commands: image:`, or - if this body really is a family each product places where it likes - give it a
+> `ci: build:` and nowhere else - this places it under 'test'. Move the task to `ci: build:
+> tasks: image:`, or - if this body really is a family each product places where it likes - give it a
 > namespace in the platform catalogue that names no group, the way `docs:site` can sit under `build` in
 > one product and under `release` in another. The names that carry a placement are the platform's groups:
 > build, deploy, monitor, release, support, test - the phases of the delivery loop, plus the group that
@@ -425,7 +425,7 @@ Two details of the scope are worth stating, because both are deliberate:
   filed one shelf deeper inside its own group is placed correctly - the rule is about which group a task
   runs in, not which shelf it sits on inside one. The message spells that path the way your manifest does
   (`support git`), not the way the tree keys it.
-- **A bare `task:` name is outside the rule.** A name without a colon is a task this manifest declares
+- **A bare `command:` name is outside the rule.** A name without a colon is a task this manifest declares
   itself; there is no namespace to read, and where a product files its own body is its own business.
 
 
@@ -433,9 +433,9 @@ Two details of the scope are worth stating, because both are deliberate:
 
 Three questions, in this order, will tell you what any entry is:
 
-1. **Is it under `tasks:` or under `commands:`?** That is template versus placement, and it settles which
+1. **Is it under `commands:` or under `tasks:`?** That is template versus placement, and it settles which
    keys are even legal.
-2. **Does its `task:` value contain a colon?** That settles where the body comes from - this file, or the
+2. **Does its `command:` value contain a colon?** That settles where the body comes from - this file, or the
    kernel.
 3. **Does it have `depends_on:` instead?** Then it has no body at all; it is a plan, and its steps are
    other commands in the same tree.

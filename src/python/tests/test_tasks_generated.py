@@ -53,7 +53,7 @@ def _commit(root: Path, message: str = "seed") -> None:
 
 def _product(root: Path, monkeypatch, manifest: str) -> None:
     path = root / "demo.yaml"
-    path.write_text(manifest, encoding="utf-8")
+    path.write_text("words: 2\n" + manifest, encoding="utf-8")
     monkeypatch.setattr(context, "_current", ProductContext("demo", root, path))
 
 

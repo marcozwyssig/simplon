@@ -29,20 +29,20 @@ DESCRIBE = ["SHOP_NAME the name customers type", "SHOP_PASSWORD the password of 
 
 def document(**environment) -> dict:
     return {
-        "product": "shop",
+        "product": "shop", "words": 2,
         "deploy": {"kind": "server", "source": {"artifacts": "app"}},
         "artifacts": {"app": {"kind": "image", "registry": "registry.example.org", "repository": "shop",
                               "dockerfile": "Dockerfile"},
                       "shop-library": {"kind": "directory", "registry": "localhost:5000", "repository": "shop-commands",
                                    "path": "build/library"}},
         "carriers": {"box": {"portainer": {"url_from": "BOX"}, "proxy": {}}},
-        "tasks": {"greet": {"impl": "shopcommands.greet:run", "help": "Say hello"},
+        "commands": {"greet": {"impl": "shopcommands.greet:run", "help": "Say hello"},
                   "lint": {"impl": "shopcommands.lint:run", "help": "Lint"}},
-        "ci": {"test": {"commands": {"lint": {"task": "lint"}}}},
+        "ci": {"test": {"tasks": {"lint": {"command": "lint"}}}},
         "cd": {"default": "prod", "estates": {"paths": {"lab": "estates/lab.yaml"}},
-               "deploy": {"commands": {
-                   "up": {"task": "deploy:up"}, "down": {"task": "deploy:down"}, "greet": {"task": "greet"}}},
-               "monitor": {"commands": {"status": {"task": "monitor:status"}}},
+               "deploy": {"tasks": {
+                   "up": {"command": "deploy:up"}, "down": {"command": "deploy:down"}, "greet": {"command": "greet"}}},
+               "monitor": {"tasks": {"status": {"command": "monitor:status"}}},
                "environments": {
                    "dev": {"backend": "docker", "container": {"name": "shop"}},
                    "prod": {"backend": "portainer", "carrier": "box", "stack": "shop", "compose": "deploy/compose.yml",
@@ -53,7 +53,7 @@ def document(**environment) -> dict:
 def dependent() -> dict:
     """A product whose `up` runs a command first that stays in the checkout."""
     data = document()
-    data["cd"]["deploy"]["commands"]["up"]["depends_on"] = ["lint"]
+    data["cd"]["deploy"]["tasks"]["up"]["depends_on"] = ["lint"]
     return data
 
 
@@ -103,11 +103,13 @@ def test_the_wheel_holds_the_deployment_and_nothing_of_the_checkout(product):
     files = packed(folder)
     manifest = yaml.safe_load(files["simplon_library/manifest.yaml"])
     assert rc == 0 and files["simplon_library/root/deploy/compose.yml"].decode() == COMPOSE
-    assert set(manifest) == {"product", "deploy", "cd", "artifacts", "carriers"}
+    assert set(manifest) == {"product", "words", "deploy", "cd", "artifacts", "carriers"}
     assert manifest["carriers"] == {"box": {"portainer": {"url_from": "BOX", "from_estate": True}}}
     assert set(manifest["cd"]["environments"]) == {"prod"} and "estate" not in manifest["cd"]["environments"]["prod"]
-    assert set(manifest["cd"]["deploy"]["commands"]) == {"up", "down"} and "estates" not in manifest["cd"]
+    assert set(manifest["cd"]["deploy"]["tasks"]) == {"up", "down"} and "estates" not in manifest["cd"]
     assert list(manifest["artifacts"]) == ["app"] and "dockerfile" not in manifest["artifacts"]["app"]
+    loaded = manifest_load.load(files["simplon_library/manifest.yaml"].decode(), catalogue=catalogue.load())
+    assert loaded.groups["deploy"] == ("up", "down"), "the kernel that packed it reads it"
 
 
 def test_the_note_says_what_a_shell_needs(product):
@@ -143,7 +145,7 @@ def test_pip_installs_the_wheel_with_a_product_command_and_its_files(product, tm
     # assert
     site = tmp_path / "site"
     manifest = yaml.safe_load((site / "simplon_library/manifest.yaml").read_text())
-    assert list(manifest["tasks"]) == ["greet"] and "greet" in manifest["cd"]["deploy"]["commands"]
+    assert list(manifest["commands"]) == ["greet"] and "greet" in manifest["cd"]["deploy"]["tasks"]
     assert (site / "shopcommands/greet.py").is_file()
     assert (site / "simplon_library/root/data/greeting.txt").read_text() == "hello"
 
@@ -342,6 +344,7 @@ def test_a_library_refuses_another_version_and_names_the_way(product, monkeypatc
 
 RELEASE = """
 product: shop
+words: 2
 deploy: { kind: server, source: { artifacts: app } }
 artifacts:
   app: { kind: image, registry: ghcr.io/example, repository: shop, dockerfile: Dockerfile }
@@ -353,26 +356,26 @@ artifacts:
   all: { kind: release }
 ci:
   build:
-    commands:
-      library: { task: "build:library", produces: { library: shop-library },
+    tasks:
+      library: { command: "build:library", produces: { library: shop-library },
                  with: { environments: [prod], describe: ["SHOP_NAME the name customers type"] } }
   test:
-    commands:
-      library: { task: "test:directory", consumes: { directory: shop-library }, produces: { test-result: library-check } }
+    tasks:
+      library: { command: "test:directory", consumes: { directory: shop-library }, produces: { test-result: library-check } }
   release:
-    commands:
-      check: { task: "release:check" }
-      notes: { task: "release:notes", produces: { release-notes: notes } }
-      library-push: { task: "release:library", consumes: { directory: shop-library, evidence: [library-check] } }
-      tag: { task: "release:tag", consumes: { release-notes: notes }, produces: { tag: tag } }
-      gh-publish: { task: "release:github-publish", produces: { github-release: gh } }
+    tasks:
+      check: { command: "release:check" }
+      notes: { command: "release:notes", produces: { release-notes: notes } }
+      library-push: { command: "release:library", consumes: { directory: shop-library, evidence: [library-check] } }
+      tag: { command: "release:tag", consumes: { release-notes: notes }, produces: { tag: tag } }
+      gh-publish: { command: "release:github-publish", produces: { github-release: gh } }
       all: { depends_on: [check, notes, build library, test library, library-push, tag, gh-publish], passes: [tag],
              stop_on_failure: true, produces: { release: all }, help: "The release." }
 cd:
   default: prod
   environments:
     prod: { backend: docker, container: { name: shop }, required: [SHOP_NAME] }
-  deploy: { commands: { up: { task: "deploy:up" } } }
+  deploy: { tasks: { up: { command: "deploy:up" } } }
 """
 
 

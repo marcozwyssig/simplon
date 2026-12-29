@@ -168,7 +168,7 @@ Its tasks: [`build`](../coordinates/#build).
 **What a product brings itself.** The artefact, and the source tree the two generators read. There are
 three things the kernel knows how to build for you: a container image, the build files a C++ or a .NET
 product hands to its compiler, and - since si#127 and si#128 - the half of a package handover that
-happens on the CONSUMING side. Everything past that is a body in the product's own `tasks:`, because
+happens on the CONSUMING side. Everything past that is a body in the product's own `commands:`, because
 "build" means something different in every language. Each `build:` task reads something the product
 brings - `build:image` an `artifacts:` entry of `kind: image`, the two generators a tree of sources, a package task an
 `artifacts:` entry of its own kind - which is why they are offered rather than placed: declared for everybody, `build:image` would die on its first
@@ -246,9 +246,9 @@ the rendered document, and nothing goes red. The image is the product's pin:
 ```yaml
 ci:
   test:
-    commands:
+    tasks:
       plantuml:
-        task: test:plantuml
+        command: test:plantuml
         with:
           image: plantuml/plantuml:1.2026.10
           cwd: docs
@@ -272,9 +272,9 @@ found. No product gets the command by itself; one that wants it names it:
 ```yaml
 ci:
   test:
-    commands:
+    tasks:
       asciidoc:
-        task: test:asciidoc
+        command: test:asciidoc
         with:
           image: asciidoctor/docker-asciidoctor:1.108.1
           documents: ["docs/**/*.adoc"]
@@ -325,7 +325,7 @@ whose templates stop matching, stays green with "0 output files". A product whos
 (si#1375):
 
 ```yaml
-model-verify: { task: "test:model-verify", with: { image: "ghcr.io/marcozwyssig/firn:v0.27.1", expect_output: true } }
+model-verify: { command: "test:model-verify", with: { image: "ghcr.io/marcozwyssig/firn:v0.27.1", expect_output: true } }
 ```
 
 Then a run that compared 0 output files is red, and so is one whose count the kernel cannot read. It rules on the whole
@@ -338,12 +338,12 @@ command runs firn's steps in each:
 ```yaml
 ci:
   build:
-    commands:
-      projects: { task: "build:model-projects", with: { image: "ghcr.io/marcozwyssig/firn:v0.30.0", steps: [gen] } }
+    tasks:
+      projects: { command: "build:model-projects", with: { image: "ghcr.io/marcozwyssig/firn:v0.30.0", steps: [gen] } }
   test:
-    commands:
+    tasks:
       projects:
-        task: "test:model-projects"
+        command: "test:model-projects"
         with: { image: "ghcr.io/marcozwyssig/firn:v0.30.0", steps: [validate, verify, fmt] }
 ```
 
@@ -379,9 +379,9 @@ group like any other test task:
 ```yaml
 ci:
   test:
-    commands:
+    tasks:
       unit:
-        task: "test:unit"
+        command: "test:unit"
         with:
           paths: [tests, tools/tests]
           requirements: requirements.txt
@@ -558,9 +558,9 @@ cd:
           cwd: src/frontend
           port: 3000
   deploy:
-    commands:
-      dev: { task: deploy:dev-servers }
-      dev-backend: { task: deploy:dev-servers, with: { servers: [backend] } }
+    tasks:
+      dev: { command: deploy:dev-servers }
+      dev-backend: { command: deploy:dev-servers, with: { servers: [backend] } }
 ```
 
 The si#921 form, a whole server mapping under the command's `with: servers:`, is refused when the command
@@ -620,12 +620,12 @@ beside it for a nightly):
 ```yaml
 cd:
   deploy:
-    commands:
-      testlab-up:   { task: deploy:compose, with: { action: up, file: deploy/testlab/compose.yaml } }
-      testlab-down: { task: deploy:compose, with: { action: down, file: deploy/testlab/compose.yaml }, after_all: true }
+    tasks:
+      testlab-up:   { command: deploy:compose, with: { action: up, file: deploy/testlab/compose.yaml } }
+      testlab-down: { command: deploy:compose, with: { action: down, file: deploy/testlab/compose.yaml }, after_all: true }
 ci:
   test:
-    commands:
+    tasks:
       nightly:
         depends_on: [testlab-up, system, report, testlab-down]
         ci: { gate: { label: systemtests }, cadence: nightly, timeout_minutes: 75 }
@@ -659,15 +659,15 @@ biz-cockpit's backup and restore are two bindings:
 
 ```yaml
 deploy:
-  commands:
+  tasks:
     backup:
-      task: deploy:run
+      command: deploy:run
       with: { service: backend, argv: [python, -m, app.backup, create] }
     restore:          # ./biz-cockpit.sh prod deploy restore <snapshot>
-      task: deploy:run
+      command: deploy:run
       with: { service: backend, argv: [python, -m, app.backup, restore], cwd: /backups, stopped: [backend] }
-    stop:  { task: deploy:stop }
-    start: { task: deploy:start }
+    stop:  { command: deploy:stop }
+    start: { command: deploy:start }
 ```
 
 The one-off reproduces what lives in the document: `image`, `environment`, `volumes` (a bind with an
@@ -708,9 +708,9 @@ not, and after a failed Portainer deployment the command warns where an older va
 
 ```yaml
 monitor:
-  commands:
-    status: { task: "monitor:status" }
-    logs:   { task: "monitor:collect-logs", with: { into: build/lab-logs } }
+  tasks:
+    status: { command: "monitor:status" }
+    logs:   { command: "monitor:collect-logs", with: { into: build/lab-logs } }
 ```
 
 | what is there | the answer |
@@ -765,8 +765,8 @@ declares with help and no command. By hand it is:
 support:
   groups:
     firn:
-      commands:
-        editor: { task: "support:firn-editor" }
+      tasks:
+        editor: { command: "support:firn-editor" }
 ```
 
 A product that had the command and does not place it gets the unknown-command error.
@@ -785,9 +785,9 @@ commit that is not formatted.
 support:
   groups:
     firn:
-      commands:
+      tasks:
         fmt:
-          task: support:firn-fmt
+          command: support:firn-fmt
           with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1", network: none }
 ```
 
@@ -804,9 +804,9 @@ is gone. The task does both. It takes the parameters of `build:model`, and:
 support:
   groups:
     firn:
-      commands:
+      tasks:
         regions-move:
-          task: support:firn-regions-move
+          command: support:firn-regions-move
           with: { image: "ghcr.io/marcozwyssig/firn:v0.29.0", network: none }
 ```
 
@@ -879,7 +879,7 @@ to clean. The product names its own variables:
 
 ```yaml
 disk-guard:
-  task: "support:disk-guard"
+  command: "support:disk-guard"
   with: { enabled_env: SHOP_DISK_GUARD, min_free_env: SHOP_DISK_MIN_FREE_PCT }
 ```
 
@@ -1209,7 +1209,7 @@ nothing about it ([how](../../how/manifest/#npm-maven-gradle-and-nuget-through-t
 
 ```yaml
 test-frontend:
-  task: "toolchain:run"
+  command: "toolchain:run"
   produces: { out: frontend-report }        # an artifact with a `path:`
   with:
     image: node:24-bookworm

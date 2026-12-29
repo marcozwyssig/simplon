@@ -1,0 +1,236 @@
+"""si#1422: `support:migrate` for a product whose manifest is a firn model.
+
+`docker` is the staged script of `test_modelstart.py`, so each answer of firn is one written here. That the real firn makes the
+same manifest before and after is `test_migratefirn_e2e.py`. AAA throughout.
+"""
+import hashlib
+from pathlib import Path
+
+import pytest
+
+from simplon.cli import bootstrap
+from simplon.manifest import context, modelfiles, modelwords
+from simplon.tasks import migrate, migratefirn, migratewords
+from test_deliverymodel import SHAPES, _export
+from test_modelstart import client, fresh, product   # noqa: F401 - fixtures
+
+OLD_MODEL = (Path(__file__).parent / "fixtures" / "delivery" / "shapes-0.99.0.firn").read_text(encoding="utf-8")
+
+OLD_YAML = "product: demo\ntasks:\n  pack: { impl: \"a.b:c\" }\nci:\n  test:\n    commands:\n      unit: { task: pack }\n"
+NEW_YAML = migratewords.swap(OLD_YAML).text
+
+
+@pytest.fixture
+def old(product):   # noqa: F811
+    """The product with a model in the words of before, written as a checkout on Windows holds it."""
+    path = product.root / "src" / "firn" / "delivery" / "demo.firn"
+    path.write_bytes(OLD_MODEL.replace("\n", "\r\n").encode("utf-8"))
+    return path
+
+
+def _answers(client, *runs: str) -> None:   # noqa: F811
+    for number, script in enumerate(runs):
+        client.says(f"run.{number}", script)
+
+
+def _gives(client, name: str, manifest: str) -> str:   # noqa: F811
+    (client.home / name).write_text(manifest, encoding="utf-8")
+    return f'cat "$FAKE/{name}"; exit 0'
+
+
+def _refused_untouched(old: Path, capsys, said: str) -> str:
+    before = old.read_bytes()
+    assert migratefirn.migrate(old.parents[3]) == 1
+    err = " ".join(capsys.readouterr().err.split())
+    assert "nothing written" in err and said in err, err
+    assert old.read_bytes() == before
+    return err
+
+
+# --- the words, by their place ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("before, after", [
+    ("command x typeOf TaskCommand {", "task x typeOf Task {"),
+    ("command x typeOf simplon.pipeline.AggregateCommand {", "task x typeOf simplon.pipeline.AggregateTask {"),
+    ("run x typeOf ReleaseCommand {", "run x typeOf ReleaseTask {"),
+    ("import simplon.pipeline.TaskCommand", "import simplon.pipeline.Task"),
+    ("task = simplon.catalogue.test_gate", "command = simplon.catalogue.test_gate"),
+    ("tasks pack {", "commands pack {"),
+    ("tasks t typeOf ProductTask { params p typeOf TaskParam {", "commands t typeOf ProductCommand { params p typeOf CommandParam {"),
+])
+def test_an_old_word_becomes_the_new_one_of_its_place(before, after):
+    assert modelwords.swap(before) == after
+    assert modelwords.swap(after) == after
+
+
+@pytest.mark.parametrize("kept", [
+    'command = "test suite"',                                      # a gate's: what a person types
+    'help = "a command x typeOf TaskCommand { task = y"',
+    '// command x typeOf TaskCommand { task = y',
+    '"""\ntasks pack {\n  task = x\n"""',
+    "group tasks typeOf Group {", "group tasks {",                 # the kernel's group of that name
+    "command {", "x.task = y", "sub-task = y",
+])
+def test_what_is_no_word_of_the_model_stays(kept):
+    assert modelwords.swap(kept) == kept
+
+
+def test_every_shape_a_manifest_has_comes_out_as_todays_export_writes_it():
+    """The fixture is what 0.99.0's `support model migrate` made of the old `shapes.yaml`; the other side is today's export
+    of the migrated one."""
+    assert modelwords.swap(OLD_MODEL) == _export(SHAPES).text != OLD_MODEL
+
+
+# --- the proof ----------------------------------------------------------------------------------------------------
+
+
+def test_a_model_is_rewritten_when_both_give_the_same_manifest(client, old, capsys):   # noqa: F811
+    # arrange: the second start answers with another comment and another break, which say nothing
+    _answers(client, _gives(client, "a", OLD_YAML), _gives(client, "b", "# another\n" + NEW_YAML.replace("{ command: pack }", "\n        command: pack")))
+    # act
+    rc = migratefirn.migrate(old.parents[3])
+    # assert: every line kept its ending, and the metamodel of each start was its own
+    said = capsys.readouterr()
+    assert rc == 0, said.err
+    assert old.read_bytes().decode("utf-8") == modelwords.swap(OLD_MODEL).replace("\n", "\r\n")
+    assert "1 file(s)" in said.out + said.err and len(client.lines("run")) == 2
+
+
+def test_run_again_it_starts_nothing_and_says_so(client, old, capsys):   # noqa: F811
+    old.write_bytes(modelwords.swap(OLD_MODEL).encode("utf-8"))
+    before = old.read_bytes()
+    assert migratefirn.migrate(old.parents[3]) == 0
+    assert "nothing to migrate" in capsys.readouterr().out
+    assert old.read_bytes() == before and client.lines("run") == []
+
+
+@pytest.mark.parametrize("other, said", [
+    (NEW_YAML.replace("unit:", "units:"), "where it has to say"),
+    (NEW_YAML.replace("words: 2\n", ""), "where it has to say"),
+    ("ci: {}\n" + NEW_YAML.replace("ci:", "cd:"), "where it has to say"),
+])
+def test_another_manifest_writes_nothing_and_names_the_difference(client, old, capsys, other, said):   # noqa: F811
+    _answers(client, _gives(client, "a", OLD_YAML), _gives(client, "b", other))
+    _refused_untouched(old, capsys, said)
+
+
+def test_a_model_no_kernel_reads_is_told_from_one_the_rewriting_broke(client, old, capsys):   # noqa: F811
+    _answers(client, 'echo "error[E1]: half" >&2; exit 101')
+    assert "take back" in _refused_untouched(old, capsys, "error[E1]: half").lower()
+    (client.home / "runs").unlink()
+    _answers(client, _gives(client, "a", OLD_YAML), 'echo "error[E2]: new" >&2; exit 101')
+    assert "take back" not in _refused_untouched(old, capsys, "error[E2]: new").lower()
+
+
+def test_without_docker_it_says_what_to_type(client, old, capsys, monkeypatch):   # noqa: F811
+    # arrange
+    (old.parents[3] / "image.pin").write_text("ghcr.io/marcozwyssig/simplon:v0.100.0\n", encoding="utf-8")
+    monkeypatch.setenv("LAUNCH_ORCH_DIR", str(old.parents[3] / "deploy" / "orchestrator"))
+    monkeypatch.setenv("LAUNCH_IMAGE_PIN", str(old.parents[3] / "image.pin"))
+    monkeypatch.setenv("PATH", "/nonexistent")
+    # act
+    said = _refused_untouched(old, capsys, "docker is missing")
+    # assert
+    assert "deploy/orchestrator/.venv/bin/simplon manifest migrate" in said
+    assert "-v /var/run/docker.sock:/var/run/docker.sock" in said
+    assert said.endswith("ghcr.io/marcozwyssig/simplon:v0.100.0 simplon manifest migrate")
+
+
+def test_a_file_that_cannot_be_written_puts_every_other_back(client, old, capsys, monkeypatch):   # noqa: F811
+    # arrange: two files, and the second cannot be opened for writing
+    second = old.with_name("second.firn")
+    second.write_text("tasks more {\n}\n", encoding="utf-8")
+    before = {path: path.read_bytes() for path in (old, second)}
+    _answers(client, _gives(client, "a", OLD_YAML), _gives(client, "b", NEW_YAML))
+    write = Path.write_bytes
+
+    def full(path, data):
+        if path.name == second.name:
+            raise OSError(28, "No space left on device")
+        return write(path, data)
+    monkeypatch.setattr(Path, "write_bytes", full)
+    # act
+    rc = migratefirn.migrate(old.parents[3])
+    # assert
+    assert rc == 1 and "No space left" in capsys.readouterr().err
+    assert {path: path.read_bytes() for path in before} == before
+
+
+# --- how a product comes to it --------------------------------------------------------------------------------------
+
+
+def test_both_commands_reach_it(client, old, product, monkeypatch):   # noqa: F811
+    was = old.read_bytes()
+    for call in (lambda: bootstrap.main(["manifest", "migrate"]), migrate.migrate):
+        old.write_bytes(was)
+        (client.home / "runs").unlink(missing_ok=True)
+        _answers(client, _gives(client, "a", OLD_YAML), _gives(client, "b", NEW_YAML))
+        monkeypatch.chdir(product.root)
+        monkeypatch.setattr(context, "_current", product)
+        assert call() == 0 and old.read_bytes() != was
+
+
+def test_one_file_of_a_model_is_not_migrated_alone(old, capsys):
+    before = old.read_bytes()
+    assert migrate.migrate(str(old)) == 1
+    assert "without a file" in capsys.readouterr().err and old.read_bytes() == before
+
+
+def test_a_model_in_the_old_words_is_told_the_command_before_firns_errors(client, old, product):   # noqa: F811
+    # arrange
+    client.says("run", 'echo "error[E101]: TaskCommand is not defined" >&2; exit 101')
+    # act
+    with pytest.raises(context.ManifestUnreadable) as refused:
+        product.manifest_data()
+    # assert: the line it was seen by, the command, and then firn
+    said = str(refused.value)
+    assert "src/firn/delivery/demo.firn:22: task = product.shapes.shapes.pack" in said
+    assert said.index("simplon manifest migrate") < said.index("error[E101]")
+
+
+def test_a_model_that_is_wrong_for_another_reason_is_not_sent_to_the_migration(client, old, product):   # noqa: F811
+    old.write_text(modelwords.swap(OLD_MODEL), encoding="utf-8")
+    client.says("run", 'echo "error[E101]: x is not defined" >&2; exit 101')
+    with pytest.raises(context.ManifestUnreadable) as refused:
+        product.manifest_data()
+    assert "error[E101]" in str(refused.value) and "migrate" not in str(refused.value)
+
+
+# --- what it leaves to a person ------------------------------------------------------------------------------------
+
+
+def test_the_products_own_files_are_named_once_each(tmp_path):
+    # arrange
+    for name, text in {
+        "model/arc.firn": "import simplon.pipeline.Binding\nrange = simplon.pipeline.TaskCommand\nx typeOf TaskCommand\n",
+        "model/own.firnt": "// simplon\nfor t : `simplon.pipeline.Task` {\n",       # there before and after, and another thing
+        "model/other.firn": "x typeOf TaskCommand\n",                              # nothing of simplon in it
+        "orchestrator/cli.py": "from simplon.manifest.load import TaskCommand\n",
+        "orchestrator/read.py": "ctx.manifest_data()['tasks']\n",
+        "orchestrator/free.py": "work['tasks']\n",
+        "src/firn/delivery/m.firn": "// simplon\ncommand x typeOf TaskCommand {\n",   # the migration's own
+        "build/old.py": "from simplon.model.command import Command\n", ".venv/a.py": "import simplon.model.command\n",
+    }.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    # act
+    found = migratefirn.leftovers(tmp_path)
+    # assert
+    assert found == [
+        "model/arc.firn: 2 line(s), the first is 2: range = simplon.pipeline.TaskCommand",
+        "model/own.firnt: 1 line(s), the first is 2: for t : `simplon.pipeline.Task` {",
+        "orchestrator/cli.py: 1 line(s), the first is 1: from simplon.manifest.load import TaskCommand",
+        "orchestrator/read.py: 1 line(s), the first is 1: ctx.manifest_data()['tasks']"]
+
+
+# --- the frozen metamodel ------------------------------------------------------------------------------------------
+
+
+def test_the_frozen_metamodel_is_the_released_one():
+    """Compared once with `modelfiles.kernel_files()` of the tag v0.99.0, file by file; the digest keeps it so."""
+    old = modelwords.old_kernel()
+    digest = hashlib.sha256(b"".join(name.encode() + b"\0" + data + b"\0" for name, data in old.files.items())).hexdigest()
+    assert digest == "3bfc4b516840941eb5b7e66f2e575ad2bfede5042c909a32b73c3bbd5b8e37e5"
+    assert old.output == modelfiles.OUTPUT
+    assert b"TaskCommand typeOf" in b"".join(old.files.values())

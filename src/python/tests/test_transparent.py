@@ -10,11 +10,11 @@ from simplon.manifest import treeform
 
 TREE = {
     "ci": {"transparent": True, "help": "CI", "groups": {
-        "build": {"help": "Produce.", "commands": {"wheel": {"task": "wheel"}}},
+        "build": {"help": "Produce.", "tasks": {"wheel": {"command": "wheel"}}},
         "test": {"help": "Verify."}}},
     "cd": {"transparent": True, "env_first": True, "groups": {
-        "deploy": {"help": "Put.", "commands": {"up": {"task": "deploy:up"}}}}},
-    "support": {"help": "Support.", "commands": {"install": {"task": "support:install"}}},
+        "deploy": {"help": "Put.", "tasks": {"up": {"command": "deploy:up"}}}}},
+    "support": {"help": "Support.", "tasks": {"install": {"command": "support:install"}}},
 }
 
 
@@ -24,7 +24,7 @@ def test_transparent_nodes_are_folded_away_and_their_children_hoisted():
 
     # assert
     assert list(elided) == ["build", "test", "deploy", "support"]
-    assert elided["build"]["commands"] == {"wheel": {"task": "wheel"}}
+    assert elided["build"]["tasks"] == {"wheel": {"command": "wheel"}}
     assert areas == {"build": "ci", "test": "ci", "deploy": "cd"}
 
 
@@ -39,7 +39,7 @@ def test_a_transparent_env_first_node_hands_env_first_to_every_child():
 
 def test_a_tree_with_no_transparent_node_is_returned_unchanged():
     # arrange
-    tree = {"build": {"commands": {"x": {"task": "y"}}}}
+    tree = {"build": {"tasks": {"x": {"command": "y"}}}}
 
     # act
     elided, areas = treeform.elide_transparent(tree)
@@ -89,26 +89,27 @@ def test_a_transparent_node_that_declares_commands_is_refused_rather_than_droppe
     """A transparent node is skipped when the CLI path is built, so a command on it has no path. Folding
     it away silently was the house defect - a command declared, loaded green, and run nowhere."""
     # arrange
-    tree = {"ci": {"transparent": True, "commands": {"x": {"task": "y"}}, "groups": {"build": {}}}}
+    tree = {"ci": {"transparent": True, "tasks": {"x": {"command": "y"}}, "groups": {"build": {}}}}
 
     # act / assert
     with pytest.raises(ValueError) as caught:
         treeform.elide_transparent(tree)
     assert str(caught.value) == (
-        "group 'ci' is transparent and declares `commands:`. A transparent node is skipped when the CLI "
-        "path is built, so a command on it would have no path - place it on one of its groups")
+        "group 'ci' is transparent and declares `tasks:`. A transparent node is skipped when the CLI "
+        "path is built, so a task on it would have no path - place it on one of its groups")
 
 
 # --- the loader reads the area form (si#344, plan A Task 3) -------------------------------------------
 
 NEW_FORM = textwrap.dedent("""\
     product: demo
-    tasks:
+    words: 2
+    commands:
       wheel: { impl: "pkg.mod:wheel", help: "Build the wheel.", unattended: true }
     ci:
       build:
-        commands:
-          wheel: { task: wheel }
+        tasks:
+          wheel: { command: wheel }
     cd:
       default: dev
       environments: { dev: { backend: local } }
@@ -162,7 +163,7 @@ def test_everything_under_cd_is_env_first_and_nothing_under_ci_is():
 def test_a_catalogue_less_load_still_treats_ci_as_transparent():
     """Without a catalogue there is no platform tree to say `ci` is transparent; `AREA_SKELETON` says it,
     so the command is `build wheel` here too and not `ci build wheel`. (The body is declared under
-    `tasks:` and named with `task:` - `impl:` on a command is refused in every load, catalogue or not.)"""
+    `commands:` and named with `command:` - `impl:` on a command is refused in every load, catalogue or not.)"""
     # act
     mf = manifest_mod.load(NEW_FORM)
 
@@ -255,7 +256,7 @@ def test_an_unknown_key_under_cd_names_both_lists():
 
 def test_an_area_that_is_not_a_mapping_is_refused():
     # arrange
-    text = NEW_FORM.replace("ci:\n  build:\n    commands:\n      wheel: { task: wheel }\n", "ci: [build]\n")
+    text = NEW_FORM.replace("ci:\n  build:\n    tasks:\n      wheel: { command: wheel }\n", "ci: [build]\n")
 
     # act / assert
     with pytest.raises(ValueError) as caught:
@@ -269,22 +270,22 @@ def test_an_area_that_is_not_a_mapping_is_refused():
 @pytest.mark.parametrize("with_catalogue", [True, False])
 def test_commands_directly_under_an_area_are_refused(area, first, with_catalogue):
     # arrange
-    text = NEW_FORM.replace(f"{area}:\n", f"{area}:\n  commands: {{}}\n")
+    text = NEW_FORM.replace(f"{area}:\n", f"{area}:\n  tasks: {{}}\n")
     load = _load if with_catalogue else manifest_mod.load
 
     # act / assert
     with pytest.raises(ValueError) as caught:
         load(text)
     assert str(caught.value) == (
-        f"`{area}: commands:` stands directly under the area. Commands belong to a phase group - "
-        f"`{area}: {first}: commands:` - because the area itself is skipped on the command line")
+        f"`{area}: tasks:` stands directly under the area. Tasks belong to a phase group - "
+        f"`{area}: {first}: tasks:` - because the area itself is skipped on the command line")
 
 
 # --- a refusal names the place the manifest WRITES a group (si#344, review round 1) ---------------------
 
 def test_a_phase_group_that_is_not_a_mapping_is_named_where_it_is_written():
     # arrange
-    text = NEW_FORM.replace("  build:\n    commands:\n      wheel: { task: wheel }\n", "  build: 3\n")
+    text = NEW_FORM.replace("  build:\n    tasks:\n      wheel: { command: wheel }\n", "  build: 3\n")
 
     # act / assert
     with pytest.raises(ValueError) as caught:
@@ -305,22 +306,23 @@ def test_an_unknown_key_on_a_nested_support_group_is_named_where_it_is_written()
 
 
 def test_a_shadowed_task_declaration_names_the_command_and_its_place_as_written():
-    # arrange: a `tasks: wheel` no command instantiates, beside a command `wheel` that runs another body
+    # arrange: a `commands: wheel` no command instantiates, beside a command `wheel` that runs another body
     text = textwrap.dedent("""\
         product: demo
-        tasks:
+        words: 2
+        commands:
           wheel: { impl: "pkg.mod:wheel", help: "Build the wheel." }
           other: { impl: "pkg.mod:other", help: "Something else." }
         support:
           groups:
             git:
-              commands:
-                wheel: { task: other }
+              tasks:
+                wheel: { command: other }
     """)
 
     # act / assert: the command as the command line spells it, the place as the manifest writes it
     with pytest.raises(ValueError) as caught:
         _load(text)
     message = str(caught.value)
-    assert "the command 'support git wheel' - the one that bears its name" in message
-    assert "Either point `support: groups: git: commands: wheel:` at `task: wheel`" in message
+    assert "the task 'support git wheel' - the one that bears its name" in message
+    assert "Either point `support: groups: git: tasks: wheel:` at `command: wheel`" in message

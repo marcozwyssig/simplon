@@ -69,16 +69,17 @@ def test_the_old_path_is_gone():
 
 PRODUCT = """
 product: app
+words: 2
 artifacts:
   app-notes: { kind: release-notes, path: build/release/notes.md }
   app-tag: { kind: tag }
   app-release: { kind: release }
 ci:
   release:
-    commands:
-      check: { task: "release:check" }
-      notes: { task: "release:notes", produces: { release-notes: app-notes } }
-      tag: { task: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
+    tasks:
+      check: { command: "release:check" }
+      notes: { command: "release:notes", produces: { release-notes: app-notes } }
+      tag: { command: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
       all:
         depends_on: [check, notes, tag]
         passes: [tag]
@@ -90,7 +91,7 @@ ci:
 #: si#1234: an unattended push leaf, so the kernel derives ci.yml beside the release: the derived release asks ci.yml's
 #: runs for its verdict, and a release with no workflow at that file name is refused. PRODUCT has none, so a test that
 #: adds its own `ci test` or `ci build` group can still write it; one that derives the release without adds this.
-CI_LEAF = '  test:\n    commands:\n      unit: { task: "toolchain:run", unattended: true, with: { command: "true" } }\n'
+CI_LEAF = '  test:\n    tasks:\n      unit: { command: "toolchain:run", unattended: true, with: { command: "true" } }\n'
 
 
 def _with_a_ci_leaf(product: str) -> str:
@@ -335,7 +336,7 @@ def test_a_release_ci_key_beside_a_handwritten_release_is_refused():
 
 def test_without_a_release_command_a_release_entry_is_an_ordinary_workflow():
     # arrange
-    product = "product: app\n"
+    product = "product: app\nwords: 2\n"
     extra = ("workflows:\n  release:\n    exception: ours\n    on: { push: { tags: ['v*'] } }\n"
              "    jobs: { a: { runs-on: x, steps: [{ run: y }] } }\n")
 
@@ -391,7 +392,7 @@ def test_a_release_entry_without_jobs_shapes_the_derived_release(entry, expected
 
 def test_a_release_entry_without_jobs_and_without_a_release_command_is_refused_naming_it():
     with pytest.raises(ValueError, match=r"`jobs:` must be a non-empty mapping.*ReleaseTask"):
-        _workflows("product: app\n", "workflows:\n  release:\n    permissions: { id-token: write }\n")
+        _workflows("product: app\nwords: 2\n", "workflows:\n  release:\n    permissions: { id-token: write }\n")
 
 
 def test_each_command_step_of_the_model_carries_its_command_words():
@@ -415,11 +416,11 @@ def test_each_command_step_of_the_model_carries_its_command_words():
 #: A ReleaseTask, the site's leaves under `ci: build:` with the aggregate that plans both, and the switch.
 WEB = PRODUCT.replace("ci:\n", """ci:
   build:
-    commands:
-      reference: { task: "docs:reference", with: { output: site/content/ref.md, title: Ref } }
-      site: { task: "docs:site" }
+    tasks:
+      reference: { command: "docs:reference", with: { output: site/content/ref.md, title: Ref } }
+      site: { command: "docs:site" }
       docs: { help: "The site.", depends_on: [reference, site] }
-""", 1) + """tasks:
+""", 1) + """commands:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
 website: { image: "hugomods/hugo:exts-0.148.2", pages: release, by: "build docs" }
 """
@@ -648,15 +649,15 @@ def test_the_notes_carry_si851s_lessons():
 
 
 @pytest.mark.parametrize("product, extra, said", [
-    ("product: app\nwebsite: { image: \"hugomods/hugo:exts-0.148.2\", pages: release, by: \"support install\" }\n",
+    ("product: app\nwords: 2\nwebsite: { image: \"hugomods/hugo:exts-0.148.2\", pages: release, by: \"support install\" }\n",
      "", "declares no ReleaseTask"),
     (WEB, 'workflows:\n  release: { exception: "ours" }\n', "is an `exception:` without jobs"),
     (WEB.replace('by: "build docs"', 'by: "build nothing"'), "", "names no command in group 'build'"),
     (WEB.replace('by: "build docs"', 'by: "publish docs"'), "", "names group 'publish', which this manifest"),
-    (WEB.replace('by: "build docs"', 'by: "support ship"') + "support:\n  commands:\n    ship: { task: ship }\n",
+    (WEB.replace('by: "build docs"', 'by: "support ship"') + "support:\n  tasks:\n    ship: { command: ship }\n",
      "", "does not say whether it can run"),
     (WEB.replace('by: "build docs"', 'by: "support ship"')
-     + "support:\n  commands:\n    ship: { task: ship, unattended: false }\n", "",
+     + "support:\n  tasks:\n    ship: { command: ship, unattended: false }\n", "",
      "'support ship' cannot run in the docs job unattended"),
     (WEB.replace('by: "build docs"', 'by: "build reference"'), "", "plans no `docs:site` leaf"),
     (WEB, DECLARED.replace("      image:", "      docs:"), "declares a job 'docs'"),
@@ -679,12 +680,13 @@ def test_a_pages_switch_the_release_cannot_derive_is_refused(product, extra, sai
 #: No ReleaseTask: the site follows the repository, so it needs none.
 PUSH = """
 product: app
+words: 2
 artifacts:
   updatesite: { kind: directory, registry: ghcr.io/owner, repository: app-updatesite, tag: latest }
 ci:
   build:
-    commands:
-      site: { task: "docs:site" }
+    tasks:
+      site: { command: "docs:site" }
 website: { image: "hugomods/hugo:exts-0.148.2", pages: push, by: "build site" }
 """
 INCLUDED = PUSH.replace('by: "build site" }', 'by: "build site", include: { p2: updatesite } }')
@@ -699,15 +701,15 @@ def _pages_doc(product: str = PUSH, extra: str = "") -> dict:
 
 #: si#1135: a command that runs a pinned ghcr.io image, and the release and site that run it or do not.
 _PINNED = """  test:
-    commands:
-      model: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v1" } }
-      other: { task: "test:model", unattended: true, with: { image: "ghcr.io/o/other:v2" } }
+    tasks:
+      model: { command: "test:model", unattended: true, with: { image: "ghcr.io/o/firn:v1" } }
+      other: { command: "test:model", unattended: true, with: { image: "ghcr.io/o/other:v2" } }
 """
 _RELEASING_IT = PRODUCT.replace("ci:\n", "ci:\n" + _PINNED, 1).replace(
     "depends_on: [check, notes, tag]", "depends_on: [release check, test model, release notes, release tag]")
 _SITE_RUNS_IT = PUSH.replace("ci:\n", "ci:\n" + _PINNED, 1).replace(
-    '      site: { task: "docs:site" }\n',
-    '      site: { task: "docs:site" }\n      all-site: { depends_on: [test model, build site], help: "Site." }\n').replace(
+    '      site: { command: "docs:site" }\n',
+    '      site: { command: "docs:site" }\n      all-site: { depends_on: [test model, build site], help: "Site." }\n').replace(
     'by: "build site"', 'by: "build all-site"')
 
 
@@ -977,8 +979,8 @@ def test_a_release_consuming_nothing_built_gets_no_artifacts_job():
     nothing selected there is no job, rather than a job of kernel steps that builds nothing."""
     # arrange
     product = PRODUCT.replace("artifacts:\n", "artifacts:\n  app-dist: { kind: directory, path: dist }\n", 1).replace(
-        "ci:\n", "ci:\n  build:\n    commands:\n      wheel: { task: pack, produces: { directory: app-dist } }\n", 1
-    ) + ('tasks:\n  pack: { impl: "simplon.test_impls:nullary", help: "Pack.", unattended: true,\n'
+        "ci:\n", "ci:\n  build:\n    tasks:\n      wheel: { command: pack, produces: { directory: app-dist } }\n", 1
+    ) + ('commands:\n  pack: { impl: "simplon.test_impls:nullary", help: "Pack.", unattended: true,\n'
          '          output: { directory: { accepts: directory } } }\n')
     loaded = manifest_mod.load(product, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
 
@@ -998,7 +1000,7 @@ def test_an_artifact_the_release_workflow_produces_is_not_rebuilt():
     # arrange
     data = ownmanifest.document()
     for phase in ("build", "test"):
-        leaf = data["ci"][phase]["commands"]["homebrew-formula"]
+        leaf = data["ci"][phase]["tasks"]["homebrew-formula"]
         assert leaf.pop("ci")["skip"].startswith("needs a tagged commit: the formula")
     manifest = manifest_mod.load(yaml.safe_dump(data, sort_keys=False), catalogue=catalogue_mod.load())
 
@@ -1058,20 +1060,20 @@ def test_a_handwritten_release_has_no_producers_on_tag():
 CLOSURE = PRODUCT.replace("artifacts:\n", "artifacts:\n  app-bin: { kind: file, path: build/app.bin }\n"
                           "  app-checked: { kind: test-result, path: build/test/app.json }\n", 1).replace("ci:\n", """ci:
   build:
-    commands:
-      bin: { task: make, produces: { file: app-bin } }
+    tasks:
+      bin: { command: make, produces: { file: app-bin } }
   test:
-    commands:
-      bin: { task: check, consumes: { file: app-bin }, produces: { result: app-checked } }
-""", 1) + """tasks:
+    tasks:
+      bin: { command: check, consumes: { file: app-bin }, produces: { result: app-checked } }
+""", 1) + """commands:
   make: { impl: "simplon.test_impls:nullary", help: "Make.", unattended: true, output: { file: { accepts: file } } }
   check: { impl: "simplon.test_impls:nullary", help: "Check.", unattended: true, input: { file: { accepts: file } },
            output: { result: { accepts: test-result } } }
   ship: { impl: "simplon.test_impls:nullary", help: "Ship.", unattended: true,
           input: { evidence: { accepts: test-result } } }
 support:
-  commands:
-    ship: { task: ship, consumes: { evidence: app-checked } }
+  tasks:
+    ship: { command: ship, consumes: { evidence: app-checked } }
 workflows:
   release:
     exception: "a test fixture"
@@ -1111,8 +1113,8 @@ def test_a_producer_on_the_tag_whose_required_parameter_only_ci_params_binds_is_
     release builds what it publishes), so its step would hand `make` nothing and be red on every release. Refused
     at generation, naming the step and the job."""
     # arrange
-    product = _PICKY.replace("bin: { task: make, produces: { file: app-bin } }",
-                             'bin: { task: make, produces: { file: app-bin }, ci: { params: { target: "a" } } }', 1)
+    product = _PICKY.replace("bin: { command: make, produces: { file: app-bin } }",
+                             'bin: { command: make, produces: { file: app-bin }, ci: { params: { target: "a" } } }', 1)
 
     # act / assert
     with pytest.raises(ValueError) as refused:
@@ -1125,8 +1127,8 @@ def test_a_producer_on_the_tag_whose_required_parameter_only_ci_params_binds_is_
 
 def test_a_producer_on_the_tag_whose_required_parameter_with_binds_is_derived():
     # arrange
-    product = _PICKY.replace("bin: { task: make, produces: { file: app-bin } }",
-                             'bin: { task: make, produces: { file: app-bin }, with: { target: "a" } }', 1)
+    product = _PICKY.replace("bin: { command: make, produces: { file: app-bin } }",
+                             'bin: { command: make, produces: { file: app-bin }, with: { target: "a" } }', 1)
 
     from simplon.manifest import artifactsection
     loaded = manifest_mod.load(product, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
@@ -1171,8 +1173,8 @@ def test_a_declared_release_job_named_artifacts_is_refused(product):
      "- 'app-bin' is consumed by 'test bin', and nothing in this run builds it: 'build bin' is left off the tag "
      "(`unattended: false`)\n"),
     # no leaf produces what the release step consumes at all: the load's own rule 2, naming the release step
-    ("ship: { task: ship, consumes: { evidence: app-checked } }",
-     "ship: { task: ship, consumes: { evidence: app-orphan } }",
+    ("ship: { command: ship, consumes: { evidence: app-checked } }",
+     "ship: { command: ship, consumes: { evidence: app-orphan } }",
      "command 'support ship' consumes 'app-orphan', and no command produces it"),
 ], ids=["only-producer-not-unattended", "no-producer"])
 def test_a_release_consumed_artifact_nothing_on_the_tag_produces_is_refused_naming_it(old, new, said):
@@ -1244,9 +1246,9 @@ def test_a_fetched_artifact_a_command_outside_ci_produces_is_named_on_the_artifa
         "artifacts:\n", "artifacts:\n  app-base: { kind: file, path: build/base.bin, registry: ghcr.io/acme }\n", 1).replace(
         "input: { evidence: { accepts: test-result } } }",
         "input: { evidence: { accepts: test-result }, file: { accepts: file } } }", 1).replace(
-        "ship: { task: ship, consumes: { evidence: app-checked } }",
-        "ship: { task: ship, consumes: { evidence: app-checked, file: app-base } }\n"
-        "    base: { task: make, produces: { file: app-base } }", 1)
+        "ship: { command: ship, consumes: { evidence: app-checked } }",
+        "ship: { command: ship, consumes: { evidence: app-checked, file: app-base } }\n"
+        "    base: { command: make, produces: { file: app-base } }", 1)
     assert product.count("app-base") == 3
     loaded = manifest_mod.load(product, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
 
@@ -1278,6 +1280,7 @@ def test_a_release_whose_every_consumed_artifact_is_built_says_nothing_left_out(
 #: si#1093 review: the evidence is made by `test bin`, which skips CI, in a declared release job through a `derive:`
 #: step. `derive:` drops an `unattended: false` leaf, not a `ci: { skip: }` one, so the job runs `test bin`.
 _DERIVED_IN_A_DECLARED_JOB = """product: app
+words: 2
 artifacts:
   app-bin: { kind: file, path: build/app.bin }
   app-checked: { kind: test-result, path: build/test/app.json }
@@ -1286,31 +1289,31 @@ artifacts:
   app-release: { kind: release }
 ci:
   build:
-    commands:
-      bin: { task: make, produces: { file: app-bin } }
+    tasks:
+      bin: { command: make, produces: { file: app-bin } }
   test:
-    commands:
-      bin: { task: check, ci: { skip: "needs the release machine" }, produces: { result: app-checked } }
+    tasks:
+      bin: { command: check, ci: { skip: "needs the release machine" }, produces: { result: app-checked } }
   release:
-    commands:
-      check: { task: "release:check" }
-      notes: { task: "release:notes", produces: { release-notes: app-notes } }
-      tag: { task: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
+    tasks:
+      check: { command: "release:check" }
+      notes: { command: "release:notes", produces: { release-notes: app-notes } }
+      tag: { command: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
       all:
         depends_on: [check, notes, tag]
         passes: [tag]
         produces: { release: app-release }
         stop_on_failure: true
         help: "The release."
-tasks:
+commands:
   make: { impl: "simplon.test_impls:nullary", help: "Make.", unattended: true, output: { file: { accepts: file } } }
   check: { impl: "simplon.test_impls:nullary", help: "Check.", unattended: true,
            output: { result: { accepts: test-result } } }
   ship: { impl: "simplon.test_impls:nullary", help: "Ship.", unattended: true,
           input: { evidence: { accepts: test-result } } }
 support:
-  commands:
-    ship: { task: ship, consumes: { evidence: app-checked } }
+  tasks:
+    ship: { command: ship, consumes: { evidence: app-checked } }
 workflows:
   release:
     exception: "a test fixture"
@@ -1346,8 +1349,8 @@ ROLLOUT = """carriers:
 cd:
   default: test
   deploy:
-    commands:
-      up: { task: "deploy:up" }
+    tasks:
+      up: { command: "deploy:up" }
   environments:
     test: { backend: portainer, carrier: hausportainer, stack: app-test, repository: { url: github.com/me/app },
             deploys: latest }
@@ -1361,12 +1364,13 @@ workflows:
 #: A product without a ReleaseTask: nothing derives a release that could start its rollout.
 NO_RELEASE = """
 product: app
-tasks:
+words: 2
+commands:
   gate: { impl: "simplon.test_impls:nullary", help: "Gate.", unattended: true }
 ci:
   test:
-    commands:
-      gate: { task: gate }
+    tasks:
+      gate: { command: gate }
 """
 
 #: A job declared beside the release, which the dispatch waits for.
@@ -1524,7 +1528,7 @@ def test_the_release_jobs_scopes_are_the_union_of_its_tasks_scopes():
 def test_a_release_without_a_task_that_writes_keeps_contents_read():
     """si#984: the kernel's own steps (checkout, cut, stamp) need no write; only a task's scope raises one."""
     # arrange
-    product = (RELEASED.replace('      tag: { task: "release:tag", consumes: { release-notes: app-notes }, '
+    product = (RELEASED.replace('      tag: { command: "release:tag", consumes: { release-notes: app-notes }, '
                                'produces: { tag: app-tag } }\n', "")
                .replace("depends_on: [check, notes, tag]", "depends_on: [check, notes]")
                .replace("  app-tag: { kind: tag }\n", ""))
@@ -1553,7 +1557,8 @@ def test_a_workflow_scope_never_lowers_a_scope_a_task_needs():
 #: `pinned_rc` takes `tag`, as netctl's package and publish would, so the kernel hands them the version.
 OWN_CI_AND_LAB = """
 product: app
-tasks:
+words: 2
+commands:
   web-layout: { impl: "simplon.test_impls:nullary", unattended: true }
   setup: { impl: "simplon.test_impls:nullary", unattended: true }
   package: { impl: "simplon.test_impls:pinned_rc", unattended: true }
@@ -1566,19 +1571,19 @@ workflows:
   lab: { exception: "the product's own lab gate on pull requests; not part of the release" }
   release: { permissions: { contents: read, packages: write } }
 support:
-  commands:
-    install: { task: setup, override: true, help: "The product's own install." }
+  tasks:
+    install: { command: setup, override: true, help: "The product's own install." }
 ci:
   prepare: [support install]
   build:
-    commands:
-      web-layout: { task: web-layout, help: "The layout the web image copies." }
+    tasks:
+      web-layout: { command: web-layout, help: "The layout the web image copies." }
   release:
-    commands:
-      check: { task: "release:check" }
-      tag: { task: "release:tag", produces: { tag: app-tag } }
-      package: { task: package, help: "Build the registry-tagged images." }
-      publish: { task: publish, help: "Push them." }
+    tasks:
+      check: { command: "release:check" }
+      tag: { command: "release:tag", produces: { tag: app-tag } }
+      package: { command: package, help: "Build the registry-tagged images." }
+      publish: { command: publish, help: "Push them." }
       all:
         depends_on: [release check, release tag, web-layout, package, publish]
         passes: [tag]
@@ -1681,6 +1686,7 @@ def test_the_job_token_reaches_check_tag_and_publish_and_no_build_step():
 
 IMAGE_FILE = """
 product: app
+words: 2
 artifacts:
   app: { kind: image, registry: ghcr.io, repository: o/app, dockerfile: Dockerfile, context: ., platforms: [linux/amd64] }
   app-checked: { kind: test-result, path: build/test/app.json }
@@ -1691,19 +1697,19 @@ artifacts:
   app-release: { kind: release }
 ci:
   build:
-    commands:
-      image: { task: "build:image", produces: { image: app }, unattended: true }
-      bin: { task: "build:image-file", consumes: { image: app }, produces: { file: app-bin }, with: { inside: /app__PIN__ } }
+    tasks:
+      image: { command: "build:image", produces: { image: app }, unattended: true }
+      bin: { command: "build:image-file", consumes: { image: app }, produces: { file: app-bin }, with: { inside: /app__PIN__ } }
   test:
-    commands:
-      image: { task: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
-      bin: { task: "test:file", consumes: { file: app-bin }, produces: { test-result: app-bin-checked }, with: { timeout: 60 } }
+    tasks:
+      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
+      bin: { command: "test:file", consumes: { file: app-bin }, produces: { test-result: app-bin-checked }, with: { timeout: 60 } }
   release:
-    commands:
-      check: { task: "release:check" }
-      notes: { task: "release:notes", produces: { release-notes: app-notes } }
-      ship: { task: "release:image", consumes: { image: app, evidence: [app-checked] } }
-      tag: { task: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
+    tasks:
+      check: { command: "release:check" }
+      notes: { command: "release:notes", produces: { release-notes: app-notes } }
+      ship: { command: "release:image", consumes: { image: app, evidence: [app-checked] } }
+      tag: { command: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
       all:
         depends_on: [check, notes, build image, test image, ship, build bin, test bin, tag]
         passes: [tag]
@@ -1752,13 +1758,14 @@ def test_a_job_whose_only_reader_of_packages_is_the_copy_may_read_them():
     # no `build:image` or `release:image` in the job lends it the scope
     text = """
 product: app
+words: 2
 artifacts:
   app: { kind: image, registry: ghcr.io, repository: o/app, dockerfile: Dockerfile, context: ., platforms: [linux/amd64] }
   app-bin: { kind: file, path: build/release/app, platform: linux/amd64 }
 ci:
   build:
-    commands:
-      bin: { task: "build:image-file", with: { name: app, file: app-bin, inside: /app, tag: v1.0.0 }, unattended: true }
+    tasks:
+      bin: { command: "build:image-file", with: { name: app, file: app-bin, inside: /app, tag: v1.0.0 }, unattended: true }
 """
     loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
 
@@ -1785,7 +1792,7 @@ def test_a_copy_that_does_not_read_the_handed_tag_from_the_registry_runs_once(pi
 def test_a_copy_of_an_image_the_plan_does_not_push_runs_once():
     # arrange: the image is published by nothing in this plan, so the registry is where it is on either branch
     text = (IMAGE_FILE.replace("__PIN__", "").replace(" ship, build bin,", " build bin,")
-            .replace('      ship: { task: "release:image", consumes: { image: app, evidence: [app-checked] } }\n', ""))
+            .replace('      ship: { command: "release:image", consumes: { image: app, evidence: [app-checked] } }\n', ""))
 
     # act
     doc = _rendered(text)

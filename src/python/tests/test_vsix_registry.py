@@ -78,6 +78,7 @@ def server() -> Iterator[tuple[_Server, str]]:
 def _manifest(registry: str) -> str:
     return f"""
 product: demo
+words: 2
 artifacts:
   ext:
     kind: vsix
@@ -314,6 +315,7 @@ def _load_with(registry: str, command: str = ""):
     from simplon.manifest import load as manifest_mod
     text = f"""
 product: app
+words: 2
 artifacts:
   ext:
     kind: vsix
@@ -324,13 +326,13 @@ artifacts:
   ext-check: {{ kind: test-result, path: build/test/ext.json }}
 """ + (f"""ci:
   build:
-    commands:
-      extension: {{ task: "build:vsix-pack", produces: {{ vsix: ext }} }}
+    tasks:
+      extension: {{ command: "build:vsix-pack", produces: {{ vsix: ext }} }}
   test:
-    commands:
-      vsix: {{ task: "test:vsix", consumes: {{ vsix: ext }}, produces: {{ test-result: ext-check }} }}
+    tasks:
+      vsix: {{ command: "test:vsix", consumes: {{ vsix: ext }}, produces: {{ test-result: ext-check }} }}
   release:
-    commands:
+    tasks:
 {command}
 """ if command else "")
     return manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
@@ -351,7 +353,7 @@ def test_a_sound_open_vsx_loads_with_no_command_publishing_it():
     _load_with("    open_vsx: { url_from: OVSX_REGISTRY_URL, token_from: ZW_OVSX_PAT }")
 
 
-_PUBLISH = ('      open-vsx: {{ task: "release:open-vsx", unattended: true, consumes: {{ vsix: ext, '
+_PUBLISH = ('      open-vsx: {{ command: "release:open-vsx", unattended: true, consumes: {{ vsix: ext, '
             'evidence: [ext-check] }}{passes} }}')
 
 

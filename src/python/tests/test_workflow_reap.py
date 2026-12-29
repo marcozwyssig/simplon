@@ -29,16 +29,18 @@ from simplon.tasks import dockerpreflight, releasepipeline, workflowgen
 from conftest import ROOT, docker_is_usable
 
 _MANIFEST = """
-tasks:
+words: 2
+commands:
   suite: { impl: "simplon.test_impls:nullary", help: "Run every test." }
 
 ci:
   test:
-    commands:
-      all: { task: suite }
+    tasks:
+      all: { command: suite }
 """
 
 _JOBS = """
+words: 2
 workflows:
   ci:
     exception: "a test fixture"

@@ -119,7 +119,7 @@ def product(tmp_path, monkeypatch):
     (tmp_path / "firn-workspace.toml").write_text('projects = ["src/a", "src/b", "editor"]\n')
     box = types.SimpleNamespace(root=tmp_path, renders=[],
                                 data={"toolchains": ["firn"],
-                                      "ci": {"build": {"commands": {"m": {"task": "build:model",
+                                      "ci": {"build": {"tasks": {"m": {"command": "build:model",
                                                                           "with": {"image": PIN}}}}}})
     ctx = types.SimpleNamespace(name="p", root=tmp_path, manifest_path=tmp_path / "p.yaml",
                                 manifest_data=lambda: box.data)
@@ -184,7 +184,7 @@ def test_a_registry_project_without_a_build_script_is_red_and_writes_nothing(pro
 
 def test_java_functions_and_no_workspace_file_is_red_naming_it(product, capsys):
     (product.root / "firn-workspace.toml").unlink()
-    product.data["ci"]["build"]["commands"]["m"]["with"]["cwd"] = "src/a"
+    product.data["ci"]["build"]["tasks"]["m"]["with"]["cwd"] = "src/a"
     assert firnaggregate.generate(CTX) == 1
     assert "there is no firn-workspace.toml" in "".join(capsys.readouterr())
 
@@ -342,7 +342,7 @@ def test_build_without_an_aggregate_is_red_and_runs_nothing(builder, capsys):
 
 def test_the_way_to_write_the_aggregate_is_the_products_own_command():
     """si#1061: the product places it, so the product names it."""
-    data = {"support": {"groups": {"firn": {"commands": {"window": {"task": "support:firn-editor"}}}}}}
+    data = {"support": {"groups": {"firn": {"tasks": {"window": {"command": "support:firn-editor"}}}}}}
     assert firnaggregate.write_hint(data) == "run `support firn window`"
     assert "`support firn window --check`" in firnaggregate.drift_note(data, "p.yaml")
     assert "by: support firn window }" in firnaggregate.drift_note(data, "p.yaml")
@@ -370,18 +370,19 @@ def test_a_negative_jobs_is_red_before_anything_runs(builder):
 
 EDITOR_YAML = """\
 product: p
+words: 2
 artifacts:
   editor: { kind: file, path: editor/build/firn/firn }
   elsewhere: { kind: file, path: build/firn }
   app: { kind: image, registry: ghcr.io/o, repository: app, dockerfile: Dockerfile, context: ".", contexts: [editor] }
 ci:
   build:
-    commands:
+    tasks:
       window:
-        task: "build:editor-binary"
+        command: "build:editor-binary"
         with: { image: "ghcr.io/marcozwyssig/firn-builder:v0.27.1" }
         produces: { file: editor }
-      image: { task: "build:image", with: { name: app } }
+      image: { command: "build:image", with: { name: app } }
 """
 
 

@@ -25,6 +25,7 @@ _DIGEST = "a" * 64
 
 _HEAD = f"""
 product: app
+words: 2
 artifacts:
   ext:
     kind: vsix
@@ -38,19 +39,19 @@ artifacts:
   app-release: {{ kind: release }}
 ci:
   build:
-    commands:
-      extension: {{ task: "build:vsix-pack", produces: {{ vsix: ext }} }}
+    tasks:
+      extension: {{ command: "build:vsix-pack", produces: {{ vsix: ext }} }}
   test:
-    commands:
-      vsix: {{ task: "test:vsix", consumes: {{ vsix: ext }}, produces: {{ test-result: ext-check }} }}
+    tasks:
+      vsix: {{ command: "test:vsix", consumes: {{ vsix: ext }}, produces: {{ test-result: ext-check }} }}
   release:
-    commands:
-      check: {{ task: "release:check" }}
-      notes: {{ task: "release:notes", produces: {{ release-notes: app-notes }} }}
-      open-vsx: {{ task: "release:open-vsx", consumes: {{ vsix: ext, evidence: [ext-check] }},
+    tasks:
+      check: {{ command: "release:check" }}
+      notes: {{ command: "release:notes", produces: {{ release-notes: app-notes }} }}
+      open-vsx: {{ command: "release:open-vsx", consumes: {{ vsix: ext, evidence: [ext-check] }},
                    env: {{ pass: [OVSX_PAT] }} }}
-      tag: {{ task: "release:tag", consumes: {{ release-notes: app-notes }}, produces: {{ tag: app-tag }} }}
-      gh-publish: {{ task: "release:github-publish", produces: {{ github-release: app-gh }} }}
+      tag: {{ command: "release:tag", consumes: {{ release-notes: app-notes }}, produces: {{ tag: app-tag }} }}
+      gh-publish: {{ command: "release:github-publish", produces: {{ github-release: app-gh }} }}
 """
 
 #: firn's shape: the extension is built and checked by members of the aggregate, `open-vsx` is no member.
@@ -366,8 +367,8 @@ _ROLLOUT = """carriers:
 cd:
   default: test
   deploy:
-    commands:
-      up: { task: "deploy:up" }
+    tasks:
+      up: { command: "deploy:up" }
   environments:
     test: { backend: portainer, carrier: hausportainer, stack: app-test, repository: { url: github.com/me/app },
             deploys: latest }
@@ -475,7 +476,7 @@ def test_another_ci_key_on_a_publishing_command_of_the_release_group_is_refused(
 
 def test_a_time_limit_on_a_release_command_that_does_not_publish_is_still_refused():
     # arrange: `release notes` publishes nothing, so no promotion job is ever derived for it
-    text = _product().replace('notes: { task: "release:notes",', 'notes: { task: "release:notes", '
+    text = _product().replace('notes: { command: "release:notes",', 'notes: { command: "release:notes", '
                                                                  'ci: { timeout_minutes: 30 },')
     assert "ci: { timeout_minutes: 30 }" in text
 
@@ -589,7 +590,7 @@ def test_an_artifacts_limit_where_no_artifacts_job_is_derived_is_refused():
 def _skipped(text: str, *commands: str) -> str:
     """`ci: { skip: }` on each of the named CI leaves of `_HEAD` (`extension`, `vsix`)."""
     for name in commands:
-        text = text.replace(f"      {name}: {{ task:", f"      {name}: {{ ci: {{ skip: 'arm64 under QEMU' }}, task:", 1)
+        text = text.replace(f"      {name}: {{ command:", f"      {name}: {{ ci: {{ skip: 'arm64 under QEMU' }}, command:", 1)
         assert f"{name}: {{ ci: {{ skip:" in text
     return text
 
@@ -630,6 +631,7 @@ def test_an_artifacts_limit_beside_a_handwritten_release_is_refused():
 #: amd64 builds and checks ci.yml runs.
 _BUILDER = """
 product: app
+words: 2
 artifacts:
   app-builder:
     kind: image
@@ -647,35 +649,35 @@ artifacts:
   app-release: { kind: release }
 ci:
   build:
-    commands:
-      builder: { task: "build:image", produces: { image: app-builder, archive: app-builder-oci } }
+    tasks:
+      builder: { command: "build:image", produces: { image: app-builder, archive: app-builder-oci } }
       release-builder:
         ci: { skip: "linux/arm64 under QEMU like `build release-image`" }
-        task: "build:image"
+        command: "build:image"
         produces: { image: app-builder }
   test:
-    commands:
+    tasks:
       builder:
-        task: "test:image"
+        command: "test:image"
         consumes: { image: app-builder }
         produces: { test-result: app-builder-check }
         with: { platform: linux/amd64, expect: "Hello, Ada" }
       builder-arm64:
         ci: { skip: "native-image under QEMU in the linux/arm64 builder image" }
-        task: "test:image"
+        command: "test:image"
         consumes: { image: app-builder }
         produces: { test-result: app-builder-check-arm64 }
         with: { platform: linux/arm64, expect: "Hello, Ada" }
   release:
-    commands:
-      check: { task: "release:check" }
-      notes: { task: "release:notes", produces: { release-notes: app-notes } }
+    tasks:
+      check: { command: "release:check" }
+      notes: { command: "release:notes", produces: { release-notes: app-notes } }
       push-builder:
-        task: "release:image"
+        command: "release:image"
         consumes: { image: app-builder, archive: app-builder-oci,
                     evidence: [app-builder-check, app-builder-check-arm64] }
-      tag: { task: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
-      gh-publish: { task: "release:github-publish", produces: { github-release: app-gh } }
+      tag: { command: "release:tag", consumes: { release-notes: app-notes }, produces: { tag: app-tag } }
+      gh-publish: { command: "release:github-publish", produces: { github-release: app-gh } }
       all: { depends_on: [check, notes, tag, gh-publish], passes: [tag], produces: { release: app-release },
              stop_on_failure: true, help: 'The release.' }
 """
@@ -733,6 +735,7 @@ def test_a_release_whose_unregistered_artifacts_are_all_built_on_the_tag_leaves_
 
 _MAVEN = """
 product: app
+words: 2
 artifacts:
   jars:
     kind: maven
@@ -748,17 +751,17 @@ artifacts:
   app-release: {{ kind: release }}
 ci:
   build:
-    commands:
-      maven-pack: {{ task: "build:maven-pack", produces: {{ maven: jars }} }}
+    tasks:
+      maven-pack: {{ command: "build:maven-pack", produces: {{ maven: jars }} }}
   test:
-    commands:
-      maven-jars: {{ task: "test:maven", consumes: {{ maven: jars }}, produces: {{ test-result: jars-check }} }}
+    tasks:
+      maven-jars: {{ command: "test:maven", consumes: {{ maven: jars }}, produces: {{ test-result: jars-check }} }}
   release:
-    commands:
-      check: {{ task: "release:check" }}
-      notes: {{ task: "release:notes", produces: {{ release-notes: app-notes }} }}
-      maven: {{ task: "release:maven", consumes: {{ maven: jars{evidence} }} }}
-      tag: {{ task: "release:tag", consumes: {{ release-notes: app-notes }}, produces: {{ tag: app-tag }} }}
+    tasks:
+      check: {{ command: "release:check" }}
+      notes: {{ command: "release:notes", produces: {{ release-notes: app-notes }} }}
+      maven: {{ command: "release:maven", consumes: {{ maven: jars{evidence} }} }}
+      tag: {{ command: "release:tag", consumes: {{ release-notes: app-notes }}, produces: {{ tag: app-tag }} }}
       all: {{ depends_on: [check, notes, maven-pack, maven-jars, maven, tag], passes: [tag],
               produces: {{ release: app-release }}, stop_on_failure: true, help: 'The release.' }}
 """
@@ -781,7 +784,7 @@ def test_a_maven_release_bound_to_no_test_result_is_refused_at_load_even_consumi
     # arrange: the artifact named on the command line (`--name`) rather than bound, so rule 6 has no subject;
     # `release:maven` compares what it uploads with the evidence now (si#1239, COMPARES_EVIDENCE), so the load says it
     text = _MAVEN.format(digest=_DIGEST, evidence="").replace(
-        '{ task: "release:maven", consumes: { maven: jars } }', '{ task: "release:maven" }')
+        '{ command: "release:maven", consumes: { maven: jars } }', '{ command: "release:maven" }')
 
     # act / assert
     with pytest.raises(ValueError, match=r"runs `release:maven`, which publishes only what a test ran, and binds no "
@@ -818,7 +821,7 @@ def test_the_other_publishers_of_the_release_job_stay_skipped_on_a_rehearsal():
 def test_a_maven_upload_pinned_to_a_real_run_is_not_rehearsed():
     # arrange: `with:` decided it, so a step under `inputs.dry_run` would upload
     text = _MAVEN.format(digest=_DIGEST, evidence=", evidence: [jars-check]").replace(
-        '{ task: "release:maven",', '{ task: "release:maven", with: { dry_run: false },')
+        '{ command: "release:maven",', '{ command: "release:maven", with: { dry_run: false },')
 
     # act
     steps = _jobs(text)["release"]["steps"]
@@ -842,7 +845,7 @@ def test_a_maven_promotion_job_still_gets_no_token_and_no_rehearsal():
 def test_the_maven_rehearsal_is_handed_no_secret_the_command_passes():
     # arrange: the upload's own secret, which reading the registry does not need
     text = _MAVEN.format(digest=_DIGEST, evidence=", evidence: [jars-check]").replace(
-        '{ task: "release:maven",', '{ task: "release:maven", env: { pass: [SIGNING_KEY] },')
+        '{ command: "release:maven",', '{ command: "release:maven", env: { pass: [SIGNING_KEY] },')
 
     # act
     steps = _jobs(text)["release"]["steps"]
@@ -856,7 +859,7 @@ def test_the_maven_rehearsal_is_handed_no_secret_the_command_passes():
 def test_the_maven_rehearsal_keeps_the_mark_that_its_plan_has_run():
     # arrange: a `release maven` with a plan of its own, which the job runs as steps before it (si#1126)
     text = _MAVEN.format(digest=_DIGEST, evidence=", evidence: [jars-check]").replace(
-        '{ task: "release:maven",', '{ task: "release:maven", depends_on: [build maven-pack, test maven-jars], stop_on_failure: true, '
+        '{ command: "release:maven",', '{ command: "release:maven", depends_on: [build maven-pack, test maven-jars], stop_on_failure: true, '
         'env: { pass: [SIGNING_KEY] },')
 
     # act
@@ -872,6 +875,7 @@ def test_the_maven_rehearsal_keeps_the_mark_that_its_plan_has_run():
 
 _FORMULA = """
 product: app
+words: 2
 artifacts:
   mac: {{ kind: binary, path: build/native/app, platform: linux/amd64, asset_name: "app-{{tag}}-linux-amd64" }}
   mac-check: {{ kind: test-result, path: build/test/app.json }}
@@ -883,30 +887,30 @@ artifacts:
   app-release: {{ kind: release }}
 ci:
   build:
-    commands:
-      binary: {{ task: "build:compile", produces: {{ binary: mac }}, with: {{ tool: gradle, target: x, timeout: 60 }} }}
-      formula: {{ task: "build:homebrew-binary-formula", {build} consumes: {{ binary: mac, assets: assets }},
+    tasks:
+      binary: {{ command: "build:compile", produces: {{ binary: mac }}, with: {{ tool: gradle, target: x, timeout: 60 }} }}
+      formula: {{ command: "build:homebrew-binary-formula", {build} consumes: {{ binary: mac, assets: assets }},
                  produces: {{ formula: formula }} }}
   test:
-    commands:
-      binary: {{ task: "test:host-file", consumes: {{ file: mac }}, produces: {{ test-result: mac-check }},
+    tasks:
+      binary: {{ command: "test:host-file", consumes: {{ file: mac }}, produces: {{ test-result: mac-check }},
                 with: {{ argv: "--version", timeout: 60 }} }}
-      formula: {{ task: "test:homebrew-binary-formula", {test} consumes: {{ binary: mac, formula: formula }},
+      formula: {{ command: "test:homebrew-binary-formula", {test} consumes: {{ binary: mac, formula: formula }},
                  produces: {{ test-result: formula-check }}, with: {{ where: {where} }} }}
   release:
-    commands:
-      check: {{ task: "release:check" }}
-      notes: {{ task: "release:notes", produces: {{ release-notes: app-notes }} }}
-      draft: {{ task: "release:github-draft", consumes: {{ release-notes: app-notes }} }}
-      attach: {{ task: "release:github-attach", consumes: {{ files: [mac], evidence: [mac-check] }},
+    tasks:
+      check: {{ command: "release:check" }}
+      notes: {{ command: "release:notes", produces: {{ release-notes: app-notes }} }}
+      draft: {{ command: "release:github-draft", consumes: {{ release-notes: app-notes }} }}
+      attach: {{ command: "release:github-attach", consumes: {{ files: [mac], evidence: [mac-check] }},
                 produces: {{ release-assets: assets }} }}
-      tag: {{ task: "release:tag", consumes: {{ release-notes: app-notes }}, produces: {{ tag: app-tag }} }}
-      publish: {{ task: "release:github-publish" }}
+      tag: {{ command: "release:tag", consumes: {{ release-notes: app-notes }}, produces: {{ tag: app-tag }} }}
+      publish: {{ command: "release:github-publish" }}
       {tap}
       all: {{ depends_on: [check, notes, draft, build binary, test binary, attach, {planned} tag, publish],
               passes: [tag], produces: {{ release: app-release }}, stop_on_failure: true, help: 'The release.' }}
 """
-_TAP = ('homebrew-tap: { task: "release:homebrew-tap", consumes: { formula: formula, evidence: [formula-check] }, '
+_TAP = ('homebrew-tap: { command: "release:homebrew-tap", consumes: { formula: formula, evidence: [formula-check] }, '
         'with: { repository: o/homebrew-tap } }')
 _ON_THE_TAG = 'ci: { skip: "reads what the release attached", cadence: tag },'
 

@@ -65,15 +65,16 @@ def _body_source(impl: str) -> str:
 
 def test_a_task_field_publishes_reaches_the_command_that_instantiates_it():
     loaded = _loaded("""
-        tasks:
+        words: 2
+        commands:
           ship: { impl: "simplon.test_impls:nullary", help: "Ship.", unattended: true, publishes: true,
                   token: github }
         ci:
           release:
-            commands:
-              ship: { task: ship }
-              tag: { task: "release:tag" }
-              notes: { task: "release:notes" }
+            tasks:
+              ship: { command: ship }
+              tag: { command: "release:tag" }
+              notes: { command: "release:notes" }
         """)
 
     ship = loaded.tasks["release"]["ship"]
@@ -85,35 +86,38 @@ def test_a_task_field_publishes_reaches_the_command_that_instantiates_it():
 def test_publishes_is_true_or_false():
     with pytest.raises(ValueError, match="'publishes' is true or false"):
         _loaded("""
-            tasks:
+            words: 2
+            commands:
               ship: { impl: "simplon.test_impls:nullary", help: "Ship.", publishes: "yes" }
             ci:
               release:
-                commands:
-                  ship: { task: ship }
+                tasks:
+                  ship: { command: ship }
             """)
 
 
 def test_token_names_a_known_issuer():
     with pytest.raises(ValueError, match="'token' is github, app or absent"):
         _loaded("""
-            tasks:
+            words: 2
+            commands:
               ship: { impl: "simplon.test_impls:nullary", help: "Ship.", token: gitlab }
             ci:
               release:
-                commands:
-                  ship: { task: ship }
+                tasks:
+                  ship: { command: ship }
             """)
 
 
 def test_token_app_is_a_known_issuer():
     loaded = _loaded("""
-        tasks:
+        words: 2
+        commands:
           ship: { impl: "simplon.test_impls:nullary", help: "Ship.", token: app }
         ci:
           release:
-            commands:
-              ship: { task: ship }
+            tasks:
+              ship: { command: ship }
         """)
 
     assert loaded.tasks["release"]["ship"].token == "app"
@@ -251,6 +255,7 @@ def test_every_task_that_asks_for_the_runs_token_names_its_scope():
 #: si#1301: one product per kind of derived job that runs a leaf. `%s` is the leaf's task and its bindings.
 PACKAGE_READERS = """
 product: app
+words: 2
 artifacts:
   net: { kind: nuget, registry: nuget.pkg.github.com/o, image: "n:1@sha256:@@", project: a.csproj, path: build/n, tag: "1.0" }
   cache: { kind: conan, registry: ghcr.io/o, repository: c, media_type: application/x-tar, path: build/c.tgz, tag: "1" }
@@ -259,14 +264,14 @@ artifacts:
   app-release: { kind: release }
 ci:
   build:
-    commands:
+    tasks:
 """.replace("@@", "0" * 64)
 
 RELEASE = """
   release:
-    commands:
-      check: { task: "release:check" }
-      tag: { task: "release:tag" }
+    tasks:
+      check: { command: "release:check" }
+      tag: { command: "release:tag" }
       all: { depends_on: [check%s, tag], passes: [tag], produces: { release: app-release }, stop_on_failure: true, help: a }
 """
 
@@ -280,12 +285,12 @@ READERS = {
     "build:image-file": "with: { name: base, file: binary, inside: /app }",
 }
 
-_LEAF = '      leaf: { task: "%s", %s }\n'
-_PLAIN = '      other: { task: "build:conan-cache", with: { name: cache } }\n'
+_LEAF = '      leaf: { command: "%s", %s }\n'
+_PLAIN = '      other: { command: "build:conan-cache", with: { name: cache } }\n'
 
 
 def _cells(axis: str) -> str:
-    return '      leaf: { task: "%s", %s, ci: { ' + axis + ' } }\n'
+    return '      leaf: { command: "%s", %s, ci: { ' + axis + ' } }\n'
 
 
 def _aggregate(ci: str) -> str:
@@ -333,7 +338,7 @@ def test_a_derived_step_that_reads_github_packages_is_handed_the_token_and_the_s
     commands, file, key = JOB_KINDS[kind]
     group, head = task.split(":")[0], PACKAGE_READERS
     if group == "test":     # si#1315: a `test:` coordinate stands under `ci test`, so its commands and jobs do too
-        build, test = "  build:\n    commands:\n", "  test:\n    commands:\n"
+        build, test = "  build:\n    tasks:\n", "  test:\n    tasks:\n"
         head = head.replace(build, build + _PLAIN + test if _PLAIN in commands else test)
         commands = commands.replace(_PLAIN, "")
         file, key = file.replace("ci-build-", "ci-test-"), key.replace("build-", "test-")
@@ -409,8 +414,8 @@ def test_an_aggregate_with_the_fetch_and_the_compile_runs_both_in_each_platforms
     """The form how/manifest.md shows: the fetch first, with the token, and the compile after it without."""
     text = (MIRRORED.replace("%s", OWN_ASSET).replace("  iso:", "  bin: { kind: binary, path: build/b, platform: "
                                                       "darwin/arm64 }\n  iso:")
-            + '      sdk: { task: "build:fetch", with: { name: iso } }\n'
-            + '      app: { task: "build:compile", with: { name: bin, tool: gradle, target: t, toolchains: [iso] } }\n'
+            + '      sdk: { command: "build:fetch", with: { name: iso } }\n'
+            + '      app: { command: "build:compile", with: { name: bin, tool: gradle, target: t, toolchains: [iso] } }\n'
             + "      native: { depends_on: [sdk, app], stop_on_failure: true, help: n, "
             + "ci: { platforms: [macos-arm64, windows-x64] } }\n" + _PLAIN)
 
@@ -466,7 +471,7 @@ def test_a_build_that_reads_the_mirrored_file_as_a_toolchain_is_handed_no_token(
     """Not for the toolchain and not for its own entry, a `binary`, which takes `mirrors:` as every file does."""
     text = (MIRRORED.replace("%s", OWN_ASSET).replace("  iso:", "  bin: { kind: binary, path: build/b, platform: "
                                                       "darwin/arm64, mirrors: ['https://" + OWN_ASSET + "'] }\n  iso:")
-            + '      leaf: { task: "build:compile", with: { name: bin, tool: gradle, target: t, toolchains: [iso] } }\n'
+            + '      leaf: { command: "build:compile", with: { name: bin, tool: gradle, target: t, toolchains: [iso] } }\n'
             + "      many: { depends_on: [leaf], help: m, ci: { " + _CADENCE + " } }\n" + _PLAIN)
 
     job = _rendered(text, tmp_path)["ci-build-many.yml"]["jobs"]["build-many"]
@@ -477,7 +482,7 @@ def test_a_build_that_reads_the_mirrored_file_as_a_toolchain_is_handed_no_token(
 
 def test_a_job_whose_tasks_read_no_package_gets_no_scope_for_it(tmp_path):
     # arrange: the axis on a leaf that asks for nothing, beside a main job that reads a package
-    leaf = '      leaf: { task: "docs:render", ci: { python: ["3.13"] } }\n'
+    leaf = '      leaf: { command: "docs:render", ci: { python: ["3.13"] } }\n'
 
     # act
     jobs = _rendered(PACKAGE_READERS + leaf + _PLAIN, tmp_path)["ci.yml"]["jobs"]
@@ -498,7 +503,7 @@ def test_a_ci_prepare_command_is_handed_no_token(tmp_path):
     # arrange
     prepared = PACKAGE_READERS.replace("ci:\n", "ci:\n  prepare: [build fetch]\n", 1)
     text = (prepared + _LEAF % ("build:nuget-pack", READERS["build:nuget-pack"])
-            + '      fetch: { task: "build:conan-cache", with: { name: cache }, ci: { skip: "a preparation" } }\n'
+            + '      fetch: { command: "build:conan-cache", with: { name: cache }, ci: { skip: "a preparation" } }\n'
             + RELEASE % "")
 
     # act

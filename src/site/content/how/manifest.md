@@ -11,7 +11,8 @@ The whole top level of a manifest, and where each part is explained:
 
 ```yaml
 product: myctl            # the product's name
-tasks:                    # the BODIES, each a module:function, declared once
+words: 2                  # which words the file is written in
+commands:                 # the BODIES, each a module:function, declared once
 ci:                       # the COMMAND TREE's integration half - build, test, release
 cd:                       # the delivery half - deploy, monitor - and the environments they run in
 support:                  # host preflight and tooling, beside the loop rather than in it
@@ -21,7 +22,7 @@ website:                  # ... and any other product data section a catalogue t
 | what you want to do | where |
 |---|---|
 | add a command, or a sub-group | [The command tree](#the-command-tree) |
-| point a command at a body | [`task:`, and what the command adds](#task-and-what-the-command-adds) |
+| point a command at a body | [`command:`, and what the task adds](#command-and-what-the-task-adds) |
 | place the same body twice with different values | [Pinning values with `with:`](#pinning-values-with-with) |
 | rename or re-help a command the catalogue placed | [Refining a platform command](#refining-a-platform-command-and-replacing-one) |
 | make one command run several others | [Aggregates: `depends_on`](#aggregates-depends_on) |
@@ -31,10 +32,11 @@ website:                  # ... and any other product data section a catalogue t
 | find out whether a name is already taken | [The names the kernel has claimed](#the-names-the-kernel-has-claimed) |
 | write the manifest as a firn model instead of YAML | [The manifest as a firn model](#the-manifest-as-a-firn-model) |
 | replace the YAML with a firn model | [From YAML to a firn model](#from-yaml-to-a-firn-model) |
+| migrate a manifest or a model that does not say `words: 2` | [The words](#the-words-and-the-line-that-names-them) |
 | move an old flat manifest onto the tree | [The flat form](#the-flat-form-and-how-to-leave-it) |
 
 Two rules hold everywhere below, and most load errors are one of them: **a command never writes
-`impl:`** - it names a `task:` and the body is declared once - and **the platform owns which groups
+`impl:`** - it names a `command:` and the body is declared once - and **the platform owns which groups
 exist**, so a product adds to a group and never rewrites its `help:` or its `env_first:`.
 
 ---
@@ -42,6 +44,38 @@ exist**, so a product adds to a group and never rewrites its `help:` or its `env
 One YAML file per product. It declares what commands exist, what they run, what they are called and
 which of them take an environment - and the CLI is assembled from it, so there is no second place where
 any of that is also true.
+
+## The words, and the line that names them
+
+A **command** is what is on offer, from the kernel's catalogue or from this file. A **task** is what a product makes of
+it: a name in a group, with its values. Until 0.99.0 the two words were used the other way round (si#1422):
+
+| where | until 0.99.0 | since 0.100.0 |
+|---|---|---|
+| at the top level, the bodies | `tasks:` | `commands:` |
+| in a group, what a person can type | `commands:` | `tasks:` |
+| on such an entry, what it runs | `task:` | `command:` |
+
+The `command:` of a gate, of a workflow step and `logs_command:` are the words a person types, and did not change.
+
+**`words: 2` says that a file is written in these words**, directly below `product:`. A file without it is refused, and the
+message names the command that migrates it. The old and the new words are the same ones at other places, so without the
+line an old file could be read as another manifest. A firn model has no such line: the template writes it.
+
+`simplon manifest migrate` rewrites a manifest in place, by either route its refusal prints. It loads no manifest, so it
+also works on the one that is refused:
+
+- **YAML**: the three words and the new line change, and nothing else: comments, order, quotes and line endings stay. An
+  older form (`groups:`, `images:`) is brought up in the same run.
+- **a firn model**: the words change in every file below `src/firn/delivery/`, and firn has to prove it first. The old model, read
+  with the metamodel of 0.99.0, and the new one have to say the same, or nothing is written. So this needs docker, and the
+  container route needs the host's docker socket, as the printed command has it.
+
+What it cannot judge it leaves as it is and says why, and run again it changes nothing. It also names the product's own
+Python and firn files that say a class or a key that changed. Look at those by hand, the ones with `Task` and `Command` above
+all: both names are still there and mean the other thing.
+
+**From a release before 0.99.0**, a product with a firn model first moves to 0.99.0. A YAML manifest can come from any release.
 
 ## The manifest as a firn model
 
@@ -94,16 +128,17 @@ which groups exist - `build`, `test` and `release` under `ci:`, `deploy` and `mo
 
 ```yaml
 product: myctl
+words: 2
 
 ci:
   build:
-    commands:
-      wheel: { task: "pkg:wheel", help: "Build the wheel." }
+    tasks:
+      wheel: { command: "pkg:wheel", help: "Build the wheel." }
 support:
   groups:
     git:
-      commands:
-        commit: { task: "vcs:commit" }
+      tasks:
+        commit: { command: "vcs:commit" }
 ```
 
 `ci` and `cd` are **areas**, not groups: they say which half of the loop a phase belongs to, and they never
@@ -112,7 +147,7 @@ appear on the command line. The command above is `myctl build wheel`, exactly as
 A group node a product writes has four keys: `help`, `env_first`, `groups` and `commands`. A fifth,
 `transparent`, is the catalogue's alone - it is what makes `ci` and `cd` areas - and a product that writes
 it is refused. Members live under
-`commands:` rather than directly on the node, and that is not tidiness - without it `help:` would be a
+`tasks:` rather than directly on the node, and that is not tidiness - without it `help:` would be a
 group attribute in one place and a command called "help" in another.
 
 **The platform owns the group shape.** A product may *add* commands and sub-groups to a group it
@@ -126,7 +161,7 @@ command anywhere in its subtree, and the manifest fails to load, naming the grou
 *catalogue* offers, that your tree never mentions, is simply dropped from the assembled CLI - see [the
 rule](../../with-what/rules/#a-group-with-no-commands-does-not-appear) and why both halves are needed.
 
-## `task:`, and what the command adds
+## `command:`, and what the task adds
 
 Every command is an **instance** of a task: the task carries the body, the command carries the name, the
 group and the values pinned for this placement. That model, its five refusals and the two name spaces the
@@ -134,18 +169,18 @@ colon tells apart are [a chapter of their own](../task-and-command/); what follo
 *manifest file* looks like once you have it.
 
 ```yaml
-tasks:
+commands:
   wheel:
     impl: "orchestrator.cli:build_wheel"
     help: "Build the wheel."
 
 ci:
   build:
-    commands:
-      wheel: { task: "wheel" }
+    tasks:
+      wheel: { command: "wheel" }
 ```
 
-A command never writes `impl:` itself. A bare `task:` value names a task this manifest declares; one with
+A command never writes `impl:` itself. A bare `command:` value names a task this manifest declares; one with
 a colon names a catalogue coordinate, whose body lives in the kernel.
 
 ## Pinning values with `with:`
@@ -155,9 +190,9 @@ The same body, placed twice, with different data:
 ```yaml
 ci:
   test:
-    commands:
-      unit:   { task: "test:gate", with: { name: "unit" },   help: "Run the unit suite." }
-      system: { task: "test:gate", with: { name: "system" }, help: "Run the system suite." }
+    tasks:
+      unit:   { command: "test:gate", with: { name: "unit" },   help: "Run the unit suite." }
+      system: { command: "test:gate", with: { name: "system" }, help: "Run the system suite." }
 ```
 
 A pinned parameter is removed from the generated signature and supplied at call time, so it is absent
@@ -177,7 +212,7 @@ failure `impl:` on a command already has.
 
 ```yaml
 prune-branches:
-  task: "vcs:prune-branches"
+  command: "vcs:prune-branches"
   params:
     dry_run: { help: "preview only", short: "-n" }
     remote:  { help: "also delete merged branches on origin" }
@@ -191,9 +226,9 @@ them. It fails when a tracked file, or a tracked path, names a word the product 
 ```yaml
 ci:
   test:
-    commands:
+    tasks:
       denylist:
-        task: "test:denylist"
+        command: "test:denylist"
         with:
           needles: [["ac", "me"]]     # looks for "acme", case-insensitive
           ceiling: 120                # occurrences still tolerated; the default is 0
@@ -249,11 +284,11 @@ A task that takes or gives an artifact has **ports**, listed with the kind each 
 ```yaml
 ci:
   build:
-    commands:
-      image: { task: "build:image", produces: { image: kernel } }
+    tasks:
+      image: { command: "build:image", produces: { image: kernel } }
   release:
-    commands:
-      image: { task: "release:image", consumes: { image: kernel } }
+    tasks:
+      image: { command: "release:image", consumes: { image: kernel } }
 artifacts:
   kernel: { kind: image, registry: ghcr.io/me, repository: kernel, dockerfile: Dockerfile, context: . }
 ```
@@ -263,7 +298,7 @@ still loads and is read as the same binding. `simplon manifest migrate` rewrites
 refused, because the two say one thing twice. A task of your own declares its ports beside its `impl:`:
 
 ```yaml
-tasks:
+commands:
   pack:
     impl: "orchestrator.cli:pack"
     input:  { site: { accepts: site } }
@@ -278,9 +313,9 @@ the pages that are not there yet:
 ```yaml
 ci:
   build:
-    commands:
-      reference: { task: "docs:reference", produces: { page: command-reference } }
-      site: { task: "docs:site", consumes: { pages: [command-reference] } }
+    tasks:
+      reference: { command: "docs:reference", produces: { page: command-reference } }
+      site: { command: "docs:site", consumes: { pages: [command-reference] } }
 artifacts:
   command-reference: { kind: file, path: src/site/content/with-what/commands.md }
 ```
@@ -331,18 +366,18 @@ This is simplon's own chain, in the YAML form:
 ```yaml
 ci:
   test:
-    commands:
+    tasks:
       image:
-        task: "test:image"
+        command: "test:image"
         consumes: { image: kernel }
         produces: { test-result: kernel-checked }
         with: { argv: "simplon --help", expect: "usage: simplon" }
   release:
-    commands:
-      notes: { task: "release:notes", produces: { release-notes: kernel-notes } }
-      tag: { task: "release:tag", consumes: { release-notes: kernel-notes }, produces: { tag: kernel-tag } }
+    tasks:
+      notes: { command: "release:notes", produces: { release-notes: kernel-notes } }
+      tag: { command: "release:tag", consumes: { release-notes: kernel-notes }, produces: { tag: kernel-tag } }
       push-image:
-        task: "release:image"
+        command: "release:image"
         consumes:
           image: kernel
           evidence: [kernel-checked]
@@ -389,8 +424,8 @@ Two rules hold the chain (the kinds page has [the ports](../../with-what/kinds/#
   the order holds at run time only if a failed member stops the plan. Two orders are refused in every command
   that plans, release or not: `release:tag` after `release:github-publish` ("... refuses a tag origin does not
   carry ..."), and a `build:image-file` handed the tag before the `release:image` of its image ("... reads only
-  the image published under it ..."). A leaf that plans (`task:` beside `depends_on:`) runs its own task last
-  and names no bundle ("... only a command without `task:` names the release bundle ..."), so a release stays
+  the image published under it ..."). A leaf that plans (`command:` beside `depends_on:`) runs its own task last
+  and names no bundle ("... only a task without `command:` names the release bundle ..."), so a release stays
   two words: the tag on a command of its own, and the aggregate that lists it.
 
 `release all` **states** the release - its members, its bundle and their one safe order, checked at load -
@@ -407,7 +442,7 @@ jobs after it, and a publish that fails there is finished by rerunning that job.
 ## Refining a platform command, and replacing one
 
 A command the catalogue already places can be refined in the product's own tree: change its `help:`, add
-`params:`, pin a `with:`. Point it at a *different* `task:` and the loader stops, naming both bodies by
+`params:`, pin a `with:`. Point it at a *different* `command:` and the loader stops, naming both bodies by
 their real `module:function` and offering `override: true` as the explicit yes. That refusal has [its own
 rule](../../with-what/rules/#a-name-collision-breaks-loudly), and the merge behaviour behind it is in [Task and
 command](../task-and-command/#refinement-and-deliberate-replacement).
@@ -554,8 +589,8 @@ cd:
     dev:  { backend: local,    description: "Local development environment." }
     prod: { backend: exoscale, description: "Production." }
   deploy:
-    commands:
-      up: { task: "up" }
+    tasks:
+      up: { command: "up" }
 ```
 
 The environment matrix stands under `cd:`, beside the commands that run against it. What stands under
@@ -571,6 +606,7 @@ An environment that stands in several places says so with `sites:` (si#1419). Wh
 
 ```yaml
 product: shop
+words: 2
 carriers:
   box-a: { portainer: { url_from: BOX_A, endpoint: 1 } }
   box-b: { portainer: { url_from: BOX_B, endpoint: 1 } }
@@ -776,9 +812,9 @@ fixed tag, so the publish moves that tag beside the version:
 ```yaml
 ci:
   release:
-    commands:
+    tasks:
       updatesite:
-        task: "release:artifact"
+        command: "release:artifact"
         consumes: { directory: updatesite, evidence: [updatesite-checked] }
         with: { also: [latest] }     # the version's tag, and `latest` on the same digest
 ```
@@ -868,7 +904,7 @@ and a product that could not invent one would have to ask the kernel for permiss
 Measured over every manifest this kernel can reach, its own and those in other repositories, some top-level
 keys are exactly that, and every one of them is read by a body in the product's own repository. Adding a key
 nobody here has heard of is a supported thing to do. The one shape it may not have is an area's: a section
-that carries `commands:` or `environments:` at any depth is refused as a misspelt `ci:`, `cd:` or `support:`
+that carries `tasks:` or `environments:` at any depth is refused as a misspelt `ci:`, `cd:` or `support:`
 (si#388), because its commands would otherwise vanish without a word.
 
 What was missing is the other half: **which names are already taken**. The product si#159 was reported
@@ -1069,11 +1105,11 @@ about every artifact a release publishes, so `release:maven` is placed with one 
 ```yaml
 ci:
   test:
-    commands:
-      jars: { task: "test:maven", consumes: { maven: jar }, produces: { test-result: jar-check } }
+    tasks:
+      jars: { command: "test:maven", consumes: { maven: jar }, produces: { test-result: jar-check } }
   release:
-    commands:
-      maven: { task: "release:maven", consumes: { maven: jar, evidence: [jar-check] } }
+    tasks:
+      maven: { command: "release:maven", consumes: { maven: jar, evidence: [jar-check] } }
 ```
 
 It reads what `build:maven-pack` staged at the version `--tag` names (the same mapping), and is green when every
@@ -1166,12 +1202,12 @@ artifacts:
   m2: { kind: file, path: build/m2/simplon-m2.jar }
 ci:
   build:
-    commands:
-      m2: { task: "build:m2-library", with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1" }, produces: { library: m2 } }
+    tasks:
+      m2: { command: "build:m2-library", with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1" }, produces: { library: m2 } }
   test:
-    commands:
+    tasks:
       manifest-model:
-        task: "test:manifest-model"
+        command: "test:manifest-model"
         with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1" }
         consumes: { library: m2 }
 ```
@@ -1204,13 +1240,13 @@ that was built with every function the model's selectors call.
 ```yaml
 ci:
   build:
-    commands:
+    tasks:
       model:
-        task: "build:model"
+        command: "build:model"
         with: { image: "ghcr.io/marcozwyssig/firn:v0.28.1", cwd: src/app, network: none }
         consumes: { library: m2 }
       binary:
-        task: "build:model-binary"
+        command: "build:model-binary"
         with: { image: "ghcr.io/marcozwyssig/firn-builder:v0.28.1", cwd: src/app, bootstrap: "false" }
         consumes: { library: m2 }
 ```
@@ -1454,7 +1490,7 @@ LABEL com.example.app.revision=$REVISION com.example.app.tree=$SOURCE_TREE
 
 ```yaml
 provenance:
-  task: "test:image-provenance"
+  command: "test:image-provenance"
   consumes: { image: app }
   with: { revision: com.example.app.revision, tree: com.example.app.tree }   # optional: source: <the label with the repository's address>
 ```
@@ -1567,9 +1603,9 @@ artifacts:
 ```yaml
 ci:
   build:
-    commands:
-      gradle: { task: "build:fetch", produces: { file: gradle-dist } }
-      toolchain: { task: "build:image", produces: { image: toolchain } }
+    tasks:
+      gradle: { command: "build:fetch", produces: { file: gradle-dist } }
+      toolchain: { command: "build:image", produces: { image: toolchain } }
 ```
 
 - **`version_from:`** is optional. It names a TOML file under the product root and a dotted key in it,
@@ -1617,8 +1653,8 @@ ci:
   `runner:`) moves to an aggregate that holds both, because a cell of the leaf alone runs only the leaf:
 
   ```yaml
-  sdk: { task: "build:fetch", with: { name: sdk } }
-  app: { task: "build:compile", with: { name: app, tool: gradle, target: nativeCompile, toolchains: [sdk] } }
+  sdk: { command: "build:fetch", with: { name: sdk } }
+  app: { command: "build:compile", with: { name: app, tool: gradle, target: nativeCompile, toolchains: [sdk] } }
   native:
     depends_on: [sdk, app]
     stop_on_failure: true
@@ -1705,8 +1741,8 @@ ci:
     app: { kind: image, contexts: [editor], ... }
   ci:
     build:
-      commands:
-        editor-binary: { task: "build:editor-binary", with: { image: ... }, produces: { file: editor } }
+      tasks:
+        editor-binary: { command: "build:editor-binary", with: { image: ... }, produces: { file: editor } }
   ```
 
   `build:image` then refuses a binary that is not current, before docker starts, and names the files that changed, by project, and
@@ -1756,9 +1792,9 @@ artifacts:
 ```yaml
 ci:
   release:
-    commands:
+    tasks:
       attach:
-        task: "release:github-attach"
+        command: "release:github-attach"
         consumes:
           files: [firn-amd64, firn-arm64]
           evidence: [firn-amd64-runs, firn-arm64-runs]    # the test:file results about these files
@@ -1800,9 +1836,9 @@ artifacts:
 
 ci:
   build:
-    commands:
+    tasks:
       native:
-        task: "build:compile"
+        command: "build:compile"
         produces: { binary: firn-linux-amd64 }
         with:
           tool: gradle
@@ -1860,16 +1896,16 @@ artifacts:
 
 ci:
   build:
-    commands:
+    tasks:
       native-macos:
-        task: "build:compile"
+        command: "build:compile"
         with: { tool: gradle, target: ":firn-cli:nativeCompile", args: [-PfirnVersion={tag}, -PnativeStatic=false],
                 toolchains: [graalvm-macos, gradle-dist], cwd: src/java }
         produces: { binary: firn-darwin-arm64 }
   test:
-    commands:
+    tasks:
       native-macos-version:
-        task: "test:host-file"
+        command: "test:host-file"
         with: { argv: "--version", expect: "firn {tag}", timeout: 60 }
         consumes: { file: firn-darwin-arm64 }
         produces: { test-result: firn-darwin-arm64-runs }
@@ -1877,7 +1913,7 @@ ci:
         depends_on: [native-macos, native-macos-version]
         ci: { cadence: "23 3 * * 1", runner: github-macos-arm64, timeout_minutes: 90 }
   release:
-    commands:
+    tasks:
       all:
         depends_on: [draft, test native-macos, attach, publish]
 ```
@@ -1907,7 +1943,7 @@ ci:
 
   ```yaml
   native-windows-gen-03:
-    task: "test:host-file"
+    command: "test:host-file"
     consumes: { file: firn-windows-amd64 }
     with: { argv: "gen --project ../../../../../../tests/acceptance/03-hello-entity", timeout: 120,
             written: tests/acceptance/03-hello-entity/gen, expected: tests/acceptance/03-hello-entity/expected }
@@ -1963,7 +1999,7 @@ ci:
 
   ```yaml
   native-windows-gen-03:
-    task: "test:host-file"
+    command: "test:host-file"
     consumes: { file: firn-windows-amd64 }
     with: { argv: "gen --project ../../../../../../tests/acceptance/03-hello-entity", timeout: 120,
             written: tests/acceptance/03-hello-entity/gen, expected: tests/acceptance/03-hello-entity/expected,
@@ -1991,7 +2027,7 @@ ci:
 
   ```yaml
   native-windows-acceptance:
-    task: "test:host-gradle"
+    command: "test:host-gradle"
     advisory: true
     produces: { test-result: firn-windows-acceptance }
     with: { tool: gradle, target: acceptanceTest, args: [-PnativeStatic=false], toolchains: [graalvm-windows, gradle-dist],
@@ -2096,16 +2132,16 @@ artifacts:
 
 ci:
   build:
-    commands:
+    tasks:
       msi-windows:
-        task: "build:msi"
+        command: "build:msi"
         consumes: { binary: firn-windows-amd64 }
         produces: { msi: firn-windows-amd64-msi }
         with: { toolchains: [wix] }
   test:
-    commands:
+    tasks:
       msi-windows:
-        task: "test:host-msi"
+        command: "test:host-msi"
         consumes: { file: firn-windows-amd64-msi }
         produces: { test-result: firn-windows-amd64-msi-check }
         with: { timeout: 300 }
@@ -2189,22 +2225,22 @@ artifacts:
 
 ci:
   build:
-    commands:
+    tasks:
       choco-windows:
-        task: "build:choco-pack"
+        command: "build:choco-pack"
         consumes: { msi: firn-windows-amd64-msi }
         produces: { nuget: firn-choco }
   test:
-    commands:
+    tasks:
       choco-windows:
-        task: "test:choco"
+        command: "test:choco"
         consumes: { nuget: firn-choco }
         produces: { test-result: firn-choco-check }
         with: { timeout: 600 }
   release:
-    commands:
+    tasks:
       choco:
-        task: "release:nuget"
+        command: "release:nuget"
         consumes: { nuget: firn-choco, evidence: [firn-choco-check] }
 ```
 
@@ -2281,16 +2317,16 @@ artifacts:
 
 ci:
   build:
-    commands:
-      site: { task: "docs:site", produces: { site: firn-site } }
+    tasks:
+      site: { command: "docs:site", produces: { site: firn-site } }
   test:
-    commands:
-      site: { task: "test:directory", consumes: { directory: firn-site },
+    tasks:
+      site: { command: "test:directory", consumes: { directory: firn-site },
               produces: { test-result: firn-site-checked } }
   release:
-    commands:
+    tasks:
       attach:
-        task: "release:github-attach"
+        command: "release:github-attach"
         consumes:
           directories: [firn-site]
           evidence: [firn-site-checked]
@@ -2386,8 +2422,8 @@ sentence naming them.
 ```yaml
 ci:
   release:
-    commands:
-      notes: { task: "release:notes", with: { source: page }, produces: { release-notes: app-notes } }
+    tasks:
+      notes: { command: "release:notes", with: { source: page }, produces: { release-notes: app-notes } }
 artifacts:
   app-notes: { kind: release-notes, path: build/release/notes.md }
 ```
@@ -2631,7 +2667,7 @@ all it takes: no `workflows:` entry names it. Its `ci:` holds the machine, the p
 ```yaml
 ci:
   release:
-    commands:
+    tasks:
       all:
         depends_on: [check, notes, tag]
         passes: [tag]
@@ -2831,9 +2867,9 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   ```yaml
   ci:
     test:
-      commands:
+      tasks:
         workflows-census:
-          task: "docs:workflows-census"
+          command: "docs:workflows-census"
           token: app
           with: { owner: marcozwyssig, output: build/workflow-census.json }
           ci: { cadence: nightly }
@@ -3086,8 +3122,8 @@ holds only [`gate:`](#gate-an-aggregate-that-runs-only-when-it-is-asked-for), wi
 ```yaml
 ci:
   test:
-    commands:
-      lab: { task: "test:gate", ci: { skip: "needs a running lab; run by hand before a release" } }
+    tasks:
+      lab: { command: "test:gate", ci: { skip: "needs a running lab; run by hand before a release" } }
 ```
 
 **`cadence: tag` beside the skip runs the leaf on the tag alone** (si#1098). No ci file runs it, as for any
@@ -3104,9 +3140,9 @@ product with no derived release.yml.
 ```yaml
 ci:
   test:
-    commands:
+    tasks:
       builder-arm64:
-        task: "test:image"
+        command: "test:image"
         ci: { skip: "native-image under QEMU, 9000 s: too slow for every push", cadence: tag }
         consumes: { image: firn-builder }
         produces: { test-result: firn-builder-check-arm64 }
@@ -3174,8 +3210,8 @@ one you place under a name of your own runs under that name:
 support:
   groups:
     runner:
-      commands:
-        docker-probe: { task: "runner:docker-preflight" }
+      tasks:
+        docker-probe: { command: "runner:docker-preflight" }
 ```
 
 They are placed there and nowhere else: a `runner:` task under another group is refused at load.
@@ -3191,7 +3227,7 @@ leaves, in the order written, as you type them after the launcher:
 ci:
   prepare: [support install]
   build:
-    commands:
+    tasks:
       ...
 ```
 
@@ -3468,16 +3504,16 @@ read at load, and a value of the wrong shape is refused with the form it should 
 ```yaml
 ci:
   test:
-    commands:
-      compose:  { task: "test:gate", ci: { cadence: nightly } }
-      weekly:   { task: "test:gate", ci: { cadence: "17 3 * * 1" } }
-      cells:    { task: "test:gate", ci: { platforms: [linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64] } }
-      newest:   { task: "test:gate", ci: { python: ["3.14"] } }
-      routed:   { task: "test:gate", ci: { routes: [venv, container] } }
-      lab:      { task: "test:gate", ci: { timeout_minutes: 95 } }
-      foreign:  { task: "test:gate", ci: { emulates: [linux/arm64] } }
-      system:   { task: "test:gate", ci: { params: { name: system } } }
-      slow:     { task: "test:gate", ci: { env: { COCKPIT_TESTLAB_READY_MINUTES: "35" } } }
+    tasks:
+      compose:  { command: "test:gate", ci: { cadence: nightly } }
+      weekly:   { command: "test:gate", ci: { cadence: "17 3 * * 1" } }
+      cells:    { command: "test:gate", ci: { platforms: [linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64] } }
+      newest:   { command: "test:gate", ci: { python: ["3.14"] } }
+      routed:   { command: "test:gate", ci: { routes: [venv, container] } }
+      lab:      { command: "test:gate", ci: { timeout_minutes: 95 } }
+      foreign:  { command: "test:gate", ci: { emulates: [linux/arm64] } }
+      system:   { command: "test:gate", ci: { params: { name: system } } }
+      slow:     { command: "test:gate", ci: { env: { COCKPIT_TESTLAB_READY_MINUTES: "35" } } }
 ```
 
 `platforms:`, `python:` and `routes:` are the three matrix axes, one per leaf; each gives the leaf a job of
@@ -3582,9 +3618,9 @@ native cell instead). All would have rendered, so all are expression rules on
 ```yaml
 ci:
   build:
-    commands:
+    tasks:
       massif-pin:
-        task: "vcs:maven-pin"
+        command: "vcs:maven-pin"
         with: { pin: massif, registry: maven.pkg.github.com/marcozwyssig/massif }
         ci: { cadence: nightly }
 ```
@@ -3676,8 +3712,8 @@ any of them.
     fixture: { kind: directory, path: build/fixture }
   ci:
     build:
-      commands:
-        fixture: { task: "toolchain:run", produces: { out: fixture }, with: { ... } }
+      tasks:
+        fixture: { command: "toolchain:run", produces: { out: fixture }, with: { ... } }
   ```
 
   A command that writes nothing, such as a check or a tool that uploads by itself, has nothing true to declare. Run a
@@ -3723,11 +3759,11 @@ dispatch, never on a push or a pull request:
 ```yaml
 ci:
   test:
-    commands:
-      unit:       { task: "test:gate", with: { name: "unit" } }
-      system:     { task: "test:gate", with: { name: "system" } }
-      acceptance: { task: "test:gate", with: { name: "acceptance" } }
-      report:     { task: "test:report" }
+    tasks:
+      unit:       { command: "test:gate", with: { name: "unit" } }
+      system:     { command: "test:gate", with: { name: "system" } }
+      acceptance: { command: "test:gate", with: { name: "acceptance" } }
+      report:     { command: "test:report" }
       nightly:
         help: "The complete test: system and acceptance."
         depends_on: [system, acceptance, report]
@@ -3798,7 +3834,7 @@ The gate itself holds `paths:`, `label:` and `synchronize:`.
 ```yaml
 ci:
   test:
-    commands:
+    tasks:
       lab:
         depends_on: [down, up, seed, system, acceptance-dataplane, report]
         help: "Bring the lab up and run the system and acceptance gates against it."
@@ -3930,7 +3966,7 @@ ci:
   Deploy waits for its success. The verifying members among themselves keep the `!cancelled()` of a plain
   run, so one red verifier hides none of the others. A Deploy placed after a verifying member in plain
   order is skipped when that member went red, as any plain step is. **A teardown** is a Deploy with
-  `after_all: true` (`teardown: { task: <the down task>, unattended: true, after_all: true }` in the
+  `after_all: true` (`teardown: { command: <the down task>, unattended: true, after_all: true }` in the
   env-first group, named in the gate's `depends_on:`): in the gated job it prepares nothing and runs with
   the other `after_all` members (the report), after every member, in plan order and with `if: always()`,
   so it runs after a red member too. **One command at both ends** (si#1113): `before_all: true` on a
@@ -3939,7 +3975,7 @@ ci:
   for its success, so a pre-clean that finds no deployment, or a half-gone one, does not skip the run. With
   `after_all: true` beside it the same command is also the teardown, and it runs last of the `after_all`
   members, so the report, the failure list and the collected logs read what it destroys first:
-  `down: { task: <the down task>, unattended: true, before_all: true, after_all: true }`, named once in the
+  `down: { command: <the down task>, unattended: true, before_all: true, after_all: true }`, named once in the
   gate's `depends_on:` - netctl's `./netctl.sh down || true` before the build and `if: always()` at the end.
   Its red is tolerated **by design**, so `before_all` belongs on a pre-clean and never on a command whose
   failure must fail the run: a real check marked `before_all` reports its red as a warning and lets the job
@@ -3970,7 +4006,7 @@ run; an `after_all` member stays in the main run, as a cell carries no report.
 ```yaml
 ci:
   build:
-    commands:
+    tasks:
       build:
         depends_on: [fetch-bundle, compile, package]
         stop_on_failure: true
@@ -3989,7 +4025,7 @@ and nothing crosses the job's edge:
 ```yaml
 ci:
   test:
-    commands:
+    tasks:
       container-route:
         depends_on: [build toolchain, test all, build extension, extension-tests, orchestrator, vsix]
         ci: { routes: [container] }
@@ -4020,7 +4056,7 @@ aggregate with `ci: { cells: [...] }` is a job that runs once after them and tak
 ```yaml
 ci:
   release:
-    commands:
+    tasks:
       platforms:
         help: "Build, check and publish the bundle on each platform."
         depends_on: [assemble, package, test bundle, release bundle, release asset]
@@ -4463,9 +4499,9 @@ the command that needs them (si#492):
 ```yaml
 ci:
   release:
-    commands:
+    tasks:
       publish-extension:
-        task: "toolchain:run"
+        command: "toolchain:run"
         env: { pass: [VSCE_PAT] }
         with: { image: ..., argv: [...] }
 ```
@@ -5776,7 +5812,7 @@ writes full names, and so its check is red on a short model.
 | in the YAML | in the model |
 |---|---|
 | a group under `ci:` or `cd:`, and `support:` | `ci build { ... }`, `cd deploy { ... }`, `support support { ... }`; a group below it is a `group` |
-| a command with a `task:` | `run`; one that only plans others is a `plan`, and one that also `produces:` is a `bundle` |
+| a command with a `command:` | `run`; one that only plans others is a `plan`, and one that also `produces:` is a `bundle` |
 | `produces:` and `consumes:` | `output` and `input`, named after the port |
 | an artifact's `kind:` | its class: `kind: test-result` is `artifacts checked typeOf TestResult { ... }` |
 | an artifact's other keys | `path = "build/dist"`; a list is `platforms = "linux/amd64", "linux/arm64"`, and a mapping one block per key, `build_args VERSION { text = "3" }` |
@@ -5825,8 +5861,8 @@ tasks:
 
 **That form was abolished in 0.4.0.** A manifest written that way no longer loads, and the loader says
 so by name rather than letting it die further down as a missing key on some node. Since si#344 it says so
-second: the `groups:` key is refused first, with `simplon manifest migrate` as the way out, and the
-migration moves each group under `ci:`, `cd:` or `support:` without reading what it holds - so the flat
+last: the missing `words: 2` and the `groups:` key are refused first, with `simplon manifest migrate` as the way out, and the
+migration swaps the words and moves each group under `ci:`, `cd:` or `support:` without reading what it holds - so the flat
 groups are still flat afterwards, and this is the refusal that names them there:
 
 ```
@@ -5838,11 +5874,11 @@ What says so here: group(s) 'build' name commands directly, with `impl:` on them
 available.
 
 What it becomes:
-  - a command is an INSTANCE of a task: declare the body once under `tasks:` and let the command point
-    at it with `task:`, under `ci: build: commands:` (or the phase it belongs to), `cd: deploy:
-    commands:` or `support: commands:`
-  - a catalogue task keeps its body in the kernel - the command names the coordinate
-    (`task: "<namespace>:<name>"`) and copies nothing
+  - a task is an INSTANCE of a command: declare the body once under `commands:` and let the task point
+    at it with `command:`, under `ci: build: tasks:` (or the phase it belongs to), `cd: deploy:
+    tasks:` or `support: tasks:`
+  - a catalogue command keeps its body in the kernel - the task names the coordinate
+    (`command: "<namespace>:<name>"`) and copies nothing
   - the catalogue's own commands arrive by merging its tree, so `import:` has nothing left to do -
     delete the section
 
@@ -5858,14 +5894,14 @@ way your comments survive the move.
 The manifest above becomes:
 
 ```yaml
-tasks:
+commands:
   wheel: { impl: "orchestrator.cli:build_wheel", help: "Build the wheel." }
 
 ci:
   build:
-    commands:
-      wheel: { task: "wheel" }
-      reference: { task: "docs:reference" }
+    tasks:
+      wheel: { command: "wheel" }
+      reference: { command: "docs:reference" }
 ```
 
 *(Until 0.11.0 the refusal also printed that block for you, rendered from your own manifest. The
@@ -5881,15 +5917,15 @@ Seven things to know while you convert:
 - **A shared body becomes one task.** Two commands that spelled out the same `impl:` are one template
   with two placements - which is the point of the form. Do not carry the duplication across.
 - **A name collision needs two task names.** `build build` and `deploy build` are two different bodies
-  under one command name. That is legal in the tree and impossible in one flat `tasks:` block, so one of
+  under one command name. That is legal in the tree and impossible in one flat `commands:` block, so one of
   the two bodies has to be declared under a different task name; the commands keep the names they had.
 - **A name the catalogue places needs `override: true`.** `support install` is your body under a name
   the platform already uses, so the merge demands you say you mean it. Where your placement names the
   platform's *own* body, it is a refinement and needs no key.
-- **A `tasks:` entry with `group:` keeps its body and loses the key.** Its body is already where the
+- **A `commands:` entry with `group:` keeps its body and loses the key.** Its body is already where the
   tree form wants it; what makes it flat is that it places its own command. Delete `group:`, and add the
-  command under its group's `commands:` - in `ci:`, `cd:` or `support:` - pointing at the task with
-  `task:`. Leaving the key behind is
+  command under its group's `tasks:` - in `ci:`, `cd:` or `support:` - pointing at the task with
+  `command:`. Leaving the key behind is
   the one case where a manifest fixed by eye is refused a second time.
 - **A coordinate-shaped name with its own `impl:` is *your* body, not the platform's.** `docs:site:` with
   no `impl:` names the kernel's task and copies nothing; `docs:site:` carrying an `impl:` was never a

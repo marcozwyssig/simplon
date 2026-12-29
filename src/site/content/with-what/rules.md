@@ -71,9 +71,13 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 747 | nothing - the declaration had no working meaning |
-| expression rule | 108 | something it could otherwise have said |
-| **all load-time refusals** | **855** | |
+| diagnosis | 751 | nothing - the declaration had no working meaning |
+| expression rule | 109 | something it could otherwise have said |
+| **all load-time refusals** | **860** | |
+
+si#1422 added four diagnoses and one expression rule around `words: 2`, the line that says which words a manifest is written in. The expression rule: a
+manifest without it, whose old words could still be told by their places, and would then stay beside the new ones for ever. The diagnoses: a number this
+simplon does not know, and beside the line each of the three old words, which nothing reads.
 
 si#1418 added one diagnosis and one expression rule around the page `docs:reference` and `docs:acceptance` write: an artifact bound to it that names
 no `path:`, and that artifact beside `with: output:`, which says the page's place twice. No reachable manifest writes the second: the port is new.
@@ -765,12 +769,12 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 | reach | count | meaning |
 | --- | --- | --- |
 | the kernel is held to it too | 94 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
-| a statement about the platform/product seam | 14 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
+| a statement about the platform/product seam | 15 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
 **That last row used to say one, and how it got to zero is the point of measuring it.** The rule was
 `check_every_task_is_used`: a product could not declare a task no command instantiated, while the kernel's
-own catalogue does exactly that - its `tasks:` is an **offer**, because a task needing product data must
+own catalogue does exactly that - its `commands:` is an **offer**, because a task needing product data must
 not become a baseline command that dies on its first line. It was the only one of the expression rules with
 no measured cause in ticket, commit or docstring, and across every reachable manifest - this kernel's own
 and the five products that install it - it had refused nothing, ever. So it was struck.
@@ -779,7 +783,7 @@ and the five products that install it - it had refused nothing, ever. So it was 
 exemption was also published with a *size* - the rule would have refused *14 of the kernel's own 22*
 catalogue tasks - and that number was quoted here, in the working agreements, and in the commit that struck
 the rule. It does not survive reading the rule's signature: `check_every_task_is_used(flat, product_tasks)`
-was called with the merged tree and the **product's** `tasks:` block, and the catalogue's coordinates were
+was called with the merged tree and the **product's** `commands:` block, and the catalogue's coordinates were
 never handed to it at all. The count was right and the set was wrong. That has now happened four times in
 this repository, every time to a number that was correctly computed, so the lesson is worth stating as a
 rule of its own: **a number about a set is two questions, not one.** Is the count right, and is it the set
@@ -801,7 +805,7 @@ self-exemption is not automatically wrong; an unexamined one is - and neither is
 measurement was taken over a set the rule never saw.
 
 **Striking it cost something, and the price was paid rather than argued away.** A product that moves a
-command onto a catalogue coordinate and leaves its own `tasks:` entry standing beside the new placement
+command onto a catalogue coordinate and leaves its own `commands:` entry standing beside the new placement
 loses that body *silently*: the manifest loads, the catalogue's body runs under the name, and the half
 still being maintained is reachable from nowhere. That was pinned as a characterisation - a test that
 records the silence - and it is now a **diagnosis** instead, one that names only the case the old rule
@@ -1041,7 +1045,7 @@ That is the failure mode worth naming: not an error, not a warning, not even a w
 The rejection names both bodies by their real `module:function` rather than only the coordinate they
 share:
 
-> command 'support install' redeclares `task:` from 'support:install' to 'install' - two different bodies
+> task 'support install' redeclares `command:` from 'support:install' to 'install' - two different bodies
 > placed under one name: the platform's is `simplon.tasks.hosttools:install`, the product's is
 > `orchestrator.cli:install`. Which one runs is exactly the silent choice this loader refuses to make [...]
 
@@ -1052,7 +1056,7 @@ message.
 Refinement stays silent, because it is not a collision: pointing at the *same* task and changing the
 help, the parameters or the pinned values is a product adjusting the platform's command, which is the
 mechanism working. Deliberate replacement is available and has to be *said* - `override: true`, next to
-the `task:` line - and an overriding node then stands alone rather than merging with the base's `help:`
+the `command:` line - and an overriding node then stands alone rather than merging with the base's `help:`
 and `params:`, because those describe the body that no longer runs.
 
 This rule also decided where the command reference on this site comes from. The catalogue states the

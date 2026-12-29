@@ -38,12 +38,13 @@ MAVEN, GRADLE, OLD_GRADLE = "maven:3.9-eclipse-temurin-21-alpine", "gradle:9.7.1
 DOTNET = "mcr.microsoft.com/dotnet/sdk:9.0"
 MANIFEST = """
 product: demo
+words: 2
 artifacts:
   app: {{ kind: image, local: "{tag}", dockerfile: Dockerfile, context: . }}
 ci:
   build:
-    commands:
-      made: {{ task: "toolchain:run", with: {{ image: "x:1", argv: [sh] }} }}
+    tasks:
+      made: {{ command: "toolchain:run", with: {{ image: "x:1", argv: [sh] }} }}
 """
 
 

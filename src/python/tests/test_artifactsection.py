@@ -117,7 +117,7 @@ def test_the_catalogue_is_the_authority_at_load():
 def test_the_loader_checks_against_the_catalogues_kinds():
     # act / assert
     with pytest.raises(ValueError, match="declares `kind: widget`, which the catalogue does not declare"):
-        manifest.load("product: demo\nartifacts:\n  app: { kind: widget }\n", catalogue=catalogue.load(),
+        manifest.load("product: demo\nwords: 2\nartifacts:\n  app: { kind: widget }\n", catalogue=catalogue.load(),
                       manifest_path="demo.yaml")
 
 

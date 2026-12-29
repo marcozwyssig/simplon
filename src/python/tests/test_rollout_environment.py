@@ -28,12 +28,13 @@ from simplon.manifest import context, environments
 
 _MANIFEST = """\
 product: app
-tasks:
+words: 2
+commands:
   gate: { impl: "simplon.test_impls:nullary", help: "Gate.", unattended: true }
 ci:
   test:
-    commands:
-      gate: { task: gate }
+    tasks:
+      gate: { command: gate }
 cd:
   default: dev
   environments:
@@ -43,8 +44,8 @@ cd:
     prod: { backend: portainer, carrier: haus, stack: app-prod,
             repository: { url: github.com/me/app }, deploys: "1.4.0" }
   deploy:
-    commands:
-      up: { task: "deploy:up" }
+    tasks:
+      up: { command: "deploy:up" }
 carriers:
   haus: { portainer: { url_from: PORTAINER } }
 workflows:

@@ -65,9 +65,9 @@ def test_simplon_deploys_nothing_so_the_runtime_view_leaves_that_binding_out():
 def _commands(node: dict, path: tuple[str, ...] = ()) -> dict[str, dict]:
     """Every command of simplon's manifest as its words, the nested ones included."""
     found: dict[str, dict] = {}
-    for name, body in (node.get("commands") or {}).items():
+    for name, body in (node.get("tasks") or {}).items():
         words = (*path, name)
-        found[" ".join(words)] = body if isinstance(body, dict) else {"task": body}
+        found[" ".join(words)] = body if isinstance(body, dict) else {"command": body}
         found.update(_commands(found[" ".join(words)], words))
     return found
 
@@ -79,7 +79,7 @@ def test_the_runtime_view_holds_the_bound_commands_and_artifacts_and_no_other():
     bound = {words: [name for side in ("consumes", "produces") for port in (body.get(side) or {}).values()
                      for name in ([port] if isinstance(port, str) else port)] for words, body in commands.items()}
     # an aggregate has a port and no task of its own: what it runs are the filters
-    filters = {words for words, names in bound.items() if names and "task" in commands[words]}
+    filters = {words for words, names in bound.items() if names and "command" in commands[words]}
     assert len(filters) > 5, "no port in the manifest - this is measuring nothing"
     assert sorted(architecture.FILTERS) == sorted(filters)
     assert sorted(architecture.PIPES) == sorted({name for names in bound.values() for name in names})
