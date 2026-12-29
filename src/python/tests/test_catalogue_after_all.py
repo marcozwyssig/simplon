@@ -22,15 +22,15 @@ def _loaded(text: str):
 
 def test_the_report_task_runs_after_all():
     loaded = ownmanifest.loaded()
-    placed = [c for group in loaded.commands.values() for c in group.values()
-              if getattr(c, "task", "") == "test:report"]
+    placed = [c for group in loaded.tasks.values() for c in group.values()
+              if getattr(c, "command", "") == "test:report"]
     assert placed, "simplon's manifest places test:report"
     assert all(c.after_all is True for c in placed)
 
 
 def test_only_the_report_and_the_failure_list_run_after_all():
     # si#679: `test:failures` reads the junit the other leaves wrote, for the report's reason.
-    assert ({key for key, task in catalogue.load().tasks.items() if task.get("after_all")}
+    assert ({key for key, task in catalogue.load().commands.items() if task.get("after_all")}
             == {"test:report", "test:failures"})
 
 

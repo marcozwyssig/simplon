@@ -83,7 +83,7 @@ def test_every_field_has_a_shape_the_validator_rules_on():
 
 def test_every_reader_names_a_catalogue_coordinate_a_kind_and_needs_of_that_kind():
     # arrange
-    tasks = catalogue.load().tasks
+    tasks = catalogue.load().commands
 
     # act
     unknown = sorted(c for c in artifactschema.READERS if c not in tasks)

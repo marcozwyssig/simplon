@@ -148,7 +148,7 @@ def test_a_flat_declaration_becomes_a_depth_one_tree():
 
     # assert: one node per declared group, its commands verbatim, no children
     assert sorted(tax.tree) == ["build", "deploy"]
-    assert tax.tree["build"].commands == ("build", "gradle")
+    assert tax.tree["build"].tasks == ("build", "gradle")
     assert tax.tree["build"].groups == {}
     assert tax.tree["deploy"].env_first is True
     assert tax.tree["build"].env_first is False
@@ -172,10 +172,10 @@ def test_the_flat_groups_projection_survives_the_tree_rewrite():
 def _nested() -> CommandTaxonomy:
     """The tree the design targets: git nested beneath support, deploy env-first."""
     return CommandTaxonomy.from_tree({
-        "build": TaxonomyNode(name="build", commands=("build", "gradle")),
-        "deploy": TaxonomyNode(name="deploy", commands=("up", "down"), env_first=True),
-        "support": TaxonomyNode(name="support", commands=("nexus", "doctor"), groups={
-            "git": TaxonomyNode(name="git", commands=("commit", "push")),
+        "build": TaxonomyNode(name="build", tasks=("build", "gradle")),
+        "deploy": TaxonomyNode(name="deploy", tasks=("up", "down"), env_first=True),
+        "support": TaxonomyNode(name="support", tasks=("nexus", "doctor"), groups={
+            "git": TaxonomyNode(name="git", tasks=("commit", "push")),
         }),
     })
 
@@ -190,7 +190,7 @@ def test_a_nested_group_resolves_by_its_dotted_path():
     # assert
     assert node is not None
     assert node.name == "git"
-    assert node.commands == ("commit", "push")
+    assert node.tasks == ("commit", "push")
 
 
 def test_a_top_level_group_resolves_by_its_bare_name():
@@ -221,9 +221,9 @@ def test_the_flat_groups_projection_of_a_nested_tree_lists_only_the_top_level():
 def _env_nested() -> CommandTaxonomy:
     """deploy is env-first and has a child group, which must inherit the flag."""
     return CommandTaxonomy.from_tree({
-        "build": TaxonomyNode(name="build", commands=("build",)),
-        "deploy": TaxonomyNode(name="deploy", commands=("up",), env_first=True, groups={
-            "rescue": TaxonomyNode(name="rescue", commands=("reset",)),
+        "build": TaxonomyNode(name="build", tasks=("build",)),
+        "deploy": TaxonomyNode(name="deploy", tasks=("up",), env_first=True, groups={
+            "rescue": TaxonomyNode(name="rescue", tasks=("reset",)),
         }),
     })
 
@@ -239,8 +239,8 @@ def test_a_child_of_an_env_first_group_inherits_the_flag():
 def test_a_child_of_an_agnostic_group_does_not_require_an_env():
     # arrange
     tax = CommandTaxonomy.from_tree({
-        "support": TaxonomyNode(name="support", commands=("nexus",), groups={
-            "git": TaxonomyNode(name="git", commands=("commit",)),
+        "support": TaxonomyNode(name="support", tasks=("nexus",), groups={
+            "git": TaxonomyNode(name="git", tasks=("commit",)),
         }),
     })
 
@@ -301,8 +301,8 @@ def test_a_nested_leaf_resolves_by_its_prefixed_alias_and_not_by_its_bare_name()
 def test_a_name_owned_by_two_subtrees_has_no_flat_form():
     # arrange: #519's case - `all` under test and under deploy
     tax = CommandTaxonomy.from_tree({
-        "test": TaxonomyNode(name="test", commands=("all", "unit-java")),
-        "deploy": TaxonomyNode(name="deploy", commands=("all", "up"), env_first=True),
+        "test": TaxonomyNode(name="test", tasks=("all", "unit-java")),
+        "deploy": TaxonomyNode(name="deploy", tasks=("all", "up"), env_first=True),
     })
 
     # act / assert: ambiguous -> no flat alias, addressable only via its group token
@@ -326,9 +326,9 @@ def test_an_unknown_token_resolves_to_no_group():
 def test_a_nested_leaf_named_like_a_top_level_leaf_no_longer_collides():
     # arrange: same name, different depths - before si#1060 neither got a flat alias
     tax = CommandTaxonomy.from_tree({
-        "build": TaxonomyNode(name="build", commands=("status",)),
-        "support": TaxonomyNode(name="support", commands=(), groups={
-            "git": TaxonomyNode(name="git", commands=("status",)),
+        "build": TaxonomyNode(name="build", tasks=("status",)),
+        "support": TaxonomyNode(name="support", tasks=(), groups={
+            "git": TaxonomyNode(name="git", tasks=("status",)),
         }),
     })
 
@@ -341,9 +341,9 @@ def test_a_nested_leaf_named_like_a_top_level_leaf_no_longer_collides():
 def test_a_flat_alias_spelt_like_a_top_level_group_is_refused_naming_both():
     # arrange: `support git commit`'s shortcut `git-commit` is also a top-level group's token
     tax = CommandTaxonomy.from_tree({
-        "git-commit": TaxonomyNode(name="git-commit", commands=("run", "check")),
-        "support": TaxonomyNode(name="support", commands=(), groups={
-            "git": TaxonomyNode(name="git", commands=("commit", "push")),
+        "git-commit": TaxonomyNode(name="git-commit", tasks=("run", "check")),
+        "support": TaxonomyNode(name="support", tasks=(), groups={
+            "git": TaxonomyNode(name="git", tasks=("commit", "push")),
         }),
     })
 
@@ -356,8 +356,8 @@ def test_a_tree_whose_aliases_shadow_nothing_passes_the_shadow_check():
     # arrange / act / assert: the nested tree, a collapsed group and a group-default namesake included
     clitaxonomy.check_no_shadowed_alias(_nested())
     clitaxonomy.check_no_shadowed_alias(CommandTaxonomy.from_tree({
-        "build": TaxonomyNode(name="build", commands=("build", "diff")),
-        "package": TaxonomyNode(name="package", commands=("package",)),
+        "build": TaxonomyNode(name="build", tasks=("build", "diff")),
+        "package": TaxonomyNode(name="package", tasks=("package",)),
     }))
 
 
@@ -365,8 +365,8 @@ def test_a_group_default_groups_sibling_spelt_like_a_top_level_group_is_refused(
     # arrange: only the NAMESAKE `build` is the group's own token; its sibling `test` gets a root shortcut
     # `test` like any member, which `cli.assemble` registers next to the top-level group `test`
     tax = CommandTaxonomy.from_tree({
-        "build": TaxonomyNode(name="build", commands=("build", "test")),
-        "test": TaxonomyNode(name="test", commands=("unit", "lint")),
+        "build": TaxonomyNode(name="build", tasks=("build", "test")),
+        "test": TaxonomyNode(name="test", tasks=("unit", "lint")),
     })
 
     # act / assert
@@ -378,8 +378,8 @@ def test_a_shortcut_two_commands_spell_is_named_as_lost_with_both_owners_and_the
     # arrange: firn's and smcctl's case - a product's own `support claude-plugins` beside the kernel's
     # `support claude plugins`; both spell `claude-plugins`, so neither gets the shortcut
     tax = CommandTaxonomy.from_tree({
-        "support": TaxonomyNode(name="support", commands=("claude-plugins",), groups={
-            "claude": TaxonomyNode(name="claude", commands=("plugins", "md")),
+        "support": TaxonomyNode(name="support", tasks=("claude-plugins",), groups={
+            "claude": TaxonomyNode(name="claude", tasks=("plugins", "md")),
         }),
     })
 
@@ -397,8 +397,8 @@ def test_a_shortcut_only_top_level_groups_share_is_not_reported_as_lost():
     # arrange: #519's `test all` beside `deploy all` has had no shortcut by design since before si#1060;
     # reporting it on every run would be noise, not news
     tax = CommandTaxonomy.from_tree({
-        "test": TaxonomyNode(name="test", commands=("all", "unit")),
-        "deploy": TaxonomyNode(name="deploy", commands=("all", "up"), env_first=True),
+        "test": TaxonomyNode(name="test", tasks=("all", "unit")),
+        "deploy": TaxonomyNode(name="deploy", tasks=("all", "up"), env_first=True),
     })
 
     # act / assert
@@ -409,22 +409,22 @@ def test_a_shortcut_only_top_level_groups_share_is_not_reported_as_lost():
 
 def test_a_catalogue_group_and_a_product_group_merge_into_one_tree():
     # arrange: the half-migrated state - build has moved, deploy has not
-    catalogue = {"build": TaxonomyNode(name="build", commands=("build", "gradle"))}
-    product = {"deploy": TaxonomyNode(name="deploy", commands=("up",), env_first=True)}
+    catalogue = {"build": TaxonomyNode(name="build", tasks=("build", "gradle"))}
+    product = {"deploy": TaxonomyNode(name="deploy", tasks=("up",), env_first=True)}
 
     # act
     merged = clitaxonomy.merge_trees(catalogue, product)
 
     # assert: both survive, neither is altered
     assert sorted(merged) == ["build", "deploy"]
-    assert merged["build"].commands == ("build", "gradle")
+    assert merged["build"].tasks == ("build", "gradle")
     assert merged["deploy"].env_first is True
 
 
 def test_a_group_declared_in_both_manifests_is_an_error():
     # arrange: the same group in both is a contradiction, not a precedence question
-    catalogue = {"build": TaxonomyNode(name="build", commands=("build",))}
-    product = {"build": TaxonomyNode(name="build", commands=("gradle",))}
+    catalogue = {"build": TaxonomyNode(name="build", tasks=("build",))}
+    product = {"build": TaxonomyNode(name="build", tasks=("gradle",))}
 
     # act / assert: the message must NAME the group, so the fix is obvious from the failure alone
     with pytest.raises(ValueError, match="build"):
@@ -446,7 +446,7 @@ def test_the_error_names_every_clashing_group_not_only_the_first():
 
 def test_an_empty_catalogue_leaves_the_product_tree_untouched():
     # arrange: this IS netctl's state throughout netctl#1431 - no catalogue exists yet
-    product = {"deploy": TaxonomyNode(name="deploy", commands=("up",))}
+    product = {"deploy": TaxonomyNode(name="deploy", tasks=("up",))}
 
     # act
     merged = clitaxonomy.merge_trees({}, product)
@@ -460,8 +460,8 @@ def test_an_empty_catalogue_leaves_the_product_tree_untouched():
 def test_a_nested_single_member_group_named_after_itself_is_a_flat_command_group():
     # arrange: the collapse rule, one level down - `support.doctor` holding only `doctor`
     tax = CommandTaxonomy.from_tree({
-        "support": TaxonomyNode(name="support", commands=(), groups={
-            "doctor": TaxonomyNode(name="doctor", commands=("doctor",)),
+        "support": TaxonomyNode(name="support", tasks=(), groups={
+            "doctor": TaxonomyNode(name="doctor", tasks=("doctor",)),
         }),
     })
 
@@ -473,8 +473,8 @@ def test_a_nested_single_member_group_named_after_itself_is_a_flat_command_group
 def test_a_nested_multi_member_group_containing_its_own_name_has_a_default_command():
     # arrange
     tax = CommandTaxonomy.from_tree({
-        "support": TaxonomyNode(name="support", commands=(), groups={
-            "git": TaxonomyNode(name="git", commands=("git", "commit", "push")),
+        "support": TaxonomyNode(name="support", tasks=(), groups={
+            "git": TaxonomyNode(name="git", tasks=("git", "commit", "push")),
         }),
     })
 

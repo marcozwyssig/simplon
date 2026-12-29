@@ -35,7 +35,7 @@ from collections.abc import Mapping
 from typing import NamedTuple, TypeGuard
 
 from simplon.model import workflowschema
-from simplon.model.task import class_ref
+from simplon.model.work import class_ref
 
 #: The manifest key a job names a kind with.
 KEY = "runner"
@@ -92,7 +92,7 @@ TABLE: Mapping[str, Runner] = {
 #: it likes, and the generated step has to call the name that product chose. So the kernel looks the impl
 #: up in the product's command tree rather than assuming a spelling.
 #:
-#: The reference is DERIVED from the coordinate since si#400 4c (`task.class_ref`, the coordinate's
+#: The reference is DERIVED from the coordinate since si#400 4c (`work.class_ref`, the coordinate's
 #: generated class), where it used to be a typed second source for what `catalogue.yaml` declared, so the
 #: two cannot drift. `test_runners.py` holds what still can: that each coordinate exists and runs a disk body.
 PREFLIGHT = ("runner:disk-preflight", class_ref("runner:disk-preflight"))

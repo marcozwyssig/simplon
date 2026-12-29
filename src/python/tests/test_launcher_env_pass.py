@@ -429,7 +429,7 @@ def test_each_member_of_an_aggregate_keeps_its_own_list():
     loaded = manifest.load(text)
 
     # assert: no member gains a sibling's names, and the aggregate carries none
-    build = loaded.commands["build"]
+    build = loaded.tasks["build"]
     assert build["x"].env_pass == ("VSCE_PAT",)
     assert build["y"].env_pass == ()
     assert not hasattr(build["both"], "env_pass")

@@ -99,7 +99,7 @@ def test_the_switch_beside_a_ci_workflow_of_the_products_own_is_refused(tmp_path
 
 def test_the_catalogue_marks_the_tasks_that_read_the_history():
     assert artifactschema.READS_HISTORY == {"test:release-notes", "test:stale-branch"}
-    assert artifactschema.READS_HISTORY <= set(catalogue.load().tasks)
+    assert artifactschema.READS_HISTORY <= set(catalogue.load().commands)
 
 
 @pytest.mark.parametrize("value", ["false", '"true"', "1"])

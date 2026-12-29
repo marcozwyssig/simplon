@@ -42,7 +42,7 @@ def test_produces_binds_the_output_port_and_hands_the_name_to_its_parameter():
     assert spec.produces == {"image": ("kernel",)}
     assert spec.consumes == {}
     assert spec.with_ == {"name": "kernel"}
-    assert spec.task == "build:image"
+    assert spec.command == "build:image"
     assert [p.name for p in spec.ports] == ["file", "image", "archive"]
 
 

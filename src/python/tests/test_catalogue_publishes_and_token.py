@@ -22,7 +22,7 @@ import yaml
 from simplon.manifest import artifactsection, catalogue
 from simplon.manifest import load as manifest
 from simplon.model import artifactschema
-from simplon.model.command import TaskCommand
+from simplon.model.work import Task
 from simplon.tasks import cipipeline, workflowgen, workflows
 from conftest import ROOT
 from test_refusal_census import _module
@@ -76,10 +76,10 @@ def test_a_task_field_publishes_reaches_the_command_that_instantiates_it():
               notes: { task: "release:notes" }
         """)
 
-    ship = loaded.commands["release"]["ship"]
+    ship = loaded.tasks["release"]["ship"]
     assert (ship.publishes, ship.token) == (True, "github")
-    assert loaded.commands["release"]["tag"].publishes is True
-    assert (loaded.commands["release"]["notes"].publishes, loaded.commands["release"]["notes"].token) == (False, "")
+    assert loaded.tasks["release"]["tag"].publishes is True
+    assert (loaded.tasks["release"]["notes"].publishes, loaded.tasks["release"]["notes"].token) == (False, "")
 
 
 def test_publishes_is_true_or_false():
@@ -116,13 +116,13 @@ def test_token_app_is_a_known_issuer():
               ship: { task: ship }
         """)
 
-    assert loaded.commands["release"]["ship"].token == "app"
+    assert loaded.tasks["release"]["ship"].token == "app"
 
 
 def test_every_release_task_says_whether_it_publishes():
     """A publishing task that forgets the field runs on a rehearsal - the cost the decision of 2026-10-17
     accepted, and the reason this test exists: a new `release:` task has to be put in one set or the other."""
-    tasks = catalogue.load().tasks
+    tasks = catalogue.load().commands
     release = {key for key in tasks if key.startswith("release:")}
     publishing = {key for key in release if tasks[key].get("publishes") is True}
 
@@ -139,7 +139,7 @@ def test_token_is_declared_exactly_where_a_release_body_authenticates_to_github(
     Outside `release:` the check runs one way only (si#1112): a task that DECLARES a token must have a body
     that authenticates with it - `test:failures` writes one check run per suite with the run's token - while
     a task that declares none is not asked, so si#490's ruling on build and vcs bodies stands."""
-    tasks = catalogue.load().tasks
+    tasks = catalogue.load().commands
     for key, spec in sorted(tasks.items()):
         asked = key.startswith("release:") or spec.get("token") is not None
         source = _body_source(spec["impl"]) if asked else ""
@@ -207,7 +207,7 @@ def _reaches_the_token(impl: str) -> bool:
 
 def test_every_task_whose_body_asks_for_the_runs_token_declares_it():
     # arrange
-    tasks = catalogue.load().tasks
+    tasks = catalogue.load().commands
 
     # act
     asking = {key for key, spec in tasks.items() if _reaches_the_token(spec["impl"])}
@@ -237,7 +237,7 @@ NAMES_NO_SCOPE = {
 def test_every_task_that_asks_for_the_runs_token_names_its_scope():
     """si#1301: the token alone is half of it: a derived job gives it the scopes the catalogue names for its tasks."""
     # arrange
-    tasks = catalogue.load().tasks
+    tasks = catalogue.load().commands
 
     # act
     asking = {key for key, spec in tasks.items() if spec.get("token") and _reaches_the_token(spec["impl"])}
@@ -488,7 +488,7 @@ def test_a_job_whose_tasks_read_no_package_gets_no_scope_for_it(tmp_path):
 
 
 def test_a_matrix_or_host_job_is_never_given_a_write():
-    scopes = cipipeline.read_scopes(TaskCommand(help="h", impl="x:y", task=task) for task in artifactschema.PERMISSIONS)
+    scopes = cipipeline.read_scopes(Task(help="h", impl="x:y", command=task) for task in artifactschema.PERMISSIONS)
 
     assert {scope.scope: scope.access for scope in scopes} == {"packages": "read", "actions": "read"}
 

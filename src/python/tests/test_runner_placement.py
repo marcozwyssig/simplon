@@ -39,7 +39,7 @@ def _load(commands: str = "", tasks: str = ""):
 
 
 def _shelf(manifest) -> list[str]:
-    return sorted(manifest.commands.get("support.runner", {}))
+    return sorted(manifest.tasks.get("support.runner", {}))
 
 
 def _steps(manifest, command: str = "test all") -> list[dict]:
@@ -201,7 +201,7 @@ def test_a_bare_docker_preflight_in_a_plan_still_means_the_products_editor_check
     text = _PRODUCT.format(support=support, tasks="").replace(
         "all: { task: suite }", 'one: { task: suite }\n      all: { depends_on: [docker-preflight, one], help: "All" }')
     manifest = manifest_mod.load(text, catalogue=catalogue_mod.load())
-    assert [node.spec.task for node in manifest.plan_tree_for("all", group="test").leaves()] == [
+    assert [node.spec.command for node in manifest.plan_tree_for("all", group="test").leaves()] == [
         "support:docker-preflight", "suite"]
 
 

@@ -14,7 +14,7 @@ from conftest import docker_is_usable
 from firnrun import firn_result, said
 import realmanifests
 from simplon.manifest import catalogue, manifestmodel
-from simplon.model.task import mangle
+from simplon.model.work import mangle
 from simplon.manifest import load as manifest_mod
 from simplon.tasks.migrate import migrate_text
 

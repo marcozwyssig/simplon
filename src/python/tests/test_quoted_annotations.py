@@ -22,7 +22,7 @@ from simplon import cli
 from simplon.adapters import portainer
 from simplon.manifest import catalogue, context, environments, signatures
 from simplon.manifest import load as manifest
-from simplon.model import task
+from simplon.model import work
 from simplon.tasks import deploy, taskgen
 
 
@@ -123,8 +123,8 @@ _TAILS = {"deploy:run": "extra", "toolchain:run": "extra", "vcs:commit": "messag
 
 
 def _bodies():
-    for coordinate, spec in sorted(catalogue.load().tasks.items()):
-        yield coordinate, spec, task.task_class(spec["impl"], coordinate, where=coordinate)
+    for coordinate, spec in sorted(catalogue.load().commands.items()):
+        yield coordinate, spec, work.command_class(spec["impl"], coordinate, where=coordinate)
 
 
 def test_the_tails_are_the_catalogues_variadic_positionals() -> None:
@@ -153,7 +153,7 @@ def test_the_tails_are_the_catalogues_variadic_positionals() -> None:
 @pytest.mark.parametrize("coordinate, name", sorted(_TAILS.items()))
 def test_every_task_with_a_tail_gets_words_and_its_help_shows_a_list(build, monkeypatch, coordinate, name) -> None:
     # arrange: the real signature, over a body that only records
-    cls = task.task_class(catalogue.load().tasks[coordinate]["impl"], coordinate, where=coordinate)
+    cls = work.command_class(catalogue.load().commands[coordinate]["impl"], coordinate, where=coordinate)
     seen: list = []
     body = cls().run
 

@@ -22,7 +22,7 @@ import yaml
 from simplon.manifest import artifactsection, runners
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
-from simplon.model.command import EnvValue
+from simplon.model.work import EnvValue
 from simplon.tasks import hostnative, taskgen, workflowgen, workflows
 
 _PRODUCT = """

@@ -173,7 +173,7 @@ def test_every_branched_parameter_is_one_its_task_takes():
     # assert: a table entry naming a parameter the catalogue does not declare would bind nothing
     catalogue = catalogue_mod.load()
     for task, names in takes.items():
-        declared = set(catalogue.tasks[task]["params"])
+        declared = set(catalogue.commands[task]["params"])
         assert names <= declared, (task, names - declared)
 
 

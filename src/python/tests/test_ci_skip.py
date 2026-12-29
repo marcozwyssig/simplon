@@ -1,12 +1,12 @@
 """si#858: `ci: { skip: "<reason>" }` on a command - the opt-out a command uses to stay out of the derived CI.
 
 A derived CI workflow runs every leaf a manifest places under the CI phases. A command that cannot run on a
-hosted runner says so, and says why: the reason is read into `TaskCommand.ci.skip`, so a reader of the
+hosted runner says so, and says why: the reason is read into `Task.ci.skip`, so a reader of the
 manifest learns why a leaf is absent from the workflow. `ci` is also the name of the manifest's top-level
 area, so a test holds that a command's `ci:` is read as the command key it is.
 
 si#860 widens the same `ci:` to the variant keys (`cadence`, `platforms`, `python`, `timeout_minutes`,
-`emulates`), read into `TaskCommand.ci`, a `CiVariant`; the tests for them follow the skip tests.
+`emulates`), read into `Task.ci`, a `CiVariant`; the tests for them follow the skip tests.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import pytest
 
 from simplon.manifest import catalogue
 from simplon.manifest import load as manifest
-from simplon.model.command import CiVariant
+from simplon.model.work import CiVariant
 from simplon.model.workflowschema import PLATFORMS
 
 from conftest import ROOT
@@ -37,11 +37,11 @@ def _loaded(written: str):
 
 def test_a_skip_with_its_reason_is_read():
     loaded = _loaded('ci: { skip: "  needs the lab " }')
-    assert loaded.commands["test"]["lab"].ci.skip == "needs the lab"
+    assert loaded.tasks["test"]["lab"].ci.skip == "needs the lab"
 
 
 def test_a_command_without_ci_runs_in_ci():
-    assert _loaded("help: x").commands["test"]["lab"].ci.skip == ""
+    assert _loaded("help: x").tasks["test"]["lab"].ci.skip == ""
 
 
 @pytest.mark.parametrize("written", ['ci: { skip: "" }', "ci: { skip: true }", 'ci: { skip: "  " }'])
@@ -118,7 +118,7 @@ def test_ci_skip_on_a_nested_ci_test_leaf_is_read():
                 commands:
                   smoke: { task: ship, ci: { skip: "needs the lab" } }
         """), catalogue=nested)
-    assert loaded.commands["test.lab"]["smoke"].ci.skip == "needs the lab"
+    assert loaded.tasks["test.lab"]["smoke"].ci.skip == "needs the lab"
 
 
 def test_the_manifest_chapter_s_skip_example_loads_as_written():
@@ -130,7 +130,7 @@ def test_the_manifest_chapter_s_skip_example_loads_as_written():
 
     loaded = manifest.load(snippet, catalogue=catalogue.load())
 
-    assert loaded.commands["test"]["lab"].ci.skip == "needs a running lab; run by hand before a release"
+    assert loaded.tasks["test"]["lab"].ci.skip == "needs a running lab; run by hand before a release"
 
 
 def test_the_manifest_chapter_s_tag_example_loads_as_written():
@@ -146,7 +146,7 @@ def test_the_manifest_chapter_s_tag_example_loads_as_written():
 
     loaded = manifest.load(artifacts + snippet, catalogue=catalogue.load())
 
-    assert loaded.commands["test"]["builder-arm64"].ci == CiVariant(
+    assert loaded.tasks["test"]["builder-arm64"].ci == CiVariant(
         skip="native-image under QEMU, 9000 s: too slow for every push", cadence="tag")
 
 
@@ -162,7 +162,7 @@ def test_the_manifest_chapter_s_variant_example_loads_and_names_every_platform_c
     (snippet,) = [block for block in re.findall(r"```yaml\n(.*?)```", page, re.S)
                   if "ci: { platforms:" in block and "emulates:" in block]
 
-    leaves = manifest.load(snippet, catalogue=catalogue.load()).commands["test"]
+    leaves = manifest.load(snippet, catalogue=catalogue.load()).tasks["test"]
 
     assert {name: leaf.ci for name, leaf in leaves.items()} == {
         "compose": CiVariant(cadence="nightly"),
@@ -178,7 +178,7 @@ def test_the_manifest_chapter_s_variant_example_loads_and_names_every_platform_c
 
 
 def _ci(written: str) -> CiVariant:
-    return _loaded(f"ci: {written}").commands["test"]["lab"].ci
+    return _loaded(f"ci: {written}").tasks["test"]["lab"].ci
 
 
 def test_the_variant_keys_are_read_as_written():
@@ -196,7 +196,7 @@ def test_a_cadence_is_a_word_or_a_five_field_cron(cadence):
 
 
 def test_a_command_without_ci_has_no_variant():
-    assert _loaded("help: x").commands["test"]["lab"].ci == CiVariant()
+    assert _loaded("help: x").tasks["test"]["lab"].ci == CiVariant()
 
 
 def test_a_skip_has_no_variant():
@@ -357,14 +357,14 @@ def test_params_that_are_not_a_non_empty_mapping_are_refused_with_the_form(param
 
 @pytest.mark.parametrize("value", ["[linux/amd64]", "~", "{ envv: PLATFORM }"])
 def test_a_param_value_that_is_neither_a_scalar_nor_env_is_refused_naming_it(value):
-    """A declared step's `params:` reader (`command.param_value`), so the two forms cannot drift apart."""
+    """A declared step's `params:` reader (`work.param_value`), so the two forms cannot drift apart."""
     with pytest.raises(ValueError, match=r"'test lab', `ci: params: platform`: the value must be a scalar or "
                                          r"`\{ env: NAME \}`"):
         _ci(f"{{ params: {{ platform: {value} }} }}")
 
 
 def test_an_env_param_is_read_as_the_variable_it_names():
-    from simplon.model.command import EnvValue
+    from simplon.model.work import EnvValue
     assert _ci("{ params: { tag: { env: GITHUB_SHA } } }").params == {"tag": EnvValue("GITHUB_SHA")}
 
 

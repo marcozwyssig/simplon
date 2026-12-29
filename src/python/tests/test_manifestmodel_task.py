@@ -112,7 +112,7 @@ def test_the_catalogue_places_it_beside_migrate():
     cat = catalogue.load()
 
     # assert
-    assert "support:model" in cat.tasks
+    assert "support:model" in cat.commands
 
 
 def test_current_is_the_text_model_writes(tmp_path, product_context):

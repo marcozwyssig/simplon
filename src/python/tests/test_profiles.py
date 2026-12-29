@@ -39,7 +39,7 @@ def test_every_profile_declares_a_body_the_toolchain_gate_will_accept():
                 # si#522: a body that names its own catalogue task is that task's `with:` minus the image;
                 # si#568: what else it carries must be a parameter that task declares
                 from simplon.manifest import catalogue
-                task = catalogue.load().tasks.get(body["task"])
+                task = catalogue.load().commands.get(body["task"])
                 assert task is not None, where
                 # si#1061: `image: None` says the task takes none, and only then
                 taken = set(task.get("params") or {})

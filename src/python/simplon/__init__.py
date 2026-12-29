@@ -43,7 +43,7 @@ except ImportError:  # pragma: no cover - exercised by the source-tree path, not
 # A moved module's old import path stays importable, as the very same module object, until the release
 # `simplon.kernel.moved.MOVED_DUE_AFTER` names. No move is standing since 0.33.0 (si#470 removed si#399's
 # aliases), so the finder answers no alias; it stays installed for the next one. A removed path's TOMBSTONE
-# (`moved.GONE`, si#473) is answered the same way - and none is standing since 0.34.0 (si#485).
+# (`moved.GONE`, si#473) is answered the same way: the import fails and says where the module went.
 from .kernel import moved as _moved  # noqa: E402
 
 _moved.install()
@@ -52,9 +52,8 @@ _moved.install()
 def __getattr__(name: str) -> object:
     """`from simplon import run` for a removed top-level module fails naming its new home (si#473).
 
-    The finder alone is not enough for this one spelling, and that is measured: `from simplon import X`
-    treats a ModuleNotFoundError whose `name` is `simplon.X` as "no such submodule" and swallows it, so the
-    tombstone's message was replaced by a bare "cannot import name 'run' from 'simplon'". A dissolved package
+    `from simplon import X` asks this hook before the finder, and `simplon.X` without an import asks nothing
+    else. A dissolved package
     (`from simplon import domain`) is answered the same way, naming where each of its modules went.
 
     The price, stated: for a gone name, `hasattr(simplon, "run")` and `getattr(simplon, "run", default)`

@@ -220,10 +220,10 @@ Matrix typeOf firn.core.Class extends firn.core.NamedResource {
   }
 }
 
-// One step: a product command, or a step the kernel owns (checkout, reaper, docker probe, disk preflight, upload,
+// One step: a product's task, or a step the kernel owns (checkout, reaper, docker probe, disk preflight, upload,
 // download, app-token mint). Exactly one of the two; a product cannot name a kernel step.
 Step typeOf firn.core.Class extends firn.core.NamedResource {
-  property command typeOf firn.core.Association {
+  property task typeOf firn.core.Association {
     range = simplon.pipeline.Task
     subjectCardinality = 0..1
     objectCardinality = 0..N

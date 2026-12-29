@@ -36,7 +36,7 @@ from simplon.adapters import docker, hostpath
 from simplon.kernel import log
 from simplon.kernel.run import Result
 from simplon.manifest import context
-from simplon.model.command import TaskCommand
+from simplon.model.work import Task
 from simplon.tasks import firnscreen, imagefile, toolchain
 
 #: firn's diagnostics that leave a file behind with rc 0 (docs/04 §2.5; still rc 0 in v0.5.0).
@@ -338,9 +338,9 @@ def _format_hint(image: str, cwd: str | None, library: str) -> str:
     when it places none that can run on `cwd`, the task to place."""
     here = posixpath.normpath(cwd or ".")
     found = []
-    for group, members in context.current().manifest().commands.items():
+    for group, members in context.current().manifest().tasks.items():
         for name, spec in members.items():
-            if not isinstance(spec, TaskCommand) or spec.task != FORMAT_TASK:
+            if not isinstance(spec, Task) or spec.command != FORMAT_TASK:
                 continue
             pinned = spec.with_.get("cwd")
             if pinned is not None and posixpath.normpath(str(pinned) or ".") != here:

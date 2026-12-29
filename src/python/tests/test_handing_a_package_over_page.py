@@ -43,7 +43,7 @@ def _text() -> str:
 def test_the_five_coordinates_it_documents_are_all_real():
     """A page naming a coordinate the catalogue does not carry is fiction, however well written."""
     # arrange
-    tasks = catalogue_mod.load().tasks
+    tasks = catalogue_mod.load().commands
 
     # assert
     for coordinate in HANDOVER:
@@ -141,7 +141,7 @@ def test_no_coordinate_the_page_names_is_fiction():
     # arrange
     import re
 
-    known = set(catalogue_mod.load().tasks)
+    known = set(catalogue_mod.load().commands)
     namespaces = {coordinate.split(":")[0] for coordinate in known}
     assert namespaces, "the catalogue carries no task at all, so this test is ruling on nothing"
 

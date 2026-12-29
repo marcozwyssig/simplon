@@ -5,7 +5,7 @@ The kernel used to import `Manifest` and `PlanNode` from it, so the lowest layer
 above. The kernel now says what it reads. `CommandDecl` lists what it reads of every command and
 `AggregateDecl` what it reads of an aggregate, `Plan` lists the four questions it asks a manifest, and
 `PlanNode`, the tree a plan is built as, lives here. `orchestrator.manifest` imports `PlanNode` from here
-(downward), so `manifest.PlanNode` is still the same class, and `Manifest` and the `simplon.model.command`
+(downward), so `manifest.PlanNode` is still the same class, and `Manifest` and the `simplon.model.work`
 classes satisfy the protocols without naming them.
 
 What a plan may run at the same time (`schedule_of`, `Fan`, `parallel_siblings`) lives here too and not in

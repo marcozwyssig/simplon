@@ -24,7 +24,7 @@ from simplon.adapters import estates, githubpackages, library
 from simplon.kernel import log, secrets
 from simplon.kernel.product import StepFactoryContext
 from simplon.manifest import context, deployment, environments, launcherenv
-from simplon.manifest.load import Manifest, TaskCommand
+from simplon.manifest.load import Manifest, Task
 from simplon.tasks import deploy, launchers
 
 #: Names the directory the launcher mounts the estate's repository at; `cd: estates: env_var:` of the run.
@@ -104,7 +104,7 @@ def example(data: dict, described: Mapping[str, str], roles: Mapping[str, str]) 
     return "\n".join(lines) + "\n"
 
 
-def _commands(manifest: Manifest, argv: list[str]) -> list[TaskCommand]:
+def _commands(manifest: Manifest, argv: list[str]) -> list[Task]:
     """Every command the line will run, one of several with all of its parts; none for a group alone or a word nothing
     owns."""
     taxonomy, words = manifest.taxonomy(), [word for word in argv if not word.startswith("-")]
@@ -123,7 +123,7 @@ def _commands(manifest: Manifest, argv: list[str]) -> list[TaskCommand]:
         return []
     planned = (manifest.spec_by_name(word) for word in manifest.plan_for(found[1], group=found[0]))
     root_spec = manifest.spec_for(*found)       # its own name can be one several groups have
-    return [spec for spec in (*planned, root_spec) if isinstance(spec, TaskCommand)]
+    return [spec for spec in (*planned, root_spec) if isinstance(spec, Task)]
 
 
 def give_values(ctx: context.ProductContext, held: Mapping[str, library.Estate], everywhere: Mapping[str, str],
@@ -146,15 +146,15 @@ def give_values(ctx: context.ProductContext, held: Mapping[str, library.Estate],
     known: dict[str, str] = {}
     needed: list[str] = []
     for spec in specs:
-        if ":" in (spec.task or ""):
-            up = spec.task == "deploy:up"
+        if ":" in (spec.command or ""):
+            up = spec.command == "deploy:up"
             known.update(library.roles(data, env, deploying=up))
             needed += library.needed(data, env, deploying=up)
         # what a command declares under `env: pass:` it gets, as in a checkout, and it is there to be read
         known.update({key: everywhere[key] for key in spec.env_pass})
         needed += [key for key in spec.env_pass if key not in env.optional]
     needed = list(dict.fromkeys(needed))
-    deploying = any(spec.task == "deploy:up" for spec in specs)
+    deploying = any(spec.command == "deploy:up" for spec in specs)
     plain, hidden = library.missing(needed, estate, everywhere, os.environ)
     if plain or hidden:
         said = [f"{library.ESTATE_FILE}, `values:` of estate {name}: {', '.join(plain)}"] if plain else []

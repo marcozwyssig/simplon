@@ -15,12 +15,12 @@ template Tasks {
     }
   }
 
-  // One file per catalogue task (part 4, decision 5), its body in two protected regions: the import at
+  // One file per command simplon offers (part 4, decision 5), its body in two protected regions: the import at
   // module level (mypy refuses a class-scoped one) and `run` in the class (decision 2). Their first content
   // is the wrapper over today's `impl:` (decision 3).
   for t : `simplon.pipeline.Command` {
     file "tasks/${t.name}.py" language python {
-      |"""GENERATED from simplon.catalogue.${t.name} by `./simplon.sh build model`: the task `${t.key}`.
+      |"""GENERATED from simplon.catalogue.${t.name} by `./simplon.sh build model`: the command `${t.key}`.
       |
       |Edit only inside the protected regions; firn rewrites everything else on every run."""
       if t.input or t.output {
@@ -28,14 +28,14 @@ template Tasks {
         |
         |from simplon.model.artifactschema import Port
       }
-      |from simplon.model.task import Task
+      |from simplon.model.work import Command
       |
       protected "${t.name}.imports" {
         |from ${t.body.replace(":", " import ")} as _body
       }
       |
       |
-      |class ${@className(t)}(Task):
+      |class ${@className(t)}(Command):
       |    KEY = "${t.key}"
       for p : t.input {
         |${@port(p, "input")}
@@ -43,8 +43,8 @@ template Tasks {
       for p : t.output {
         |${@port(p, "output")}
       }
-      // si#887: the parameters the body cannot run without (`CommandParam.required`), read by the derived CI. A task
-      // with none inherits `Task.REQUIRED`, the empty tuple. `== true`: since firn v0.22.0 (firn#1510) a bare
+      // si#887: the parameters the body cannot run without (`CommandParam.required`), read by the derived CI. A command
+      // with none inherits `Command.REQUIRED`, the empty tuple. `== true`: since firn v0.22.0 (firn#1510) a bare
       // `[.required]` keeps a param saying `required = false`.
       if t.params[.required == true] {
         |    REQUIRED = (<<for p : t.params[.required == true]>>"${p.key}", <<end>>)

@@ -15,7 +15,7 @@ from simplon.adapters import docker, githubpackages
 from simplon.kernel.run import Result
 from simplon.manifest import catalogue, context, launcherenv, load as manifest_mod
 from simplon.manifest.context import ProductContext
-from simplon.model.command import TaskCommand
+from simplon.model.work import Task
 from simplon.tasks import cipipeline, deploy, image
 
 VALUE = "s3cr3t-value"
@@ -106,9 +106,9 @@ def test_a_bake_hands_each_target_its_own_images_secrets_by_name(calls, monkeypa
 
 
 def test_the_manifest_hands_a_command_the_secrets_its_build_needs_and_no_others():
-    commands = _load().commands
+    commands = _load().tasks
     passed = {f"{group}.{name}": spec.env_pass for group, members in commands.items() for name, spec in members.items()
-              if isinstance(spec, TaskCommand)}
+              if isinstance(spec, Task)}
     assert passed["build.plain"] == () and passed["build.app"] == ("MAVEN_TOKEN",)
     assert passed["build.many"] == ("MAVEN_TOKEN", "BASE_TOKEN")    # GITHUB_TOKEN is the task's own `token: github`
     assert passed["release.many"] == ("MAVEN_TOKEN", "BASE_TOKEN")  # its push bakes again out of the builder's cache
@@ -116,7 +116,7 @@ def test_the_manifest_hands_a_command_the_secrets_its_build_needs_and_no_others(
 
 
 def test_a_derived_step_gets_the_secret_from_the_one_of_its_name():
-    spec = _load().commands["build"]["app"]
+    spec = _load().tasks["build"]["app"]
     env = {each.env_name: each.env_value for each in cipipeline.leaf_env(spec, "build app", "ci")}
     assert env["MAVEN_TOKEN"] == "${{ secrets.MAVEN_TOKEN }}"
 

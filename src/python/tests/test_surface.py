@@ -236,7 +236,7 @@ DOMAIN_SPLIT = (
     ('domain.carrierspec', 'simplon.model.carrierspec'),
     ('domain.catalogue', 'simplon.manifest.catalogue'),
     ('domain.clitaxonomy', 'simplon.manifest.clitaxonomy'),
-    ('domain.command', 'simplon.model.command'),
+    ('domain.command', 'simplon.model.work'),
     ('domain.context', 'simplon.manifest.context'),
     ('domain.deployment', 'simplon.manifest.deployment'),
     ('domain.environments', 'simplon.manifest.environments'),
@@ -248,7 +248,7 @@ DOMAIN_SPLIT = (
     ('domain.results', 'simplon.manifest.results'),
     ('domain.runners', 'simplon.manifest.runners'),
     ('domain.signatures', 'simplon.manifest.signatures'),
-    ('domain.task', 'simplon.model.task'),
+    ('domain.task', 'simplon.model.work'),
     ('domain.treeform', 'simplon.manifest.treeform'),
     ('domain.yamlkeys', 'simplon.manifest.yamlkeys'),
 )
@@ -278,9 +278,8 @@ def test_from_simplon_import_an_old_module_is_a_plain_import_error(old):
 
 
 def test_the_tombstone_mechanism_still_names_a_new_home(monkeypatch):
-    """The tables are empty, the mechanism is not: the next removal fills `GONE` and nothing else (as si#470
-    left `MOVED`). Held on a synthetic pair, through both doors - the finder and `simplon.__getattr__`."""
-    monkeypatch.setitem(moved.GONE, "gonetest", "simplon.kernel.steps")
+    """A removal fills `GONE` and nothing else. Held on a synthetic pair, through both doors - the finder and `simplon.__getattr__`."""
+    monkeypatch.setitem(moved.GONE, "gonetest", moved.Gone("simplon.kernel.steps", "0.33.0"))
     for name in [n for n in sys.modules if n == "simplon.gonetest"]:
         monkeypatch.delitem(sys.modules, name)
 
@@ -288,6 +287,34 @@ def test_the_tombstone_mechanism_still_names_a_new_home(monkeypatch):
         importlib.import_module("simplon.gonetest")
     with pytest.raises(ModuleNotFoundError, match=re.escape(moved.gone_message("simplon.gonetest"))):
         exec("from simplon import gonetest", {})
+
+
+#: What a product finds at each name of the two modules si#1422 joined: the class or function that has the old one's job.
+#: Written out here and not read from `moved.GONE`, which it judges.
+WORDS_SWAPPED = {
+    "model.task": {"Task": "Command", "task_class": "command_class"},
+    "model.command": {"Command": "TaskBase", "TaskCommand": "Task", "AggregateCommand": "AggregateTask",
+                      "ReleaseCommand": "ReleaseTask"},
+}
+
+
+@pytest.mark.parametrize("spelling", ["import simplon.{0}", "from simplon.model import {1}", "from simplon.{0} import {2}"])
+@pytest.mark.parametrize("old", sorted(WORDS_SWAPPED))
+def test_an_import_of_the_old_words_fails_and_says_what_each_name_is_called_now(old, spelling):
+    """si#1422 swapped the two words, so `Command` and `Task` exist before and after with the other meaning. A message
+    that named the new module alone would send `from simplon.model.command import Command` to the wrong class, which
+    imports. `from simplon.model import command` is a spelling of its own: Python drops the reason of a failed
+    submodule import whose `name` is the submodule's, and says "cannot import name" instead."""
+    statement = spelling.format(old, old.rpartition(".")[2], next(iter(WORDS_SWAPPED[old])))
+
+    with pytest.raises(moved.GoneError) as caught:
+        exec(statement, {})
+
+    said = str(caught.value)
+    assert f"simplon.{old} has moved to simplon.model.work" in said and "removed in 0.100.0" in said
+    for before, after in WORDS_SWAPPED[old].items():
+        assert f"`{before}` is `{after}`" in said
+        assert hasattr(importlib.import_module("simplon.model.work"), after)
 
 
 def test_no_tombstone_shadows_a_module_that_exists():

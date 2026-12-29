@@ -322,7 +322,7 @@ def test_a_tag_leaf_the_release_does_not_run_is_refused():
 
 
 def test_a_tag_leaf_without_a_release_is_refused():
-    # arrange: no ReleaseCommand, so no tag
+    # arrange: no ReleaseTask, so no tag
     text = _with_arm64(_declared(FIRN)).replace(", produces: { release: firn-release }", "", 1).replace(
         "  firn-release: { kind: release }\n", "", 1)
     loaded, data = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="firn.yaml"), yaml.safe_load(text)
@@ -330,7 +330,7 @@ def test_a_tag_leaf_without_a_release_is_refused():
     # act / assert
     with pytest.raises(ValueError, match=r"'test builder-arm64' declares `ci: \{ skip: \}` with `cadence: tag`, the "
                                          r"leaf the derived release.yml runs on the tag \(si#1098\), and no "
-                                         r"release.yml is derived \(this manifest declares no ReleaseCommand\), so "
+                                         r"release.yml is derived \(this manifest declares no ReleaseTask\), so "
                                          r"the key shapes nothing the kernel derives"):
         cipipeline.workflows(loaded, data, product="firn")
 

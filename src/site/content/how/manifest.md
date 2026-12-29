@@ -2548,7 +2548,7 @@ workflows:
 ```
 
 **A kernel-derived release starts it** (si#786). Beside a release.yml the kernel derives from a
-ReleaseCommand, the rollout gets `on: workflow_dispatch`, and release.yml ends with a job `rollout` that
+ReleaseTask, the rollout gets `on: workflow_dispatch`, and release.yml ends with a job `rollout` that
 dispatches it on the tag with `gh workflow run`: after `release` and every job declared beside it, skipped
 on a dry run, with a token that may start workflows (`actions: write`) and nothing else. A dispatch,
 because GitHub starts no workflow for an event the run's own `GITHUB_TOKEN` created, the pushed tag or a
@@ -2625,7 +2625,7 @@ guard is POSIX, so on a step whose `shell:` is not bash or sh such a name is ref
 its Python text.
 
 **A release aggregate derives `.github/workflows/release.yml`, the whole dispatch release** (si#490,
-si#862). The aggregate under `ci: release:` that `produces: { release: <artifact> }` (a ReleaseCommand) is
+si#862). The aggregate under `ci: release:` that `produces: { release: <artifact> }` (a ReleaseTask) is
 all it takes: no `workflows:` entry names it. Its `ci:` holds the machine, the platforms and the time limits:
 
 ```yaml
@@ -3421,7 +3421,7 @@ derivation is refused, because generating nothing would look green. Where every 
 `cadence:`, the refusal names the cadence files they run in: the push path verifies nothing, so place a
 leaf without `cadence:`, or declare `workflows: ci:` with a push CI of your own.
 
-A product with a ReleaseCommand is the exception to the first sentence (si#1234): its derived release.yml
+A product with a ReleaseTask is the exception to the first sentence (si#1234): its derived release.yml
 asks the runs of `.github/workflows/ci.yml` whether the commit is green, so a release with no workflow at
 that file name (derived, declared, or your own file in the checkout) is refused rather than left to fail
 its first step on every dispatch.
@@ -3439,7 +3439,7 @@ that file's own key: a hand-written nightly is kept by `workflows: ci-nightly: {
 #### A derived release beside a ci.yml you keep
 
 (si#899) `workflows: ci: { exception: "<why>" }` switches off the derived ci.yml and nothing else: a
-ReleaseCommand still derives release.yml. Its gate is `release check`, which asks for a green run of the file
+ReleaseTask still derives release.yml. Its gate is `release check`, which asks for a green run of the file
 `.github/workflows/ci.yml` on the default branch whose head is the commit, started by a push or by a dispatch,
 by that file name, whoever writes the file. A dispatch counts because an auto-merge workflow merges with the
 run's token, which starts no push run, and then dispatches ci.yml on the default branch (the derived one does,

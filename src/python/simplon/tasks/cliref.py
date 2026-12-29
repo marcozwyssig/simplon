@@ -61,11 +61,11 @@ import click
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import clitaxonomy
 from simplon.manifest import context
-from simplon.model import task
+from simplon.model import work
 from simplon.kernel import log
 from simplon.kernel.steps import summary
 from simplon.manifest.layout import validate_relative_dir
-from simplon.model.command import TaskCommand
+from simplon.model.work import Task
 from simplon.manifest.load import Manifest
 
 #: The closing section's heading. A constant because it is the seam between what this product HAS and what
@@ -295,15 +295,15 @@ def unplaced(mf: Manifest, cat: catalogue_mod.Catalogue) -> tuple[tuple[str, str
     Matched on the resolved `impl`, the way `simplon.tasks.taskverbs._reached_namespaces` does: a coordinate
     can reach a product's surface three ways (placed by the platform's own tree, named by a `task:`, or
     left as a bare `impl:` by a half-migrated group) and all three end as the same body once the manifest is
-    loaded - one `task.body_identity`, though a coordinate's impl names its class (si#400 4c). Matching what the loader PRODUCED needs no per-mechanism walk and cannot miss a
+    loaded - one `work.body_identity`, though a coordinate's impl names its class (si#400 4c). Matching what the loader PRODUCED needs no per-mechanism walk and cannot miss a
     fourth one a later migration adds.
     """
     # compared by body, not by spelling: a coordinate names its class, a product task the function (si#400 4c)
-    placed = {task.body_identity(spec.impl) for members in mf.commands.values() for spec in members.values()
-              if isinstance(spec, TaskCommand)}
+    placed = {work.body_identity(spec.impl) for members in mf.tasks.values() for spec in members.values()
+              if isinstance(spec, Task)}
     return tuple((str(coordinate), summary(str((spec or {}).get("help", ""))))
-                 for coordinate, spec in sorted((getattr(cat, "tasks", {}) or {}).items())
-                 if task.body_identity(str((spec or {}).get("impl", ""))) not in placed)
+                 for coordinate, spec in sorted((getattr(cat, "commands", {}) or {}).items())
+                 if work.body_identity(str((spec or {}).get("impl", ""))) not in placed)
 
 
 def _cell(text: str) -> str:

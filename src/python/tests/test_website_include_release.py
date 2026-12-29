@@ -194,7 +194,7 @@ def test_the_job_is_built_for_a_workflow_with_no_release_job_no_version_and_no_n
     """A release of platform cells (si#1286) hangs it behind whichever job publishes, under a condition of its own."""
     # arrange
     loaded, data = _loaded(PRODUCT)
-    publish = workflowschema.Step(command=loaded.commands["release"]["updatesite"], command_words="release updatesite")
+    publish = workflowschema.Step(task=loaded.tasks["release"]["updatesite"], command_words="release updatesite")
     cells = workflowschema.Job(key="cells", step=(publish,), runner=workflowschema.Runner(
         kind=workflowschema.RUNNER_KINDS["github-ubuntu"], labels=("ubuntu-latest",)))
 

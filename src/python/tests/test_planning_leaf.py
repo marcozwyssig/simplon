@@ -290,7 +290,7 @@ def test_the_plan_of_a_leaf_that_plans_ends_in_the_leaf():
     # assert: by plan word - `image` is owned by three groups, so the qualified spellings
     assert plan == ("build image", "release image", "test image", "tag")
     assert tuple(leaf.name for leaf in tree.leaves()) == plan
-    assert mf.commands["release"]["tag"].task == "cut"
+    assert mf.tasks["release"]["tag"].command == "cut"
 
 
 def test_the_plan_depth_is_put_back_as_it_was(monkeypatch):
@@ -366,8 +366,8 @@ def test_a_derived_step_of_a_leaf_that_plans_runs_it_alone_and_no_other_step_is_
     # act
     marked = {words: [env.env_value for env in cipipeline.leaf_env(spec, words, "ci.yml")
                       if env.env_name == product.PLANNED]
-              for words, spec in (("release tag", mf.commands["release"]["tag"]),
-                                  ("build image", mf.commands["build"]["image"]))}
+              for words, spec in (("release tag", mf.tasks["release"]["tag"]),
+                                  ("build image", mf.tasks["build"]["image"]))}
 
     # assert: the mark names the command the step runs, as the CLI asks it to
     assert marked == {"release tag": ["release tag"], "build image": []}

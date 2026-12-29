@@ -13,7 +13,7 @@ import textwrap
 
 import pytest
 
-from simplon.model import command
+from simplon.model import work
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest
 
@@ -53,8 +53,8 @@ def test_load_reads_the_groups_tree_as_membership_and_specs():
     # ... and the field the deleted `env_groups:` key used to fill says the same, derived from that tree
     assert mf.env_groups == frozenset({"deploy"})
     # ... and `commands` is the nested spec tree, resolved via spec_for(group, name)
-    assert set(mf.commands) == {"code", "build", "deploy"}
-    assert set(mf.commands["code"]) == {"fmt", "lint"}
+    assert set(mf.tasks) == {"code", "build", "deploy"}
+    assert set(mf.tasks["code"]) == {"fmt", "lint"}
     assert mf.spec_for("code", "fmt").impl == "demo.impls:fmt"
     assert mf.spec_for("code", "fmt").help == "Format the sources."
 
@@ -239,7 +239,7 @@ def test_load_rejects_a_malformed_impl_reference(bad_impl):
 
 def test_resolve_impl_imports_the_module_and_returns_the_function():
     # arrange: an impl reference to a real importable function (stdlib, so the test needs no product code)
-    spec = command.TaskCommand(impl="json:dumps", help="x")
+    spec = work.Task(impl="json:dumps", help="x")
 
     # act
     fn = manifest.resolve_impl(spec)
@@ -251,7 +251,7 @@ def test_resolve_impl_imports_the_module_and_returns_the_function():
 
 def test_resolve_impl_raises_a_clear_error_on_a_missing_module():
     # arrange
-    spec = command.TaskCommand(impl="no_such_module_xyz:foo", help="x")
+    spec = work.Task(impl="no_such_module_xyz:foo", help="x")
 
     # act / assert
     with pytest.raises(ValueError, match="cannot import module"):
@@ -260,7 +260,7 @@ def test_resolve_impl_raises_a_clear_error_on_a_missing_module():
 
 def test_resolve_impl_raises_a_clear_error_on_a_missing_function():
     # arrange
-    spec = command.TaskCommand(impl="json:no_such_function_xyz", help="x")
+    spec = work.Task(impl="json:no_such_function_xyz", help="x")
 
     # act / assert
     with pytest.raises(ValueError, match="has no attribute"):
@@ -287,7 +287,7 @@ def test_load_ignores_other_unknown_top_level_keys():
     mf = manifest.load(text)
 
     # assert: only `composites` gets the targeted rejection; everything else stays ignored
-    assert set(mf.commands) == {"code", "build", "deploy"}
+    assert set(mf.tasks) == {"code", "build", "deploy"}
 
 
 # --- depends_on (#895): the command dependency model -------------------------------------------------
@@ -335,8 +335,8 @@ def test_load_reads_depends_on_and_stop_on_failure_defaulting_to_empty_and_false
     assert mf.spec_for("build", "prep").depends_on == ("install", "build")
     assert mf.spec_for("deploy", "bringup").depends_on == ("stage", "prep", "seed")
     assert mf.spec_for("deploy", "bringup").stop_on_failure is True
-    # since si#400 4d a leaf is a TaskCommand and has neither field; an aggregate's flag defaults to False
-    assert isinstance(mf.spec_for("build", "install"), command.TaskCommand)
+    # since si#400 4d a leaf is a Task and has neither field; an aggregate's flag defaults to False
+    assert isinstance(mf.spec_for("build", "install"), work.Task)
     assert mf.spec_for("build", "prep").stop_on_failure is False
 
 
@@ -606,11 +606,11 @@ ci:
 """)
 
     # act
-    spec = manifest.load(text).commands["code"]["fix"]
+    spec = manifest.load(text).tasks["code"]["fix"]
 
     # assert: the leaf it was, carrying the plan
-    assert isinstance(spec, command.TaskCommand)
-    assert (spec.task, spec.depends_on) == ("fix", ("fmt",))
+    assert isinstance(spec, work.Task)
+    assert (spec.command, spec.depends_on) == ("fix", ("fmt",))
 
 
 def test_load_still_rejects_a_command_with_neither_a_task_nor_depends_on():
@@ -665,7 +665,7 @@ ci:
 
     # assert
     assert mf.spec_for("build", "images").keep_awake is True
-    assert isinstance(mf.spec_for("build", "jar"), command.TaskCommand)   # a leaf has no `keep_awake` (si#400 4d)
+    assert isinstance(mf.spec_for("build", "jar"), work.Task)   # a leaf has no `keep_awake` (si#400 4d)
 
 
 def test_load_rejects_keep_awake_on_a_leaf():
@@ -1339,9 +1339,9 @@ support:
     m = manifest.load(text)
 
     # assert: the parent keeps its OWN members and gains the child - the skip must not lose either
-    assert m.tree["support"].commands == ("doctor",)
+    assert m.tree["support"].tasks == ("doctor",)
     assert sorted(m.tree["support"].groups) == ["git"]
-    assert m.tree["support"].groups["git"].commands == ("commit",)
+    assert m.tree["support"].groups["git"].tasks == ("commit",)
     assert m.taxonomy().resolve_path("support.git") is not None
 
 
@@ -1386,7 +1386,7 @@ ci:
     m = manifest.load(text)
 
     # assert
-    assert m.tree["build"].commands == ("build",)
+    assert m.tree["build"].tasks == ("build",)
     assert m.tree["build"].groups == {}
 
 
@@ -1733,9 +1733,9 @@ def test_a_new_form_manifest_and_its_old_form_twin_load_identically():
     # `task` is the name the command was written against (`lab-image` here, `frr-image` in the twin) - a
     # spelling, not the surface (si#344 C.2 keeps it for the model and the port rules)
     def spelled_out(c):
-        return dataclasses.replace(c, task="") if isinstance(c, command.TaskCommand) else c
-    assert ({g: {n: spelled_out(s) for n, s in m.items()} for g, m in new.commands.items()}
-            == {g: {n: spelled_out(s) for n, s in m.items()} for g, m in old.commands.items()})
+        return dataclasses.replace(c, command="") if isinstance(c, work.Task) else c
+    assert ({g: {n: spelled_out(s) for n, s in m.items()} for g, m in new.tasks.items()}
+            == {g: {n: spelled_out(s) for n, s in m.items()} for g, m in old.tasks.items()})
     assert new.tree == old.tree
 
 
@@ -1824,7 +1824,7 @@ ci:
 
     # assert
     assert mf.spec_for("build", "all").passes == ("tag",)
-    assert isinstance(mf.spec_for("build", "jar"), command.TaskCommand)   # a leaf passes nothing (si#400 4d)
+    assert isinstance(mf.spec_for("build", "jar"), work.Task)   # a leaf passes nothing (si#400 4d)
 
 
 @pytest.mark.parametrize("value, said", [("true", "a bool"), ("7", "an int")])

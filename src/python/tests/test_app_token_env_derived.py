@@ -232,7 +232,7 @@ def test_app_token_held_runs_the_body_unless_actions_handed_no_token(monkeypatch
 def test_the_launchers_reading_of_the_catalogues_tokens_is_the_catalogues_own():
     from simplon.manifest import catalogue
 
-    tasks = catalogue.load().tasks
+    tasks = catalogue.load().commands
 
     assert dict(launcherenv.catalogue_tokens()) == {coordinate: spec.get("token") for coordinate, spec in tasks.items()}
     assert "app" in launcherenv.catalogue_tokens().values(), "no catalogue task declares `token: app` any more"
@@ -256,8 +256,8 @@ def test_a_leaf_that_plans_and_declares_token_app_derives_it_too(tmp_path, monke
     path = tmp_path / "demo.yaml"
     path.write_text(yaml.safe_dump(_document(_PLANNING_TAP)), encoding="utf-8")
     monkeypatch.setattr(context, "_current", context.ProductContext("demo", tmp_path, path))
-    tap = context.current().manifest().commands["release"]["homebrew-tap"]
-    assert (tap.task, tap.depends_on, tap.token) == ("release:homebrew-tap", ("notes",), "app")
+    tap = context.current().manifest().tasks["release"]["homebrew-tap"]
+    assert (tap.command, tap.depends_on, tap.token) == ("release:homebrew-tap", ("notes",), "app")
 
     # act / assert
     assert _declared(_document(_PLANNING_TAP)) == (APP,)

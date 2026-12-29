@@ -232,7 +232,7 @@ def test_a_broken_schema_names_its_recovery(monkeypatch):
 def test_every_reader_module_names_exactly_the_coordinates_the_catalogue_routes_to_it():
     # arrange: a coordinate passed to `entry` is how a body learns its needs; a wrong one would apply
     # another reader's needs, so each module's literals are held to the catalogue
-    tasks = catalogue.load().tasks
+    tasks = catalogue.load().commands
     routed: dict[str, set[str]] = {}
     for coordinate in artifactschema.READERS:
         # the body's module, as the model names it - since si#400 4c the catalogue's `impl` names the class

@@ -230,11 +230,12 @@ Short enough to state, and the half you most need, because everything else is yo
 `model.automerge` · `model.layouttemplate` · `model.workflowschema` · `kernel.limits` · `kernel.moved` · `kernel.provenance` ·
 `kernel.runhost` · `kernel.secrets` · `kernel.steplog` · `test_impls` · `ui.clipboard`
 
-`model.task` and `model.artifactschema` left this list in 0.33.0 (si#473). Every task class firn
-generates — the kernel's, and a product's own from the same template — imports `simplon.model.task.Task`,
+`model.work` and `model.artifactschema` are on the library list (si#473). Every command class firn
+generates — the kernel's, and a product's own from the same template — imports `simplon.model.work.Command`,
 and every class with ports `simplon.model.artifactschema.Port`, so a product's generated code bakes both
 paths in, and both are library now. `artifactschema` is still generated and rewritten whole: its names
-are promised, its text is not. Promoting `model.task` made it collide with the task body module
+are promised, its text is not. The base class stood in `model.task` until 0.100.0, and
+promoting that name made it collide with the task body module
 `simplon.tasks.tasks` (the bodies of `support tasks generate` and `support tasks catalogue`), so that
 module is `simplon.tasks.taskverbs` since 0.33.0.
 
@@ -314,7 +315,7 @@ product that still imports a pre-si#399 path migrates once, straight to the new 
 | `simplon.domain.carrierspec` | `simplon.model.carrierspec` |
 | `simplon.domain.catalogue` | `simplon.manifest.catalogue` |
 | `simplon.domain.clitaxonomy` | `simplon.manifest.clitaxonomy` |
-| `simplon.domain.command` | `simplon.model.command` |
+| `simplon.domain.command` | `simplon.model.work` |
 | `simplon.domain.context` | `simplon.manifest.context` |
 | `simplon.domain.deployment` | `simplon.manifest.deployment` |
 | `simplon.domain.environments` | `simplon.manifest.environments` |
@@ -326,11 +327,32 @@ product that still imports a pre-si#399 path migrates once, straight to the new 
 | `simplon.domain.results` | `simplon.manifest.results` |
 | `simplon.domain.runners` | `simplon.manifest.runners` |
 | `simplon.domain.signatures` | `simplon.manifest.signatures` |
-| `simplon.domain.task` | `simplon.model.task` |
+| `simplon.domain.task` | `simplon.model.work` |
 | `simplon.domain.treeform` | `simplon.manifest.treeform` |
 | `simplon.domain.yamlkeys` | `simplon.manifest.yamlkeys` |
 
-**Through 0.33 a removed path was a tombstone; since 0.34.0 it is a plain miss.** The tombstones of si#473
+**The third move: si#1422, two words that changed places.** Since 0.100.0 a *command* is what simplon offers and a
+*task* is what a product has of it. The classes follow, and because `Task` and `Command` both exist before and
+after with the other meaning, they stand in a new module, and the two old ones no longer import:
+
+| Old name | New name |
+|---|---|
+| `simplon.model.task.Task` | `simplon.model.work.Command` |
+| `simplon.model.task.task_class` | `simplon.model.work.command_class` |
+| every other name of `simplon.model.task` | the same name in `simplon.model.work` |
+| `simplon.model.command.Command` | `simplon.model.work.TaskBase` |
+| `simplon.model.command.TaskCommand` | `simplon.model.work.Task` |
+| `simplon.model.command.AggregateCommand` | `simplon.model.work.AggregateTask` |
+| `simplon.model.command.ReleaseCommand` | `simplon.model.work.ReleaseTask` |
+| every other name of `simplon.model.command` | the same name in `simplon.model.work` |
+| `Manifest.commands` | `Manifest.tasks` |
+| `TaskCommand.task`, `TaskCommand.task_class()` | `Task.command`, `Task.command_class()` |
+
+An import of an old module fails and says all of this for the names it had; `simplon.kernel.moved.GONE` holds the
+two notices, and `GONE_DUE_AFTER` there says how long they stand. The attributes in the last two rows are simply
+missing, so a read of one is an `AttributeError`.
+
+**The notices of the second period stood through 0.33; since 0.34.0 those paths are a plain miss.** The tombstones of si#473
 named the new home in the error for the one release that removed the paths, and they went in 0.34.0 on
 their deadline (si#485), as the aliases had in 0.33.0. An old path is now a `ModuleNotFoundError` like any
 unknown name, and the tables above are the whole migration: find the old path in the left column and

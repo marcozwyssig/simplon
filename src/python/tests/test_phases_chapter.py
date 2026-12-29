@@ -79,7 +79,7 @@ def _catalogue_coordinates() -> dict[str, set[str]]:
     """
     cat = catalogue_mod.load()
     by_namespace: dict[str, set[str]] = {group: set() for group in _visible_groups(cat)}
-    for coordinate in cat.tasks:
+    for coordinate in cat.commands:
         by_namespace.setdefault(coordinate.split(":", 1)[0], set()).add(coordinate)
     return by_namespace
 
@@ -305,11 +305,11 @@ def test_the_generated_page_is_the_loaded_catalogue():
     # assert
     assert kinds == {name: (_expected_kind(name), len(tasks)) for name, tasks in expected.items()}
     assert listed == {name: {task: placed.get(task) for task in tasks} for name, tasks in expected.items()}
-    assert f"\nTasks in the catalogue: {len(cat.tasks)}.\n" in COORDINATES.read_text(encoding="utf-8")
+    assert f"\nTasks in the catalogue: {len(cat.commands)}.\n" in COORDINATES.read_text(encoding="utf-8")
 
     # assert: and it ruled on every kind there is and on placed and on offered tasks
     assert {kind for kind, _ in kinds.values()} == {AGNOSTIC_PHASE, ENV_FIRST_PHASE, NOT_A_PHASE, SHELF, FAMILY}
-    assert 0 < len(placed) < len(cat.tasks)
+    assert 0 < len(placed) < len(cat.commands)
 
 
 # --- the chapter points there and copies nothing ---------------------------------------------------------

@@ -421,7 +421,7 @@ def tasks_of_plan(tree: object) -> tuple[str, ...]:
     (si#810) are asked for, beside its leaves' own lists (`of_plan`)."""
     out: list[str] = []
     for leaf in tree.leaves():      # type: ignore[attr-defined]
-        task = getattr(leaf.spec, "task", "")
+        task = getattr(leaf.spec, "command", "")
         if task and task not in out:
             out.append(task)
     return tuple(out)

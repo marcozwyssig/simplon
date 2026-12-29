@@ -22,7 +22,7 @@ from pathlib import Path
 
 import yaml
 
-from simplon.model import task
+from simplon.model import work
 
 #: What si#1194 moved, old -> new, for rewriting the frozen fixtures below. The kernel carried the same table for its
 #: refusal until si#1220; the fixtures stay frozen on the old names, so the edit that moves them lives here.
@@ -91,7 +91,7 @@ def without_submodules(golden: dict, surface: dict) -> None:
 
 def moved_impl(impl: str) -> str:
     """The class a frozen golden names for `impl`: the old coordinate's, where si#1194 moved the coordinate."""
-    back = {task.class_ref(new): task.class_ref(old) for old, new in MOVED.items()}
+    back = {work.class_ref(new): work.class_ref(old) for old, new in MOVED.items()}
     return back.get(impl, impl)
 
 

@@ -138,8 +138,8 @@ def test_every_wrapper_wraps_the_body_the_model_names():
     # arrange: since si#400 4c the catalogue names no body; the model's `body` seeds each class's
     # `<task>.imports` region, and while that region holds the wrapper, the two are two sources for one body
     from pathlib import Path
-    from simplon.model.task import mangle
-    tasks = catalogue.load().tasks
+    from simplon.model.work import mangle
+    tasks = catalogue.load().commands
     classes = Path(__file__).resolve().parents[1] / "simplon" / "tasks"
 
     # act
@@ -157,7 +157,7 @@ def test_every_catalogue_instance_is_named_as_the_export_references_it():
     # passes every pure test and is firn's E200 only where docker runs
     import re
     from pathlib import Path
-    from simplon.model.task import mangle
+    from simplon.model.work import mangle
     text = (Path(__file__).resolve().parents[2] / "firn" / "model" / "simplon" / "catalogue" / "tasks.firn").read_text()
 
     # act
@@ -165,12 +165,12 @@ def test_every_catalogue_instance_is_named_as_the_export_references_it():
         r'^(\w+) typeOf simplon\.pipeline\.Command \{\n  key = "([^"]+)"$', text, re.MULTILINE))
 
     # assert
-    assert declared == {mangle(c): c for c in catalogue.load().tasks}
+    assert declared == {mangle(c): c for c in catalogue.load().commands}
 
 
 def test_a_port_that_binds_a_parameter_names_one_its_body_takes():
     # arrange
-    tasks = catalogue.load().tasks
+    tasks = catalogue.load().commands
 
     # act: the body's real signature, imported - a `param:` the body lacks would bind nothing at run time
     missing = {}

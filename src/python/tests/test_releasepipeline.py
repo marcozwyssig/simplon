@@ -5,7 +5,7 @@ the model every other derived workflow is built from. It is now a `workflowschem
 `releasepipeline.derive` and converted by `releasepipeline.to_workflow`, as `cipipeline` does for ci.yml.
 `test_release_workflow.py` holds the rendered file equal to the one the old path wrote.
 
-Since si#862 task 3 the release is derived from the ReleaseCommand alone: `workflows: release:` no longer names
+Since si#862 task 3 the release is derived from the ReleaseTask alone: `workflows: release:` no longer names
 the aggregate, its `ci: { runner:, emulates:, timeout_minutes: }` say the machine, the emulation and the time
 limit, and the entry only adds jobs beside the derived `release` job.
 
@@ -65,7 +65,7 @@ def test_the_old_path_is_gone():
     assert not hasattr(workflowgen, "_release_key")
 
 
-# --- si#862 task 3: the release is the ReleaseCommand's -------------------------------------------------------
+# --- si#862 task 3: the release is the ReleaseTask's -------------------------------------------------------
 
 PRODUCT = """
 product: app
@@ -119,7 +119,7 @@ def _rendered(product: str = RELEASED, extra: str = "") -> dict:
 
 
 def test_a_release_command_and_no_workflows_entry_derives_release_yml_on_the_product_runner():
-    """(a) The ReleaseCommand alone derives release.yml: the dispatch with its two inputs, and the `release` job
+    """(a) The ReleaseTask alone derives release.yml: the dispatch with its two inputs, and the `release` job
     on the product's top-level `runner:`."""
     # arrange
     product = RELEASED + "runner: { kind: self-hosted-debian, labels: ghr-9 }\n"
@@ -252,9 +252,9 @@ def test_a_retired_key_is_refused_naming_its_new_place(key, body, said):
     assert f"workflow '{key}'" in message and "si#862" in message
     for words in said:
         assert words in message, message
-    assert ("ReleaseCommand under `ci: release:`" in message) or ("from the ReleaseCommand" in message)
+    assert ("ReleaseTask under `ci: release:`" in message) or ("from the ReleaseTask" in message)
     if "runs-on" in body:
-        assert "`ci: { runner: }` on the ReleaseCommand" in message
+        assert "`ci: { runner: }` on the ReleaseTask" in message
 
 
 def test_a_rollouts_machine_is_still_read_under_any_key():
@@ -364,7 +364,7 @@ def test_what_the_release_derives_may_not_be_declared_beside_it(extra, complaint
 
 
 def test_a_release_command_whose_plan_does_not_start_with_the_check_is_refused_at_load():
-    """(g) si#487 holds every ReleaseCommand, with no `workflows:` entry naming it."""
+    """(g) si#487 holds every ReleaseTask, with no `workflows:` entry naming it."""
     # arrange
     product = PRODUCT.replace("depends_on: [check, notes, tag]", "depends_on: [notes, check, tag]")
 
@@ -390,7 +390,7 @@ def test_a_release_entry_without_jobs_shapes_the_derived_release(entry, expected
 
 
 def test_a_release_entry_without_jobs_and_without_a_release_command_is_refused_naming_it():
-    with pytest.raises(ValueError, match=r"`jobs:` must be a non-empty mapping.*ReleaseCommand"):
+    with pytest.raises(ValueError, match=r"`jobs:` must be a non-empty mapping.*ReleaseTask"):
         _workflows("product: app\n", "workflows:\n  release:\n    permissions: { id-token: write }\n")
 
 
@@ -405,14 +405,14 @@ def test_each_command_step_of_the_model_carries_its_command_words():
 
     # assert
     (job,) = model.job
-    assert [s.command_words for s in job.step if s.command is not None] == [
+    assert [s.command_words for s in job.step if s.task is not None] == [
         "release check", "release notes", "release tag"]
     assert not hasattr(releasepipeline, "_words")
 
 
 # --- si#862 task 4: `website: { pages: release, by: }` derives the docs and pages jobs (si#851) ---------------
 
-#: A ReleaseCommand, the site's leaves under `ci: build:` with the aggregate that plans both, and the switch.
+#: A ReleaseTask, the site's leaves under `ci: build:` with the aggregate that plans both, and the switch.
 WEB = PRODUCT.replace("ci:\n", """ci:
   build:
     commands:
@@ -649,7 +649,7 @@ def test_the_notes_carry_si851s_lessons():
 
 @pytest.mark.parametrize("product, extra, said", [
     ("product: app\nwebsite: { image: \"hugomods/hugo:exts-0.148.2\", pages: release, by: \"support install\" }\n",
-     "", "declares no ReleaseCommand"),
+     "", "declares no ReleaseTask"),
     (WEB, 'workflows:\n  release: { exception: "ours" }\n', "is an `exception:` without jobs"),
     (WEB.replace('by: "build docs"', 'by: "build nothing"'), "", "names no command in group 'build'"),
     (WEB.replace('by: "build docs"', 'by: "publish docs"'), "", "names group 'publish', which this manifest"),
@@ -676,7 +676,7 @@ def test_a_pages_switch_the_release_cannot_derive_is_refused(product, extra, sai
 
 # --- si#995: `website: pages: push` derives pages.yml; `website: include:` merges a registry artifact -----------
 
-#: No ReleaseCommand: the site follows the repository, so it needs none.
+#: No ReleaseTask: the site follows the repository, so it needs none.
 PUSH = """
 product: app
 artifacts:
@@ -1358,7 +1358,7 @@ workflows:
     flow: [{ to: test }]
 """
 
-#: A product without a ReleaseCommand: nothing derives a release that could start its rollout.
+#: A product without a ReleaseTask: nothing derives a release that could start its rollout.
 NO_RELEASE = """
 product: app
 tasks:
@@ -1479,7 +1479,7 @@ def test_a_rollout_without_on_and_without_a_derived_release_is_refused():
     loaded = manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
 
     # act / assert
-    with pytest.raises(ValueError, match="declares no `on:` trigger.*no ReleaseCommand"):
+    with pytest.raises(ValueError, match="declares no `on:` trigger.*no ReleaseTask"):
         cipipeline.workflows(loaded, yaml.safe_load(text), product="app")
 
 
@@ -1590,7 +1590,7 @@ ci:
 
 def test_a_release_is_derived_beside_a_ci_yml_and_a_gate_file_the_product_keeps():
     """si#899: `workflows: ci:` and `workflows: lab:` as `exception:` switch off those two files and nothing else;
-    the ReleaseCommand still derives release.yml."""
+    the ReleaseTask still derives release.yml."""
     # act
     files = _workflows(OWN_CI_AND_LAB)
 
@@ -1810,7 +1810,7 @@ def test_the_branch_values_are_the_ones_the_body_and_the_load_read():
 # --- si#1234: the derived release asks ci.yml for its verdict, so a workflow must stand at that file name ---------
 
 def test_a_release_with_no_leaf_for_ci_yml_is_refused_naming_the_way_out():
-    # arrange: a ReleaseCommand, and `ci build` / `ci test` hold no unattended leaf, so no ci.yml is derived
+    # arrange: a ReleaseTask, and `ci build` / `ci test` hold no unattended leaf, so no ci.yml is derived
 
     # act / assert
     with pytest.raises(ValueError, match=r"'release all' derives release.yml, which asks "

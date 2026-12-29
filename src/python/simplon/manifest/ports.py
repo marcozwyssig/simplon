@@ -18,7 +18,7 @@ from simplon.manifest import artifactsection
 
 from simplon.model import artifactschema
 from simplon.model.artifactschema import PORTS, Port
-from simplon.model.command import AggregateCommand, Command, ReleaseCommand, TaskCommand
+from simplon.model.work import AggregateTask, ReleaseTask, Task, TaskBase
 from simplon.kernel.plan import PlanNode, parallel_siblings, schedule_of
 
 if TYPE_CHECKING:
@@ -190,22 +190,22 @@ def check(manifest: "Manifest", declared: Mapping[str, "artifactsection.Declared
     the test-result rules (si#344 C.3, `_check_results`)."""
     producers: dict[str, list[str]] = {}
     consumers: list[tuple[str, str]] = []
-    for group, members in manifest.commands.items():
+    for group, members in manifest.tasks.items():
         for name, spec in members.items():
             where = f"{group} {name}"
-            if isinstance(spec, ReleaseCommand):
+            if isinstance(spec, ReleaseTask):
                 producers.setdefault(spec.release, []).append(where)
                 continue
-            if not isinstance(spec, TaskCommand):
+            if not isinstance(spec, Task):
                 continue
-            if not spec.task:
+            if not spec.command:
                 for artifact in (a for names in spec.produces.values() for a in names):
                     producers.setdefault(artifact, []).append(where)
                 continue
             for port in spec.ports:
                 if port.accepts not in kinds:
                     raise ValueError(
-                        f"command '{where}': port '{port.name}' of task '{spec.task}' accepts '{port.accepts}', "
+                        f"command '{where}': port '{port.name}' of task '{spec.command}' accepts '{port.accepts}', "
                         f"which is no kind the catalogue declares - it declares: {', '.join(kinds)}")
             for key, side in (("produces", spec.produces), ("consumes", spec.consumes)):
                 for port_name, artifacts in side.items():
@@ -231,9 +231,9 @@ def check(manifest: "Manifest", declared: Mapping[str, "artifactsection.Declared
             raise ValueError(
                 f"command '{where}' consumes '{artifact}', and no command produces it - produce it with a "
                 f"command, or give it a `registry:` it is fetched from")
-    for group, members in manifest.commands.items():
+    for group, members in manifest.tasks.items():
         for name, spec in members.items():
-            if isinstance(spec, AggregateCommand) or (isinstance(spec, TaskCommand) and spec.depends_on):
+            if isinstance(spec, AggregateTask) or (isinstance(spec, Task) and spec.depends_on):
                 _check_plan(manifest, f"{group} {name}", manifest.plan_tree_for(name, group=group))
     _check_bundles(manifest, declared, kinds)
     _check_advisory_consumed(manifest)
@@ -243,10 +243,10 @@ def check(manifest: "Manifest", declared: Mapping[str, "artifactsection.Declared
     _check_release(manifest, declared, kinds, about)
 
 
-def _check_has_a_registry(where: str, spec: TaskCommand, declared: Mapping[str, "artifactsection.Declared"]) -> None:
+def _check_has_a_registry(where: str, spec: Task, declared: Mapping[str, "artifactsection.Declared"]) -> None:
     """si#1056: a `release:image` of an entry that has a `local:` name and no `registry:` has nowhere to publish to. Its
     body refuses that too, and on a release after the tag is cut. A DIAGNOSIS."""
-    for image in spec.consumes.get("image", ()) if spec.task == PUBLISHES_THE_IMAGE_COORDINATE else ():
+    for image in spec.consumes.get("image", ()) if spec.command == PUBLISHES_THE_IMAGE_COORDINATE else ():
         if declared[image].local and not declared[image].registry:
             raise ValueError(
                 f"command '{where}' publishes '{image}', which has only a `local:` name: that is a tag in the docker daemon "
@@ -254,10 +254,10 @@ def _check_has_a_registry(where: str, spec: TaskCommand, declared: Mapping[str, 
                 f"`repository:` beside `local:`, or take the command out")
 
 
-def _check_index_archive(where: str, spec: TaskCommand, declared: Mapping[str, "artifactsection.Declared"]) -> None:
+def _check_index_archive(where: str, spec: Task, declared: Mapping[str, "artifactsection.Declared"]) -> None:
     """si#1016: an `archive` bound beside an image that declares no `platforms:`, on a task of `INDEX_ARCHIVE`, is
     refused - its body would refuse it at run time, after a generation that was green."""
-    if spec.task not in INDEX_ARCHIVE:
+    if spec.command not in INDEX_ARCHIVE:
         return
     bound = {**spec.consumes, **spec.produces}
     for archive in bound.get("archive", ()):
@@ -265,7 +265,7 @@ def _check_index_archive(where: str, spec: TaskCommand, declared: Mapping[str, "
             if not declared[image].platforms:
                 raise ValueError(
                     f"command '{where}' binds '{archive}' to port 'archive', and its image '{image}' declares no "
-                    f"`platforms:` - a single-platform build makes no index to archive, so `{spec.task}` refuses it "
+                    f"`platforms:` - a single-platform build makes no index to archive, so `{spec.command}` refuses it "
                     f"at run time. Declare the platforms it is built for on `{artifactsection.SECTION}.{image}` "
                     f"(`platforms: [linux/amd64]`), or drop the `archive:` binding")
     # si#1094: a build `with:` pinned to one platform of several writes no archive - `image._build_platforms` says
@@ -273,7 +273,7 @@ def _check_index_archive(where: str, spec: TaskCommand, declared: Mapping[str, "
     # platform the image declares narrows nothing and archives. `ci: { params: }` narrows ci.yml's run alone
     # (simplon's own `build image`), and stays allowed.
     pinned = spec.with_.get("platform")
-    if spec.task == "build:image" and pinned:
+    if spec.command == "build:image" and pinned:
         for archive in spec.produces.get("archive", ()):
             image = next(iter(spec.produces.get("image", ())), "its image")
             if image in declared and declared[image].platforms == (str(pinned),):
@@ -297,13 +297,13 @@ def _check_bundles(manifest: "Manifest", declared: Mapping[str, "artifactsection
     The two orders a run would refuse whatever the command's kind - the tag after `release:github-publish`, and a
     `build:image-file` handed the tag before the `release:image` it reads - are `_check_plan_order`'s, which holds
     every command that plans (si#1181, si#1182)."""
-    for group, members in manifest.commands.items():
+    for group, members in manifest.tasks.items():
         for name, spec in members.items():
-            if not isinstance(spec, ReleaseCommand):
+            if not isinstance(spec, ReleaseTask):
                 continue
             where = f"{group} {name}"
             # Where a release aggregate may stand and its shape - exactly one output, `release` - are
-            # `manifest._command`'s, placement first: a `ReleaseCommand` holds its one bundle by name and
+            # `manifest._command`'s, placement first: a `ReleaseTask` holds its one bundle by name and
             # cannot carry a map it would have to refuse (si#400 4d).
             bundle = spec.release
             if bundle not in declared:
@@ -321,7 +321,7 @@ def _check_bundles(manifest: "Manifest", declared: Mapping[str, "artifactsection
                     f"set `stop_on_failure: true`")
             plan = manifest.plan_for(name, group=group)
             # `plan_for` names leaves only, so every one is a task command; the narrowing says so to the reader.
-            specs = [s if isinstance(s := manifest.spec_by_name(step), TaskCommand) else None for step in plan]
+            specs = [s if isinstance(s := manifest.spec_by_name(step), Task) else None for step in plan]
             # THE AGGREGATE MAKES ITS BUNDLE (si#489, Marco 2026-10-17): no member produces it. `github-release`
             # refines `release`, so a member's GitHub Release could be named as the bundle too - and the model
             # export then composed it inside the aggregate while the member still pointed at the Product's own
@@ -334,7 +334,7 @@ def _check_bundles(manifest: "Manifest", declared: Mapping[str, "artifactsection
                         f"its own")
             publishes = [at for at, s in enumerate(specs)
                          if s and any(p.direction == "input" and p.accepts == "test-result" for p in s.ports)]
-            announces = [at for at, s in enumerate(specs) if s and s.task == "release:github-publish"]
+            announces = [at for at, s in enumerate(specs) if s and s.command == "release:github-publish"]
             if announces:
                 # WITH A DRAFT RELEASE THE PUBLISHED RELEASE IS THE PUBLIC STATEMENT, not the tag (si#489,
                 # si#463 decision A): the tag may be pushed before the image, and the publish comes after every
@@ -351,7 +351,7 @@ def _check_bundles(manifest: "Manifest", declared: Mapping[str, "artifactsection
                 # The tag after the publish is `_check_plan_order`'s, over every command that plans (si#1181).
                 continue
             for at, (step, s) in enumerate(zip(plan, specs)):
-                if s and s.task == "release:tag" and publishes and at < max(publishes):
+                if s and s.command == "release:tag" and publishes and at < max(publishes):
                     raise ValueError(
                         f"aggregate '{where}' plans '{step}' before '{plan[max(publishes)]}' - a tag cut before "
                         f"the push it announces is a public statement that is false if the push fails; list "
@@ -378,31 +378,31 @@ def _check_plan_order(manifest: "Manifest") -> None:
       tag is handed where the command `passes: [tag]`, and always to a release aggregate, whose derived release.yml
       binds the version to every leaf that takes it unpinned. A `with:` that pins `tag` (another version, perhaps
       published already) or `source: local` (this checkout's build) reads something that is there."""
-    for group, members in manifest.commands.items():
+    for group, members in manifest.tasks.items():
         for name, spec in members.items():
-            if not isinstance(spec, (AggregateCommand, TaskCommand)) or not spec.depends_on:
+            if not isinstance(spec, (AggregateTask, Task)) or not spec.depends_on:
                 continue
             words = f"{group.replace('.', ' ')} {name}"
-            kind = "command" if isinstance(spec, TaskCommand) else "aggregate"
+            kind = "command" if isinstance(spec, Task) else "aggregate"
             plan = manifest.plan_for(name, group=group)
-            specs = [s if isinstance(s := manifest.spec_by_name(step), TaskCommand) else None for step in plan]
-            announces = [at for at, s in enumerate(specs) if s and s.task == "release:github-publish"]
+            specs = [s if isinstance(s := manifest.spec_by_name(step), Task) else None for step in plan]
+            announces = [at for at, s in enumerate(specs) if s and s.command == "release:github-publish"]
             for at, (step, s) in enumerate(zip(plan, specs)):
-                if announces and at > min(announces) and s and s.task == "release:tag":
+                if announces and at > min(announces) and s and s.command == "release:tag":
                     folded = (" - a leaf that plans runs its own task last, so put the tag on a command of its own "
                               "and list it before the publish in `depends_on`" if s is spec else
                               "; list the tag before it in `depends_on`")
                     raise ValueError(
                         f"{kind} '{words}' plans '{step}' after '{plan[min(announces)]}' - `release:github-publish` "
                         f"refuses a tag origin does not carry, so the release would never publish{folded}")
-            handed = isinstance(spec, ReleaseCommand) or "tag" in spec.passes
+            handed = isinstance(spec, ReleaseTask) or "tag" in spec.passes
             for at, (step, s) in enumerate(zip(plan, specs)):
-                if not handed or s is None or s.task != READS_THE_PUBLISHED_COORDINATE or "tag" in s.with_ \
+                if not handed or s is None or s.command != READS_THE_PUBLISHED_COORDINATE or "tag" in s.with_ \
                         or s.with_.get(READS_THE_BUILD[0]) == READS_THE_BUILD[1]:
                     continue
                 for image in s.consumes.get("image", ()):
                     later = next((plan[after] for after, pushed in enumerate(specs) if after > at and pushed
-                                  and pushed.task == PUBLISHES_THE_IMAGE_COORDINATE
+                                  and pushed.command == PUBLISHES_THE_IMAGE_COORDINATE
                                   and image in pushed.consumes.get("image", ())), None)
                     if later is not None:
                         raise ValueError(
@@ -420,18 +420,18 @@ def _first_leaf_task(manifest: "Manifest", group: str, name: str) -> str | None:
     because its task is then None. So on every manifest that loads, the rule and the lift name the same leaf."""
     plan = manifest.plan_for(name, group=group)
     first = manifest.spec_by_name(plan[0]) if plan else None
-    return first.task if isinstance(first, TaskCommand) else None
+    return first.command if isinstance(first, Task) else None
 
 
 def _check_release_first(manifest: "Manifest", release_commands: Mapping[str, str]) -> None:
     """A dispatch release is checked before anything is cut (si#487, si#463 D3): every release aggregate (a
-    ReleaseCommand, `release_commands` maps its words to its bundle) starts its plan with `release:check`.
+    ReleaseTask, `release_commands` maps its words to its bundle) starts its plan with `release:check`.
 
     An EXPRESSION rule, of merged reach: it binds simplon's own release as it binds a product's. It forbids
     a dispatch release with no check, or with the check after a member that could already have acted on a
-    version nobody validated. Since si#862 every ReleaseCommand derives release.yml, so the rule holds every
+    version nobody validated. Since si#862 every ReleaseTask derives release.yml, so the rule holds every
     one rather than the aggregate a `workflows: <name>: release:` named (that key is retired). Measured
-    2026-11-25 over the reachable manifests: simplon's and firn's declare a ReleaseCommand, and both start
+    2026-11-25 over the reachable manifests: simplon's and firn's declare a ReleaseTask, and both start
     with the check."""
     for words, bundle in release_commands.items():
         tokens = words.split()
@@ -451,12 +451,12 @@ def _check_advisory_consumed(manifest: "Manifest") -> None:
     consumer decides - a release attaching it, a gate reading it - would rest on a verdict the run said it does not
     depend on. An EXPRESSION RULE: such a consumer would have run, differently. An advisory consumer is fine: its own
     red is tolerated too."""
-    made = {artifact: f"{group} {name}" for group, members in manifest.commands.items()
-            for name, spec in members.items() if isinstance(spec, TaskCommand) and spec.advisory
+    made = {artifact: f"{group} {name}" for group, members in manifest.tasks.items()
+            for name, spec in members.items() if isinstance(spec, Task) and spec.advisory
             for artifact in (a for names in spec.produces.values() for a in names)}
-    for group, members in manifest.commands.items():
+    for group, members in manifest.tasks.items():
         for name, spec in members.items():
-            if not isinstance(spec, TaskCommand) or spec.advisory:
+            if not isinstance(spec, Task) or spec.advisory:
                 continue
             for artifact in (a for names in spec.consumes.values() for a in names):
                 if artifact in made:
@@ -467,10 +467,10 @@ def _check_advisory_consumed(manifest: "Manifest") -> None:
                         f"'{made[artifact]}', or make '{group} {name}' advisory too")
 
 
-def _bound(spec: Command | None, side: str) -> Mapping[str, tuple[str, ...]]:
+def _bound(spec: TaskBase | None, side: str) -> Mapping[str, tuple[str, ...]]:
     """A command's port bindings on one side (`produces` or `consumes`): a task command's own, and none for
     an aggregate or an absent command - an aggregate binds no port (si#400 4d reads only its own kind)."""
-    if not isinstance(spec, TaskCommand):
+    if not isinstance(spec, Task):
         return {}
     return spec.produces if side == "produces" else spec.consumes
 
@@ -482,9 +482,9 @@ def check_notes_not_at_page(manifest: "Manifest", declared: Mapping[str, "artifa
     replaced by one release's notes - which `test:release-notes` then refuses for every earlier release."""
     if not isinstance(page, str) or not page.strip():
         return
-    for group, members in manifest.commands.items():
+    for group, members in manifest.tasks.items():
         for name, spec in members.items():
-            if not isinstance(spec, TaskCommand) or spec.task != "release:notes":
+            if not isinstance(spec, Task) or spec.command != "release:notes":
                 continue
             for artifact in (a for names in spec.produces.values() for a in names):
                 path = declared[artifact].path if artifact in declared else ""
@@ -502,7 +502,7 @@ def producers(manifest: "Manifest", artifact: str) -> tuple[tuple[str, str], ...
     The reverse lookup a refusal needs to name the PRODUCT's command rather than the catalogue coordinate it
     places: `with: { name: X }` is already read as the binding (`treeform._resolve_one`), so a `build:fetch`
     pinned to `gradle-dist` and one written `produces: { file: gradle-dist }` both answer here."""
-    return tuple((group, name) for group, members in manifest.commands.items()
+    return tuple((group, name) for group, members in manifest.tasks.items()
                  for name, spec in members.items()
                  if any(artifact in names for names in _bound(spec, "produces").values()))
 
@@ -539,7 +539,7 @@ def _check_fans(manifest: "Manifest", aggregate: str, node: PlanNode, made: Mapp
     refuses exactly what the runner races. Children first, so the message names the innermost fan."""
     for child in node.children:
         _check_fans(manifest, aggregate, child, made)
-    if not (isinstance(node.spec, (AggregateCommand, TaskCommand)) and node.spec.parallel):
+    if not (isinstance(node.spec, (AggregateTask, Task)) and node.spec.parallel):
         return
     leaves = [leaf.name for leaf in node.leaves()]
     for at, beside in sorted(parallel_siblings(schedule_of(node)).items()):
@@ -581,7 +581,7 @@ def _check_results(manifest: "Manifest", declared: Mapping[str, "artifactsection
     each artifact's test results are: artifact -> the results whose producer consumes it, an `advisory` producer's
     left out (si#1248: tolerated, so no evidence)."""
     about: dict[str, set[str]] = {}
-    for group, members in manifest.commands.items():
+    for group, members in manifest.tasks.items():
         for name, spec in members.items():
             made = [a for names in _bound(spec, "produces").values() for a in names
                     if artifactsection.accepts(kinds, "test-result", declared[a].kind)]
@@ -599,19 +599,19 @@ def _check_results(manifest: "Manifest", declared: Mapping[str, "artifactsection
                     f"result is evidence that a test ran, so only a command under `ci: test:` produces one")
             # Review of si#1248: an advisory test's result is no evidence - the run does not depend on it - so rule 6
             # never asks a release to bind what `_check_advisory_consumed` forbids it to consume.
-            if isinstance(spec, TaskCommand) and spec.advisory:
+            if isinstance(spec, Task) and spec.advisory:
                 continue
             for subject in (a for names in _bound(spec, "consumes").values() for a in names):
                 about.setdefault(subject, set()).update(made)
     return about
 
 
-def _downstream(manifest: "Manifest", release: "Command | None") -> set[str]:
+def _downstream(manifest: "Manifest", release: "TaskBase | None") -> set[str]:
     """si#916: every artifact made, at any distance, from what `release` produces - the results a test can write
     only after this command has published. No such result can be evidence for it."""
     reach = {a for names in _bound(release, "produces").values() for a in names}
     while True:
-        more = {a for members in manifest.commands.values() for spec in members.values()
+        more = {a for members in manifest.tasks.values() for spec in members.values()
                 if any(a in reach for names in _bound(spec, "consumes").values() for a in names)
                 for names in _bound(spec, "produces").values() for a in names} - reach
         if not more:
@@ -643,12 +643,12 @@ def _check_release(manifest: "Manifest", declared: Mapping[str, "artifactsection
     refuses with nothing bound, so the manifest hears it at load. A task whose body compares nothing (a product
     task, or `release:artifact`) is not reached: nothing at run time would hold the result against its bytes."""
     together: dict[str, set[str]] = {}
-    for members in manifest.commands.values():
+    for members in manifest.tasks.values():
         for spec in members.values():
             made = {a for names in _bound(spec, "produces").values() for a in names}
             for artifact in made:
                 together.setdefault(artifact, set()).update(made - {artifact})
-    for group, members in manifest.commands.items():
+    for group, members in manifest.tasks.items():
         if not _under(manifest, group, "release"):
             continue
         for name, spec in members.items():
@@ -656,7 +656,7 @@ def _check_release(manifest: "Manifest", declared: Mapping[str, "artifactsection
             consumed = [a for names in _bound(spec, "consumes").values() for a in names]
             evidence = {a for a in consumed if artifactsection.accepts(kinds, "test-result", declared[a].kind)}
             verified = {a for port, names in _bound(spec, "consumes").items() for a in names
-                        if (getattr(spec, "task", ""), port) in artifactschema.VERIFIED_AGAINST_EVIDENCE}
+                        if (getattr(spec, "command", ""), port) in artifactschema.VERIFIED_AGAINST_EVIDENCE}
             after = _downstream(manifest, spec)
             for subject in consumed:
                 if any(artifactsection.accepts(kinds, own, declared[subject].kind) for own in OWN_KINDS):
@@ -683,7 +683,7 @@ def _check_release(manifest: "Manifest", declared: Mapping[str, "artifactsection
             # day. Narrowed to those ports (Marco, 2026-12-07): on any other one no body reads the bytes, so
             # the rule would demand evidence nobody compares. An EXPRESSION rule; over every reachable manifest
             # it refused none.
-            task = getattr(spec, "task", "")
+            task = getattr(spec, "command", "")
             ports = [port.name for port in getattr(spec, "ports", ()) or ()
                      if port.direction == "input" and port.accepts == "test-result"
                      and (task, port.name) in artifactschema.COMPARES_EVIDENCE]

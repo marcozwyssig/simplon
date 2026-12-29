@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from simplon.model import command
+from simplon.model import work
 from simplon.manifest import context, results
 from simplon.manifest.context import ProductContext
 
@@ -180,7 +180,7 @@ def _release_spec():
     from simplon.manifest import load as manifest
     from simplon.model.artifactschema import PORTS
 
-    return command.TaskCommand(impl="m:f", help="Publish.", task="release:image",
+    return work.Task(impl="m:f", help="Publish.", command="release:image",
                                consumes={"image": ("app",), "evidence": ("checked",)},
                                ports=PORTS["release:image"])
 

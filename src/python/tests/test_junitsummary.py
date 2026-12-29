@@ -523,7 +523,7 @@ def test_a_missing_pytest_junit_beside_an_unread_gate_stays_no_verdict(monkeypat
 def test_the_catalogue_runs_it_after_every_other_leaf():
     # `after_all` is what makes the derived job run it last and `if: always()`: a list that ran only on a
     # green run would have nothing to list.
-    assert catalogue_mod.load().tasks["test:failures"]["after_all"] is True
+    assert catalogue_mod.load().commands["test:failures"]["after_all"] is True
 
 
 def test_an_xml_file_that_is_not_junit_is_not_read_as_an_empty_one(monkeypatch, tmp_path, capsys):

@@ -82,13 +82,13 @@ def _groups(tree: dict, prefix: str = ""):
 
 
 _CATALOGUE = catalogue.load()
-_TEXTS = [(f"task {key}", str(spec.get("help", ""))) for key, spec in _CATALOGUE.tasks.items()] + \
+_TEXTS = [(f"task {key}", str(spec.get("help", ""))) for key, spec in _CATALOGUE.commands.items()] + \
          [(f"group {path}", text) for path, text in _groups(_CATALOGUE.groups)]
 
 
 def test_the_catalogue_has_texts_to_hold():
     # A walk that found nothing would pass every rule below; it has to have found the catalogue.
-    assert len(_CATALOGUE.tasks) > 50 and sum(1 for name, _ in _TEXTS if name.startswith("group ")) > 5
+    assert len(_CATALOGUE.commands) > 50 and sum(1 for name, _ in _TEXTS if name.startswith("group ")) > 5
 
 
 @pytest.mark.parametrize(("where", "text"), _TEXTS, ids=[where for where, _ in _TEXTS])

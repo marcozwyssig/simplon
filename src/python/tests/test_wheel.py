@@ -37,8 +37,8 @@ PROBE = (
     "p = pathlib.Path(c.__file__).parent;"
     "assert 'site-packages' in str(p), p;"
     "cat = c.load();"
-    "assert cat.tasks, 'catalogue loaded but empty';"
-    "print(len(cat.tasks))"
+    "assert cat.commands, 'catalogue loaded but empty';"
+    "print(len(cat.commands))"
 )
 
 # Renders demo.yaml's CLI exactly the way `support tasks generate` would (taskgen.render, fed by

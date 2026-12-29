@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 
 from simplon.manifest import manifestmodel
-from simplon.model.task import mangle
+from simplon.model.work import mangle
 from test_refusal_census import sections_read
 import nestedreads
 

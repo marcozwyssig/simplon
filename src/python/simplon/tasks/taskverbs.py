@@ -20,8 +20,8 @@ from simplon.manifest import context
 from simplon.kernel import log
 from simplon.kernel.steps import summary
 from simplon.tasks import taskgen
-from simplon.model import task
-from simplon.model.command import TaskCommand
+from simplon.model import work
+from simplon.model.work import Task
 from simplon.manifest.load import Manifest
 
 
@@ -122,11 +122,11 @@ def _reached_namespaces(manifest: Manifest, cat: catalogue_mod.Catalogue) -> fro
     equals the `impl` a catalogue coordinate names. Matching on that - what the loader produced, not how
     the coordinate got there - needs no per-mechanism walk and cannot miss a fourth one a later migration
     step adds. Since si#400 4c a coordinate's `impl` names its generated CLASS, while a product task that
-    reaches a kernel body names the FUNCTION; `task.body_identity` gives both one spelling.
+    reaches a kernel body names the FUNCTION; `work.body_identity` gives both one spelling.
     """
-    namespace_by_impl = {task.body_identity(spec["impl"]): coordinate.split(":", 1)[0]
-                         for coordinate, spec in cat.tasks.items()}
-    return frozenset(namespace_by_impl[task.body_identity(spec.impl)]
-                     for members in manifest.commands.values()
+    namespace_by_impl = {work.body_identity(spec["impl"]): coordinate.split(":", 1)[0]
+                         for coordinate, spec in cat.commands.items()}
+    return frozenset(namespace_by_impl[work.body_identity(spec.impl)]
+                     for members in manifest.tasks.values()
                      for spec in members.values()
-                     if isinstance(spec, TaskCommand) and task.body_identity(spec.impl) in namespace_by_impl)
+                     if isinstance(spec, Task) and work.body_identity(spec.impl) in namespace_by_impl)

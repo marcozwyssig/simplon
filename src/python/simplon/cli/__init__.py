@@ -37,8 +37,8 @@ from simplon.kernel import log, runhost, secrets
 from simplon.manifest.context import (ENVIRONMENT_ENV, ManifestRefused, ProductContext, TaskRefused,
                                       current, environment_name, launcher)
 from simplon.manifest import environments as matrix, launcherenv, load as manifest, results
-from simplon.model import task
-from simplon.model.command import AggregateCommand, Command, TaskCommand
+from simplon.model import work
+from simplon.model.work import AggregateTask, Task, TaskBase
 from simplon.kernel.product import StepFactoryContext, planned_step, run_command
 from simplon.kernel.steps import NO_TUI_ENV, Pipeline
 from simplon.kernel.provenance import version_line
@@ -231,7 +231,7 @@ def _annotation(param: signatures.Parameter) -> object:
     return signatures.typed(param)
 
 
-def _bound(fn: Callable[..., object], spec: TaskCommand,
+def _bound(fn: Callable[..., object], spec: Task,
            *, where: str) -> Callable[..., object]:
     """`fn` as a Typer callback: the manifest's `params:` applied, its `with:` pinned, its return value
     coerced into the process exit code.
@@ -309,7 +309,7 @@ def _bound(fn: Callable[..., object], spec: TaskCommand,
         # si#1184: the App token of a `token: app` command.
         if keeps_all:
             raise typer.Exit(code=listed_run())
-        keep = (*spec.env_pass, *launcherenv.app_token(spec.token), *_derived(spec.task))
+        keep = (*spec.env_pass, *launcherenv.app_token(spec.token), *_derived(spec.command))
         raise typer.Exit(code=launcherenv.confined(keep, listed_run))
 
     # `_Introspectable` rather than a bare assignment, because `__signature__` is a CPython protocol that
@@ -354,7 +354,7 @@ def _plan_keep(mf: manifest.Manifest, name: str, group: str) -> tuple[str, ...]:
     return (*launcherenv.of_plan(tree), *_derived(*launcherenv.tasks_of_plan(tree)))
 
 
-def _command_callback(mf: manifest.Manifest, group: str, name: str, spec: Command,
+def _command_callback(mf: manifest.Manifest, group: str, name: str, spec: TaskBase,
                       step_context: StepFactoryContext | None) -> Callable[..., object]:
     """The Typer callback for one manifest command. A leaf resolves to its own impl callable, unchanged.
     An impl-less AGGREGATE (#895/#896) has no callable of its own, so the kernel synthesizes one: it
@@ -372,7 +372,7 @@ def _command_callback(mf: manifest.Manifest, group: str, name: str, spec: Comman
     coerced (`_rc` + `typer.Exit` in the template); this is the same coercion, so one body behaves
     identically under either mechanism. A body that raises `typer.Exit` itself never reaches the
     coercion, so the older style is untouched."""
-    if isinstance(spec, TaskCommand):
+    if isinstance(spec, Task):
         leaf = _bound(manifest.resolve_impl(spec), spec, where=f"{group} {name}")
         if not spec.depends_on:
             return leaf
@@ -384,7 +384,7 @@ def _command_callback(mf: manifest.Manifest, group: str, name: str, spec: Comman
         raise ValueError(f"command '{group}.{name}' is an impl-less aggregate; "
                          "assemble(step_context=...) is required to bind it")
 
-    if isinstance(spec, AggregateCommand) and spec.passes:
+    if isinstance(spec, AggregateTask) and spec.passes:
         return _passing_aggregate(mf, group, name, spec, step_context)
 
     if rehearses(mf, group, name):
@@ -401,7 +401,7 @@ def _command_callback(mf: manifest.Manifest, group: str, name: str, spec: Comman
     return _aggregate
 
 
-def _rehearsing_aggregate(mf: manifest.Manifest, group: str, name: str, spec: Command,
+def _rehearsing_aggregate(mf: manifest.Manifest, group: str, name: str, spec: TaskBase,
                           step_context: StepFactoryContext) -> Callable[..., object]:
     """An aggregate whose plan publishes (`taskgen.rehearses`), with the `--dry-run` that rehearses it (si#1124)."""
     words = f"{group} {name}".replace(".", " ")
@@ -458,7 +458,7 @@ def rehearsed(words: str, plan: Rehearsal, leaf_args: Mapping[str, Sequence[str]
     return out
 
 
-def _planning_leaf(mf: manifest.Manifest, group: str, name: str, spec: TaskCommand,
+def _planning_leaf(mf: manifest.Manifest, group: str, name: str, spec: Task,
                    leaf: Callable[..., object], step_context: StepFactoryContext) -> Callable[..., object]:
     """The callback of a leaf that plans (si#1126): typed by a person, it runs its plan - its `depends_on`,
     then itself as the plan's last step; run as that step (`simplon.kernel.product.planned_step`), it runs its
@@ -554,7 +554,7 @@ def leaf_arguments(takers: Mapping[str, list[Receiver]],
             for leaf in {*options, *positionals}}
 
 
-def _passing_aggregate(mf: manifest.Manifest, group: str, name: str, spec: AggregateCommand,
+def _passing_aggregate(mf: manifest.Manifest, group: str, name: str, spec: AggregateTask,
                        step_context: StepFactoryContext) -> Callable[..., object]:
     """An aggregate's callback with one OPTION per name it `passes:` (si#433), handed on to its leaves; which
     options, and whether each is required, is `taskgen.passed_options`, which the generated module renders too."""
@@ -641,11 +641,11 @@ def assemble(app: typer.Typer, mf: manifest.Manifest, *, product: str,
     skipped_groups = _skipped_groups(mf, skip)
     # impl refs bound to MORE than one command (see the help override in the registration loop below).
     seen: dict[str, int] = {}
-    for specs in mf.commands.values():
+    for specs in mf.tasks.values():
         for spec in specs.values():
-            if isinstance(spec, TaskCommand):
+            if isinstance(spec, Task):
                 # by body, not by spelling: a coordinate names its class, a product task the function (si#400 4c)
-                seen[task.body_identity(spec.impl)] = seen.get(task.body_identity(spec.impl), 0) + 1
+                seen[work.body_identity(spec.impl)] = seen.get(work.body_identity(spec.impl), 0) + 1
     shared_impls = {ref for ref, count in seen.items() if count > 1}
 
     # a sub-app per non-flat group, in manifest order (a collapsed flat group is skipped - no sub-app, so
@@ -708,8 +708,8 @@ def assemble(app: typer.Typer, mf: manifest.Manifest, *, product: str,
             spec = mf.spec_for(group, name)
             fn = _command_callback(mf, group, name, spec, step_context)
             kw: _CommandKwargs = ({"context_settings": _PASSTHROUGH_CTX}
-                                  if isinstance(spec, TaskCommand) and spec.passthrough_args else {})
-            if isinstance(spec, TaskCommand) and task.body_identity(spec.impl) in shared_impls:
+                                  if isinstance(spec, Task) and spec.passthrough_args else {})
+            if isinstance(spec, Task) and work.body_identity(spec.impl) in shared_impls:
                 # A callback several commands share cannot carry per-command help in its docstring, which
                 # is where Typer otherwise reads it from - all of them would render the same blurb. The
                 # manifest's `help:` is the canonical short summary and is per command, so it wins here

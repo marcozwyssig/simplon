@@ -110,9 +110,10 @@ names). The alias in `simplon.kernel.moved` stays with them. Re-measure FIRST wh
 comes: the acceptance is that no consumer still imports an old path, measured on the day, not remembered
 from the day the tombstone was written.
 
-What 0.33.0 does leave behind is a NOTICE, not a way in (si#473): `simplon.kernel.moved.GONE` names the new
-home of every si#399 path and of every module of the `domain` package si#473 split, and an import of one
-fails with that home in the message. The notices have their own deadline, `GONE_DUE_AFTER`.
+What a removal leaves behind is a NOTICE, not a way in (si#473): `simplon.kernel.moved.GONE` names the new
+home of a removed path, and an import of one fails with that home in the message. The notices of 0.33.0 went in
+0.34.0; the two of si#1422 say what the swapped words are called now. How long a notice stands is
+`GONE_DUE_AFTER`.
 """
 from __future__ import annotations
 
@@ -179,21 +180,21 @@ LIBRARY = frozenset({
     "adapters.tools",
     "manifest.artifactsection", "model.carrierspec", "manifest.context", "manifest.deployment",
     "manifest.environments", "manifest.layout", "manifest.load",
-    # si#400 4d: netctl's tests read a loaded manifest's commands, which are these objects.
-    "model.command", "manifest.outputs", "manifest.treeform",
+    "manifest.outputs", "manifest.treeform",
     # si#344 C.3: a GENERATED product module imports it, to hold a command's test results.
     "manifest.results",
     # si#553: the same wrapper hands a body the names bound to a list port; a generated module imports it.
     "manifest.bound",
     # si#473 (Marco, 2026-10-16): every task class firn generates - the kernel's and, from `tasks.firnt`,
-    # a product's - imports `model.task.Task`, and each class with ports `model.artifactschema.Port`, so a
-    # product's generated code bakes both paths in and both are promised. `task` is also where a product's
-    # own task class (spec step 5) comes from. `artifactschema` stays GENERATED and rewritten whole by
+    # a product's - imports `model.work.Command`, and each class with ports `model.artifactschema.Port`, so a
+    # product's generated code bakes both paths in and both are promised. `work` is also where a product's
+    # own command class (spec step 5) comes from, and netctl's tests read a loaded manifest's tasks, which are its
+    # objects (si#400 4d). `artifactschema` stays GENERATED and rewritten whole by
     # `build model`: what is promised is its names (`Port` and the kinds' entry classes), not its text; a
-    # product still asks `artifactsection.is_a` which kinds refine which. Promoting `task` collided with the
+    # product still asks `artifactsection.is_a` which kinds refine which. Promoting it as `model.task` collided with the
     # body module `simplon.tasks.tasks` under `test_no_module_is_promised_under_a_task_body_s_name`; the
     # body module gave way and is `tasks.taskverbs` (Marco, 2026-10-17).
-    "model.task", "model.artifactschema",
+    "model.work", "model.artifactschema",
     "kernel.awake", "kernel.degraded", "kernel.filelock", "kernel.log", "kernel.plan", "kernel.product",
     "kernel.run", "kernel.steps", "kernel.verdict", "kernel.waits", "tasks.completiongen", "tasks.taskgen",
     "tasks.workflowgen", "ui.tui",

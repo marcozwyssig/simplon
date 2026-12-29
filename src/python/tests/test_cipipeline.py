@@ -10,7 +10,7 @@ import yaml
 
 from simplon.manifest import artifactsection, catalogue, context, load as manifest_mod
 from simplon.model import workflowschema
-from simplon.model.command import CiMatrix
+from simplon.model.work import CiMatrix
 from simplon.tasks import cipipeline, workflowgen
 from simplon.tasks import workflows as workflows_task
 
@@ -755,7 +755,7 @@ def test_a_malformed_generated_section_is_not_read_without_the_staleness_gate(se
 
 # --- a required parameter nothing binds (si#887) -----------------------------------------------------------
 
-#: `build:model-binary` cannot run without `image` and `bootstrap` (`TaskParam.required` in the catalogue).
+#: `build:model-binary` cannot run without `image` and `bootstrap` (`CommandParam.required` in the catalogue).
 _BINARY = """
         ci:
           build:
@@ -1083,7 +1083,7 @@ def test_the_model_carries_the_steps_and_no_conditions():
     (job,) = derivation.model.job
     assert job.key == cipipeline.JOB
     assert job.runner.kind is workflowschema.RUNNER_KINDS["github-ubuntu"]
-    assert [step.command for step in job.step] == [leaf.spec for leaf in derivation.selection.leaves]
+    assert [step.task for step in job.step] == [leaf.spec for leaf in derivation.selection.leaves]
     assert [t.event for t in derivation.model.trigger] == ["pull_request", "push_main", "dispatch"]
 
 
@@ -2383,7 +2383,7 @@ def test_timeout_is_a_step_limit_in_a_shared_job(tmp_path, monkeypatch):
     assert "timeout-minutes" not in one
     assert "timeout-minutes" not in push["jobs"]["ci"]
     lab_step = next(s for s in cipipeline.derive(_load(_TIMEOUT), {}).model.job[0].step
-                    if s.command is not None and s.command.ci.timeout_minutes)
+                    if s.task is not None and s.task.ci.timeout_minutes)
     assert lab_step.timeout_minutes == 95
 
 
@@ -2737,7 +2737,7 @@ def test_the_model_step_carries_the_params():
               pick: { task: pick, unattended: true, ci: { params: { mode: slow, target: { env: GITHUB_SHA } } } }
         """), catalogue=catalogue.load(), manifest_path="demo.yaml")
     (job,) = cipipeline.derive(loaded, {}).model.job
-    (step,) = [step for step in job.step if step.command is not None]
+    (step,) = [step for step in job.step if step.task is not None]
     assert step.params == (workflowschema.StepParam(param_name="mode", param_value="slow"),
                            workflowschema.StepParam(param_name="target", param_env="GITHUB_SHA"))
 
@@ -2986,7 +2986,7 @@ def test_a_routes_or_env_value_with_no_reading_is_refused(ci, match):
 
 def test_a_leaf_env_reads_scalars_as_github_does():
     loaded = _ci_leaf('{ env: { A: "35", B: 3, C: true } }')
-    assert loaded.commands["test"]["one"].ci.env == {"A": "35", "B": "3", "C": "true"}
+    assert loaded.tasks["test"]["one"].ci.env == {"A": "35", "B": "3", "C": "true"}
 
 
 def test_a_gate_member_with_routes_is_refused():
@@ -3050,7 +3050,7 @@ _ROUTE_CHAIN = """
 
 def test_routes_on_an_aggregate_load_into_its_matrix():
     loaded = _load(_CHAIN % ', ci: { routes: [venv, container], env: { K: "v" } }')
-    assert loaded.commands["build"]["chain"].ci == CiMatrix(routes=("venv", "container"), env={"K": "v"})
+    assert loaded.tasks["build"]["chain"].ci == CiMatrix(routes=("venv", "container"), env={"K": "v"})
 
 
 def test_an_aggregates_route_cells_run_its_members_on_the_product_machine(tmp_path, monkeypatch):

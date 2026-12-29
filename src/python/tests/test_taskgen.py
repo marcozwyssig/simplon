@@ -18,7 +18,7 @@ from click.testing import CliRunner
 from typer.main import get_command
 from typer.testing import CliRunner as TyperRunner
 
-from simplon.model import command
+from simplon.model import work
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.tasks import taskgen
 from simplon.manifest import load as manifest
@@ -1464,7 +1464,7 @@ def test_the_body_docstring_is_the_last_resort_when_neither_command_nor_task_dec
     # arrange: `load()` itself never produces a command with empty help (rule 3 requires one somewhere in
     # the chain), so this exercises `_docstring` directly - the shape a task nobody described would take
     # (netctl#1469 spec 3.7's third link) and the negative the two tests above cannot cover.
-    spec = command.TaskCommand(impl="simplon.test_impls:seed", help="")
+    spec = work.Task(impl="simplon.test_impls:seed", help="")
 
     def body():
         """A body's own docstring, used only when nothing else describes it."""
@@ -1953,8 +1953,8 @@ def test_a_with_value_with_no_literal_is_refused_rather_than_held_back():
     # arrange: a manifest defect, not a body still migrating
     import datetime
     m = _load(_MANIFEST)
-    spec = m.commands["lab"]["seed"]
-    m.commands["lab"]["seed"] = dataclasses.replace(spec, with_={"sites": datetime.date(2026, 1, 1)})
+    spec = m.tasks["lab"]["seed"]
+    m.tasks["lab"]["seed"] = dataclasses.replace(spec, with_={"sites": datetime.date(2026, 1, 1)})
 
     # act / assert
     with pytest.raises(ValueError, match=r"`lab seed`: .* cannot be written into generated source"):
@@ -2138,8 +2138,8 @@ def test_both_mechanisms_render_the_same_group_blurb(tmp_path):
 def _render_with_produces(produces):
     """The default manifest's one leaf, bound to produce `produces`, rendered."""
     m = _load()
-    spec = dataclasses.replace(m.commands["lab"]["seed"], produces=produces)
-    return taskgen.render(m._replace(commands={"lab": {"seed": spec}}), source="m.yaml", product="demo")
+    spec = dataclasses.replace(m.tasks["lab"]["seed"], produces=produces)
+    return taskgen.render(m._replace(tasks={"lab": {"seed": spec}}), source="m.yaml", product="demo")
 
 
 def test_a_command_that_produces_wraps_its_call_in_the_result_check():
@@ -2164,11 +2164,11 @@ def test_a_command_bound_to_evidence_reads_it_before_its_body_runs():
     from simplon.model.artifactschema import PORTS
 
     m = _load()
-    spec = dataclasses.replace(m.commands["lab"]["seed"], consumes={"evidence": ("checked",)},
+    spec = dataclasses.replace(m.tasks["lab"]["seed"], consumes={"evidence": ("checked",)},
                                ports=PORTS["release:image"])
 
     # act
-    text = taskgen.render(m._replace(commands={"lab": {"seed": spec}}), source="m.yaml", product="demo")
+    text = taskgen.render(m._replace(tasks={"lab": {"seed": spec}}), source="m.yaml", product="demo")
 
     # assert
     assert "_results.guarded(('checked',), lambda: _rc(" in text
@@ -2180,11 +2180,11 @@ def test_a_command_with_a_bound_list_port_runs_its_call_within_the_bound_names()
     from simplon.model.artifactschema import Port
 
     m = _load()
-    spec = dataclasses.replace(m.commands["lab"]["seed"], consumes={"files": ("a", "b")},
+    spec = dataclasses.replace(m.tasks["lab"]["seed"], consumes={"files": ("a", "b")},
                                ports=(Port("files", "input", "file", "", ()),))
 
     # act
-    text = taskgen.render(m._replace(commands={"lab": {"seed": spec}}), source="m.yaml", product="demo")
+    text = taskgen.render(m._replace(tasks={"lab": {"seed": spec}}), source="m.yaml", product="demo")
 
     # assert
     assert "_bound.within({'files': ('a', 'b')}, lambda: _rc(" in text

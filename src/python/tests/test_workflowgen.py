@@ -2467,7 +2467,7 @@ def test_a_bool_parameter_renders_as_the_flag_the_cli_reads(value, rendered):
 
     # arrange
     loaded = manifest_mod.load(_FLAG, catalogue=catalogue_mod.load())
-    spec = loaded.commands["test"]["aim"]
+    spec = loaded.tasks["test"]["aim"]
     app = typer.Typer(add_completion=False)
     app.command("leaf")(cli._bound(manifest_mod.resolve_impl(spec), spec, where="argv"))
 
@@ -2496,13 +2496,13 @@ def test_false_for_a_flag_that_defaults_to_true_is_refused_rather_than_dropped()
     default; `true` still renders the flag."""
     import types
 
-    from simplon.model.command import ParamPresentation, TaskCommand
+    from simplon.model.work import ParamPresentation, Task
 
     # arrange: the real catalogue coordinate, so the real body's signature decides
-    entry = catalogue_mod.load().tasks["test:image"]
-    spec = TaskCommand(impl=entry["impl"], task="test:image",
+    entry = catalogue_mod.load().commands["test:image"]
+    spec = Task(impl=entry["impl"], command="test:image",
                        params={k: ParamPresentation(**(v or {})) for k, v in entry["params"].items()})
-    placed = types.SimpleNamespace(commands={"test": {"image": spec}})
+    placed = types.SimpleNamespace(tasks={"test": {"image": spec}})
 
     # act / assert
     with pytest.raises(ValueError) as refused:
@@ -2534,7 +2534,7 @@ def test_a_bool_parameter_says_false_the_way_the_cli_reads_it(impl, value, rende
 
     # arrange
     loaded = manifest_mod.load(_FLAG.replace("aim_with_a_flag", impl), catalogue=catalogue_mod.load())
-    spec = loaded.commands["test"]["aim"]
+    spec = loaded.tasks["test"]["aim"]
     app = typer.Typer(add_completion=False)
     app.command("leaf")(cli._bound(manifest_mod.resolve_impl(spec), spec, where="argv"))
 
@@ -2609,12 +2609,12 @@ def _cli_reads_positionally(spec) -> dict[str, bool]:
 
 def _catalogue_leaves():
     """Every catalogue coordinate that declares `params:`, as the leaf a product placing it would get."""
-    from simplon.model.command import ParamPresentation, TaskCommand
+    from simplon.model.work import ParamPresentation, Task
 
-    for coordinate, entry in sorted(catalogue_mod.load().tasks.items()):
+    for coordinate, entry in sorted(catalogue_mod.load().commands.items()):
         if entry.get("params"):
-            yield coordinate, TaskCommand(
-                impl=entry["impl"], task=coordinate,
+            yield coordinate, Task(
+                impl=entry["impl"], command=coordinate,
                 params={k: ParamPresentation(**(v or {})) for k, v in entry["params"].items()})
 
 
@@ -2630,12 +2630,12 @@ def test_every_catalogue_parameter_renders_the_way_the_cli_reads_it(coordinate, 
     import types
 
     from simplon.manifest import signatures
-    from simplon.model import task
+    from simplon.model import work
 
-    placed = types.SimpleNamespace(commands={"g": {"leaf": spec}})
+    placed = types.SimpleNamespace(tasks={"g": {"leaf": spec}})
     reads = _cli_reads_positionally(spec)
     # si#789: a bool is a flag, handed `true` rather than a value
-    flags = {p.name for p in signatures.bindable(task.body_of(spec, where="sweep"))
+    flags = {p.name for p in signatures.bindable(work.body_of(spec, where="sweep"))
              if signatures.annotation(p) == "bool"}
     for key in spec.params:
         value = "true" if key in flags else "x"
@@ -2647,7 +2647,7 @@ def test_every_catalogue_parameter_renders_the_way_the_cli_reads_it(coordinate, 
 
 def test_the_synthetic_body_renders_the_way_the_cli_reads_it():
     loaded = manifest_mod.load(_POSITIONAL_AND_OPTION, catalogue=catalogue_mod.load())
-    spec = loaded.commands["test"]["aim"]
+    spec = loaded.tasks["test"]["aim"]
     reads = _cli_reads_positionally(spec)
 
     assert reads == {"target": True, "mode": False}
@@ -2671,7 +2671,7 @@ def test_a_positional_value_that_looks_like_an_option_still_reaches_the_position
 
     # arrange
     loaded = manifest_mod.load(_POSITIONAL_AND_OPTION, catalogue=catalogue_mod.load())
-    spec = loaded.commands["test"]["aim"]
+    spec = loaded.tasks["test"]["aim"]
     app = typer.Typer(add_completion=False)
     app.command("leaf")(cli._bound(manifest_mod.resolve_impl(spec), spec, where="argv"))
 
@@ -2851,7 +2851,7 @@ def test_a_value_that_is_not_a_scalar_or_a_variable_name_is_refused(kernel_manif
             job_env=_JOB_ENV))
 
 
-# --- si#490, si#862: the dispatch release, derived from the ReleaseCommand ----------------------------------
+# --- si#490, si#862: the dispatch release, derived from the ReleaseTask ----------------------------------
 
 def _release_derived(extra: str = "") -> "workflowgen.Workflow":
     """si#862: the release workflow as `cipipeline.workflows` hands it to the renderer, derived through the model,
@@ -2931,7 +2931,7 @@ def test_the_derived_release_job_has_the_default_time_limit_not_githubs():
 
 
 def test_timeout_minutes_on_the_release_aggregate_renders_onto_the_derived_job():
-    """si#720, si#862: the key is the product's, on the ReleaseCommand; it reaches the derived job and not the
+    """si#720, si#862: the key is the product's, on the ReleaseTask; it reaches the derived job and not the
     workflow."""
     doc = yaml.safe_load(_release_text(_release_ci("{ timeout_minutes: 45 }")))
     assert doc["jobs"]["release"]["timeout-minutes"] == 45
@@ -2945,7 +2945,7 @@ def test_a_product_job_may_stand_beside_the_release():
 
 def test_a_workflow_without_release_is_not_given_the_release_trigger():
     """si#787 gave a jobs-only workflow without `on:` a trigger; it is not the release's dispatch with a
-    version, which only the ReleaseCommand derives."""
+    version, which only the ReleaseTask derives."""
     # Arrange / Act
     parsed = workflowgen.parse(_section("""
         workflows:
@@ -3203,7 +3203,7 @@ def test_the_check_runs_before_the_cut():
 
 def test_without_the_check_first_the_cut_still_comes_first(monkeypatch):
     """The lift is of `release:check` only, not of whatever member happens to come first. Since si#862 the load
-    holds every ReleaseCommand to start with the check (`ports._check_release_first`), so the rule is switched
+    holds every ReleaseTask to start with the check (`ports._check_release_first`), so the rule is switched
     off here to reach the derivation's own branch."""
     # arrange
     from simplon.manifest import ports

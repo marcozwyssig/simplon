@@ -268,7 +268,7 @@ def test_the_same_coordinate_under_its_own_group_loads():
     mf = manifest_mod.load(text, catalogue=catalogue)
 
     # assert
-    assert mf.commands["build"]["image"].impl == "simplon.tasks.image:build"
+    assert mf.tasks["build"]["image"].impl == "simplon.tasks.image:build"
 
 
 # --- the two axes, which the rule exists to keep -------------------------------------------------------
@@ -363,7 +363,7 @@ def _placements(text: str) -> dict:
     tree = treeform.tree_from_areas(data, phases)
     merged = treeform.merge(catalogue.groups, tree,
                             product_tasks=dict(data.get("tasks") or {}),
-                            catalogue_tasks=catalogue.tasks, locked=True)
+                            catalogue_tasks=catalogue.commands, locked=True)
     return treeform.lower(treeform.elide_transparent(merged)[0])[1]
 
 
@@ -392,7 +392,7 @@ def test_this_repositorys_own_manifest_still_loads_with_the_rule_on_the_load_pat
     mf = manifest_mod.load(text, catalogue=catalogue_mod.load())
 
     # assert: the two-axis case is the one to name - a family coordinate filed under `build`
-    assert mf.commands["build"]["site"].impl
+    assert mf.tasks["build"]["site"].impl
 
 
 #: agile-cockpit's placements, reproduced here because the manifest itself lives in another repository
@@ -460,8 +460,8 @@ def test_the_agile_cockpit_manifest_still_loads_with_the_rule_on_the_load_path()
     mf = manifest_mod.load(AGILE_COCKPIT, catalogue=catalogue_mod.load())
 
     # assert
-    assert mf.commands["build"]["build"].impl
-    assert mf.commands["release"]["image"].impl
+    assert mf.tasks["build"]["build"].impl
+    assert mf.tasks["release"]["image"].impl
 
 
 # --- the website quotes the refusal, so the website is held to it --------------------------------------

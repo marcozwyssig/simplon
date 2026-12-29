@@ -1,6 +1,6 @@
 """si#861: `ci: { gate: { paths, label }, env }` on an aggregate (si#1018 moved `env:` beside `gate:`) under `ci build` or `ci test`.
 
-The gate is read into `AggregateCommand.ci`, a `CiMatrix` whose `gate` is a `CiGate` (si#1021); its members run in a
+The gate is read into `AggregateTask.ci`, a `CiMatrix` whose `gate` is a `CiGate` (si#1021); its members run in a
 workflow file of their own.
 Each refusal here is a diagnosis except the gate on a leaf, which is an expression rule (census).
 """
@@ -15,7 +15,7 @@ import pytest
 
 from simplon.manifest import catalogue
 from simplon.manifest import load as manifest
-from simplon.model.command import AggregateCommand, CiGate, CiMatrix, CiRunner
+from simplon.model.work import AggregateTask, CiGate, CiMatrix, CiRunner
 
 import ownmanifest
 from conftest import ROOT
@@ -33,7 +33,7 @@ def _loaded(ci: str, placement: str = "ci:\n  test:\n    commands:\n      lab: {
 
 def _gate(ci: str):
     """The aggregate's `ci:`, a `CiMatrix` holding the gate and, beside it, `cadence:`, `timeout_minutes:`, `env:`."""
-    return _loaded(ci).commands["test"]["all"].ci
+    return _loaded(ci).tasks["test"]["all"].ci
 
 
 def test_gate_reads_paths_label_env():
@@ -54,8 +54,8 @@ def test_gate_env_scalars_are_strings_as_github_reads_them():
 
 
 def test_an_aggregate_without_a_gate_has_none():
-    command = _loaded("hidden: false").commands["test"]["all"]
-    assert isinstance(command, AggregateCommand) and command.ci is None
+    command = _loaded("hidden: false").tasks["test"]["all"]
+    assert isinstance(command, AggregateTask) and command.ci is None
 
 
 def test_gate_on_a_leaf_is_refused_and_names_the_wrapping_form():
@@ -229,7 +229,7 @@ def test_an_env_value_with_an_expression_points_at_the_secrets_module():
 def test_the_kernels_own_catalogue_and_manifest_declare_no_gate():
     loaded = ownmanifest.loaded()
     assert all(getattr(command, "gate", None) is None
-               for group in loaded.commands.values() for command in group.values())
+               for group in loaded.tasks.values() for command in group.values())
 
 
 def test_an_unquoted_float_env_value_is_refused_and_says_quote_it():
@@ -1214,10 +1214,10 @@ def test_before_all_alone_runs_first_only():
 
 
 def test_before_all_reads_false_when_unwritten_and_the_file_is_as_before():
-    from simplon.model.command import TaskCommand
+    from simplon.model.work import Task
     loaded = manifest.load(_lab_text(), catalogue=catalogue.load(), manifest_path="netctl.yaml")
-    down = loaded.commands["deploy"]["down"]
-    assert isinstance(down, TaskCommand) and down.before_all is False
+    down = loaded.tasks["deploy"]["down"]
+    assert isinstance(down, Task) and down.before_all is False
     assert _lab_rendered() == _GOLDEN.read_text(encoding="utf-8")
 
 
@@ -1305,10 +1305,10 @@ def test_no_member_waits_for_an_advisory_leaf_in_a_stop_on_failure_aggregate():
 
 
 def test_advisory_reads_false_when_unwritten_and_the_file_is_as_before():
-    from simplon.model.command import TaskCommand
+    from simplon.model.work import Task
     loaded = manifest.load(_lab_text(), catalogue=catalogue.load(), manifest_path="netctl.yaml")
-    leaf = loaded.commands["test"]["acceptance-dataplane"]
-    assert isinstance(leaf, TaskCommand) and leaf.advisory is False
+    leaf = loaded.tasks["test"]["acceptance-dataplane"]
+    assert isinstance(leaf, Task) and leaf.advisory is False
     assert _lab_rendered() == _GOLDEN.read_text(encoding="utf-8")
 
 

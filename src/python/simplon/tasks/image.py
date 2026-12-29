@@ -130,7 +130,7 @@ from typing import Any
 
 from simplon.manifest import artifactsection, context, outputs, ports
 from simplon.model import artifactschema
-from simplon.model.command import TaskCommand
+from simplon.model.work import Task
 from simplon.manifest import results as results_mod
 from simplon.adapters import docker, github, githubpackages, hostpath, labinstance, nexusclient, pins, systempackages
 from simplon.kernel import limits, log, secrets
@@ -518,8 +518,8 @@ def _outdated(cfg: Image, root: Path) -> list[str]:
     manifest = context.current().manifest()
     lines = []
     for name, path in cfg.files:
-        makers = [manifest.commands[group][command] for group, command in ports.producers(manifest, name)]
-        if any(isinstance(spec, TaskCommand) and spec.task == firnaggregate.TASK for spec in makers):
+        makers = [manifest.tasks[group][command] for group, command in ports.producers(manifest, name)]
+        if any(isinstance(spec, Task) and spec.command == firnaggregate.TASK for spec in makers):
             why = firnaggregate.stale(name, root)
             if why:
                 lines.append(f"contexts: {name} - {path}: {why}; {run_first(name, firnaggregate.TASK)}")
@@ -557,9 +557,9 @@ def run_platforms(name: str, declared: Sequence[str]) -> dict[str, list[tuple[st
     declared one"). A new image key would be a second source for what these commands already say.
     Reopens when a product runs an emulated image outside `test:image`."""
     out: dict[str, list[tuple[str, str]]] = {}
-    for group, members in context.current().manifest().commands.items():
+    for group, members in context.current().manifest().tasks.items():
         for command, spec in members.items():
-            if not (isinstance(spec, TaskCommand) and spec.task == "test:image"
+            if not (isinstance(spec, Task) and spec.command == "test:image"
                     and name in spec.consumes.get("image", ())):
                 continue
             pinned = str(spec.with_.get("platform") or "")

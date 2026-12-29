@@ -4,7 +4,7 @@ AAA; the name states the behaviour under test.
 """
 from pathlib import Path
 
-from simplon.model.command import CiRunner, ReleaseCommand
+from simplon.model.work import CiRunner, ReleaseTask
 import pytest
 
 from simplon.manifest import catalogue, load as manifest, runners
@@ -60,7 +60,7 @@ def test_a_release_aggregate_names_its_bundle():
 
     # assert
     spec = loaded.spec_for("release", "all")
-    assert isinstance(spec, ReleaseCommand) and spec.release == "app-release"   # si#400 4d
+    assert isinstance(spec, ReleaseTask) and spec.release == "app-release"   # si#400 4d
 
 
 def test_an_aggregate_outside_ci_release_naming_an_output_is_refused():
@@ -116,7 +116,7 @@ def test_the_kernels_own_release_aggregate_loads():
 
     # assert
     spec = loaded.spec_for("release", "all")
-    assert isinstance(spec, ReleaseCommand) and spec.release == "kernel-release"   # si#400 4d
+    assert isinstance(spec, ReleaseTask) and spec.release == "kernel-release"   # si#400 4d
     assert loaded.plan_for("all", group="release")[-1] == "tag"
 
 
@@ -241,7 +241,7 @@ def test_an_aggregate_may_name_a_github_release_as_its_bundle():
 
     # assert
     spec = loaded.spec_for("release", "all")
-    assert isinstance(spec, ReleaseCommand) and spec.release == "app-gh"
+    assert isinstance(spec, ReleaseTask) and spec.release == "app-gh"
 
 
 BOTH = GH + ("      all: { depends_on: [check, notes, publish, tag, gh-publish], help: 'h', stop_on_failure: true, "
@@ -321,7 +321,7 @@ def test_the_check_first_is_accepted():
 
 def test_a_release_aggregate_no_workflow_names_is_held_to_the_check_too():
     """si#862: the rule used to bind only the aggregate a `workflows: <key>: release:` named; that key is retired,
-    and a ReleaseCommand derives release.yml with no entry at all."""
+    and a ReleaseTask derives release.yml with no entry at all."""
     with pytest.raises(ValueError, match="a dispatch release is checked before anything is cut"):
         _load(_dispatched("notes, publish, tag"))
 
@@ -381,7 +381,7 @@ def test_a_bad_release_ci_value_gets_the_existing_readers_message(written, messa
 # --- si#1181: a release cannot be folded into the tag's own command word (si#1126) -------------------------
 # A leaf that plans runs its own task LAST, and only a command without `task:` names the release bundle. Both are
 # refused at load with the two-word form as the way out, where the fold used to load and fail at run time (the tag
-# after `release:github-publish`) or lose release.yml (the port refusal, or no ReleaseCommand at all).
+# after `release:github-publish`) or lose release.yml (the port refusal, or no ReleaseTask at all).
 
 def _fold(deps: str, extra: str = "", head: str = GH) -> str:
     return head + (f"      fold: {{ task: \"release:tag\", consumes: {{ release-notes: app-notes }}, depends_on: [{deps}], "
@@ -409,7 +409,7 @@ def test_a_leaf_that_plans_its_tag_after_a_github_publish_is_refused():
 
 
 def test_an_aggregate_without_a_bundle_planning_its_tag_after_a_github_publish_is_refused():
-    # arrange: no `produces:`, so no ReleaseCommand - the order fails at run time all the same
+    # arrange: no `produces:`, so no ReleaseTask - the order fails at run time all the same
     text = GH + "      chain: { depends_on: [check, notes, publish, gh-publish, tag], passes: [tag], help: 'h' }\n"
 
     # act / assert
@@ -465,7 +465,7 @@ def test_an_image_file_that_does_not_read_the_handed_tag_from_the_registry_loads
 
 
 def test_an_aggregate_passing_the_tag_is_held_to_the_order_too():
-    # arrange: no bundle, so no ReleaseCommand - `passes: [tag]` hands the tag all the same
+    # arrange: no bundle, so no ReleaseTask - `passes: [tag]` hands the tag all the same
     text = FILE.replace("__PIN__", "") + "      chain: { depends_on: [bin, publish], passes: [tag], help: 'h' }\n"
 
     # act / assert

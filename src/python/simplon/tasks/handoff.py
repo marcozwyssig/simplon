@@ -54,7 +54,7 @@ from simplon.model import artifactschema
 
 if TYPE_CHECKING:
     from simplon.manifest.artifactsection import Declared
-    from simplon.model.command import TaskCommand
+    from simplon.model.work import Task
 
 
 class Run(NamedTuple):
@@ -66,7 +66,7 @@ class Run(NamedTuple):
     producers, each for its platforms, so what two of them make are the parts of one artifact."""
 
     job: str
-    steps: "tuple[tuple[tuple[str, TaskCommand], ...], ...]"
+    steps: "tuple[tuple[tuple[str, Task], ...], ...]"
     matrix: bool = False
     needs: tuple[str, ...] = ()
     condition: str = ""
@@ -92,15 +92,15 @@ def _bound(sides: Mapping[str, tuple[str, ...]]) -> tuple[str, ...]:
     return tuple(artifact for names in sides.values() for artifact in names)
 
 
-def _verified(spec: "TaskCommand") -> set[str]:
+def _verified(spec: "Task") -> set[str]:
     """The artifacts `spec` consumes on a port whose body holds them against the evidence it consumes
     (`artifactschema.VERIFIED_AGAINST_EVIDENCE`, the single source rule 6 widens on): only such a port may carry
     an image across a job boundary (si#789, Marco's rule-6 ruling)."""
     return {artifact for port, names in spec.consumes.items() for artifact in names
-            if (spec.task, port) in artifactschema.VERIFIED_AGAINST_EVIDENCE}
+            if (spec.command, port) in artifactschema.VERIFIED_AGAINST_EVIDENCE}
 
 
-def _carrier(spec: "TaskCommand", artifact: str, path: str, job: str, maker: str, test: str, pinned: str = "") -> str:
+def _carrier(spec: "Task", artifact: str, path: str, job: str, maker: str, test: str, pinned: str = "") -> str:
     """The way out a pathless artifact has when `spec`'s task reads a port that verifies against the evidence
     (si#997): the artifact on that port, written beside it by `maker`, the build of `artifact` the evidence's
     producer `test` saw - the last one in `job` before `test` ("" when `job` produces none of the evidence, which
@@ -109,8 +109,8 @@ def _carrier(spec: "TaskCommand", artifact: str, path: str, job: str, maker: str
     task with no such port, where running producer and consumer in one job is the only way out. `pinned` is the
     platform `maker`'s `with:` pins (si#1094, firn's `build builder`): such a build writes no archive, so the way
     out moves the pin to `ci: { params: }` first."""
-    ports = [port for port in artifactschema.PORTS.get(spec.task, ())
-             if (spec.task, port.name) in artifactschema.VERIFIED_AGAINST_EVIDENCE]
+    ports = [port for port in artifactschema.PORTS.get(spec.command, ())
+             if (spec.command, port.name) in artifactschema.VERIFIED_AGAINST_EVIDENCE]
     if not ports:
         return ""
     bound = " or ".join(f"`{port.name}:`" for port in ports)
@@ -129,32 +129,32 @@ def _carrier(spec: "TaskCommand", artifact: str, path: str, job: str, maker: str
 _At = tuple[int, int, str]
 
 
-def _evidence(spec: "TaskCommand") -> list[str]:
+def _evidence(spec: "Task") -> list[str]:
     """The test results `spec` consumes: the artifacts on its input ports that accept `test-result`."""
-    ports = {port.name for port in artifactschema.PORTS.get(spec.task, ())
+    ports = {port.name for port in artifactschema.PORTS.get(spec.command, ())
              if port.direction == "input" and port.accepts == "test-result"}
     return [artifact for port, names in spec.consumes.items() if port in ports for artifact in names]
 
 
-def published(specs: Iterable["TaskCommand"]) -> set[str]:
+def published(specs: Iterable["Task"]) -> set[str]:
     """si#1321: the artifacts of which a release needs one copy: what a publishing command consumes, and the test results
     anything reads as evidence. Made again in a second job, the copy that was tested need not be the one that goes out."""
     return {name for spec in specs for name in (_bound(spec.consumes) if spec.publishes else _evidence(spec))}
 
 
-def _pinned(spec: "TaskCommand | None", artifacts: Mapping[str, "Declared"]) -> str:
+def _pinned(spec: "Task | None", artifacts: Mapping[str, "Declared"]) -> str:
     """The platform a `build:image` command's `with:` pins, "" for none (si#1094): such a build writes no archive -
     unless it is the one platform the image declares, which narrows nothing ("" too)."""
-    if spec is None or spec.task != "build:image":
+    if spec is None or spec.command != "build:image":
         return ""
     pinned = str(spec.with_.get("platform") or "")
     images = [artifacts[name] for name in spec.produces.get("image", ()) if name in artifacts]
     return "" if pinned and images and images[0].platforms == (pinned,) else pinned
 
 
-def _refuse_untested_archive(where: str, path: str, spec: "TaskCommand", artifact: str, source: str,
+def _refuse_untested_archive(where: str, path: str, spec: "Task", artifact: str, source: str,
                              made: Mapping[tuple[str, str], list[_At]], artifacts: Mapping[str, "Declared"],
-                             specs: Mapping[str, "TaskCommand"]) -> None:
+                             specs: Mapping[str, "Task"]) -> None:
     """Refuse `artifact` (no `path:`) crossing from `source` to `path` unless it crosses as an archive holding the
     build that was tested (si#1004, Marco's exact rule): for every evidence `spec` consumes that `source` produces,
     the last build of `artifact` before the evidence's last producer must be the last producer of an archive `spec`

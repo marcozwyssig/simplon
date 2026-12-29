@@ -13,7 +13,7 @@ templates = ["src/firn/templates"]
 # (si#1021).
 [target.simplon]
 path = "src/python/simplon"
-templates = ["Catalogue", "ArtifactSchema", "Tasks", "TaskKeys", "WorkflowSchema", "AutoMerge", "Command", "Writer", "LayoutTemplate"]
+templates = ["Catalogue", "ArtifactSchema", "Tasks", "TaskKeys", "WorkflowSchema", "AutoMerge", "Work", "Writer", "LayoutTemplate"]
 
 # The kinds reference page of the website and the layout's. simplon's architecture is a project of its own, src/firn.toml.
 [target.site]

@@ -213,7 +213,7 @@ def test_the_card_for_the_phases_chapter_claims_no_empty_rib():
 
     # act
     empty = {group for group in treeform.platform_groups(cat.groups)
-             if not any(coordinate.startswith(f"{group}:") for coordinate in cat.tasks)}
+             if not any(coordinate.startswith(f"{group}:") for coordinate in cat.commands)}
 
     # assert
     assert empty == set()

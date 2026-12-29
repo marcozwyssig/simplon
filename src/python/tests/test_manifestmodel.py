@@ -17,8 +17,8 @@ import yaml
 import ownmanifest
 import realmanifests
 from simplon.manifest import catalogue, manifestmodel
-from simplon.model.task import mangle
-from simplon.model import command
+from simplon.model.work import mangle
+from simplon.model import work
 from simplon.manifest.environments import matrix_section
 from simplon.manifest import load as manifest_mod
 from simplon.tasks.migrate import migrate_text
@@ -166,7 +166,7 @@ def test_the_release_aggregate_is_exported_with_its_bundle_inside():
     text = _own()
     command = text.split("task all typeOf simplon.pipeline.ReleaseTask {", 1)[1]
 
-    # assert: the bundle is composed in its aggregate (ReleaseCommand.release), and nowhere else - firn would
+    # assert: the bundle is composed in its aggregate (ReleaseTask.release), and nowhere else - firn would
     # otherwise hold two resources for one manifest entry
     assert command.lstrip().startswith('key = "all"')
     bundle = _block(command, "release a_kernel_release typeOf simplon.vocabulary.Release {")
@@ -286,8 +286,8 @@ def test_the_guard_holds_the_owner_not_the_property():
 def test_a_member_that_resolves_nowhere_is_refused():
     # arrange: load() cannot produce this, so the manifest is edited after it
     mf = _load()
-    spec = dataclasses.replace(mf.commands["build"]["all"], depends_on=("nowhere",))
-    mf = mf._replace(commands={**mf.commands, "build": {**mf.commands["build"], "all": spec}})
+    spec = dataclasses.replace(mf.tasks["build"]["all"], depends_on=("nowhere",))
+    mf = mf._replace(tasks={**mf.tasks, "build": {**mf.tasks["build"], "all": spec}})
 
     # act / assert
     with pytest.raises(manifestmodel.ModelExportError, match="'nowhere'"):
@@ -377,7 +377,7 @@ def _placed_product_tasks(mf: manifest_mod.Manifest) -> set[str]:
     # the hosted release runner (si#491 dry runs 39111627509, 39112044199) it did, as UnboundLocalError;
     # it never reproduced on ghr-8 or in a container, so the name is changed rather than the cause chased.
     specs = [mf.spec_for(group, name) for group, members in mf.groups.items() for name in members]
-    return {s.task for s in specs if isinstance(s, command.TaskCommand) and s.task not in BODIES}
+    return {s.command for s in specs if isinstance(s, work.Task) and s.command not in BODIES}
 
 
 def _count(out: str, pattern: str) -> int:
@@ -417,9 +417,9 @@ def test_the_export_drops_nothing(name):
     assert placed or name == "demo"
     assert _count(out, r"commands \w+") == len(placed)
     assert _values(out, "produces") == sum(
-        len(names) for s in specs if isinstance(s, command.TaskCommand) for names in s.produces.values())
+        len(names) for s in specs if isinstance(s, work.Task) for names in s.produces.values())
     assert _values(out, "consumes") == sum(
-        len(names) for s in specs if isinstance(s, command.TaskCommand) for names in s.consumes.values())
+        len(names) for s in specs if isinstance(s, work.Task) for names in s.consumes.values())
     assert _count(out, r"artifacts \w+") == len(document.get("artifacts") or {})
     # since si#1021 a kernel section is written as its own class, `section_class` of its key
     sections = {manifestmodel.section_class(key) for key in manifestmodel.KERNEL_SECTIONS}

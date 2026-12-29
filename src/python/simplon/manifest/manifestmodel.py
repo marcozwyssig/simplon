@@ -20,7 +20,7 @@ already did (`t_`), so no two sections can meet by construction:
     s_  a kernel section                  d_  a section only the product reads
 
 An `artifacts:` entry a release aggregate names is the one `a_` child the Product does not own: that
-aggregate composes it (`ReleaseCommand.release`, si#344 C.3; an entry no aggregate names stays the
+aggregate composes it (`ReleaseTask.release`, si#344 C.3; an entry no aggregate names stays the
 Product's, si#486), and a kind refining
 `test-result` is exported as a `TestResult`, whose `about` the M2 derives.
 
@@ -39,12 +39,12 @@ What is NOT exported, said so that "drops nothing" stays true of the rest:
     export holds `prod-a` and not `prod`.
   - `cd: estates:` and an environment's `estate:` (si#883) - the estate is opaque to the kernel until it is
     modelled in firn (M3), so the model holds no estate yet.
-  - a `tasks:` entry no command places - one Task per task a command USES (plan rule 2), so a task the
-    product offers and never places (si#53) is invisible until parts B/C need it. A Task is keyed by the
-    name a command's `task:` gives, as a CatalogueTask is by its coordinate, and not by its impl: two
-    tasks on one body may declare different ports, and keyed by impl the second's were dropped (si#420).
-  - a Task for a command on a catalogue task (`artifactschema.BODIES`, every one since si#400 4a): the command
-    references `simplon.catalogue.<task>` instead, the one source of its body and ports (si#344 C.2).
+  - a command of the product's own that no task runs - one ProductCommand per command a task USES (plan rule 2), so
+    one the product offers and never places (si#53) is invisible until parts B/C need it. A ProductCommand is keyed
+    by the name a task gives, as a Command is by its coordinate, and not by its impl: two commands on one body may
+    declare different ports, and keyed by impl the second's were dropped (si#420).
+  - a ProductCommand for a task on one of simplon's commands (`artifactschema.BODIES`, every one since si#400 4a):
+    the task references `simplon.catalogue.<command>` instead, the one source of its body and ports (si#344 C.2).
 `cd: default:` IS exported, as `Product.default` - the name as written, not a reference to one of
 `Product.environments`, because a loadable manifest may name none (simplon's own: `default: dev`, no
 matrix); whether it names a real one stays `environments.parse_data`'s verdict at run time.
@@ -64,10 +64,9 @@ from collections.abc import Mapping
 from simplon.model.artifactschema import BODIES
 from simplon.manifest import yamlwords
 from simplon.manifest.environments import matrix_section
-from simplon.model.command import AggregateCommand, ReleaseCommand, TaskCommand
+from simplon.model.work import AggregateTask, ReleaseTask, Task, mangle
 from simplon.manifest.load import Manifest
 from simplon.manifest.modelschema import KINDS
-from simplon.model.task import mangle
 
 #: The top-level sections the kernel reads - exactly `test_refusal_census.sections_read()`, typed once
 #: (`src/firn/` and `firn.toml` are no part of the `simplon` package, so `manifest.firn` is not something it can read at
@@ -208,12 +207,12 @@ class _Export:
     def command(self, group: str, name: str) -> list[str]:
         spec = self.manifest.spec_for(group, name)
         body = [f"key = {_q(name)}"]
-        if isinstance(spec, AggregateCommand):
+        if isinstance(spec, AggregateTask):
             body += self.depends_on(group, name, spec.depends_on)
             kind = "AggregateTask"
-            if isinstance(spec, ReleaseCommand):
+            if isinstance(spec, ReleaseTask):
                 bundle = spec.release
-                # A release aggregate COMPOSES its bundle (ReleaseCommand.release, spec C.4), so the bundle
+                # A release aggregate COMPOSES its bundle (ReleaseTask.release, spec C.4), so the bundle
                 # is not among the Product's artifacts (`artifacts` skips it) and its path is
                 # <this command>.a_<bundle>, not {self.root}.a_<bundle>. Nothing references a bundle in
                 # C.3; the first command that consumes one has to name that composed path.
@@ -221,15 +220,15 @@ class _Export:
                 body += _block(f"release a_{mangle(bundle)} typeOf {self.kind(bundle)}",
                                self.artifact_fields(bundle))
         else:
-            assert isinstance(spec, TaskCommand), spec  # the loader builds no third kind
-            if spec.task in BODIES:
+            assert isinstance(spec, Task), spec  # the loader builds no third kind
+            if spec.command in BODIES:
                 # a catalogue task: since si#400 4a the model carries all of them, ported or not, so it is
                 # referenced and never re-declared (si#344 C.2)
-                body.append(f"command = simplon.catalogue.{mangle(spec.task)}")
+                body.append(f"command = simplon.catalogue.{mangle(spec.command)}")
             else:
-                if spec.task not in self.tasks:
-                    self.tasks[spec.task] = (self.names(spec.task, "t_"), spec.impl, spec.ports)
-                body.append(f"command = {self.root}.{self.tasks[spec.task][0]}")
+                if spec.command not in self.tasks:
+                    self.tasks[spec.command] = (self.names(spec.command, "t_"), spec.impl, spec.ports)
+                body.append(f"command = {self.root}.{self.tasks[spec.command][0]}")
             for key, side in (("produces", spec.produces), ("consumes", spec.consumes)):
                 body += [f"{key} = {self.root}.a_{mangle(artifact)}" for names in side.values() for artifact in names]
             body += self.depends_on(group, name, spec.depends_on)    # si#1126: a leaf that plans
@@ -314,8 +313,8 @@ class _Export:
         # aggregate names is the Product's like any other: si#486 measured the skip keyed on the KIND
         # dropping it from the model without a word - a `github-release` a leaf produces, and a plain
         # `release` declared ahead of the aggregate that will name it.
-        composed = {spec.release for members in self.manifest.commands.values()
-                    for spec in members.values() if isinstance(spec, ReleaseCommand)}
+        composed = {spec.release for members in self.manifest.tasks.values()
+                    for spec in members.values() if isinstance(spec, ReleaseTask)}
         for entry in entries:
             kind = self.kind(str(entry))
             if entry in composed:

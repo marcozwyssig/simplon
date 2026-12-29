@@ -38,7 +38,7 @@ from simplon.manifest import yamlwords
 from simplon.manifest.catalogue import Catalogue
 from simplon.manifest.manifestmodel import KERNEL_SECTIONS, ModelExportError
 from simplon.manifest.modelschema import KINDS, RECORDS, SECTIONS, Field
-from simplon.model.task import mangle
+from simplon.model.work import mangle
 
 Path = tuple[str | int, ...]
 
@@ -695,7 +695,7 @@ def export(text: str, document: Mapping[str, object], catalogue: Catalogue) -> E
 
     ModelExportError when the document holds something the model cannot say, or when a comment was lost on the way: the
     count is taken from both texts, not from what this module believes it wrote."""
-    export_ = _Export(document, frozenset(catalogue.tasks), frozenset(_placed_words(catalogue.groups)))
+    export_ = _Export(document, frozenset(catalogue.commands), frozenset(_placed_words(catalogue.groups)))
     root = export_.top()
     comments = yaml_comments(text)
     render = _Render(root, _placed(comments, _entries(yaml.compose(text, Loader=yaml.SafeLoader))))

@@ -509,7 +509,7 @@ _DECLARED_JOB = """workflows:
     (lambda text: text + "workflows:\n  release: { exception: ours, path: .github/workflows/release.yml }\n",
      "`workflows: release:` is an `exception:` without jobs, so the kernel derives no release.yml"),
     (lambda text: text.replace("produces: { release: app-release },", ""),
-     "this manifest declares no ReleaseCommand"),
+     "this manifest declares no ReleaseTask"),
 ], ids=["planned", "declared", "unattended-false", "handwritten", "no-release"])
 def test_a_promotion_limit_where_no_promotion_job_is_derived_is_refused(change, why):
     """The key shapes only a derived promotion job. Where none is derived for the command, it would shape nothing

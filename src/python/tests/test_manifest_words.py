@@ -2,14 +2,19 @@
 
 They are about to change places, and a reader left on the old word would not fail: `data.get("tasks")` on a document
 that says something else under that key answers a mapping, or None, and both read as "nothing there". So no module
-writes one of the words itself unless it is named here with what it means there instead."""
+writes one of the words itself unless it is named here with what it means there instead.
+
+The names of the classes changed with the words, and the second half holds that none of the old ones is left."""
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import simplon
 from simplon.manifest import yamlwords
+
+import sitepages
 
 KERNEL = Path(simplon.__file__).resolve().parent
 WORDS = {yamlwords.BODIES, yamlwords.MEMBERS, yamlwords.RUNS}
@@ -19,10 +24,8 @@ NOT_THE_KEY = {
     "cli/library.py": "the word a person types for a command group",
     "cli/surface.py": "the package `simplon.tasks`",
     "manifest/deliverymodel.py": "the shape of a field in the firn model, and the prefix of a generated name",
-    "manifest/launcherenv.py": "an attribute of a loaded command",
     "manifest/load.py": "an attribute of the loaded catalogue",
     "manifest/modelschema.py": "generated: the firn model's own names beside the keys the writer prints",
-    "manifest/ports.py": "an attribute of a loaded command",
     "manifest/treeform.py": "the field of the resolved spec the loader validates, which no manifest writes",
     "tasks/cliref.py": "an attribute of a click group, and of the loaded catalogue",
     "tasks/hostnative.py": "a field of the report a host run writes",
@@ -75,3 +78,41 @@ def test_no_module_named_here_asks_a_mapping_for_one_of_the_words():
 def test_the_walk_sees_a_reader_that_writes_the_word_itself(tmp_path):
     (tmp_path / "reader.py").write_text('def bodies(data):\n    return data.get("tasks")\n')
     assert _writers(tmp_path) == {"reader.py": [2]}
+
+
+#: The class names si#1422 took away. `Task` and `Command` are not among them: both are still there and mean the other
+#: thing, which no search for a name can tell. The old MODULES can be told, and importing one is held in test_surface.
+OLD_NAMES = re.compile(r"\b(?:CatalogueTask|ProductTask|TaskParam|TaskPermission|TaskCommand|AggregateCommand|"
+                       r"ReleaseCommand|CatalogueCommand|CommandEnv|task_class|simplon\.model\.(?:task|command))\b")
+
+#: The files that say an old name because they tell a reader what it is called now, and the page of past releases.
+SAYS_AN_OLD_NAME = {
+    "src/python/simplon/kernel/moved.py", "src/python/simplon/model/work.py", "src/python/tests/test_surface.py",
+    "src/python/tests/test_manifest_words.py", "src/python/tests/test_surfacediff.py",
+    "src/site/content/with-what/surface.md", "src/site/content/when/releases.md",
+}
+
+
+def _files_with_an_old_name(root: Path) -> set[str]:
+    """The model, the templates, the code firn writes, the code people write, the tests and the site. Not
+    `src/markdown`, whose plans are of their day, and not the frozen manifests."""
+    found = set()
+    for folder, kinds in (("src/firn", (".firn", ".firnt", ".toml")), ("src/python/simplon", (".py", ".firnt", ".j2", ".yaml")),
+                          ("src/python/tests", (".py", ".firn")), ("src/site/content", (".md",))):
+        for path in (root / folder).rglob("*"):
+            name = path.relative_to(root).as_posix()
+            if path.suffix in kinds and "/fixtures/" not in name and OLD_NAMES.search(path.read_text(encoding="utf-8")):
+                found.add(name)
+    return found
+
+
+def test_the_old_class_names_are_gone():
+    found = _files_with_an_old_name(sitepages.ROOT)
+    assert found == SAYS_AN_OLD_NAME, (
+        f"an old name (si#1422): {sorted(found - SAYS_AN_OLD_NAME)}; says none any more: {sorted(SAYS_AN_OLD_NAME - found)}")
+
+
+def test_an_old_class_name_in_a_template_is_found(tmp_path):
+    (tmp_path / "src/firn/templates").mkdir(parents=True)
+    (tmp_path / "src/firn/templates/own.firnt").write_text("for t : `simplon.pipeline.CatalogueTask` {\n")
+    assert _files_with_an_old_name(tmp_path) == {"src/firn/templates/own.firnt"}

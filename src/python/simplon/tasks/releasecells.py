@@ -1,6 +1,6 @@
 """A release per platform, derived into release.yml (si#1286, Marco 2026-12-23).
 
-THE SHAPE. A ReleaseCommand (`releasepipeline`) cuts one tag and publishes from one job. A product whose artifact is
+THE SHAPE. A ReleaseTask (`releasepipeline`) cuts one tag and publishes from one job. A product whose artifact is
 native to its platform and whose version is computed by its own build has neither: each platform builds, tests and
 publishes its own files, under a tag nobody knows before the build. So an aggregate under `ci release` with
 `ci: { platforms: [...] }` is the release's CELLS: one job per platform that runs the aggregate's members in plan order,
@@ -33,8 +33,8 @@ from typing import NamedTuple
 from simplon.adapters.github import CI_EVENTS, CI_WORKFLOW
 from simplon.manifest import artifactsection, runners, signatures, sources
 from simplon.manifest.load import Manifest, release_commands
-from simplon.model import task, workflowschema
-from simplon.model.command import AggregateCommand, CiMatrix, TaskCommand
+from simplon.model import work, workflowschema
+from simplon.model.work import AggregateTask, CiMatrix, Task
 from simplon.tasks import asset, cipipeline, releasepipeline, workflowgen
 
 PLAN_JOB = "plan"
@@ -77,7 +77,7 @@ class Planned(NamedTuple):
 
     words: str
     ci: CiMatrix
-    leaves: tuple[tuple[str, TaskCommand], ...]
+    leaves: tuple[tuple[str, Task], ...]
 
     @property
     def key(self) -> str:
@@ -87,10 +87,10 @@ class Planned(NamedTuple):
 def _aggregates(manifest: Manifest, key: str) -> list[Planned]:
     """The aggregates under `ci release` whose `ci:` writes `key` (`platforms` or `cells`), in manifest order."""
     return [Planned(words, spec.ci, workflowgen._leaves(manifest, workflowgen.Step(command=words), f"`{words}`"))
-            for group, members in manifest.commands.items()
+            for group, members in manifest.tasks.items()
             if group.split(".", 1)[0] == releasepipeline.RELEASE_PHASE and manifest.area_of(group) == "ci"
             for name, spec in members.items() for words in (cipipeline._words(group, name),)
-            if isinstance(spec, AggregateCommand) and isinstance(spec.ci, CiMatrix) and getattr(spec.ci, key)]
+            if isinstance(spec, AggregateTask) and isinstance(spec.ci, CiMatrix) and getattr(spec.ci, key)]
 
 
 def declared(manifest: Manifest) -> tuple[Planned, tuple[Planned, ...]] | None:
@@ -126,7 +126,7 @@ def _refuse_a_second_release(cells: Sequence[Planned], commands: Sequence[str]) 
     """Two releases in one manifest, EXPRESSION rules both (si#1286): each would work by itself, and each derives
     release.yml, whose name is fixed (`releasepipeline._the_release`). Measured before it shipped: no reachable
     manifest declares `ci: platforms:` under `ci release` at all, so none declares it twice or beside a
-    ReleaseCommand. Reopens when a product publishes one part per platform and another under one version."""
+    ReleaseTask. Reopens when a product publishes one part per platform and another under one version."""
     if cells and commands:
         raise ValueError(
             f"'{cells[0].words}' declares `ci: platforms:`, a release per platform (si#1286), and '{commands[0]}' is a "
@@ -151,19 +151,19 @@ def _refuse_a_member_that_cannot_run(planned: Planned) -> None:
                 f"and a member that is skipped would release past it; declare `unattended: true` or take it out of "
                 f"'{planned.words}'")
         # Both readings of "required": the model's (`unbound_required`), and the body's signature, where a `tag` is said.
-        signed = [param.name for param in signatures.bindable(task.body_of(leaf, where=f"{planned.words}, '{words}'"))
+        signed = [param.name for param in signatures.bindable(work.body_of(leaf, where=f"{planned.words}, '{words}'"))
                   if param.required and param.name not in leaf.with_]
         missing = dict.fromkeys((*cipipeline.unbound_required(cipipeline.Leaf(words, leaf), leaf.with_), *signed))
         if missing:
             raise ValueError(
-                f"'{planned.words}': '{words}' runs `{leaf.task}`, which cannot run without "
+                f"'{planned.words}': '{words}' runs `{leaf.command}`, which cannot run without "
                 f"{', '.join(f'`{name}`' for name in missing)}, and a release per platform is started with no version "
                 f"to hand it (si#1286) - bind it with `with:`, or take '{words}' out of '{planned.words}'")
 
 
-def _the_products_own(leaf: TaskCommand) -> bool:
+def _the_products_own(leaf: Task) -> bool:
     """Whether what `leaf` runs is the product's: its own task, or its own line in a toolchain image."""
-    return ":" not in leaf.task or leaf.task == "toolchain:run"
+    return ":" not in leaf.command or leaf.command == "toolchain:run"
 
 
 def _refuse_an_unsaid_publish(planned: Planned) -> None:
@@ -175,16 +175,16 @@ def _refuse_an_unsaid_publish(planned: Planned) -> None:
             continue
         handed = f"`token: {leaf.token}`" if leaf.token else f"`env: pass:` ({', '.join(leaf.env_pass)})"
         raise ValueError(
-            f"'{planned.words}': '{words}' runs `{leaf.task}`, which is handed {handed} and does not say whether it "
+            f"'{planned.words}': '{words}' runs `{leaf.command}`, which is handed {handed} and does not say whether it "
             f"publishes, so whether a dry run may run it is not known (si#1286) - write `publishes: false` on it if it "
             f"only reads, or `publishes: true` if it publishes, and a dry run skips it")
 
 
-def _entry_of(leaf: TaskCommand, data: Mapping[str, object]) -> tuple[str, Mapping[str, object]] | None:
+def _entry_of(leaf: Task, data: Mapping[str, object]) -> tuple[str, Mapping[str, object]] | None:
     """Where a publishing leaf's entry stands, `<section>.<name>`, and the entry; None for a leaf that names none."""
-    section, entries = ((asset.SECTION, data.get("assets")) if leaf.task == asset.COORDINATE else
+    section, entries = ((asset.SECTION, data.get("assets")) if leaf.command == asset.COORDINATE else
                         (artifactsection.SECTION, data.get("artifacts")))
-    port = {"release:artifact": "directory", "release:library": "directory", "release:image": "image"}.get(leaf.task, "")
+    port = {"release:artifact": "directory", "release:library": "directory", "release:image": "image"}.get(leaf.command, "")
     name = str(next(iter(leaf.consumes.get(port, ())), leaf.with_.get("name", "")))
     entry = entries.get(name) if isinstance(entries, Mapping) else None
     return (f"{section}.{name}", entry) if isinstance(entry, Mapping) else None
@@ -194,7 +194,7 @@ def _refuse_a_tag_nobody_says(planned: Planned, data: Mapping[str, object]) -> N
     """si#1286: a publishing member whose entry has neither `tag:` nor `tag_from:`, and whose command binds none. A
     DIAGNOSIS: this release hands no version, so the step would be red on the real run and skipped on the dry one."""
     for words, leaf in planned.leaves:
-        found = _entry_of(leaf, data) if leaf.task in _ENTRY_TAGGED and not leaf.with_.get("tag") else None
+        found = _entry_of(leaf, data) if leaf.command in _ENTRY_TAGGED and not leaf.with_.get("tag") else None
         if found is not None and not found[1].get("tag") and not found[1].get("tag_from"):
             raise ValueError(
                 f"'{planned.words}': '{words}' publishes `{found[0]}`, which declares neither `tag:` nor `tag_from:`, and "
@@ -214,7 +214,7 @@ def _refuse_one_path_for_several(planned: Planned, release: Planned, data: Mappi
         for name in (name for names in leaf.consumes.values() for name in names):
             if name in made and not _the_products_own(leaf) and name in declared_ones and declared_ones[name].path:
                 raise ValueError(
-                    f"'{planned.words}': '{words}' runs `{leaf.task}` on '{name}', and takes it from several cells "
+                    f"'{planned.words}': '{words}' runs `{leaf.command}` on '{name}', and takes it from several cells "
                     f"({', '.join(planned.ci.cells)}): it reads `{declared_ones[name].path}`, and each cell's lies under "
                     f"{workflowgen.CELLS_DIRECTORY}/<cell>/ (si#1286) - let a command of yours make one of them first, "
                     f"under an artifact of its own, or name one cell")
@@ -320,7 +320,7 @@ def _steps(planned: Planned, data: Mapping[str, object]) -> list[workflowschema.
     return out
 
 
-def _tag_read(step: workflowschema.Step, leaf: TaskCommand,
+def _tag_read(step: workflowschema.Step, leaf: Task,
               data: Mapping[str, object]) -> tuple[workflowschema.Step, ...]:
     """On a dry run, in the place of a publishing `step` whose entry says `tag_from:`: the tag it would read is there."""
     found = _entry_of(leaf, data) if leaf.publishes and not leaf.with_.get("tag") else None
@@ -443,10 +443,10 @@ def _left(manifest: Manifest, planned: Sequence[Planned]) -> str:
     """The note naming each publishing command of `ci release` no derived job runs, "" for none: such a command publishes
     nothing here, and nothing else would say so."""
     run = {words for each in planned for words, _ in each.leaves}
-    left = [words for group, members in manifest.commands.items()
+    left = [words for group, members in manifest.tasks.items()
             if group.split(".", 1)[0] == releasepipeline.RELEASE_PHASE and manifest.area_of(group) == "ci"
             for name, spec in members.items() for words in (cipipeline._words(group, name),)
-            if isinstance(spec, TaskCommand) and spec.publishes and words not in run]
+            if isinstance(spec, Task) and spec.publishes and words not in run]
     return LEFT_NOTE.format(words=", ".join(f"`{words}`" for words in left)) if left else ""
 
 

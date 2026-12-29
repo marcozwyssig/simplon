@@ -19,7 +19,7 @@ from simplon.manifest import load as manifest
 from simplon.manifest import signatures
 from simplon.manifest import treeform
 from simplon.manifest import yamlkeys
-from simplon.model import task
+from simplon.model import work
 import ownmanifest
 from conftest import ROOT
 
@@ -62,7 +62,7 @@ def test_a_moved_body_keeps_the_coordinate_stable():
                                                "simplon.test_impls:nullary"))
 
     # act / assert
-    assert set(before.tasks) == set(after.tasks)
+    assert set(before.commands) == set(after.commands)
     assert before.resolve("vcs:commit")["impl"] != after.resolve("vcs:commit")["impl"]
 
 
@@ -105,7 +105,7 @@ def test_a_catalogue_task_without_an_impl_names_its_generated_class():
     text = 'tasks:\n  vcs:commit: { help: "Commit." }\n'
 
     # act
-    impl = catalogue.loads(text).tasks["vcs:commit"]["impl"]
+    impl = catalogue.loads(text).commands["vcs:commit"]["impl"]
 
     # assert
     assert impl == "simplon.tasks.vcs_commit:VcsCommit"
@@ -522,8 +522,8 @@ ci:
 
     # assert: it loads, the placed task runs the product's body, and the offer simply is not a command
     assert loaded.groups == {"git": ("commit",)}
-    assert loaded.commands["git"]["commit"].impl == "simplon.test_impls:nullary"
-    assert "push" not in loaded.commands["git"]
+    assert loaded.tasks["git"]["commit"].impl == "simplon.test_impls:nullary"
+    assert "push" not in loaded.tasks["git"]
 
 
 # --- the catalogue owns the tree's SHAPE (netctl#1444, spec step 7) -------------------------------------
@@ -566,7 +566,7 @@ ci:
     mf = manifest.load(text, catalogue=catalogue.loads(_SHAPED))
 
     # assert
-    assert mf.tree["build"].commands == ("compile",)
+    assert mf.tree["build"].tasks == ("compile",)
     assert mf.groups["build"] == ("compile",)
 
 
@@ -657,7 +657,7 @@ ci:
     mf = manifest.load(text, catalogue=catalogue.loads(_SHAPED))
 
     # assert
-    assert mf.tree["build"].commands == ("something-only-this-product-has",)
+    assert mf.tree["build"].tasks == ("something-only-this-product-has",)
 
 
 def test_a_nested_group_the_catalogue_declares_is_reachable_by_its_dotted_path():
@@ -679,7 +679,7 @@ support:
     mf = manifest.load(text, catalogue=catalogue.loads(_SHAPED))
 
     # assert
-    assert mf.tree["support"].groups["git"].commands == ("push",)
+    assert mf.tree["support"].groups["git"].tasks == ("push",)
 
 
 def test_without_a_catalogue_taxonomy_a_product_still_owns_its_own_tree():
@@ -924,7 +924,7 @@ def test_every_catalogue_task_says_whether_a_machine_may_run_it_unwatched():
     """
     cat = catalogue.load()
 
-    silent = sorted(name for name, spec in cat.tasks.items() if spec.get("unattended") is None)
+    silent = sorted(name for name, spec in cat.commands.items() if spec.get("unattended") is None)
 
     assert not silent, (f"these catalogue tasks do not say whether a pipeline may run them with nobody "
                         f"watching: {', '.join(silent)}. Declare `unattended:` on each - true if it "
@@ -946,7 +946,7 @@ def test_the_catalogue_tasks_that_need_a_person_are_the_walk_and_the_dev_servers
     """
     cat = catalogue.load()
 
-    attended = sorted(name for name, spec in cat.tasks.items() if spec.get("unattended") is False)
+    attended = sorted(name for name, spec in cat.commands.items() if spec.get("unattended") is False)
 
     assert attended == ["deploy:dev-servers", "test:walk"]
 
@@ -977,9 +977,9 @@ def test_every_catalogue_param_names_a_body_parameter_and_every_body_parameter_h
     cat = catalogue.load()
     unknown, missing = {}, {}
 
-    for coordinate, spec in cat.tasks.items():
+    for coordinate, spec in cat.commands.items():
         # The class's `run`, as the CLI resolves it: `impl` names a Task class, whose own signature is empty.
-        body = task.task_class(spec["impl"], coordinate, where=coordinate)().run
+        body = work.command_class(spec["impl"], coordinate, where=coordinate)().run
         takes = {param.name for param in signatures.bindable(body)}
         own, placed = set(spec.get("params") or {}), _placed_params(cat.groups, coordinate)
         if stray := own.union(*placed) - takes:
@@ -1057,4 +1057,4 @@ def test_a_group_only_text_through_loads_still_loads_with_no_tasks():
     text = "kinds:\n  artifact: {}\n"
 
     # act / assert
-    assert catalogue.loads(text).tasks == {}
+    assert catalogue.loads(text).commands == {}

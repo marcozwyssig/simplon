@@ -318,7 +318,7 @@ def test_ci_does_not_regenerate_before_the_staleness_gate():
 
     assert ran == []
     assert "build model" not in _ci_steps()
-    assert not _loaded().commands["build"]["model"].ci.skip
+    assert not _loaded().tasks["build"]["model"].ci.skip
     assert _flat(f"`build model` - {MODEL_LEFT_OUT}") in _flat(_committed_text("ci.yml"))
 
 
@@ -352,7 +352,7 @@ def test_the_command_this_repository_never_puts_in_ci_is_the_one_the_catalogue_m
     made years before it existed agree, and they were arrived at independently."""
     loaded = _loaded()
 
-    assert loaded.commands["test"]["walk"].unattended is False
+    assert loaded.tasks["test"]["walk"].unattended is False
     assert "test walk" not in _ci_steps()
 
 
@@ -464,7 +464,7 @@ def test_simplon_without_its_ci_entry_derives_every_leaf_report_last():
     expected = [leaf.words for leaf in selection.leaves if not leaf.spec.after_all]
     # The manifest's own order, walked here rather than read off `select`, so a sort that reshuffles what no
     # port forces turns this red too: no leaf of this manifest consumes from a later one, so the two agree.
-    walked = [f"{group.replace('.', ' ')} {name}" for group, members in manifest.commands.items()
+    walked = [f"{group.replace('.', ' ')} {name}" for group, members in manifest.tasks.items()
               for name in members]
     ordered = set(expected)
     in_manifest_order = [words for words in walked if words in ordered]

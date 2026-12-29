@@ -460,8 +460,8 @@ TaskBase typeOf firn.core.Class extends simplon.pipeline.Keyed {
 // --- what a command's `ci:` says (si#1021) ------------------------------------------------------------------
 //
 // One class per kind of command that may write `ci:`, each a CiSection, and one per mapping nested in it. A
-// property's name IS the manifest's key, and templates/command.firnt generates the dataclasses of
-// simplon/model/command.py from these classes, a field per property. A Composition of CiParam or CiEnv entries
+// property's name IS the manifest's key, and templates/work.firnt generates the dataclasses of
+// simplon/model/work.py from these classes, a field per property. A Composition of CiParam or CiEnv entries
 // is a mapping there, its entry's name the key (`Mapping[str, str | EnvValue]`, `Mapping[str, str]`).
 CiSection typeOf firn.core.Class extends simplon.pipeline.Keyed {
   modifier = firn.core.InheritanceModifier.Abstract
@@ -820,7 +820,7 @@ Task typeOf firn.core.Class extends simplon.pipeline.TaskBase {
 
 // `depends_on` (#895) names the commands an aggregate plans; until si#1021 the model called it `member`, and a
 // property is now the manifest's key. The four flags shape how the plan runs (`AggregateTask` in
-// simplon/model/command.py says how).
+// simplon/model/work.py says how).
 AggregateTask typeOf firn.core.Class extends simplon.pipeline.TaskBase {
   // 0..N since si#1219: a plan whose members the manifest spells in another form than the writer's is an `entry`.
   // The loader refuses a command that plans nothing.

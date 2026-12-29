@@ -570,7 +570,7 @@ def test_an_artifact_that_covers_what_the_consuming_job_runs_does_not_cross():
     # arrange
     text = TEXT.replace("path: build/left", "path: build")
     loaded = manifest.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
-    build = loaded.commands["build"]
+    build = loaded.tasks["build"]
     runs = [handoff.Run("one", ((("build left", build["left"]),),)), handoff.Run("two", ((("build right", build["right"]),),))]
 
     # act / assert

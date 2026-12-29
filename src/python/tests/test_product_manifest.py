@@ -16,7 +16,7 @@ neither the page nor the built site is committed.
 The manifest is loaded through the real loader with the real catalogue - the same path the CLI takes -
 so a section this file asserts on is a section the running product actually has. AAA throughout.
 """
-from simplon.model.command import AggregateCommand
+from simplon.model.work import AggregateTask
 import shutil
 import subprocess
 
@@ -118,7 +118,7 @@ def test_the_reference_is_written_where_hugo_reads_it(product):
     declared = site_task.declared(ownmanifest.document())
 
     # Act
-    pinned = product.commands["build"]["reference"].with_
+    pinned = product.tasks["build"]["reference"].with_
 
     # Assert
     assert str(pinned["output"]).startswith(f"{declared.source}/content/")
@@ -132,7 +132,7 @@ def test_the_reference_output_is_pinned_off_the_command_line(product):
     A `reference` that still took a positional path would fail as a step while working by hand.
     """
     # Arrange / Act
-    spec = product.commands["build"]["reference"]
+    spec = product.tasks["build"]["reference"]
 
     # Assert
     assert "output" in spec.with_
@@ -160,17 +160,17 @@ def test_the_docs_aggregate_carries_no_body_of_its_own(product):
     still load, still run, and quietly stop planning anything.
     """
     # Arrange / Act
-    spec = product.commands["build"][DOCS_AGGREGATE]
+    spec = product.tasks["build"][DOCS_AGGREGATE]
 
     # Assert
-    assert isinstance(spec, AggregateCommand)   # runs no body of its own (si#400 4d)
+    assert isinstance(spec, AggregateTask)   # runs no body of its own (si#400 4d)
     assert spec.depends_on == EXPECTED_PLAN
 
 
 def test_both_documentation_commands_are_real_commands(product):
     """The two leaves exist under the names the aggregate plans, and each resolves to a kernel task."""
     # Arrange / Act
-    members = product.commands["build"]
+    members = product.tasks["build"]
 
     # Assert
     # since si#400 4c a coordinate's impl names its generated class
@@ -191,7 +191,7 @@ def test_the_generated_half_of_the_site_is_not_committed(product):
     import yaml
     data = ownmanifest.document()
     declared = site_task.declared(data)
-    paths = [f"{declared.output}/index.html", str(product.commands["build"]["reference"].with_["output"])]
+    paths = [f"{declared.output}/index.html", str(product.tasks["build"]["reference"].with_["output"])]
 
     # Act
     verdicts = [subprocess.run(["git", "check-ignore", "-q", path], cwd=ROOT).returncode

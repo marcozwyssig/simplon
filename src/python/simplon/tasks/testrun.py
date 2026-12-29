@@ -102,14 +102,13 @@ from typing import Any, Callable
 import typer
 
 from simplon.manifest import context, launcherenv, layout, outputs, signatures
-from simplon.model import task
+from simplon.model import work
 from simplon.kernel import log, verdict
 from simplon.adapters import pyvenv
 from simplon.tasks import allure, runreport
 from simplon.tasks import binary as compiled
 from simplon.kernel.awake import keep_awake
-from simplon.model.command import TaskCommand
-from simplon.model.task import resolve_ref
+from simplon.model.work import Task, resolve_ref
 from simplon.kernel.run import run
 from simplon.kernel.verdict import GateVerdict, RunVerdict, Verdict
 
@@ -674,14 +673,14 @@ def _command(path: str, where: str) -> Callable[[], int]:
     half in a loader that cannot see it.
     """
     where = f"'{SECTION}.{where}'"
-    commands = context.current().manifest().commands
+    commands = context.current().manifest().tasks
     group, _, name = path.strip().partition(" ")
     spec = commands.get(group, {}).get(name.strip())
     if spec is None:
         known = ", ".join(sorted(f"{g} {n}" for g, members in commands.items() for n in members))
         raise ValueError(f"{where}: '{path}' is not a command in this product's tree "
                          f"(declared: {known or 'none'})")
-    if not isinstance(spec, TaskCommand):
+    if not isinstance(spec, Task):
         raise ValueError(f"{where}: '{path}' plans other commands and runs no body of its own, so there "
                          f"is no single rc for a gate to report - name one of the commands it plans")
     if spec.depends_on:
@@ -690,7 +689,7 @@ def _command(path: str, where: str) -> Callable[[], int]:
         raise ValueError(f"{where}: '{path}' plans {', '.join(spec.depends_on)} before its own task, and a gate "
                          f"calls a body in this process without its plan - name one of the commands it plans, "
                          f"or the command alone that runs its task")
-    body = task.body_of(spec, where=f"{where} ('{path}')")
+    body = work.body_of(spec, where=f"{where} ('{path}')")
     pinned = dict(spec.with_ or {})
     if _runs_gates(body):
         raise ValueError(f"{where}: '{path}' is the command that RUNS the gates, so a gate naming it "

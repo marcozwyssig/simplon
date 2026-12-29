@@ -635,19 +635,19 @@ without it would run, unchecked, so a product loses a way to say something that 
 reached only simplon's own manifest, the one reachable manifest that then declared the dispatch flow, and
 simplon adopted the check in the same change. It binds the kernel's release as it binds a product's. It used to
 hold only the aggregate a `workflows: <key>: release:` named; since si#862 that key is retired and every
-ReleaseCommand derives release.yml by itself, so the rule holds every one. Re-measured over the reachable
+ReleaseTask derives release.yml by itself, so the rule holds every one. Re-measured over the reachable
 manifests before the change: simplon's and firn's declare one, and both start with the check.
 
-si#862 derives release.yml from the ReleaseCommand, and added one expression rule: **two release aggregates are
+si#862 derives release.yml from the ReleaseTask, and added one expression rule: **two release aggregates are
 refused**, because each would derive release.yml. Both used to load and run from a terminal. Measured first,
 no reachable manifest declares two; it reopens when a product needs two dispatch releases. It binds the
 kernel's own `ci release all` with the product's. The two si#490 expression rules beside the release, a second
-`on:` and its own `concurrency:`, moved with the release to the ReleaseCommand and are unchanged. **Diagnoses:**
+`on:` and its own `concurrency:`, moved with the release to the ReleaseTask and are unchanged. **Diagnoses:**
 the retired `workflows:` keys `release:`, `emulates:` and `timeout_minutes:`, and a workflow-level machine
-beside the release, each named with its new place on the ReleaseCommand's `ci:`, since nothing reads them any
-more; a ReleaseCommand `ci:` key where `workflows: release:` declines the file (then `handwritten:`, since si#864 an
+beside the release, each named with its new place on the ReleaseTask's `ci:`, since nothing reads them any
+more; a ReleaseTask `ci:` key where `workflows: release:` declines the file (then `handwritten:`, since si#864 an
 `exception:` without jobs), which would shape nothing; a
-`workflows: release:` with no `jobs:` and no ReleaseCommand, a workflow with no job.
+`workflows: release:` with no `jobs:` and no ReleaseTask, a workflow with no job.
 Its `website: { pages: release, by: }` switch, which derives the `docs` and `pages` jobs, added diagnoses only:
 a `pages:` value other than `release` (cleon's per-push deploy is the trigger that would add a second), `pages:`
 without `by:` or `by:` without `pages:`, a `by:` that is not `<group> <name>`, the switch where no release.yml is

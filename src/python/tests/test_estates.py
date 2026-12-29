@@ -300,8 +300,8 @@ def test_the_flag_after_an_env_first_group_is_taken_off_the_line_and_exported(mo
 
 
 def test_the_flag_after_a_nested_env_first_group_is_taken_too(monkeypatch, tmp_path):
-    tree = {"deploy": TaxonomyNode(name="deploy", commands=("up",), env_first=True,
-                                   groups={"rescue": TaxonomyNode(name="rescue", commands=("now",))})}
+    tree = {"deploy": TaxonomyNode(name="deploy", tasks=("up",), env_first=True,
+                                   groups={"rescue": TaxonomyNode(name="rescue", tasks=("now",))})}
     ctx = _register(monkeypatch, tmp_path, _cd())
     _file(tmp_path, "estates/lab.yml")
     argv = ["sample", "deploy", "rescue", "--estate", "lab", "now"]

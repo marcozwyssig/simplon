@@ -3,7 +3,7 @@ generated starter manifest validates through the real delivery loader, the file 
 substitution are exact) and the file-writing (every file lands, the shim is executable, an existing tree is
 not clobbered). No Typer, no product deps; AAA throughout, incl. negative cases.
 """
-from simplon.model.command import AggregateCommand
+from simplon.model.work import AggregateTask
 import os
 import re
 import subprocess
@@ -78,12 +78,12 @@ def test_generated_manifest_validates_through_the_delivery_loader():
     # assert: ALL FIVE phases of the loop plus support, each holding at least one command (si#33) - the
     # corset a newcomer is meant to see on day one, not two ribs of it. `support git`/`support tasks`
     # come from the catalogue with no line in the scaffold at all.
-    assert set(mf.commands) >= {"build", "test", "release", "deploy", "monitor", "support"}
+    assert set(mf.tasks) >= {"build", "test", "release", "deploy", "monitor", "support"}
     assert mf.groups["build"] == ("build",)
     assert mf.groups["test"] == ("check",)
     assert mf.groups["release"] == ("tag",)
     assert mf.groups["monitor"] == ("status",)
-    assert set(mf.commands["deploy"]) == {"up", "down", "all"}
+    assert set(mf.tasks["deploy"]) == {"up", "down", "all"}
     assert mf.spec_for("deploy", "all").depends_on == ("build", "up")
 
 
@@ -100,7 +100,7 @@ def test_generated_manifest_impls_reference_the_kernels_placeholders():
     assert mf.spec_for("deploy", "up").impl == "simplon.cli.placeholder:up"
     assert mf.spec_for("deploy", "down").impl == "simplon.cli.placeholder:down"
     assert mf.spec_for("monitor", "status").impl == "simplon.cli.placeholder:status"
-    assert isinstance(mf.spec_for("deploy", "all"), AggregateCommand)   # runs no body (si#400 4d)
+    assert isinstance(mf.spec_for("deploy", "all"), AggregateTask)   # runs no body (si#400 4d)
     assert mf.spec_for("release", "tag").impl == "simplon.tasks.release_tag:ReleaseTag"   # its class (si#400 4c)
 
 
@@ -435,8 +435,8 @@ def test_the_scaffolded_pin_is_a_plain_release_whatever_this_kernel_calls_itself
 def test_scaffolded_manifest_declares_no_dead_aggregate():
     # arrange
     mf = _load_scaffold()
-    aggregates = {name: spec for members in mf.commands.values()
-                  for name, spec in members.items() if isinstance(spec, AggregateCommand)}
+    aggregates = {name: spec for members in mf.tasks.values()
+                  for name, spec in members.items() if isinstance(spec, AggregateTask)}
 
     # assert: the starter declares a live aggregate and its plan expands to real leaves
     assert aggregates, "starter should exercise the aggregate feature"
@@ -686,7 +686,7 @@ def test_every_support_command_the_scaffold_names_exists_in_the_scaffolded_produ
     # assert: each is a command under `support`, or a subgroup of it
     assert named, "the scaffold names no support command, so this test checks nothing"
     missing = {word for word in named
-               if word not in mf.commands["support"] and f"support.{word}" not in mf.commands}
+               if word not in mf.tasks["support"] and f"support.{word}" not in mf.tasks}
     assert not missing, f"the scaffold names `support {sorted(missing)}`, which a scaffolded product does not have"
 
 
@@ -746,4 +746,4 @@ def test_a_freshly_rendered_manifest_places_support_layout():
     loaded = manifest_mod.load(bootstrap.render("demo")["demo.yaml"], catalogue=catalogue_mod.load())
 
     # assert
-    assert loaded.commands["support"]["layout"].task == "support:layout"
+    assert loaded.tasks["support"]["layout"].command == "support:layout"

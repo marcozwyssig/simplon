@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from simplon.manifest import catalogue as catalogue_mod
-from simplon.model import command
+from simplon.model import work
 from simplon.manifest import load as manifest_mod
 
 import ownmanifest
@@ -277,17 +277,17 @@ def generated_pages() -> frozenset[Path]:
     what "exempt it" would never have said.
     """
     catalogue = catalogue_mod.load()
-    missing = [task for task in GENERATING_TASKS if task not in catalogue.tasks]
+    missing = [task for task in GENERATING_TASKS if task not in catalogue.commands]
     if missing:
         raise ValueError(f"the catalogue carries no {missing}, so no generated page could be "
                          f"identified from the manifest")
-    impls = {catalogue.tasks[task]["impl"] for task in GENERATING_TASKS}
+    impls = {catalogue.commands[task]["impl"] for task in GENERATING_TASKS}
     parsed = manifest_mod.load(ownmanifest.TEXT, catalogue=catalogue)
     found: set[Path] = set()
-    for members in parsed.commands.values():
+    for members in parsed.tasks.values():
         for spec in members.values():
             output = (spec.with_.get(REFERENCE_OUTPUT)
-                      if isinstance(spec, command.TaskCommand) and spec.impl in impls else None)
+                      if isinstance(spec, work.Task) and spec.impl in impls else None)
             if isinstance(output, str) and output:
                 page = (ROOT / output).resolve()
                 if page.is_relative_to(CONTENT.resolve()):

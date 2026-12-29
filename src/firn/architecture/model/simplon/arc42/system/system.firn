@@ -521,8 +521,8 @@ kernel_code typeOf ComponentCode {
 model_code typeOf ComponentCode {
   component = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.model
   layer = 1
-  module m_model_command typeOf Module {
-    path = "model.command"
+  module m_model_work typeOf Module {
+    path = "model.work"
   }
   module m_model_artifactschema typeOf Module {
     path = "model.artifactschema"
@@ -538,9 +538,6 @@ model_code typeOf ComponentCode {
   }
   module m_model_carrierspec typeOf Module {
     path = "model.carrierspec"
-  }
-  module m_model_task typeOf Module {
-    path = "model.task"
   }
 }
 

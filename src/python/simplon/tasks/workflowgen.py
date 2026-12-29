@@ -73,9 +73,9 @@ from typing import NamedTuple, cast
 import yaml
 
 from simplon.manifest import artifactsection, context, launcherenv, results, runners, signatures, sources, treeform
-from simplon.model import task, workflowschema
+from simplon.model import work, workflowschema
 from simplon.adapters import disk, docker, estates, pins
-from simplon.model.command import EnvValue, TaskCommand, param_value
+from simplon.model.work import EnvValue, Task, param_value
 from simplon.manifest.load import Manifest
 from simplon.tasks import buildcopy, cachehandoff, handoff, takeover
 
@@ -139,7 +139,7 @@ EMULATES_KEY = "emulates"
 #: The name the minted token reaches its leaf in, written once where the launcher derives it (si#1184).
 APP_TOKEN_ENV = launcherenv.APP_TOKEN
 
-#: si#720: the derived release job's time limit, set by `ci: { timeout_minutes: }` on the ReleaseCommand
+#: si#720: the derived release job's time limit, set by `ci: { timeout_minutes: }` on the ReleaseTask
 #: (si#862). GitHub has no workflow-level limit and a product job named `release` is refused, so without
 #: this key a hung release holds its runner for GitHub's default of 360 minutes. The default is measured,
 #: not guessed: simplon's own derived release job ran 10.3 to 16.5 minutes over its green runs up to 2026-11-15, and firn's
@@ -877,7 +877,7 @@ def _workflow(key: str, body: object) -> Workflow:
     rollout_env = _with_runner_env(runner, {}, where).get("env", {}) if runner is not None else {}
     jobs = body.get("jobs")
     # si#862: under `release` an entry may add no job: its `permissions:`, `env:`, `name:` or `note:` shape the
-    # release derived from the ReleaseCommand. Whether one exists is the manifest's to say, so
+    # release derived from the ReleaseTask. Whether one exists is the manifest's to say, so
     # `releasepipeline.refuse_an_empty_entry` decides there.
     if not stages and key != RELEASE_KEY and (not isinstance(jobs, Mapping) or not jobs):
         raise ValueError(
@@ -918,7 +918,7 @@ def _exception(body: Mapping[object, object], where: str) -> str:
 #: through, exactly as a job's unknown keys are.
 FLOW_KEY = "flow"
 
-# --- si#490, si#862: the dispatch release, derived from the ReleaseCommand by `releasepipeline` -----------
+# --- si#490, si#862: the dispatch release, derived from the ReleaseTask by `releasepipeline` -----------
 #
 # `workflows: release:` names the release workflow's entry, which adds jobs beside the derived `release` job.
 RELEASE_KEY = "release"
@@ -969,25 +969,25 @@ _WORKFLOW_DEFAULT_PERMISSIONS: Mapping[str, str] = {"contents": "read"}
 
 
 #: si#862: the keys `workflows:` no longer reads, each with the place that now says it. The release is derived into
-#: release.yml from the ReleaseCommand (the aggregate under `ci: release:` that `produces: { release: <artifact> }`),
+#: release.yml from the ReleaseTask (the aggregate under `ci: release:` that `produces: { release: <artifact> }`),
 #: and `workflows: release:` only adds jobs beside it. A retired key fails loudly rather than being ignored or carried
 #: to GitHub as a workflow key: nothing reads it any more, so a silent pass would release on another machine, with
 #: no emulator or under another time limit than the one written.
 _RETIRED_KEYS: Mapping[str, str] = {
-    RELEASE_KEY: "`release:` is retired: the release is derived into release.yml from the ReleaseCommand, the "
+    RELEASE_KEY: "`release:` is retired: the release is derived into release.yml from the ReleaseTask, the "
                "aggregate under `ci: release:` that `produces: { release: <artifact> }`, and `workflows: release:` "
                "adds jobs beside it - remove the key",
     EMULATES_KEY: "`emulates:` is retired: the release job's emulation is `ci: { emulates: [...] }` on the "
-                  "ReleaseCommand under `ci: release:`; a job you write registers emulation itself, with a "
+                  "ReleaseTask under `ci: release:`; a job you write registers emulation itself, with a "
                   f"`uses: {QEMU_ACTION}` step",
     TIMEOUT_KEY: "`timeout_minutes:` is retired: the release job's time limit is `ci: { timeout_minutes: }` on the "
-                 "ReleaseCommand under `ci: release:` (the default is "
+                 "ReleaseTask under `ci: release:` (the default is "
                  f"{RELEASE_TIMEOUT_MINUTES}); a job you write carries `timeout-minutes:` itself",
 }
 #: si#862: beside the release, a workflow-level machine named the derived release job's; nothing reads it any more.
 _RETIRED_MACHINE_KEYS = ("runs-on", "runs_on", runners.KEY)
 _RETIRED_MACHINE = ("`{key}:` is retired here: under `workflows: release:` it named the release job's machine, which "
-                    "is now `ci: {{ runner: }}` on the ReleaseCommand under `ci: release:` (the product's top-level "
+                    "is now `ci: {{ runner: }}` on the ReleaseTask under `ci: release:` (the product's top-level "
                     "`runner:` when it names none), and it names the machine of no job you write - each of those "
                     "says `runs-on:` or `runner:` itself")
 
@@ -1005,7 +1005,7 @@ def _refuse_retired_keys(key: str, body: Mapping[object, object], where: str) ->
     if key == RELEASE_KEY and body.get(FLOW_KEY) is None:
         said += [_RETIRED_MACHINE.format(key=name) for name in _RETIRED_MACHINE_KEYS if body.get(name) is not None]
     if said:
-        raise ValueError(f"{where}: si#862 retired these keys, the release is derived from the ReleaseCommand - "
+        raise ValueError(f"{where}: si#862 retired these keys, the release is derived from the ReleaseTask - "
                          + "; ".join(said))
 
 
@@ -1456,12 +1456,12 @@ def _parameters(manifest: Manifest, group: str, name: str,
     """
     if not params:
         return ""
-    spec = manifest.commands.get(group, {}).get(name)
+    spec = manifest.tasks.get(group, {}).get(name)
     declared = dict(getattr(spec, "params", {}) or {})
     # The BODY's signature counts as well as the presentation (final review of si#490): a product task
     # may take a parameter it never describes under `params:`, and the CLI hands it one all the same.
-    signature = ({p.name: p for p in signatures.bindable(task.body_of(spec, where=where))}
-                 if isinstance(spec, TaskCommand) else {})
+    signature = ({p.name: p for p in signatures.bindable(work.body_of(spec, where=where))}
+                 if isinstance(spec, Task) else {})
     for key in params:
         if key not in declared and key not in signature:
             raise ValueError(
@@ -1629,7 +1629,7 @@ def secret_prefix(repository: str) -> str:
     return re.sub(r"[^A-Za-z0-9]", "_", repository.rpartition("/")[2]).upper()
 
 
-def _app_target(leaf: TaskCommand) -> "tuple[str, str] | None":
+def _app_target(leaf: Task) -> "tuple[str, str] | None":
     """What a `token: app` leaf's token is minted for, as (owner, repository name).
 
     si#534: one repository, when the leaf binds `repository: <owner>/<repo>`. si#1026: every repository the
@@ -1735,7 +1735,7 @@ APP_TOKEN_IF_NOTE = """This step carries the leaf's `if:`, so a run that skips t
 neither secret."""
 
 
-def _app_token(step: Step, leaves: "Sequence[tuple[str, TaskCommand]]", index: int,
+def _app_token(step: Step, leaves: "Sequence[tuple[str, Task]]", index: int,
                where: str) -> "tuple[Step, Step] | None":
     """si#534: the token step a `token: app` leaf needs, and the leaf's step with the token in its `env:`.
 
@@ -1828,8 +1828,8 @@ def _release_archive(manifest: Manifest, reports: "str | None" = None) -> "tuple
     when there is a report leaf to archive - so rendering stays independent of whichever context the
     process last registered.
     """
-    leaves = [(group, name) for group, members in manifest.commands.items()
-              for name, spec in members.items() if isinstance(spec, TaskCommand) and spec.task == REPORT_TASK]
+    leaves = [(group, name) for group, members in manifest.tasks.items()
+              for name, spec in members.items() if isinstance(spec, Task) and spec.command == REPORT_TASK]
     if not leaves:
         return (), textwrap.fill(
             f"si#509: no command instantiates `{REPORT_TASK}`, so this job archives no test results. Place it "
@@ -2032,7 +2032,7 @@ def derive(manifest: Manifest, groups: Sequence[str], *, where: str) -> Derived:
     pipeline for a reason, and the reason belongs where a reader of the workflow will be standing when
     they wonder about it - which is the generated file, not this docstring.
     """
-    tree = manifest.commands
+    tree = manifest.tasks
     steps: list[Step] = []
     notes: list[str] = []
     for group in groups:
@@ -2043,7 +2043,7 @@ def derive(manifest: Manifest, groups: Sequence[str], *, where: str) -> Derived:
                 f"It has: {', '.join(sorted(tree)) or '(none)'}")
         skipped: list[str] = []
         for name, spec in members.items():
-            if not isinstance(spec, TaskCommand):
+            if not isinstance(spec, Task):
                 # An aggregate, whose members are leaves of this same group and are emitted in their own
                 # right. Nothing is missing from the file, so nothing needs saying about it.
                 continue
@@ -2061,7 +2061,7 @@ def derive(manifest: Manifest, groups: Sequence[str], *, where: str) -> Derived:
     return Derived(steps=tuple(steps), note="\n".join(notes))
 
 
-def require_unattended(spec: TaskCommand, command: str, where: str) -> None:
+def require_unattended(spec: Task, command: str, where: str) -> None:
     """Refuse a leaf that has not ruled on `unattended:`; `derive` and the derived CI (si#858) share the wording.
 
     One function so there is one message and one census entry: a leaf nobody has ruled on is the same defect
@@ -2111,10 +2111,10 @@ def resolve_command(manifest: Manifest, command: str, *, where: str) -> tuple[st
         raise ValueError(f"{where}: `command: {command}` must name a group and a command "
                          f"(`test all`, `support tasks generate`)")
     group, name = ".".join(tokens[:-1]), tokens[-1]
-    members = manifest.commands.get(group)
+    members = manifest.tasks.get(group)
     if members is None:
         raise ValueError(f"{where}: `command: {command}` names group '{group}', which this manifest "
-                         f"does not declare - it has: {', '.join(sorted(manifest.commands))}")
+                         f"does not declare - it has: {', '.join(sorted(manifest.tasks))}")
     if name not in members:
         raise ValueError(f"{where}: `command: {command}` names no command in group '{group}' "
                          f"- it holds: {', '.join(sorted(members))}")
@@ -2431,7 +2431,7 @@ def needs_docker(manifest: Manifest, specs: Iterable[object]) -> bool:
     of them names an image it runs in (`with: image:`), makes or takes. What a product's own body does cannot be seen
     here, so a product whose bodies start containers without saying so places the probe itself."""
     return manifest.asks_for_the_probe or any(
-        isinstance(spec, TaskCommand) and ("image" in spec.with_ or any(port.accepts == "image" for port in spec.ports))
+        isinstance(spec, Task) and ("image" in spec.with_ or any(port.accepts == "image" for port in spec.ports))
         for spec in specs)
 
 
@@ -2469,7 +2469,7 @@ def _sources_step(manifest: Manifest, declared: "Sequence[sources.Source]") -> "
     names each source's secret, so the token is in this step's environment and in no other step's."""
     if not declared:
         return None, ""
-    placed = _placed(manifest, task.class_ref(SOURCES_TASK))
+    placed = _placed(manifest, work.class_ref(SOURCES_TASK))
     if not placed:
         return None, SOURCES_UNPLACED
     env = {source.secret: f"${{{{ secrets.{source.secret} }}}}" for source in declared if source.secret}
@@ -2483,9 +2483,9 @@ def _placed(manifest: Manifest, impl: str) -> str:
     its own taxonomy, so the name is the product's and the impl is the identity. Looking the name up would
     be the kernel assuming a spelling it has no right to.
     """
-    for group, members in manifest.commands.items():
+    for group, members in manifest.tasks.items():
         for name, spec in members.items():
-            if isinstance(spec, TaskCommand) and task.body_identity(spec.impl) == task.body_identity(impl):
+            if isinstance(spec, Task) and work.body_identity(spec.impl) == work.body_identity(impl):
                 return f"{group.replace('.', ' ')} {name}"
     return ""
 
@@ -2530,22 +2530,22 @@ def _expanded(job: Job, manifest: Manifest, where: str) -> list[Step]:
     return steps
 
 
-def _leaves(manifest: Manifest, step: Step, where: str) -> "tuple[tuple[str, TaskCommand], ...]":
+def _leaves(manifest: Manifest, step: Step, where: str) -> "tuple[tuple[str, Task], ...]":
     """The leaf commands a step runs, with their specs: itself for a leaf, its plan for an aggregate or a leaf that
     plans (si#1126), none for a verbatim step. An aggregate's plan names each leaf by its plan word - a bare name exactly one group owns
     (#519), or for a name several own, its group path (si#580) - and `path_by_name` resolves either."""
     if not step.command:
         return ()
     group, name = resolve_command(manifest, step.command, where=where)
-    spec = manifest.commands[group][name]
-    if isinstance(spec, TaskCommand) and not spec.depends_on:
+    spec = manifest.tasks[group][name]
+    if isinstance(spec, Task) and not spec.depends_on:
         return ((f"{group.replace('.', ' ')} {name}", spec),)
     # An aggregate, or a leaf that plans (si#1126): its plan, which ends in the leaf itself.
-    out: list[tuple[str, TaskCommand]] = []
+    out: list[tuple[str, Task]] = []
     for leaf in manifest.plan_for(name, group=group):
         owner, _, member_name = (manifest.path_by_name(leaf) or "").rpartition(".")
-        member = manifest.commands[owner][member_name]
-        if isinstance(member, TaskCommand):
+        member = manifest.tasks[owner][member_name]
+        if isinstance(member, Task):
             out.append((f"{owner.replace('.', ' ')} {member_name}", member))
     return tuple(out)
 
@@ -2797,7 +2797,7 @@ REPORTING_SCOPES = frozenset({"checks"})
 
 
 def _can_publish(job: Job, workflow_extras: "Mapping[str, object]", steps: "Sequence[Step]",
-                 leaves: "Sequence[TaskCommand]") -> bool:
+                 leaves: "Sequence[Task]") -> bool:
     """Whether a token this job holds can publish or change the repository (si#1311), read off what is rendered: a
     write scope of the job's `permissions:` (the workflow's where it has none) outside `REPORTING_SCOPES`, a GitHub
     App token, or a leaf whose task publishes, which holds a credential of its own (`release:open-vsx`). Permissions
@@ -2812,12 +2812,12 @@ def _can_publish(job: Job, workflow_extras: "Mapping[str, object]", steps: "Sequ
             or any(leaf.token == "app" or leaf.publishes for leaf in leaves))
 
 
-def _refuse_a_build_with_no_output(leaves: "Sequence[tuple[str, TaskCommand]]",
+def _refuse_a_build_with_no_output(leaves: "Sequence[tuple[str, Task]]",
                                    artifacts: "Mapping[str, artifactsection.Declared]", where: str) -> None:
     """Refuse a `toolchain:run` leaf of a job that can publish when it declares no output with a `path:` (si#1311,
     Marco 2026-12-23): it runs in a throwaway copy of the tree, so all it wrote would be gone and its step green."""
     for words, leaf in leaves:
-        if leaf.task == buildcopy.DECLARES_ITS_OUTPUT and not buildcopy.produced(leaf, artifacts):
+        if leaf.command == buildcopy.DECLARES_ITS_OUTPUT and not buildcopy.produced(leaf, artifacts):
             raise ValueError(f"{where}: '{words}' {buildcopy.NO_OUTPUT}")
 
 
@@ -3268,7 +3268,7 @@ def _respelt(note: str, manifest: Manifest) -> str:
     whose key begins with a respelt one (subgroup `build.build`'s `z` beside a collapsed `build build`) keeps
     its own spelling. Only a span whose command is one of the two shapes changes."""
     keys = {f"{group.replace('.', ' ')} {name}": " ".join(manifest.cli_words(group, name))
-            for group, members in manifest.commands.items() for name in members}
+            for group, members in manifest.tasks.items() for name in members}
     if all(key == words for key, words in keys.items()):
         return note
 
@@ -3437,13 +3437,13 @@ def _kernel_written(command: str, manifest: Manifest) -> bool:
     def under(path: str) -> bool:
         return command == path or command.startswith(path + " ")
 
-    kernel = {task.body_identity(task.class_ref(coordinate)) for coordinate in KERNEL_SUPPORT}
+    kernel = {work.body_identity(work.class_ref(coordinate)) for coordinate in KERNEL_SUPPORT}
     placed = [(f"{group.replace('.', ' ')} {name}", spec)
-              for group, members in manifest.commands.items() for name, spec in members.items()]
+              for group, members in manifest.tasks.items() for name, spec in members.items()]
     matches = [(path, spec) for path, spec in placed if under(path)]
     if matches:
         _, spec = max(matches, key=lambda match: len(match[0]))
-        return isinstance(spec, TaskCommand) and task.body_identity(spec.impl) in kernel
+        return isinstance(spec, Task) and work.body_identity(spec.impl) in kernel
     words = (coordinate.split(":", 1) for coordinate in KERNEL_SUPPORT)
     return any(under(f"{treeform.NAMESPACE_SHELVES.get(namespace, namespace).replace('.', ' ')} {name}")
                for namespace, name in words)

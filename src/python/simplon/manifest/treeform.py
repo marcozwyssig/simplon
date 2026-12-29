@@ -7,7 +7,7 @@ exactly the two structures `_ManifestModel` accepts - a `taxonomy:` mapping and 
 members` mapping. ("Flat" there is the loader's internal member map, not the deleted flat manifest form
 the last section of this module is about.)
 
-Lowering rather than replacing is deliberate. The command objects (`simplon.model.command`, `CommandSpec`
+Lowering rather than replacing is deliberate. The command objects (`simplon.model.work`, `CommandSpec`
 until si#400 4d), `Manifest`, the six validation rules,
 `taskgen` and `simplon.cli.assemble` all keep working on shapes they already consume, which is what let
 every step of the migration off the old form be proved by a zero-diff on the product's CLI-surface
@@ -464,7 +464,7 @@ def _impl_of(ref: str, product_tasks: dict, catalogue_tasks: dict) -> str:
     # Imported here: `simplon manifest migrate` imports this module and must not load the manifest loader,
     # which `task` imports (test_importing_the_migration_does_not_import_the_manifest_loader); and
     # `body_identity` refuses nothing, so the census loses nothing by not walking into it.
-    from simplon.model.task import body_identity
+    from simplon.model.work import body_identity
     return body_identity(str(spec.get("impl") or ref))
 
 
@@ -560,7 +560,7 @@ def _check_command_is_mapping(spec, where: str, name: str) -> None:
 # a template that pinned a value, hid itself or planned other commands would not be a template.
 #
 # Both are GENERATED since si#561 (simplon/manifest/taskkeys.py), from the properties of the M2's
-# CatalogueTask and Task in their declared order: they were a third hand list of what the model says.
+# Command and CommandBase in their declared order: they were a third hand list of what the model says.
 COMMAND_ONLY_KEYS = ("hidden", "keep_awake", "stop_on_failure", "parallel", "depends_on", "passes", "with",
                      yamlwords.RUNS, "env")
 

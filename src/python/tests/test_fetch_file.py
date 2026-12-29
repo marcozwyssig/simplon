@@ -1040,9 +1040,9 @@ ci:
 
 
 def test_a_fetch_command_is_handed_the_secret_its_own_entry_names():
-    commands = manifest_mod.load(_TWO, catalogue=catalogue.load(), manifest_path="demo.yaml").commands["build"]
+    commands = manifest_mod.load(_TWO, catalogue=catalogue.load(), manifest_path="demo.yaml").tasks["build"]
 
-    assert {name: spec.env_pass for name, spec in commands.items() if spec.task == "build:fetch"} == {
+    assert {name: spec.env_pass for name, spec in commands.items() if spec.command == "build:fetch"} == {
         "tool": (NAMED,), "more": ("DEMO_TOKEN",), "open": (),
         # which file is said when it is typed, so any of them may be the one
         "any": (NAMED, "DEMO_TOKEN")}

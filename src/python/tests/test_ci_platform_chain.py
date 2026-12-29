@@ -13,7 +13,7 @@ import yaml
 
 from simplon.manifest import catalogue, context
 from simplon.manifest import load as manifest
-from simplon.model.command import AggregateCommand, CiMatrix
+from simplon.model.work import AggregateTask, CiMatrix
 from simplon.model import workflowschema
 from simplon.tasks import cipipeline, workflowgen
 from simplon.tasks import workflows as workflows_task
@@ -83,13 +83,13 @@ def _comments(text: str) -> str:
 # --- the loader -----------------------------------------------------------------------------------------------
 
 def test_platforms_cadence_and_timeout_on_an_aggregate_are_read():
-    command = _load(_text(_CELLS + ", cadence: manual, timeout_minutes: 90")).commands["build"]["build"]
-    assert isinstance(command, AggregateCommand)
+    command = _load(_text(_CELLS + ", cadence: manual, timeout_minutes: 90")).tasks["build"]["build"]
+    assert isinstance(command, AggregateTask)
     assert command.ci == CiMatrix(platforms=("linux-x64", "windows-x64"), cadence="manual", timeout_minutes=90)
 
 
 def test_an_aggregate_without_platforms_has_no_matrix():
-    command = _load(_text("gate: { label: x }")).commands["build"]["build"]
+    command = _load(_text("gate: { label: x }")).tasks["build"]["build"]
     assert cipipeline.matrix_of(command) is None and cipipeline.gate_of(command) is not None
 
 
@@ -135,7 +135,7 @@ def test_a_python_axis_runs_the_chain_once_per_version_on_hosted_ubuntu():
     assert runs == ["exec ./demo.sh build fetch", "exec ./demo.sh build compile", "exec ./demo.sh build package"]
     package = next(step for step in _steps(manual, "build-build-python") if step.get("run", "").endswith("package"))
     assert package["if"] == "${{ !cancelled() && steps.leaf_build_compile.outcome == 'success' }}"
-    assert _load(_text('python: ["3.12"]')).commands["build"]["build"].ci == CiMatrix(python=("3.12",))
+    assert _load(_text('python: ["3.12"]')).tasks["build"]["build"].ci == CiMatrix(python=("3.12",))
 
 
 # --- the matrix job ---------------------------------------------------------------------------------------------
@@ -235,7 +235,7 @@ def test_the_model_carries_the_matrix_and_every_member():
     assert chain.key == _JOB
     assert chain.matrix == workflowschema.Matrix(platform=("linux-x64", "windows-x64"))
     assert [step.kernel_step for step in chain.step if step.kernel_step] == [cipipeline.ARCH_CHECK]
-    assert len([step for step in chain.step if step.command is not None]) == 3
+    assert len([step for step in chain.step if step.task is not None]) == 3
 
 
 def test_an_after_all_member_stays_in_the_main_job():

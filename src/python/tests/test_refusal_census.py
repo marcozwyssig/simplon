@@ -432,8 +432,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("workflowgen", "_with_runner_env", "is a mapping of name -> value"): DIAGNOSIS,
     # si#488: a `params:` value is a scalar or `{ env: NAME }`. A list or another mapping used to reach the
     # command as its Python text, so neither refusal costs a working product anything
-    ("command", "param_value", "is not an environment variable name"): DIAGNOSIS,
-    ("command", "param_value", "must be a scalar or"): DIAGNOSIS,
+    ("work", "param_value", "is not an environment variable name"): DIAGNOSIS,
+    ("work", "param_value", "must be a scalar or"): DIAGNOSIS,
     # THE TWO THAT COST SOMETHING, and both cost the same thing: a manifest that said a fact twice.
     # Either would have produced a WORKING file - one of the two values wins and the workflow runs -
     # which is exactly the test CLAUDE.md sets, so they are expression rules and they owe the three
@@ -1024,7 +1024,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("environments", "_sites_of", "is no text"): DIAGNOSIS,
     ("environments", "parse_data", "'cd: default': {several}"): DIAGNOSIS,
     # --- manifest.py -----------------------------------------------------------------------------
-    ("task", "_split_impl", "impl must be 'module:function'"): DIAGNOSIS,
+    ("work", "_split_impl", "impl must be 'module:function'"): DIAGNOSIS,
     ("load", "_short_first_needs_a_short_flag_to_order", "needs a `short:` flag to put first"): DIAGNOSIS,
     ("load", "_a_positional_takes_no_short_flag", "is positional and takes no `short:`"): DIAGNOSIS,
     # Click accepts more in the short slot than this does, and a manifest that used it would render a
@@ -1100,7 +1100,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_timeout", ":` is a positive whole number of minutes"): DIAGNOSIS,
     ("load", "_ci_emulates", "is a non-empty list of platforms as buildx spells them"): DIAGNOSIS,
     # si#863: `ci: params:` that is no mapping, or an empty one, hands a derived step nothing it could name. Its
-    # values are read by `command.param_value`, counted above with a declared step's `params:`.
+    # values are read by `work.param_value`, counted above with a declared step's `params:`.
     ("load", "_ci_params", "`ci: params:` is a non-empty mapping of parameter names to values"): DIAGNOSIS,
     # si#992: `ci: prepare:` that is no list of words, or an empty one, names no command to run; a word the merged
     # tree does not hold would render a preparation step that fails on every run, and every leaf after it skipped.
@@ -1253,10 +1253,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # shipping: over the nine reachable manifests, 0 of the 196 pins whose body imports here were refused.
     # si#1347 added the list to the same raise: a text pinned where the body takes a list was read letter by letter.
     ("signatures", "check_pinned_types", "pins"): DIAGNOSIS,
-    ("task", "resolve_ref", "cannot import module"): DIAGNOSIS,
-    ("task", "resolve_ref", "has no attribute"): DIAGNOSIS,
-    # si#400 4c: a reference that resolves to neither a Task class nor a callable has no body to run
-    ("task", "task_class", "neither a Task class nor a callable"): DIAGNOSIS,
+    ("work", "resolve_ref", "cannot import module"): DIAGNOSIS,
+    ("work", "resolve_ref", "has no attribute"): DIAGNOSIS,
+    # si#400 4c: a reference that resolves to neither a Command class nor a callable has no body to run
+    ("work", "command_class", "neither a Command class nor a callable"): DIAGNOSIS,
 
     # --- treeform.py -----------------------------------------------------------------------------
     ("treeform", "_check_node_keys", "declares unknown key"): DIAGNOSIS,
@@ -1405,7 +1405,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # something that worked: EXPRESSION. Measured before it shipped: of the eight reachable product manifests
     # plus smcctl's, only simplon's declares `workflows: release:`, and simplon adopts the check in the same
     # change; firn meets it at firn#1040, whose migration writes the member anyway. si#862 widened it to every
-    # ReleaseCommand (that key is retired, and each derives release.yml); re-measured 2026-11-25 over the reachable
+    # ReleaseTask (that key is retired, and each derives release.yml); re-measured 2026-11-25 over the reachable
     # manifests: simplon's and firn's declare one, both start with the check, the rest declare none.
     ("ports", "_check_release_first", "a dispatch release is checked before anything is cut"): EXPRESSION,
     # `manifest.results` (si#344 C.3) raises too, at RUN time around a body; it is in READS_INLINE, so the walk
@@ -1794,7 +1794,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # `permissions:` would be read by nothing, so the refused manifest had no working meaning for it.
     ("workflowgen", "_workflow", "so it cannot also declare"): DIAGNOSIS,
     # si#862 retired `release:`, `emulates:` and `timeout_minutes:` under `workflows:`, and a workflow-level machine
-    # beside the release: the release is derived from the ReleaseCommand, whose `ci:` holds the three. Nothing reads
+    # beside the release: the release is derived from the ReleaseTask, whose `ci:` holds the three. Nothing reads
     # the keys any more, so each would be ignored silently and the release would run elsewhere, without an emulator
     # or under another limit than the one written. One refusal names every retired key the entry writes.
     ("workflowgen", "_refuse_retired_keys", "si#862 retired these keys"): DIAGNOSIS,
@@ -1984,7 +1984,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#1370: a prepared aggregate runs as one step, so two leaves that set one name differently cannot both be right.
     ("cipipeline", "prepare_env", "it runs as one step, which holds one"): DIAGNOSIS,
     # si#862: what `workflows: release:` may not say beside the derived release, moved here from si#490's
-    # `workflowgen._release_key` because only the manifest knows whether a ReleaseCommand derives one. Two cost a
+    # `workflowgen._release_key` because only the manifest knows whether a ReleaseTask derives one. Two cost a
     # statement a product could have made and that would have run - a second trigger, its own concurrency - and
     # are expression rules (decision 1 of 2026-10-17, and the concurrency ruled with it). The rest name a
     # declaration with no working reading: a rollout and a release deriving two triggers into one file, a job name
@@ -2037,7 +2037,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # EXPRESSION. Measured before it shipped over the reachable manifests: none declares two (simplon and firn one
     # each, the rest none). Reopens when a product needs two dispatch releases.
     ("releasepipeline", "_the_release", "more than one release aggregate"): EXPRESSION,
-    # si#862: with `workflows: release: { exception: }` and no jobs (si#864) no release.yml is derived, so a ReleaseCommand's `ci:` key
+    # si#862: with `workflows: release: { exception: }` and no jobs (si#864) no release.yml is derived, so a ReleaseTask's `ci:` key
     # would shape nothing - `cipipeline._refuse_variants_nobody_derives`'s diagnosis, for the release.
     ("releasepipeline", "refuse_ci_where_declined", "so the kernel derives no release.yml"): DIAGNOSIS,
     # si#1064: a publishing command's `ci: { timeout_minutes: }` is the time limit of its promotion job; where none
@@ -2067,10 +2067,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # release consumes nothing it produces, it is attended, or no release.yml is derived - would run nowhere while
     # the manifest says it runs on the tag; the key would shape nothing, as `refuse_promotion_limits_nobody_reads`'s.
     ("releasepipeline", "refuse_tag_leaves_nothing_runs", "and nothing on the tag runs it"): DIAGNOSIS,
-    # si#1098 review: where no release.yml is derived (no ReleaseCommand, one declined by `exception:`) `cadence: tag` shapes
+    # si#1098 review: where no release.yml is derived (no ReleaseTask, one declined by `exception:`) `cadence: tag` shapes
     # nothing the kernel derives - `refuse_promotion_limits_nobody_reads`' reading of a key there.
     ("releasepipeline", "refuse_tag_leaves_nothing_runs", "so the key shapes nothing the kernel"): DIAGNOSIS,
-    # si#862 review: `_workflow` lets a `release` entry with no job stand (beside a ReleaseCommand its `permissions:`
+    # si#862 review: `_workflow` lets a `release` entry with no job stand (beside a ReleaseTask its `permissions:`
     # shape the derived release); without one it is a workflow with no job, which GitHub refuses.
     ("releasepipeline", "refuse_an_empty_entry", "and this manifest declares none"): DIAGNOSIS,
     # si#1180 (Marco, 2026-12-14): the kernel derives no publish.yml any more, and si#994's `ci: { publish: }` on an
@@ -2599,14 +2599,14 @@ REACH: dict[tuple[str, str, str], str] = {
     ("vsixregistry", "registry_of", "names the server twice"): REACH_MERGED,
     ("vsixregistry", "registry_of", "names a server and no"): REACH_MERGED,
     # si#490, moved by si#862. MERGED as a claim about the parser: every manifest's `workflows: release:` goes
-    # through these two rules beside its ReleaseCommand, this kernel's own manifest included (its `ci release all`
-    # derives its release.yml). The catalogue declares no ReleaseCommand, so it is not a placement.
+    # through these two rules beside its ReleaseTask, this kernel's own manifest included (its `ci release all`
+    # derives its release.yml). The catalogue declares no ReleaseTask, so it is not a placement.
     ("releasepipeline", "refuse_a_second_shape", "and the trigger is derived from the release aggregate"):
         REACH_MERGED,
     ("releasepipeline", "refuse_a_second_shape", "is derived from the release aggregate '{words}' - {queued}"):
         REACH_MERGED,
     # si#862. MERGED as a claim about the parser: `_the_release` is handed the loaded manifest, the catalogue's
-    # placements with the product's, so a ReleaseCommand the catalogue declared would be counted with the
+    # placements with the product's, so a ReleaseTask the catalogue declared would be counted with the
     # product's. The catalogue declares none, so it is not a placement.
     ("releasepipeline", "_the_release", "more than one release aggregate"): REACH_MERGED,
     # si#1286, the same claim: the cells are looked for in the loaded manifest, the catalogue's placements with it.
@@ -3991,7 +3991,7 @@ def test_the_walk_finds_refusals_at_both_seams():
 
 def test_a_refusal_reached_through_a_bare_imported_name_is_counted():
     """si#888: the population must not depend on how a call is spelled. si#863 moved `param_value` into
-    `simplon.model.command`; called bare after `from simplon.model.command import param_value`, its two
+    `simplon.model.work`; called bare after `from simplon.model.work import param_value`, its two
     refusals dropped out of the count, and the fix there respelled the call as a module attribute. The
     loader calls it bare again, so this holds the walk to the bare spelling, not the respelling."""
     # arrange: the loader really spells the call bare, through a `from ... import`
@@ -3999,14 +3999,14 @@ def test_a_refusal_reached_through_a_bare_imported_name_is_counted():
     (ci_params,) = loader.funcs["_ci_params"]
     called = [call.func for call in ast.walk(ci_params) if isinstance(call, ast.Call)]
     assert any(isinstance(func, ast.Name) and func.id == "param_value" for func in called)
-    assert loader.names["param_value"] == ("model.command", "param_value")
+    assert loader.names["param_value"] == ("model.work", "param_value")
 
     # act
     sites = _raise_sites(_closure([("manifest.load", "_ci_params")]))
 
     # assert: both of `param_value`'s refusals are reached from the loader, and so counted
-    assert len([site for site in sites if site[:2] == ("command", "param_value")]) == 2
-    assert len([site for site in _all_refusals() if site[:2] == ("command", "param_value")]) == 2
+    assert len([site for site in sites if site[:2] == ("work", "param_value")]) == 2
+    assert len([site for site in _all_refusals() if site[:2] == ("work", "param_value")]) == 2
 
 
 def test_the_walk_also_starts_where_a_workflow_or_a_task_module_is_generated():
@@ -4029,11 +4029,7 @@ def test_the_walk_also_starts_where_a_workflow_or_a_task_module_is_generated():
 
 
 #: Hand-offs of a field that only shares its NAME with a raw one, by (handing module, field, function), and why.
-SAME_NAME_ONLY = {
-    ("tasks.testrun", "command", "_command"):
-        "`gate.command` is testrun's own `Gate.command`, a `str` that `testrun.declared` read; the raw `command` "
-        "is `workflowschema.Step`'s",
-}
+SAME_NAME_ONLY: dict[tuple[str, str, str], str] = {}
 
 
 def test_a_raw_value_carried_on_a_field_is_followed_to_its_reader():
@@ -4396,7 +4392,7 @@ def test_a_refusal_that_only_says_an_earlier_one_again_is_not_counted():
     assert ("testrun", "declared") in {site[:2] for site in _all_refusals()}
 
     # assert: and a refusal that starts from a foreign exception is counted (an `int()`, an import, a YAML parser)
-    for site in (("carrierspec", "_positive"), ("task", "resolve_ref"), ("workflowgen", "validate")):
+    for site in (("carrierspec", "_positive"), ("work", "resolve_ref"), ("workflowgen", "validate")):
         assert site in {counted[:2] for counted in _all_refusals()}, site
 
     # assert: and the classes that used to need a list really are out of reach on their own
@@ -4608,7 +4604,7 @@ def _the_kernels_own_coordinates() -> tuple[str, ...]:
 def _the_kernels_own_half() -> tuple[str, ...]:
     """Those coordinates AND the impls they resolve to, because the tree carries one before `resolve` and
     the other after it, and a rule sits on each side."""
-    tasks = getattr(catalogue_mod.load(), "tasks", {}) or {}
+    tasks = getattr(catalogue_mod.load(), "commands", {}) or {}
     marks = set(_the_kernels_own_coordinates())
     for coordinate in _the_kernels_own_coordinates():
         impl = str((tasks.get(coordinate) or {}).get("impl", ""))
@@ -4818,7 +4814,7 @@ def test_the_kernels_own_manifest_violates_none_of_its_own_expression_rules():
 
     # assert: it really loaded a tree rather than an empty one that would satisfy this vacuously
     assert loaded.groups
-    assert sum(len(members) for members in loaded.commands.values()) > 0
+    assert sum(len(members) for members in loaded.tasks.values()) > 0
 
 
 # --- the website prints the census's numbers and not its own ---------------------------------------------
@@ -4924,7 +4920,7 @@ def test_the_page_prints_the_catalogues_own_size_and_what_it_places():
 
     # assert
     assert printed, "the chapter no longer states the catalogue's size and what it places"
-    assert int(printed.group(1)) == len(getattr(catalogue_mod.load(), "tasks", {}) or {}), (
+    assert int(printed.group(1)) == len(getattr(catalogue_mod.load(), "commands", {}) or {}), (
         f"the chapter says the catalogue holds {printed.group(1)} coordinates; catalogue.yaml has "
         f"{len(getattr(catalogue_mod.load(), 'tasks', {}) or {})}")
     assert int(printed.group(2)) == len(_the_kernels_own_coordinates()), (
@@ -4932,7 +4928,7 @@ def test_the_page_prints_the_catalogues_own_size_and_what_it_places():
         f"{len(_the_kernels_own_coordinates())} the kernel's own manifest does not name")
 
     # assert: and the second is a real subset of the first, so the pair says something
-    assert 0 < len(_the_kernels_own_coordinates()) < len(getattr(catalogue_mod.load(), "tasks", {}) or {})
+    assert 0 < len(_the_kernels_own_coordinates()) < len(getattr(catalogue_mod.load(), "commands", {}) or {})
 
 
 def test_the_page_states_the_three_quality_goals_and_the_three_kinds():

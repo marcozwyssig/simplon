@@ -38,7 +38,7 @@ from simplon.adapters.tools import BIN_DIR
 from simplon.kernel import log
 from simplon.manifest import artifactsection, context, outputs
 from simplon.manifest.layout import validate_relative_dir
-from simplon.model.command import TaskCommand
+from simplon.model.work import Task
 from simplon.tasks import gitops, handoff
 
 #: Set to `ON` by a generated workflow in a job that can publish. The launcher's container route passes every
@@ -144,16 +144,16 @@ def tree(where: str, returns: Sequence[str]) -> Iterator[Tree]:
         held.discard()
 
 
-def _spec(command: str) -> TaskCommand | None:
+def _spec(command: str) -> Task | None:
     """The command typed as `command`, when the manifest has it and it runs a task."""
     ctx = context.current()
     words = tuple(command.split())
     if words and words[0] == context.launcher(ctx.name):
         words = words[1:]
     manifest = ctx.manifest()
-    spec = next((spec for group, members in manifest.commands.items() for name, spec in members.items()
+    spec = next((spec for group, members in manifest.tasks.items() for name, spec in members.items()
                  if words in ((*group.split("."), name), manifest.cli_words(group, name))), None)
-    return spec if isinstance(spec, TaskCommand) else None
+    return spec if isinstance(spec, Task) else None
 
 
 def declared_by(command: str) -> tuple[str, ...]:
@@ -186,7 +186,7 @@ NO_OUTPUT = ("declares no output, and in a job that can publish a container buil
              "(`kind: directory` or `kind: file`) and bind it with `produces: { out: <artifact> }`")
 
 
-def produced(spec: TaskCommand, artifacts: Mapping[str, artifactsection.Declared]) -> tuple[str, ...]:
+def produced(spec: Task, artifacts: Mapping[str, artifactsection.Declared]) -> tuple[str, ...]:
     """The `path:` of every artifact `spec` produces that has one."""
     return tuple(artifacts[name].path for names in spec.produces.values() for name in names
                  if name in artifacts and artifacts[name].path)

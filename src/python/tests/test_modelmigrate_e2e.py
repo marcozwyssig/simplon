@@ -360,7 +360,7 @@ def test_the_pages_example_is_a_manifest(tmp_path):
     manifest = load.load(_generated(tmp_path, model), catalogue=catalogue.load())
 
     # assert
-    assert manifest.spec_by_name("wheel").task == "pack" and manifest.plan_for("all", group="build") == ("wheel",)
+    assert manifest.spec_by_name("wheel").command == "pack" and manifest.plan_for("all", group="build") == ("wheel",)
 
 
 @needs_docker

@@ -465,8 +465,8 @@ def test_a_mixed_manifest_loads_both_halves(tmp_path):
     mf = manifest.load(text, catalogue=catalogue)
 
     # assert: both groups carry their member, and each resolved through its own path
-    assert mf.commands["build"]["web-image"].impl == "demo.tooling:image"
-    assert mf.commands["test"]["unit-java"].impl == "demo.cli:unit_java"
+    assert mf.tasks["build"]["web-image"].impl == "demo.tooling:image"
+    assert mf.tasks["test"]["unit-java"].impl == "demo.cli:unit_java"
 
 
 def test_a_catalogue_group_the_product_never_fills_does_not_render(tmp_path):
@@ -632,7 +632,7 @@ def test_a_product_refining_help_and_params_on_a_placed_command_stays_silent():
     mf = manifest.load(text, catalogue=catalogue)
 
     # assert: the catalogue's body runs, under the product's own wording
-    spec = mf.commands["support"]["install"]
+    spec = mf.tasks["support"]["install"]
     assert spec.impl == "simplon.tasks.hosttools:install"
     assert spec.help == "Provision the host tools this product needs."
 
@@ -654,7 +654,7 @@ def test_a_product_command_with_explicit_override_replaces_the_placed_task_silen
     mf = manifest.load(text, catalogue=catalogue)
 
     # assert
-    spec = mf.commands["support"]["install"]
+    spec = mf.tasks["support"]["install"]
     assert spec.impl == "orchestrator.cli:install"
     assert spec.help == "Provision Colima and containerlab."
 
@@ -773,8 +773,8 @@ ci:
     loaded = manifest_mod.load(text)
 
     # assert: it loaded, and the unplaced task really was in the manifest that loaded
-    assert loaded.commands["build"]["placed"].impl == "simplon.tasks.docs:site"
-    assert "offered" not in loaded.commands.get("build", {})
+    assert loaded.tasks["build"]["placed"].impl == "simplon.tasks.docs:site"
+    assert "offered" not in loaded.tasks.get("build", {})
     assert not hasattr(treeform, "check_every_task_is_used")
 
 
@@ -975,7 +975,7 @@ def test_a_command_inherits_unattended_from_the_task_it_instantiates():
               gate: { task: gate }
         """)
 
-    assert loaded.commands["test"]["gate"].unattended is True
+    assert loaded.tasks["test"]["gate"].unattended is True
 
 
 def test_a_command_may_override_what_its_task_says():
@@ -991,7 +991,7 @@ def test_a_command_may_override_what_its_task_says():
               gate: { task: gate, unattended: false }
         """)
 
-    assert loaded.commands["test"]["gate"].unattended is False
+    assert loaded.tasks["test"]["gate"].unattended is False
 
 
 def test_a_task_that_says_nothing_leaves_the_command_saying_nothing():
@@ -1007,7 +1007,7 @@ def test_a_task_that_says_nothing_leaves_the_command_saying_nothing():
               gate: { task: gate }
         """)
 
-    assert loaded.commands["test"]["gate"].unattended is None
+    assert loaded.tasks["test"]["gate"].unattended is None
 
 
 @pytest.mark.parametrize("value", ["maybe", "7", '"true"'])

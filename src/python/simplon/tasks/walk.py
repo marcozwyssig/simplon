@@ -19,8 +19,8 @@ skipping everything after a refusal and asking a person questions whose precondi
 denied, and either would be a manual mode answering a different question than the automatic one. That is
 the whole "one verdict" property, and it is spelled `stop_on_failure`.
 
-WHAT THE MAPPING COSTS, said plainly. A `PlanNode` carries a `Command`, which is a manifest
-declaration, and a Gherkin step is not a command - so `_plan_spec` builds specs no manifest ever wrote.
+WHAT THE MAPPING COSTS, said plainly. A `PlanNode` carries a `TaskBase`, which is a manifest
+declaration, and a Gherkin step is not a task - so `_plan_spec` builds specs no manifest ever wrote.
 That is a seam being borrowed rather than fitted, and it is accepted for one reason: everything
 downstream of the plan (`build_rows`, `abort_after`, `status_line`, `transcript`, `failure_report`,
 `overall_rc`) then works unchanged, and there is exactly one way to reach a verdict. The alternative was
@@ -93,9 +93,8 @@ from typing import ClassVar
 from simplon.manifest import context
 from simplon.kernel import log, runhost, steplog
 from simplon.adapters import tracker
-from simplon.model.command import AggregateCommand, Command, TaskCommand
+from simplon.model.work import AggregateTask, Task, TaskBase, class_ref
 from simplon.manifest.load import PlanNode
-from simplon.model.task import class_ref
 from simplon.kernel.steps import Emit, Outcome, Pipeline, Step, StepState, write_run_transcript
 from simplon.tasks import gitops
 from simplon.tasks.acceptance import DEFAULT_SOURCE, Feature, Scenario
@@ -595,9 +594,9 @@ def question(scenario: Scenario, index: int, step: GherkinStep, replayed: str) -
     return lines
 
 
-def _plan_spec(help_text: str, *, leaf: bool = False, stop: bool = False) -> Command:
-    """A `Command` for a plan node no manifest declared - see the module head on what borrowing this seam
-    costs. A leaf is a `TaskCommand` and anything else an `AggregateCommand`, because `PlanNode.is_leaf`
+def _plan_spec(help_text: str, *, leaf: bool = False, stop: bool = False) -> TaskBase:
+    """A `TaskBase` for a plan node no manifest declared - see the module head on what borrowing this seam
+    costs. A leaf is a `Task` and anything else an `AggregateTask`, because `PlanNode.is_leaf`
     asks the kind (si#400 4d).
 
     A leaf's `impl` names THIS command, because a reference that resolves to nothing would be a second
@@ -606,8 +605,8 @@ def _plan_spec(help_text: str, *, leaf: bool = False, stop: bool = False) -> Com
     a dependency planned somewhere else, and nothing in a walk is planned somewhere else.
     """
     if leaf:
-        return TaskCommand(impl=class_ref("test:walk"), help=help_text)
-    return AggregateCommand(help=help_text, stop_on_failure=stop)
+        return Task(impl=class_ref("test:walk"), help=help_text)
+    return AggregateTask(help=help_text, stop_on_failure=stop)
 
 
 def plan(taken: Sequence[tuple[Feature, tuple[Scenario, ...]]], state: State,

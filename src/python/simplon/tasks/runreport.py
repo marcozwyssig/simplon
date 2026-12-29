@@ -59,7 +59,7 @@ from xml.etree import ElementTree
 from simplon.adapters import hostinstall
 from simplon.kernel import log, secrets
 from simplon.manifest import context, outputs
-from simplon.model.command import TaskCommand
+from simplon.model.work import Task
 from simplon.tasks import allure
 
 if TYPE_CHECKING:
@@ -124,19 +124,19 @@ def entries(mf: "Manifest", cfg: "Suites | None") -> tuple[Entry, ...]:
     """Every test level command the manifest declares, the gates first and in their order."""
     from simplon.tasks import testrun  # lazy: it builds on this module
     leaves = [(group.split(".", 1)[0], name, f"{group.replace('.', ' ')} {name}", spec)
-              for group, members in mf.commands.items() for name, spec in members.items()
-              if isinstance(spec, TaskCommand)]
+              for group, members in mf.tasks.items() for name, spec in members.items()
+              if isinstance(spec, Task)]
     out: list[Entry] = []
     taken: set[str] = set()
     for gate in cfg.gates if cfg else ():
         words = tuple(said for top, name, said, spec in leaves if said == gate.command
-                      or (spec.task == testrun.GATE_COORDINATE and (spec.with_ or {}).get("name", name) == gate.name)
+                      or (spec.command == testrun.GATE_COORDINATE and (spec.with_ or {}).get("name", name) == gate.name)
                       or (top == "test" and name == gate.name))
         taken.update(words)
         out.append(Entry(gate.name, testrun.level_of(gate.name), gate.name, words))
     for top, name, said, spec in leaves:
         level = testrun.level_of(name)
-        if spec.task == "test:unit":
+        if spec.command == "test:unit":
             level = "unit"
         elif not (level and (top == "test" or (top == "build" and name == "unit"))):
             continue
@@ -732,7 +732,7 @@ _outermost = False
 
 def _command_of(argv: Sequence[str], mf: "Manifest") -> str:
     """The command words `argv` starts with (`test unit`), also from a flat alias (`unit`); "" for none."""
-    said = {f"{group.replace('.', ' ')} {name}" for group, members in mf.commands.items() for name in members}
+    said = {f"{group.replace('.', ' ')} {name}" for group, members in mf.tasks.items() for name in members}
     for n in range(len(argv), 1, -1):
         if " ".join(argv[:n]) in said:
             return " ".join(argv[:n])
@@ -741,7 +741,7 @@ def _command_of(argv: Sequence[str], mf: "Manifest") -> str:
 
 def _spec(mf: "Manifest", words: str) -> object:
     *group, name = words.split(" ")
-    return mf.commands.get(".".join(group), {}).get(name)
+    return mf.tasks.get(".".join(group), {}).get(name)
 
 
 @contextlib.contextmanager
@@ -793,7 +793,7 @@ def _begun(argv: Sequence[str]) -> "HandIn | None":
     mf = ctx.manifest()
     words = _command_of(argv, mf)
     spec = _spec(mf, words) if words else None
-    if not isinstance(spec, TaskCommand) or spec.task in (testrun.GATE_COORDINATE, "test:accept", "test:report"):
+    if not isinstance(spec, Task) or spec.command in (testrun.GATE_COORDINATE, "test:accept", "test:report"):
         return None  # a gate hands in by itself (`testrun.assess_gate`)
     cfg = suites_of(ctx.manifest_data(), str(ctx.manifest_path))
     entry = next((entry for entry in entries(mf, cfg) if words in entry.words), None)
