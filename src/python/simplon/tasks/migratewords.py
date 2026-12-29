@@ -39,6 +39,7 @@ _ALL = _TOP | _GROUP | _ENTRY
 _RUNS = ("task", "command")
 
 _IN_A_COMMENT = re.compile(r"(?:^|\s)#.*\b(?:tasks|commands|task):")
+_MOVED_IN_A_COMMENT = re.compile(rf"(?:^|\s)#.*\b(?:{'|'.join(COORDINATES)})\b")
 
 
 class Unjudged(ValueError):
@@ -240,9 +241,10 @@ def swap(text: str) -> Swap:
     except RecursionError:
         raise Unjudged("an anchor in it holds itself") from None
     checks = [f"{where} is one mapping with a command (an anchor), so its key changed too" for where in shared]
-    said = [str(number) for number, row in enumerate(out.splitlines(), 1) if _IN_A_COMMENT.search(row)]
-    if old and said:
-        checks.append(f"comments that name a key are as they were, on the new line(s) {', '.join(said)}")
-    checks += misplaced(got)
+    for says, pattern in (("a key", _IN_A_COMMENT if old else None), ("a command by its old name", _MOVED_IN_A_COMMENT)):
+        said = [str(number) for number, row in enumerate(out.splitlines(), 1) if pattern and pattern.search(row)]
+        if said:
+            checks.append(f"comments that name {says} are as they were, on the new line(s) {', '.join(said)}")
+    checks += misplaced(got).values()
     added = () if KEY in data else (f"{KEY}: {VERSION} added",)
     return Swap(out, (*added, *_counted(old), *_renamed(moved)), tuple(checks))

@@ -84,11 +84,21 @@ also works on the one that is refused:
 
 The names are changed in the same run, also in a manifest that says `words: 2` already. **A task that stands in another
 group than its new name allows is named and not moved**, because the words a person types would change with it: `support
-site` would be `build site`. Move it by hand, and change it wherever it is typed or named. Until then every command is
-refused, with the same text.
+site` would be `build site`. Two ways out, and until one is taken every command is
+refused, with the same text:
 
-What it cannot judge it leaves as it is and says why, and run again it changes nothing. It also names, for a look by hand:
+- move it by hand, and change it wherever it is typed or named. Under `ci: build:` it then runs in every derived CI run, unless
+  the task says `unattended: false`;
+- leave it where it is, and let it run a command of the manifest's own with the kernel's body, as the message writes it:
+  `commands: site: { impl: "simplon.tasks.site:build", ... }`. The typed word and the CI stay as they are. The token for the
+  packages a site includes is derived for `build:site` alone.
 
+What it cannot judge it leaves as it is and says why, and run again it changes nothing. It also names, for a look by hand, or with the command that writes it
+where the file says it is generated:
+
+- every workflow, script and page that types a task which stands in the wrong group: it fails after the move, and nothing says so
+  before;
+- comments of a YAML manifest that say an old key or an old name;
 - the product's own Python and firn files that say a class or a coordinate that changed. Where one says `Task` or `Command` of
   `simplon.pipeline`, both names are still there and mean the other thing;
 - Python that reads `tasks`, `commands` or `task` out of a manifest, with `manifest_data()`, with a YAML reader of its own, or in a

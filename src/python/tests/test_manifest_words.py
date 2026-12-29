@@ -188,6 +188,7 @@ SAYS_AN_OLD_COORDINATE = {
     "src/python/simplon/tasks/migrate.py": "the name of a variable",
     "src/python/tests/realmanifests.py": "the edits of frozen manifests",
     "src/python/tests/test_migratewords.py": "the migration", "src/python/tests/test_migratefirn.py": "the migration",
+    "src/python/tests/test_surface.py": "the notices of the old modules",
     "src/site/content/how/manifest.md": "the table for a reader who migrates",
     "src/site/content/with-what/rules.md": "what is refused", "src/site/content/when/releases.md": "past releases",
 }

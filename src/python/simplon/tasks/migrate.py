@@ -56,7 +56,7 @@ from simplon.kernel import log
 from simplon.model.artifactschema import PORTS
 from simplon.manifest.artifactsection import READERS, REFINES
 from simplon.manifest.treeform import DOCS_SITE_KEYS
-from simplon.manifest import yamllines
+from simplon.manifest import treeform, yamllines
 from simplon.manifest.yamlkeys import UniqueKeyLoader, duplicates
 from simplon.tasks import migratewords
 
@@ -1060,6 +1060,7 @@ def migrate(manifest: str = "") -> int:
         log.error(f"{path.name}: not migrated - cannot write {path.name}: {error}")
         return 1
     to_check = f", {len(result.checks)} to check above" if result.checks else ""
-    migratefirn.say_leftovers(path.resolve().parent, path.name)
+    migratefirn.say_leftovers(path.resolve().parent, path.name,
+                              treeform.misplaced(yaml.load(result.text, Loader=UniqueKeyLoader)))
     log.ok(f"{path.name}: migrated to the current form ({len(result.moved)} change(s){to_check})")
     return 0

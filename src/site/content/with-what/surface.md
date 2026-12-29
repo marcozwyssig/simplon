@@ -348,6 +348,11 @@ after with the other meaning, they stand in a new module, and the two old ones n
 | `simplon.model.command.ReleaseCommand` | `simplon.model.work.ReleaseTask` |
 | every other name of `simplon.model.command` | the same name in `simplon.model.work` |
 | the same names imported from `simplon.manifest.load`, which only borrowed them | from `simplon.model.work`, by the new name |
+| `simplon.tasks.docs_site.DocsSite` | `simplon.tasks.build_site.BuildSite` |
+| `simplon.tasks.docs_reference.DocsReference` | `simplon.tasks.build_cli_reference.BuildCliReference` |
+| `simplon.tasks.docs_acceptance.DocsAcceptance` | `simplon.tasks.build_acceptance_page.BuildAcceptancePage` |
+| `simplon.tasks.docs_render.DocsRender` | `simplon.tasks.build_documents.BuildDocuments` |
+| `simplon.tasks.docs_workflows_census.DocsWorkflowsCensus` | `simplon.tasks.support_workflows_census.SupportWorkflowsCensus` |
 | `simplon.kernel.plan.CommandDecl` | `simplon.kernel.plan.TaskDecl` |
 | `Manifest.commands` | `Manifest.tasks` |
 | `TaskCommand.task`, `TaskCommand.task_class()` | `Task.command`, `Task.command_class()` |

@@ -282,6 +282,32 @@ def test_a_tree_that_reads_neither_key_hears_nothing(tmp_path, capsys):
     assert not said.out + said.err
 
 
+def test_what_types_a_word_that_would_change_is_listed_and_a_generated_file_with_what_writes_it(tmp_path, capsys):
+    for name, text in {
+        ".github/workflows/own.yml": "jobs:\n  x:\n    steps:\n      - run: ./demo.sh support site\n",
+        ".github/workflows/ci.yml": "# GENERATED from demo.yaml by `demo support github workflows`. Do not edit.\n- run: ./demo.sh support site\n",
+        "scripts/up.sh": "./demo.sh deploy lab pages\n", "orchestrator/run.py": "call(['support', 'site'])\n",
+        "docs/read.md": "support sites, support site-map and my-support site\n",
+        "orchestrator/cli.py": '"""GENERATED from demo.yaml. Do not edit.\n\nRegenerate with the product\'s `support tasks generate`; the gate."""\nfrom simplon.manifest.load import TaskCommand\n',
+        "build/x.sh": "./demo.sh support site\n",
+    }.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    (tmp_path / "logo.png").write_bytes(b"\0 support site")
+    # act
+    found = migratefirn.typed(tmp_path, ["support site", "deploy pages"])
+    migratefirn.say_leftovers(tmp_path, "demo.yaml", ["support site"])
+    # assert
+    assert [line.partition(":")[0] for line in found] == [".github/workflows/ci.yml", ".github/workflows/own.yml",
+                                                          "orchestrator/run.py", "scripts/up.sh"]
+    out = capsys.readouterr()
+    said = " ".join((out.out + out.err).split())
+    assert "generated, so run `./demo.sh support github workflows` once the manifest is right; if the task moves" in said
+    assert "look at by hand; if the task moves, it types the old word (`support site`): .github/workflows/own.yml: 1 line(s)" in said
+    assert "generated, so run `./demo.sh support tasks generate` once the manifest is right; it says words that si#1422 changed: orchestrator/cli.py" in said
+    assert migratefirn.typed(tmp_path, []) == []
+
+
 # --- the frozen metamodel ------------------------------------------------------------------------------------------
 
 

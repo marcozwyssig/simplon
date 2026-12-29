@@ -272,14 +272,47 @@ def test_a_task_the_new_name_does_not_allow_there_is_named_and_not_moved(area, g
     with pytest.raises(ValueError) as refused:
         load.load(done.text, catalogue=catalogue.load(), manifest_path="demo.yaml")
     assert f"Move the task to {to}" in str(refused.value) and typed in str(refused.value)
-    assert ("with the kernel's body" in said) == (group == "test")
+    # and what the place costs, and the way to stay
+    assert ("`unattended: false`" in said) == ("ci: build:" in to) and "with the kernel's body" in said
+
+
+def _stays(said: str, stem: str, task: str) -> str:
+    entry = re.search(r"`commands: (\w+: \{.*?\})`, and", said)[1]
+    return f"product: demo\nwords: 2\nartifacts:\n  web: {{ kind: site, path: build/web }}\ncommands:\n  {entry}\n{stem}{task}"
+
+
+@pytest.mark.parametrize("bound", ["", ", produces: { site: web }"])
+def test_a_site_that_stays_loads_with_the_kernels_body_and_its_binding(bound):
+    from simplon.manifest import catalogue, load, treeform
+
+    stem = "support:\n  tasks:\n"
+    (said,) = treeform.misplaced(yaml.safe_load(f"{stem}    site: {{ command: 'build:site'{bound} }}\n")).values()
+    assert "in every derived CI run" in said and "for `build:site` alone" in said
+    loaded = load.load(_stays(said, stem, f"    site: {{ command: site{bound} }}\n"), catalogue=catalogue.load(), manifest_path="d.yaml")
+    task = loaded.tasks["support"]["site"]
+    assert task.impl == "simplon.tasks.site:build" and bool(task.produces) == bool(bound)
+
+
+def test_a_page_bound_to_a_path_is_not_offered_the_way_that_does_not_work():
+    from simplon.manifest import treeform
+
+    (said,) = treeform.misplaced(yaml.safe_load(
+        "support:\n  tasks:\n    page: { command: 'build:cli-reference', produces: { page: p } }\n")).values()
+    assert "Move the task" in said and "the kernel's body" not in said
+
+
+@pytest.mark.parametrize("words", ["", "words: 2\n"])
+def test_a_comment_that_names_an_old_coordinate_is_listed(words):
+    done = swap(f"product: demo\n{words}# docs:site is ours\nci:\n  build:\n    {'tasks' if words else 'commands'}:\n"
+                f"      x: {{ {'command' if words else 'task'}: docs:site }}\n")
+    assert any("a command by its old name" in each and each.endswith(f"line(s) {2 + 1}") for each in done.checks)
 
 
 def test_the_way_out_for_the_census_in_a_derived_workflow_loads():
     from simplon.manifest import catalogue, load, treeform
 
     data = {"ci": {"test": {"tasks": {"census": {"command": "support:workflows-census"}}}}}
-    (said,) = treeform.misplaced(data)
+    (said,) = treeform.misplaced(data).values()
     entry = re.search(r"`(commands: census: \{.*\})`", said)[1]
     impl = re.search(r'impl: "([^"]+)"', entry)[1]
     assert entry.startswith("commands: census: {") and "unattended: true, publishes: false" in entry

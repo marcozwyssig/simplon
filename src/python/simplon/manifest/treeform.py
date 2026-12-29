@@ -21,7 +21,7 @@ from collections.abc import Iterable, Iterator
 
 from simplon.manifest import artifactsection, ports, yamlwords
 from simplon.manifest.commandkeys import COMMAND_KEYS, INHERITED
-from simplon.model.artifactschema import BODIES as IMPLS
+from simplon.model.artifactschema import BODIES as IMPLS, PORTS
 
 # A group node's own keys. Everything else under a node would be ambiguous, which is why members live
 # under `tasks:` rather than directly on the node: otherwise `help:` would be a group attribute in one
@@ -1395,17 +1395,33 @@ def _refines(spec: object, written: bool) -> bool:
     return written and not (isinstance(spec, dict) and {yamlwords.RUNS, "depends_on"} & set(spec))
 
 
-def _to_move(home: str, name: str, placed_in: str, group: str) -> str:
-    """What a person does about a task in the wrong group, with what else changes: the words that are typed."""
-    return (f"Move the task to `{home} {yamlwords.MEMBERS}: {name}:`. It is then typed `{group} {name}` and no longer "
+def _to_move(ref: str, home: str, name: str, placed_in: str, spec: object) -> str:
+    """What a person does about a task in the wrong group, with what else changes: the words that are typed, and whether
+    a derived workflow runs it. For a coordinate si#1422 moved there is a second way, because its old name bound it to no
+    group: the task stays, and what it runs is a command of the manifest's own with the kernel's body."""
+    group = ref.partition(":")[0]
+    move = (f"Move the task to `{home} {yamlwords.MEMBERS}: {name}:`. It is then typed `{group} {name}` and no longer "
             f"`{placed_in} {name}`, so change that too wherever it is named: `depends_on:`, `workflows:`, `by:`, scripts "
             f"and pages")
+    if ref not in yamlwords.COORDINATES.values():
+        return move
+    move += (". No derived workflow runs what stands there" if group == "support" else
+             ". What stands there runs in every derived CI run; `unattended: false` on the task keeps it out")
+    bound = isinstance(spec, dict) and bool({"produces", "consumes"} & set(spec))
+    if bound and ref != "build:site":
+        return move     # its port fills a parameter with a path, which a command of a product's own cannot say
+    ports = "".join(f", {side}: {{ {', '.join(f'{port.name}: {{ accepts: {port.accepts} }}' for port in PORTS[ref] if port.direction == side)} }}"
+                    for side in ("input", "output")) if bound else ""
+    return (f"{move}. Or leave the task where it is, and typed and run as it is, and let it run a command of this manifest's "
+            f"own with the kernel's body: `{yamlwords.BODIES}: {name}: {{ impl: \"{IMPLS[ref]}\", help: \"...\", unattended: true, "
+            f"publishes: false{ports} }}`, and `{yamlwords.RUNS}: {name}` on the task"
+            + (". The token for a package the site includes is derived for `build:site` alone" if ref == "build:site" else ""))
 
 
-def misplaced(data: dict) -> list[str]:
-    """Each task of a raw document that runs a coordinate si#1422 moved into a group and stands in another one, with
-    what to do. For the migration, which says it and does not do it: the words a person types would change."""
-    found = []
+def misplaced(data: dict) -> dict[str, str]:
+    """Each task of a raw document that runs a coordinate si#1422 moved into a group and stands in another one: the words
+    it is typed with, and what to do. For the migration, which says it and does not do it: the words would change."""
+    found = {}
     for path, node in _group_nodes(data):
         entries = node.get(yamlwords.MEMBERS)
         here = path[0] if path[0] == "support" else path[1]
@@ -1414,12 +1430,9 @@ def misplaced(data: dict) -> list[str]:
             if isinstance(ran, str) and ran in yamlwords.COORDINATES.values() and ran.partition(":")[0] != here:
                 group = ran.partition(":")[0]
                 home = written_at(("support",) if group == "support" else ("ci", group))
-                found.append(f"`{written_at(path)} {yamlwords.MEMBERS}: {name}:` runs `{ran}`, which may stand under "
-                             f"`{home}` alone, and it is refused where it is. "
-                             f"{_to_move(home, str(name), _cli_path(path), group)}"
-                             + (". No derived workflow runs what stands there. To keep it in one, leave the task where it is, "
-                                "and let it run a command of this manifest's own with the kernel's body: "
-                                f"`{yamlwords.BODIES}: {name}: {{ impl: \"{IMPLS[ran]}\", help: \"...\", unattended: true, publishes: false }}`" if group == "support" else ""))
+                found[f"{_cli_path(path)} {name}"] = (
+                    f"`{written_at(path)} {yamlwords.MEMBERS}: {name}:` runs `{ran}`, which may stand under "
+                    f"`{home}` alone, and it is refused where it is. {_to_move(ran, home, str(name), _cli_path(path), spec)}")
     return found
 
 
@@ -1518,7 +1531,7 @@ def check_coordinate_placement(flat: dict, platform_groups: frozenset[str],
                 f"task '{placed_in} {name}' places the coordinate '{ref}', and '{namespace}' is one "
                 f"of the platform's own group names. A coordinate that starts with one says where the "
                 f"task belongs, so '{ref}' belongs under `{home}` and nowhere else - this "
-                f"places it under '{placed_in}'. {_to_move(home, name, placed_in, namespace)}. The names that "
+                f"places it under '{placed_in}'. {_to_move(ref, home, name, placed_in, spec)}. The names that "
                 f"carry a placement are the platform's groups: {', '.join(sorted(platform_groups))} - "
                 f"the phases of the delivery loop, plus the group that supports them")
     return ruled

@@ -81,6 +81,13 @@ GONE: dict[str, Gone] = {
         "Command": "TaskBase", "TaskCommand": "Task", "AggregateCommand": "AggregateTask",
         "ReleaseCommand": "ReleaseTask"}),
     "model.task": Gone("simplon.model.work", "0.100.0", {"Task": "Command", "task_class": "command_class"}),
+    # The catalogue's classes for the coordinates of `docs:`, which moved into the groups with them.
+    "tasks.docs_site": Gone("simplon.tasks.build_site", "0.100.0", {"DocsSite": "BuildSite"}),
+    "tasks.docs_reference": Gone("simplon.tasks.build_cli_reference", "0.100.0", {"DocsReference": "BuildCliReference"}),
+    "tasks.docs_acceptance": Gone("simplon.tasks.build_acceptance_page", "0.100.0", {"DocsAcceptance": "BuildAcceptancePage"}),
+    "tasks.docs_render": Gone("simplon.tasks.build_documents", "0.100.0", {"DocsRender": "BuildDocuments"}),
+    "tasks.docs_workflows_census": Gone("simplon.tasks.support_workflows_census", "0.100.0",
+                                        {"DocsWorkflowsCensus": "SupportWorkflowsCensus"}),
     # Names and not modules: `kernel.plan` and `manifest.load` are still there and ask this table themselves.
     "kernel.plan.CommandDecl": Gone("simplon.kernel.plan.TaskDecl", "0.100.0"),
     # The loader imported these for itself, and products took them from there.

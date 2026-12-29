@@ -299,6 +299,23 @@ WORDS_SWAPPED = {
                       "ReleaseCommand": "ReleaseTask"},
 }
 
+#: And at the five classes of the catalogue whose coordinate moved.
+COORDINATE_MOVED = {
+    "docs_site.DocsSite": "build_site.BuildSite", "docs_reference.DocsReference": "build_cli_reference.BuildCliReference",
+    "docs_acceptance.DocsAcceptance": "build_acceptance_page.BuildAcceptancePage",
+    "docs_render.DocsRender": "build_documents.BuildDocuments",
+    "docs_workflows_census.DocsWorkflowsCensus": "support_workflows_census.SupportWorkflowsCensus",
+}
+
+
+@pytest.mark.parametrize("old, new", COORDINATE_MOVED.items())
+def test_an_import_of_a_command_whose_coordinate_moved_says_where_it_went(old, new):
+    (module, name), (home, now) = old.split("."), new.split(".")
+    with pytest.raises(moved.GoneError) as caught:
+        exec(f"from simplon.tasks.{module} import {name}", {})
+    assert f"simplon.tasks.{module} has moved to simplon.tasks.{home}" in str(caught.value) and f"`{name}` is `{now}`" in str(caught.value)
+    assert hasattr(importlib.import_module(f"simplon.tasks.{home}"), now)
+
 
 @pytest.mark.parametrize("spelling", ["import simplon.{0}", "from simplon.model import {1}", "from simplon.{0} import {2}"])
 @pytest.mark.parametrize("old", sorted(WORDS_SWAPPED))
