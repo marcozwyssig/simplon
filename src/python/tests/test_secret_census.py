@@ -42,6 +42,7 @@ from simplon.kernel import log, run, secrets, steplog, steps
 from simplon.manifest import context, deployment, environments, launcherenv
 from simplon.manifest.context import TaskRefused
 from simplon.tasks import deploy
+from simplon.tasks.migrate import migrate_text
 
 from conftest import Recorder
 
@@ -144,8 +145,8 @@ carriers:
 
 def _population() -> list[tuple[str, dict]]:
     """Every document the census rules on: the frozen eight, this kernel's own manifest, and the live
-    shapes. `yaml.safe_load` rather than the kernel's loader, because a frozen manifest is read as it was."""
-    documents = [(name, yaml.safe_load(realmanifests.text(name))) for name in _FROZEN]
+    shapes. the frozen ones as the migration hands them on, because no reader finds a task in their own words (si#1422)."""
+    documents = [(name, yaml.safe_load(migrate_text(realmanifests.text(name)).text)) for name in _FROZEN]
     documents.append(("simplon.firn (this kernel)", ownmanifest.document()))
     return [*documents, ("biz-cockpit (live shape)", _BIZ), ("carrier the kernel makes", _CARRIER),
             ("firn's vsix on a server of its own (si#1122)", _VSIX),

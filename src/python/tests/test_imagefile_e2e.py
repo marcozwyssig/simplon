@@ -72,6 +72,7 @@ ELF_MACHINE = {"linux/amd64": 0x3E, "linux/arm64": 0xB7}
 
 _MANIFEST = """
 product: {product}
+words: 2
 artifacts:
   hello-image:
     kind: image

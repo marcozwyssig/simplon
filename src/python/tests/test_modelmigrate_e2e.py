@@ -69,7 +69,7 @@ def _generated(root: Path, model: str) -> str:
 @pytest.mark.parametrize("name", ["simplon", "shapes", *SMALL])
 def test_a_manifest_becomes_a_model_that_gives_it_back(tmp_path, monkeypatch, name):
     # arrange
-    text = {"shapes": SHAPES, **SMALL}.get(name) or ownmanifest.FROZEN.read_text(encoding="utf-8")
+    text = {"shapes": SHAPES, **SMALL}.get(name) or ownmanifest.FROZEN
     source = _product(monkeypatch, tmp_path, name, text)
 
     # act

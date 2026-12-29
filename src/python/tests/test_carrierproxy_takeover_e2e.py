@@ -125,7 +125,7 @@ def lab(tmp_path_factory):
         from_repository = portainer.deploy_from_repository
 
         def up(proxy: dict, compose: "str | None") -> int:
-            document = {"carriers": {"haus": {"portainer": {"url_from": "HAUS", "endpoint": endpoint}, "proxy": {}}},
+            document = {"words": 2, "carriers": {"haus": {"portainer": {"url_from": "HAUS", "endpoint": endpoint}, "proxy": {}}},
                         "cd": {"default": "prod", "environments": {"prod": {
                             "backend": "portainer", "carrier": "haus", "stack": app, "repository": {"url": "github.com/acme/app"},
                             "proxy": {"host": HOST, **proxy}}}}}

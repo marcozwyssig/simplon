@@ -31,6 +31,7 @@ sys.exit(image.build(name, tag=tag))
 """
 
 MANIFEST = """
+words: 2
 artifacts:
   plain: { kind: image, registry: localhost/si964, repository: plain, dockerfile: Dockerfile, context: . }
   baked: { kind: image, registry: localhost/si964, repository: baked, dockerfile: Dockerfile, context: .,

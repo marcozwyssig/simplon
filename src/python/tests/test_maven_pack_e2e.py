@@ -121,7 +121,7 @@ def test_a_cyclic_composite_fails_loudly_rather_than_staging_part_of_it(monkeypa
 
     # assert
     assert rc != 0
-    assert "Circular dependency between the following commands:" in said.out + said.err
+    assert "Circular dependency between the following tasks:" in said.out + said.err
     assert ":a:simplonStage" in said.out + said.err
 
 

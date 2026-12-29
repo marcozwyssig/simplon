@@ -21,7 +21,7 @@ pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon
 
 MACHINE = carrierspec.Proxmox(node="node1", kind="lxc", endpoint="https://pve.example.org:8006/", token_from="PROXMOX")
 LAB = carrierspec.Carrier("Lab", MACHINE, carrierspec.Portainer("PORTAINER", 1))
-PLAY = "- hosts: carrier\n  gather_facts: false\n  vars_files: [manifest_vars.yml]\n  commands:\n    - ansible.builtin.ping:\n"
+PLAY = "- hosts: carrier\n  gather_facts: false\n  vars_files: [manifest_vars.yml]\n  tasks:\n    - ansible.builtin.ping:\n"
 
 
 @pytest.fixture

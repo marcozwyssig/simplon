@@ -67,7 +67,7 @@ def test_the_printed_lines_are_a_model_that_gives_the_commands(product, tmp_path
         phase, name = prof.placement(key)
         for step in (*toolchain._path(phase), name):
             node = node[step]                                                       # type: ignore[index]
-        wanted = {k: v for k, v in {"image": prof.image, **body}.items() if k != "task" and v is not None}
+        wanted = {k: v for k, v in {"image": prof.image, **body}.items() if k != "command" and v is not None}
         assert node == {"command": body.get("command", "toolchain:run"), **({"with": wanted} if wanted else {})}
     load.load(text, catalogue=catalogue.load())
 

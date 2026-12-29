@@ -15,6 +15,7 @@ import yaml
 from conftest import FIXTURES, ROOT
 from simplon.manifest import catalogue, context
 from simplon.manifest.load import Manifest, load
+from simplon.tasks.migratewords import swap
 
 PRODUCT = "simplon"
 _MODEL = context.model_path(PRODUCT, ROOT)
@@ -29,8 +30,8 @@ CONTEXT = context.ProductContext(PRODUCT, ROOT, PATH)
 TEXT = CONTEXT.manifest_text()
 
 #: The last YAML simplon was written in, as it stood at v0.80.0: the largest manifest with comments the migration has
-#: carried. Not simplon's manifest any more, and not to be refreshed.
-FROZEN = FIXTURES / "simplon-v0.80.0.yaml"
+#: carried, in the words of si#1422. Not simplon's manifest any more, and not to be refreshed.
+FROZEN = swap((FIXTURES / "simplon-v0.80.0.yaml").read_text(encoding="utf-8")).text
 #: The image every start of simplon runs, which its derived workflows fetch before the first one.
 START_IMAGE = CONTEXT.start_image()
 

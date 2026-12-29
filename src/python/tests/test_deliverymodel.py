@@ -40,7 +40,7 @@ def test_every_manifest_in_the_repository_is_exported_with_every_comment(name):
     if name in NAMES:
         text = realmanifests.answer_release_rule(name, migrate_text(realmanifests.text(name)).text)
     else:
-        text = SHAPES if name == "shapes" else ownmanifest.FROZEN.read_text(encoding="utf-8")
+        text = SHAPES if name == "shapes" else ownmanifest.FROZEN
 
     # act
     exported = _export(text)

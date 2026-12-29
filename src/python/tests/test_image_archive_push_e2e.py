@@ -55,6 +55,7 @@ RUN = uuid.uuid4().hex[:8]
 
 _MANIFEST = """
 product: {product}
+words: 2
 artifacts:
   hello-image:
     kind: image

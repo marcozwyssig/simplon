@@ -62,7 +62,7 @@ def lab(tmp_path_factory):
         load(image)
     with pytest.MonkeyPatch.context() as patched, authority(mark, root) as (acme, provider, _), \
             running_portainer(f"si1393-e2e-{mark}", [stack, shared]) as (url, token, endpoint):
-        document = {"carriers": {"packages": {
+        document = {"words": 2, "carriers": {"packages": {
             "portainer": {"url_from": "PACKAGES", "endpoint": endpoint},
             "proxy": {"certificates": {"dns_provider": "httpreq", "dns_variables": ["HTTPREQ_ENDPOINT"], "wait": 0}},
             "nexus": {"host": HOST, "port": free(), "keep_days": 30, "password_from": "PACKAGES", "repositories": [
