@@ -810,3 +810,18 @@ def test_a_refusal_names_the_template_beside_the_resolved_path_and_keeps_the_way
     message = str(refused.value)
     assert "/srv/app (from `${TENANT}/app`) has mode 0700" in message
     assert "install -d -m 0750 /srv/app" in message, "the way out names the real path, and only it"
+
+
+@pytest.mark.parametrize("answer, said", [
+    (b'{"message": "Unable to proxy the request via the Docker socket", "details": "EOF"}',
+     "500 Unable to proxy the request via the Docker socket: EOF"),
+    (b'{"message": "Access denied", "details": "Access denied"}', "500 Access denied"),
+    (b'{"message": "m", "details": "Get https://me:hidden@registry.example/v2/: EOF"}', "500 m: Get https://registry.example/v2/: EOF"),
+    (b'{"message": "No such container"}', "500 No such container"),
+    (b'{"message": "' + b"m" * 400 + b'", "details": "why"}', "500 " + "m" * 300 + ": why"),
+    (b"<html>bad gateway</html>", "500 <html>bad gateway</html>"),
+])
+def test_a_failed_docker_call_names_the_fault_and_no_login(answer, said) -> None:
+    """si#1444: Portainer's message is one sentence for every fault between it and Docker. The first answer was measured on 2.45.0, with
+    a socket that closes the connection instead of answering."""
+    assert portainer._said(urllib.error.HTTPError("u", 500, "", {}, io.BytesIO(answer))) == said  # type: ignore[arg-type]

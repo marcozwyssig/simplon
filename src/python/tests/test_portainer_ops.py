@@ -40,7 +40,7 @@ class Stacks(Recorder):
         super().__init__({"/stacks": [stack]})
         self.stack = stack
 
-    def __call__(self, target, method: str, path: str, body: dict | None = None) -> object:
+    def __call__(self, target, method: str, path: str, body: dict | None = None, **_named: object) -> object:
         answer = super().__call__(target, method, path, body)
         if method == "POST" and path.startswith("/stacks/7/stop"):
             self.stack["Status"] = portainer.STATUS_INACTIVE

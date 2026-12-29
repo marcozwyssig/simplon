@@ -181,7 +181,7 @@ class Recorder:
         self.answers = answers
         self.calls: list = []
 
-    def __call__(self, _target, method: str, path: str, body: dict | None = None) -> object:
+    def __call__(self, _target, method: str, path: str, body: dict | None = None, **_named: object) -> object:
         self.calls.append((method, path, body))
         for prefix, answer in self.answers.items():
             if path.startswith(prefix):
