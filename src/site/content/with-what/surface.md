@@ -133,7 +133,7 @@ what the kernel writes into your tree. A dotfile beside the media would have.
 
 ### What `simplon/tasks/` is, stated carefully
 
-The obvious phrasing — *"a product may not import a command body"* — is **false**, and it is worth being
+The obvious phrasing (*"a product may not import a command body"*) is **false**, and it is worth being
 exact about, because four of the five products that install the kernel import one today — sixteen
 import sites, measured — and the kernel is what taught them to:
 
@@ -186,7 +186,7 @@ cannot drift.
 There is a second half, and it is the one that cost a review its afternoon:
 
 **A promised module may not share a name with a command body.** `simplon.images` sat one character of path
-away from `simplon.tasks.image`, and the two were not even related — the command body builds and pushes
+away from `simplon.tasks.image`, and the two were not even related: the command body builds and pushes
 with docker and has never imported the other. Where such a pair exists, the *library* half is the half
 that gets renamed, because it is the half a product types.
 
