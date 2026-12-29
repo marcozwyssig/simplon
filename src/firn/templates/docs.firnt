@@ -47,7 +47,7 @@ template Docs {
     |
     || Task | Port | Direction | Accepts | Binds |
     ||---|---|---|---|---|
-    for t : `simplon.pipeline.CatalogueTask` {
+    for t : `simplon.pipeline.Command` {
       for p : t.input {
         if p.param {
           || `${t.key}` | `${p.name.replace("_", "-")}` | input | `${p.accepts.word}` | `${p.param}` |
@@ -75,7 +75,7 @@ template Docs {
     |the release consumes that one too, because that port's body holds it against what the evidence ran before it
     |publishes. On every other port rule 6 is as strict as without it. The ports that declare it:
     |
-    for t : `simplon.pipeline.CatalogueTask` {
+    for t : `simplon.pipeline.Command` {
       for p : t.input {
         if p.verifies_against_evidence {
           |- `${t.key}`, port `${p.name.replace("_", "-")}`
@@ -87,7 +87,7 @@ template Docs {
     |evidence bound, so under `ci: release:` its evidence port must be bound even when the command binds nothing
     |else (si#938). The ports that declare `compares_evidence`:
     |
-    for t : `simplon.pipeline.CatalogueTask` {
+    for t : `simplon.pipeline.Command` {
       for p : t.input {
         if p.compares_evidence {
           |- `${t.key}`, port `${p.name.replace("_", "-")}`
@@ -106,7 +106,7 @@ template Docs {
   // phases.md held by hand. The groups come in the model's order, then the shelves, then the families: the
   // namespaces no group and no shelf carries, in the order the tasks name them.
   function tasksIn(n) {
-    |${(`simplon.pipeline.CatalogueTask`[.key.beforeLast(":") == n]).count()}
+    |${(`simplon.pipeline.Command`[.key.beforeLast(":") == n]).count()}
   }
 
   // A placed command as a user types it: the groups above it, less the transparent area, and its word.
@@ -124,10 +124,10 @@ template Docs {
     |## `${n}`
     |
     |Tasks: ${@tasksIn(n)}.
-    if `simplon.pipeline.CatalogueTask`[.key.beforeLast(":") == n] {
+    if `simplon.pipeline.Command`[.key.beforeLast(":") == n] {
       |
-      for t : `simplon.pipeline.CatalogueTask`[.key.beforeLast(":") == n].sortBy(.key) {
-        |- `${t.key}`<<for c : `simplon.pipeline.CatalogueCommand`[.task == t]>>, placed as `${@typed(c)}`<<end>>
+      for t : `simplon.pipeline.Command`[.key.beforeLast(":") == n].sortBy(.key) {
+        |- `${t.key}`<<for c : `simplon.pipeline.PlacedTask`[.command == t]>>, placed as `${@typed(c)}`<<end>>
       }
     }
   }
@@ -162,20 +162,20 @@ template Docs {
     for g : `simplon.pipeline.CatalogueGroup`[.shelf] {
       || [`${g.name}`](#${g.name}) | shelf in `${g.owner().name}` | ${@tasksIn(g.name)} |
     }
-    for n : (`simplon.pipeline.CatalogueTask`.key.beforeLast(":")).distinct() {
+    for n : (`simplon.pipeline.Command`.key.beforeLast(":")).distinct() {
       if not `simplon.pipeline.CatalogueGroup`[.name == n][.phase or .shelf or not .owner()] {
         || [`${n}`](#${n}) | family | ${@tasksIn(n)} |
       }
     }
     |
-    |Tasks in the catalogue: ${(`simplon.pipeline.CatalogueTask`).count()}.
+    |Tasks in the catalogue: ${(`simplon.pipeline.Command`).count()}.
     for g : `simplon.pipeline.CatalogueGroup`[not .transparent][not .owner() or .owner().transparent] {
       |${@section(g.name)}
     }
     for g : `simplon.pipeline.CatalogueGroup`[.shelf] {
       |${@section(g.name)}
     }
-    for n : (`simplon.pipeline.CatalogueTask`.key.beforeLast(":")).distinct() {
+    for n : (`simplon.pipeline.Command`.key.beforeLast(":")).distinct() {
       if not `simplon.pipeline.CatalogueGroup`[.name == n][.phase or .shelf or not .owner()] {
         |${@section(n)}
       }

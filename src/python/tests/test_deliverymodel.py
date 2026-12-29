@@ -367,5 +367,5 @@ def test_no_further_name_stands_in_two_packages_a_model_imports():
             for name in re.findall(r"^(?:enum )?([A-Za-z_][\w-]*)[^\n=]*\{", content.decode(), re.MULTILINE):
                 declared.setdefault(name, set()).add(package)
 
-    assert len(declared) > 100 and {"Product", "TaskCommand", "Image", "build_image"} <= set(declared)
+    assert len(declared) > 100 and {"Product", "Task", "Image", "build_image"} <= set(declared)
     assert {name for name, packages in declared.items() if len(packages) > 1} == {"Deploy"}

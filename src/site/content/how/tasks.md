@@ -191,7 +191,7 @@ the placement to each product. Make it deliberately - see [placement or
 family](../task-and-command/#placement-or-family-which-half-of-a-coordinate-says-where-it-goes).
 
 ```text
-docs_site typeOf simplon.pipeline.CatalogueTask {
+docs_site typeOf simplon.pipeline.Command {
   key = "docs:site"
   body = "simplon.tasks.site:build"
   help = "Build the documentation website with Hugo in Docker"

@@ -304,7 +304,7 @@ _FIRN = """package product.demo
 demo typeOf simplon.manifest.Product {
   ci test {
     run asciidoc {
-      task = simplon.catalogue.test_asciidoc
+      command = simplon.catalogue.test_asciidoc
       with image { text = "%s" }
       with documents { texts = "docs/**/*.adoc" }
       with attributes { texts = "draft", "partsdir=../parts" }

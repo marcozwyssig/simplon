@@ -210,14 +210,14 @@ class _Export:
         body = [f"key = {_q(name)}"]
         if isinstance(spec, AggregateCommand):
             body += self.depends_on(group, name, spec.depends_on)
-            kind = "AggregateCommand"
+            kind = "AggregateTask"
             if isinstance(spec, ReleaseCommand):
                 bundle = spec.release
                 # A release aggregate COMPOSES its bundle (ReleaseCommand.release, spec C.4), so the bundle
                 # is not among the Product's artifacts (`artifacts` skips it) and its path is
                 # <this command>.a_<bundle>, not {self.root}.a_<bundle>. Nothing references a bundle in
                 # C.3; the first command that consumes one has to name that composed path.
-                kind = "ReleaseCommand"
+                kind = "ReleaseTask"
                 body += _block(f"release a_{mangle(bundle)} typeOf {self.kind(bundle)}",
                                self.artifact_fields(bundle))
         else:
@@ -225,16 +225,16 @@ class _Export:
             if spec.task in BODIES:
                 # a catalogue task: since si#400 4a the model carries all of them, ported or not, so it is
                 # referenced and never re-declared (si#344 C.2)
-                body.append(f"task = simplon.catalogue.{mangle(spec.task)}")
+                body.append(f"command = simplon.catalogue.{mangle(spec.task)}")
             else:
                 if spec.task not in self.tasks:
                     self.tasks[spec.task] = (self.names(spec.task, "t_"), spec.impl, spec.ports)
-                body.append(f"task = {self.root}.{self.tasks[spec.task][0]}")
+                body.append(f"command = {self.root}.{self.tasks[spec.task][0]}")
             for key, side in (("produces", spec.produces), ("consumes", spec.consumes)):
                 body += [f"{key} = {self.root}.a_{mangle(artifact)}" for names in side.values() for artifact in names]
             body += self.depends_on(group, name, spec.depends_on)    # si#1126: a leaf that plans
-            kind = "TaskCommand"
-        return _block(f"command {mangle(name)} typeOf simplon.pipeline.{kind}", body)
+            kind = "Task"
+        return _block(f"task {mangle(name)} typeOf simplon.pipeline.{kind}", body)
 
     def groups(self) -> list[str]:
         tree = _tree(self.manifest)
@@ -254,7 +254,7 @@ class _Export:
                 if port.param:
                     fields.append(f"param = {_q(port.param)}")
                 body += _block(f"{port.direction} {mangle(port.name)} typeOf simplon.pipeline.Port", fields)
-            lines += _block(f"tasks {name} typeOf simplon.pipeline.ProductTask", body)
+            lines += _block(f"commands {name} typeOf simplon.pipeline.ProductCommand", body)
         return lines
 
     def environments(self, document: Mapping[str, object]) -> list[str]:

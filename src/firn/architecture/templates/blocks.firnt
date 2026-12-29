@@ -27,7 +27,7 @@ template BlockData {
     }
     // The task classes the Tasks template generates (si#400 4b), one module per catalogue task, belong to the
     // tasks component: derived from the instances that generate them, never typed one by one.
-    for t : `simplon.pipeline.CatalogueTask` {
+    for t : `simplon.pipeline.Command` {
       |    ("tasks.${t.name}", "tasks"),
     }
     |)
@@ -76,7 +76,7 @@ template BlockData {
         for t : c.tests:`simplon.arc42.TaskTest` {
           |    ("${g.simpleName()}", "${t.task.owner().simpleName()} ${t.task.simpleName()}"),
         }
-        for b : c.decidedBy:`simplon.pipeline.TaskCommand` {
+        for b : c.decidedBy:`simplon.pipeline.Task` {
           |    ("${g.simpleName()}", "${b.owner().simpleName()} ${b.simpleName()}"),
         }
       }
@@ -125,7 +125,7 @@ template BlockPage {
       // the tasks component also holds one generated class per catalogue task (si#400 4b), named on the same
       // line, because the page names every module of a component there (test_architecture_page.py)
       if c.component.simpleName() == "tasks" {
-        |<<for m : c.module sep ", ">>`${m.path}`<<end>>, and one generated class per catalogue task: <<for t : `simplon.pipeline.CatalogueTask` sep ", ">>`tasks.${t.name}`<<end>>
+        |<<for m : c.module sep ", ">>`${m.path}`<<end>>, and one generated class per catalogue task: <<for t : `simplon.pipeline.Command` sep ", ">>`tasks.${t.name}`<<end>>
       }
       if c.component.simpleName() != "tasks" {
         |<<for m : c.module sep ", ">>`${m.path}`<<end>>
@@ -155,7 +155,7 @@ template BlockPage {
     ||---|---|---|
     for g : `cleon.architecturemethods.arc42.metamodel.spec._07_deployment_view.test.QualityGate` {
       for c : g.criteria {
-        || ${g.simpleName()} | ${c.text} | <<for t : c.tests sep ", ">>${t.simpleName()}<<end>><<for b : c.decidedBy:`simplon.pipeline.TaskCommand` sep ", ">>`${b.owner().simpleName()} ${b.simpleName()}`<<end>> |
+        || ${g.simpleName()} | ${c.text} | <<for t : c.tests sep ", ">>${t.simpleName()}<<end>><<for b : c.decidedBy:`simplon.pipeline.Task` sep ", ">>`${b.owner().simpleName()} ${b.simpleName()}`<<end>> |
       }
     }
     |
@@ -168,7 +168,7 @@ template BlockPage {
     ||---|---|---|---|
     for v : `simplon.arc42.PipelineView` {
       for f : v.filters {
-        || `${f.task.owner().simpleName()} ${f.task.simpleName()}` | `<<for t : f.task:`simplon.pipeline.TaskCommand`.task:`simplon.pipeline.CatalogueTask`>>${t.key}<<end>><<for t : f.task:`simplon.pipeline.TaskCommand`.task:`simplon.pipeline.ProductTask`>>${t.simpleName()}<<end>>` | <<for b : f.task:`simplon.pipeline.TaskCommand`.input.artifact sep ", ">>`${b.simpleName()}`<<end>> | <<for b : f.task:`simplon.pipeline.TaskCommand`.output.artifact sep ", ">>`${b.simpleName()}`<<end>> |
+        || `${f.task.owner().simpleName()} ${f.task.simpleName()}` | `<<for t : f.task:`simplon.pipeline.Task`.command:`simplon.pipeline.Command`>>${t.key}<<end>><<for t : f.task:`simplon.pipeline.Task`.command:`simplon.pipeline.ProductCommand`>>${t.simpleName()}<<end>>` | <<for b : f.task:`simplon.pipeline.Task`.input.artifact sep ", ">>`${b.simpleName()}`<<end>> | <<for b : f.task:`simplon.pipeline.Task`.output.artifact sep ", ">>`${b.simpleName()}`<<end>> |
       }
     }
   }

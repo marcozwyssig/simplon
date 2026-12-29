@@ -256,18 +256,18 @@ demo typeOf simplon.manifest.Product {
   }
   artifacts notes typeOf simplon.vocabulary.File {}
   artifacts formula typeOf simplon.vocabulary.HomebrewFormula {}
-  tasks pack {
+  commands pack {
     input file { accepts = simplon.vocabulary.File }
     output image { accepts = simplon.vocabulary.Image }
   }
   ci build {
     run pack {
-      task = product.demo.demo.pack
+      command = product.demo.demo.pack
       input file { artifact = product.demo.demo.formula }
       output image { artifact = product.demo.demo.app }
     }
     run image {
-      task = simplon.catalogue.build_image
+      command = simplon.catalogue.build_image
       output image { artifact = product.demo.demo.app }
     }
   }

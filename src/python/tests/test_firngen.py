@@ -355,9 +355,9 @@ def test_a_renamed_task_is_refused_against_the_real_firn(tmp_path):
     tasks.write_text(tasks.read_text().replace("vcs_push typeOf", "vcs_pushed typeOf", 1))
     # si#561: the catalogue's placed `push` names the instance too, so the rename reaches it as a rename would
     groups = tasks.with_name("groups.firn")
-    placed = "task = simplon.catalogue.vcs_push\n"
+    placed = "command = simplon.catalogue.vcs_push\n"
     assert groups.read_text().count(placed) == 1
-    groups.write_text(groups.read_text().replace(placed, "task = simplon.catalogue.vcs_pushed\n"))
+    groups.write_text(groups.read_text().replace(placed, "command = simplon.catalogue.vcs_pushed\n"))
 
     # act
     rc, out = firn_rc(tmp_path, "gen", "--format=json", image=FIRN_IMAGE)

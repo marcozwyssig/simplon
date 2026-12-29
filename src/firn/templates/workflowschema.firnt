@@ -2,12 +2,12 @@ template WorkflowSchema {
 
   // src/python/simplon/model/workflowschema.py (si#857, the si#788 spec section 4): one frozen dataclass per class of
   // simplon.workflow, a field per property read reflectively off the metamodel (as taskkeys.firnt reads
-  // CatalogueTask), and the runner kinds as data. A WHOLE module with no protected region. The `file` block
+  // Command), and the runner kinds as data. A WHOLE module with no protected region. The `file` block
   // stands outside every `for`, so a selector that answers nothing leaves a module without classes rather than
   // no module, and src/python/tests/test_generated_workflowschema.py refuses that module.
   //
   // A field's type follows its range and cardinality: a literal is `str`/`bool`/`int`, a class of this package
-  // is its name, anything else (Step.command, a simplon.pipeline.TaskCommand) is `object`; 1..1 has no default,
+  // is its name, anything else (Step.command, a simplon.pipeline.Task) is `object`; 1..1 has no default,
   // 0..1 defaults to empty or None, 0..N and 1..N are tuples defaulting to (). The classes are kw_only, so a
   // required field may follow a defaulted one and the fields keep the model's order.
   //

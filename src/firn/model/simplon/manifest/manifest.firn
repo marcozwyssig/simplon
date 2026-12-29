@@ -215,8 +215,8 @@ Product typeOf firn.core.Class extends simplon.pipeline.Keyed {
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
-  property tasks typeOf firn.core.Composition {
-    range = simplon.pipeline.ProductTask
+  property commands typeOf firn.core.Composition {
+    range = simplon.pipeline.ProductCommand
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }

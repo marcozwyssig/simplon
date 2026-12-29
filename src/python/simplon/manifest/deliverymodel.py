@@ -306,8 +306,8 @@ class _Export:
             return [self.texts(prop, value, path)] if fits else None  # type: ignore[arg-type]
         if shape == "kind":
             return [_Assign(prop, [(KINDS[value], path)], path)] if isinstance(value, str) and value in KINDS else None
-        if shape == "task":
-            ref = self.task(value)
+        if shape == "command":
+            ref = self.command_ref(value)
             return [_Assign(prop, [(ref, path)], path)] if ref else None
         if shape == "plan":
             return self.plan(prop, value, path, self.members)
@@ -333,7 +333,7 @@ class _Export:
             block.prop = prop
         return blocks
 
-    def task(self, value: object) -> str:
+    def command_ref(self, value: object) -> str:
         if not isinstance(value, str):
             return ""
         if value in self.tasks:
@@ -415,10 +415,10 @@ class _Export:
 
     def command(self, key: str, spec: Mapping, path: Path) -> _Block:
         """`run` a task, `plan` other commands, or `bundle` what a plan built into the release."""
-        prop, cls = "run", "simplon.pipeline.TaskCommand"
+        prop, cls = "run", "simplon.pipeline.Task"
         if yamlwords.RUNS not in spec and "depends_on" in spec:
-            prop, cls = (("bundle", "simplon.pipeline.ReleaseCommand") if "produces" in spec
-                         else ("plan", "simplon.pipeline.AggregateCommand"))
+            prop, cls = (("bundle", "simplon.pipeline.ReleaseTask") if "produces" in spec
+                         else ("plan", "simplon.pipeline.AggregateTask"))
         return self._with(_keyed(prop, self.command_names[path], key, path), self.record(spec, path, cls))
 
     def top(self) -> _Block:

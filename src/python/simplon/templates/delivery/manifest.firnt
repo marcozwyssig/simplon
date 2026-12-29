@@ -126,10 +126,10 @@ template Manifest {
   // places too gets the path, which always names one.
   function member(x) {
     for w : (x.key else x.name()) {
-      if `simplon.pipeline.TaskBase`[(.key else .name()) == w].count() == 1 and not `simplon.pipeline.CatalogueCommand`[.name().replace("_", "-") == w] {
+      if `simplon.pipeline.TaskBase`[(.key else .name()) == w].count() == 1 and not `simplon.pipeline.PlacedTask`[.name().replace("_", "-") == w] {
         |"${w}"
       }
-      if `simplon.pipeline.TaskBase`[(.key else .name()) == w].count() > 1 or `simplon.pipeline.CatalogueCommand`[.name().replace("_", "-") == w] {
+      if `simplon.pipeline.TaskBase`[(.key else .name()) == w].count() > 1 or `simplon.pipeline.PlacedTask`[.name().replace("_", "-") == w] {
         |"${@path(x)}"
       }
     }
@@ -147,14 +147,14 @@ template Manifest {
     if `simplon.pipeline.TaskBase`[.owner() == x] {
       |commands:
       for v : `simplon.pipeline.TaskBase`[.owner() == x] {
-        for r : v:ReleaseCommand {
-          |  ${@pairReleaseCommand("", r)}
+        for r : v:ReleaseTask {
+          |  ${@pairReleaseTask("", r)}
         }
-        for r : v:AggregateCommand[not .:ReleaseCommand] {
-          |  ${@pairAggregateCommand("", r)}
+        for r : v:AggregateTask[not .:ReleaseTask] {
+          |  ${@pairAggregateTask("", r)}
         }
-        for r : v:TaskCommand {
-          |  ${@pairTaskCommand("", r)}
+        for r : v:Task {
+          |  ${@pairTask("", r)}
         }
       }
     }
@@ -1812,7 +1812,7 @@ template Manifest {
     }
   }
 
-  function recordProductTask(x) {
+  function recordProductCommand(x) {
     for v : x.body {
       |impl: ${@quoted(v)}
     }
@@ -1857,10 +1857,10 @@ template Manifest {
     }
   }
 
-  function pairProductTask(k, x) {
+  function pairProductCommand(k, x) {
     if (x.entry union x.body union x.input union x.output union x.help union x.passthrough_args union x.params union x.unattended union x.publishes union x.token union x.after_all).count() > 0 {
       |${@label(k, x)}:
-      |  ${@recordProductTask(x)}
+      |  ${@recordProductCommand(x)}
     }
     if (x.entry union x.body union x.input union x.output union x.help union x.passthrough_args union x.params union x.unattended union x.publishes union x.token union x.after_all).count() == 0 {
       |${@label(k, x)}: {}
@@ -2154,7 +2154,7 @@ template Manifest {
     }
   }
 
-  function recordCommandEnv(x) {
+  function recordTaskEnv(x) {
     if x.pass {
       |pass:
       for v : x.pass {
@@ -2166,17 +2166,17 @@ template Manifest {
     }
   }
 
-  function pairCommandEnv(k, x) {
+  function pairTaskEnv(k, x) {
     if (x.entry union x.pass).count() > 0 {
       |${@label(k, x)}:
-      |  ${@recordCommandEnv(x)}
+      |  ${@recordTaskEnv(x)}
     }
     if (x.entry union x.pass).count() == 0 {
       |${@label(k, x)}: {}
     }
   }
 
-  function recordTaskCommand(x) {
+  function recordTask(x) {
     for v : x.help {
       |help: ${@quoted(v)}
     }
@@ -2186,7 +2186,7 @@ template Manifest {
     for v : x.unattended {
       |unattended: ${v}
     }
-    for v : x.task {
+    for v : x.command {
       |task: ${@quoted(v.key else v.name())}
     }
     if x.consumes {
@@ -2250,7 +2250,7 @@ template Manifest {
       |token: ${@quoted(v)}
     }
     for v : x.env {
-      |${@pairCommandEnv("env", v)}
+      |${@pairTaskEnv("env", v)}
     }
     if x.depends_on {
       |depends_on:
@@ -2278,17 +2278,17 @@ template Manifest {
     }
   }
 
-  function pairTaskCommand(k, x) {
-    if (x.entry union x.help union x.hidden union x.unattended union x.task union x.consumes union x.produces union x.input union x.output union x.ci union x.impl union x.with union x.params union x.passthrough_args union x.publishes union x.after_all union x.before_all union x.advisory union x.token union x.env union x.depends_on union x.passes union x.stop_on_failure union x.parallel union x.keep_awake).count() > 0 {
+  function pairTask(k, x) {
+    if (x.entry union x.help union x.hidden union x.unattended union x.command union x.consumes union x.produces union x.input union x.output union x.ci union x.impl union x.with union x.params union x.passthrough_args union x.publishes union x.after_all union x.before_all union x.advisory union x.token union x.env union x.depends_on union x.passes union x.stop_on_failure union x.parallel union x.keep_awake).count() > 0 {
       |${@label(k, x)}:
-      |  ${@recordTaskCommand(x)}
+      |  ${@recordTask(x)}
     }
-    if (x.entry union x.help union x.hidden union x.unattended union x.task union x.consumes union x.produces union x.input union x.output union x.ci union x.impl union x.with union x.params union x.passthrough_args union x.publishes union x.after_all union x.before_all union x.advisory union x.token union x.env union x.depends_on union x.passes union x.stop_on_failure union x.parallel union x.keep_awake).count() == 0 {
+    if (x.entry union x.help union x.hidden union x.unattended union x.command union x.consumes union x.produces union x.input union x.output union x.ci union x.impl union x.with union x.params union x.passthrough_args union x.publishes union x.after_all union x.before_all union x.advisory union x.token union x.env union x.depends_on union x.passes union x.stop_on_failure union x.parallel union x.keep_awake).count() == 0 {
       |${@label(k, x)}: {}
     }
   }
 
-  function recordAggregateCommand(x) {
+  function recordAggregateTask(x) {
     for v : x.help {
       |help: ${@quoted(v)}
     }
@@ -2327,17 +2327,17 @@ template Manifest {
     }
   }
 
-  function pairAggregateCommand(k, x) {
+  function pairAggregateTask(k, x) {
     if (x.entry union x.help union x.hidden union x.unattended union x.depends_on union x.passes union x.stop_on_failure union x.parallel union x.keep_awake union x.ci).count() > 0 {
       |${@label(k, x)}:
-      |  ${@recordAggregateCommand(x)}
+      |  ${@recordAggregateTask(x)}
     }
     if (x.entry union x.help union x.hidden union x.unattended union x.depends_on union x.passes union x.stop_on_failure union x.parallel union x.keep_awake union x.ci).count() == 0 {
       |${@label(k, x)}: {}
     }
   }
 
-  function recordReleaseCommand(x) {
+  function recordReleaseTask(x) {
     for v : x.help {
       |help: ${@quoted(v)}
     }
@@ -2385,10 +2385,10 @@ template Manifest {
     }
   }
 
-  function pairReleaseCommand(k, x) {
+  function pairReleaseTask(k, x) {
     if (x.entry union x.help union x.hidden union x.unattended union x.depends_on union x.passes union x.stop_on_failure union x.parallel union x.keep_awake union x.release union x.output union x.ci).count() > 0 {
       |${@label(k, x)}:
-      |  ${@recordReleaseCommand(x)}
+      |  ${@recordReleaseTask(x)}
     }
     if (x.entry union x.help union x.hidden union x.unattended union x.depends_on union x.passes union x.stop_on_failure union x.parallel union x.keep_awake union x.release union x.output union x.ci).count() == 0 {
       |${@label(k, x)}: {}
@@ -2867,10 +2867,10 @@ template Manifest {
       for v : p.system_packages {
         |${@pairSystemPackages("system_packages", v)}
       }
-      if p.tasks {
+      if p.commands {
         |tasks:
-        for v : p.tasks {
-          |  ${@pairProductTask("", v)}
+        for v : p.commands {
+          |  ${@pairProductCommand("", v)}
         }
       }
       for v : p.taxonomy {
@@ -2897,4 +2897,4 @@ template Manifest {
     }
   }
 }
-// Generated by firn, do not edit outside protected regions. id=[Writer:,abd9e7418b39d272]
+// Generated by firn, do not edit outside protected regions. id=[Writer:,9ed07b4e2c56e762]

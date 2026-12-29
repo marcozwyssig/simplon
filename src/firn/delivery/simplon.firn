@@ -14,8 +14,8 @@ simplon typeOf Product {
   ci build typeOf Group {
     // `dist` is the directory the wheel lands in (si#537): `build homebrew-formula` consumes it, because the
     // wheel's file name carries the version and an artifact's `path:` is fixed.
-    run wheel typeOf TaskCommand {
-      task = simplon.wheel
+    run wheel typeOf Task {
+      command = simplon.wheel
       output directory typeOf Binding {
         artifact = dist
       }
@@ -29,8 +29,8 @@ simplon typeOf Product {
     // makes the aggregate below possible at all, since a planned step is spawned without arguments. The
     // path points INTO src/site/content/, because Hugo only renders what is under its content directory;
     // generated page is gitignored there, since only the sources belong in the repo.
-    run reference typeOf TaskCommand {
-      task = docs_reference
+    run reference typeOf Task {
+      command = docs_reference
       output page typeOf Binding {
         artifact = command-reference
       }
@@ -47,8 +47,8 @@ simplon typeOf Product {
     // caller answers on the command line. `source` is left OUT, so this manifest is the first consumer
     // of the `tests/acceptance` default rather than a product that happens to agree with it. (It did the
     // same for `site: source:` until si#344 B1, when the site moved and the manifest named its path.)
-    run acceptance typeOf TaskCommand {
-      task = docs_acceptance
+    run acceptance typeOf Task {
+      command = docs_acceptance
       output page typeOf Binding {
         artifact = acceptance-page
       }
@@ -56,8 +56,8 @@ simplon typeOf Product {
         text = "Acceptance scenarios"
       }
     }
-    run site typeOf TaskCommand {
-      task = docs_site
+    run site typeOf Task {
+      command = docs_site
       input pages typeOf Binding {
         artifact = command-reference, acceptance-page
       }
@@ -84,8 +84,8 @@ simplon typeOf Product {
     // ci.yml BUILDS it on every push and publishes it nowhere. Building needs no credential, so the half of
     // the loop that can run on every push does - which is what keeps the Dockerfile from rotting between the
     // releases that publish it, which are the other half.
-    run image typeOf TaskCommand {
-      task = build_image
+    run image typeOf Task {
+      command = build_image
       output image typeOf Binding {
         artifact = kernel
       }
@@ -125,7 +125,7 @@ simplon typeOf Product {
     // (false), deliberately: if the reference step fails, the Hugo run is still worth attempting and its
     // own verdict is still worth seeing - the site simply renders without that one page - and the
     // aggregate takes the worst rc either way, so nothing is hidden by letting the second step run.
-    plan docs typeOf AggregateCommand {
+    plan docs typeOf AggregateTask {
       help = "Write the command reference, then build the site from it"
       depends_on = reference, acceptance, site
     }
@@ -135,8 +135,8 @@ simplon typeOf Product {
     // command runs both ways. In NO aggregate: its test pulls the 3.2 GB brew image, and nothing a developer
     // types as `all` should. `depends_on` and `python`: Homebrew's `cryptography` and `pydantic` exist only
     // for python@3.14/3.15. `test`: `--help`, lowercase `usage:` (measured; `--version` exits 2).
-    run homebrew-formula typeOf TaskCommand {
-      task = build_homebrew_formula
+    run homebrew-formula typeOf Task {
+      command = build_homebrew_formula
       // si#916: `published` orders it after the PyPI upload, so `source: pypi` finds the wheel there. In
       // release.yml it runs in the `homebrew-tap` job, before the tap, with `source` bound per branch by the
       // kernel (`local` on a rehearsal, `pypi` on a real run).
@@ -212,11 +212,11 @@ simplon typeOf Product {
     // Renaming or removing a catalogue task this file places takes three steps (si#1345), because this file is read with
     // the metamodel of the checkout and loaded against the committed catalogue: add the new task beside the old one and
     // run this, place the new one here, then remove the old one and run this again. In one step no command starts.
-    run model typeOf TaskCommand {
+    run model typeOf Task {
       help = """Generate the catalogue and its code from simplon's firn model
 
 Writes the catalogue (kinds, groups, tasks), the artifact schema, one class per catalogue task and the kinds page. Model first: change the .firn model or template, run this, then write the code and manifest that read the new generated names - every command, this one too, loads the manifest first."""
-      task = build_model
+      command = build_model
       with image typeOf Value {
         text = "ghcr.io/marcozwyssig/firn:v0.30.0"
       }
@@ -227,11 +227,11 @@ Writes the catalogue (kinds, groups, tasks), the artifact schema, one class per 
     // simplon's own architecture (si#1418), the firn project src/firn.toml. In cleon-firn's image, because the model builds on
     // the arc42 metamodel in it. That image is private: ghcr.io has to let this repository read it. Nothing generated here
     // reaches the wheel or a product (src/python/tests/test_wheel.py).
-    run architecture typeOf TaskCommand {
+    run architecture typeOf Task {
       help = """Generate the architecture's data and page from simplon's arc42 model
 
 The model is src/firn/architecture. Its image is private: without access to it, this command, `test architecture`, `test generated` and `test all`, which runs both, end red for that reason. Everything else works, `test suite`, `test typecheck-python` and `test model-verify` among it, and a maintainer runs the rest."""
-      task = build_model
+      command = build_model
       with image typeOf Value {
         text = "ghcr.io/marcozwyssig/cleon-firn:v0.6.0"
       }
@@ -246,11 +246,11 @@ The model is src/firn/architecture. Its image is private: without access to it, 
     // producer out wherever `test generated` runs in the same job (si#886), which si#863 had to say here.
     // Writes the filters and pipes of the architecture's runtime view after a command here got a port or lost one. Until then
     // `test architecture` is red with firn's words, which do not name this command. The image's firn, which holds every function the arc42 model calls.
-    run architecture-decorate typeOf TaskCommand {
+    run architecture-decorate typeOf Task {
       help = """Bring the runtime view of simplon's arc42 model in step with its commands
 
 Run it when `test architecture` misses a filter or a pipe, then `build architecture`. Its image is private: without access to it a maintainer runs this."""
-      task = build_model_decorate
+      command = build_model_decorate
       ci typeOf CiVariant {
         skip = "writes the model, which a person commits; `test architecture` is red where it is missing"
       }
@@ -270,8 +270,8 @@ Run it when `test architecture` misses a filter or a pipe, then `build architect
     // The metamodel as a firn library jar (si#1272), and that jar staged as `info.zwyssig.simplon:simplon-m2`. The
     // root's build.gradle publishes the jar as it is, and is red when its version is not the one being staged.
     // `release all` runs both with the release's tag; without one the first writes the installed version.
-    run m2-library typeOf TaskCommand {
-      task = build_m2_library
+    run m2-library typeOf Task {
+      command = build_m2_library
       output library typeOf Binding {
         artifact = simplon.m2-library
       }
@@ -279,8 +279,8 @@ Run it when `test architecture` misses a filter or a pipe, then `build architect
         text = "ghcr.io/marcozwyssig/firn:v0.30.0"
       }
     }
-    run maven-pack typeOf TaskCommand {
-      task = build_maven_pack
+    run maven-pack typeOf Task {
+      command = build_maven_pack
       output maven typeOf Binding {
         artifact = m2-maven
       }
@@ -300,8 +300,8 @@ Run it when `test architecture` misses a filter or a pipe, then `build architect
     // The runner kind sets up no Python, so this cell is the one place CI says which Python it tests on.
     // `emulates: [linux/arm64]` (si#552): the e2e of `test:file` runs a linux/arm64 file under QEMU, and a
     // hosted runner has none (PR #557: "Exec format error"); the hosted cell registers it before the suite.
-    run suite typeOf TaskCommand {
-      task = simplon.suite
+    run suite typeOf Task {
+      command = simplon.suite
       ci typeOf CiVariant {
         python = 3.14
         emulates = "linux/arm64"
@@ -328,8 +328,8 @@ Run it when `test architecture` misses a filter or a pipe, then `build architect
     // raised as "mypy is red locally and green in CI, so it must be the Python version", and the CI had never
     // run mypy at all; mypy.ini pins `python_version`, so on 3.14 it checks the same thing under the new
     // interpreter.
-    run typecheck-python typeOf TaskCommand {
-      task = test_typecheck_python
+    run typecheck-python typeOf Task {
+      command = test_typecheck_python
       ci typeOf CiVariant {
         python = 3.14
       }
@@ -349,8 +349,8 @@ Run it when `test architecture` misses a filter or a pipe, then `build architect
     // branch green on its own tip goes red when the base moves. The command prints what HEAD resolved to on
     // every run, which is what makes that legible instead of surprising. The kernel's `fetch-depth: 0` is a
     // precondition for it too: with no tags there is no released version to measure the page against.
-    run release-notes typeOf TaskCommand {
-      task = test_release_notes
+    run release-notes typeOf Task {
+      command = test_release_notes
     }
     // THE REPORT OVER THE KERNEL'S OWN SUITE (si#248), and the reason it exists is the one this
     // repository keeps finding in itself: the catalogue carried `test:report` and simplon placed it
@@ -371,14 +371,14 @@ Run it when `test architecture` misses a filter or a pipe, then `build architect
     // ci.yml uploads the archive as a CI artefact and deliberately NOT to the website: a published report is
     // the last green run frozen in public, including while `main` is red. Ninety days on the run that
     // produced it is the retention this needs (the kernel's upload, si#248, si#863).
-    run report typeOf TaskCommand {
-      task = test_report
+    run report typeOf Task {
+      command = test_report
     }
     // `firn verify` (si#1242): the committed firn output against the model, writing nothing. `generated` below rules
     // on the `generated:` entries; this also finds a firn output none of them names, one no template produces any
     // more and a model file `firn fmt` would change. ABOVE `generated`, which regenerates what this compares.
-    run model-verify typeOf TaskCommand {
-      task = test_model_verify
+    run model-verify typeOf Task {
+      command = test_model_verify
       with image typeOf Value {
         text = "ghcr.io/marcozwyssig/firn:v0.30.0"
       }
@@ -391,11 +391,11 @@ Run it when `test architecture` misses a filter or a pipe, then `build architect
       }
     }
     // The same for the architecture's own project (si#1418).
-    run architecture typeOf TaskCommand {
+    run architecture typeOf Task {
       help = """Hold the architecture's data and page to simplon's arc42 model
 
 The model is src/firn/architecture. Its image is private: without access to it this command ends red for that reason, and a maintainer runs it."""
-      task = test_model_verify
+      command = test_model_verify
       with image typeOf Value {
         text = "ghcr.io/marcozwyssig/cleon-firn:v0.6.0"
       }
@@ -417,8 +417,8 @@ The model is src/firn/architecture. Its image is private: without access to it t
     // It REGENERATES INTO THE TREE, so a local `test all` rewrites the two files below. That is the
     // point rather than a side effect: the comparison is only real if it is the product's own command
     // that produced what is compared.
-    run generated typeOf TaskCommand {
-      task = test_generated
+    run generated typeOf Task {
+      command = test_generated
     }
     // The MANUAL half of the acceptance test (si#205), on the kernel that ships it - the same rule that
     // makes simplon build its own reference and guard its own release notes with the coordinates it
@@ -433,8 +433,8 @@ The model is src/firn/architecture. Its image is private: without access to it t
     // No `with:` - `source` takes the kernel's `tests/acceptance` default, exactly as `build acceptance`
     // leaves it out, so this manifest goes on being the first consumer of that default rather than a
     // product that happens to agree with it.
-    run walk typeOf TaskCommand {
-      task = test_walk
+    run walk typeOf Task {
+      command = test_walk
     }
     // THE LOCAL GATE (si#156), and an impl-less AGGREGATE for the same reason `build docs` above is
     // one: a command either instantiates a task or plans other commands, never both.
@@ -487,8 +487,8 @@ The model is src/firn/architecture. Its image is private: without access to it t
     // a release publishes, and `release push-image` publishes `kernel` - which until this nothing ran. The
     // verdict record it writes is the evidence `release push-image` consumes. The image has no ENTRYPOINT
     // on purpose (src/docker/simplon/Dockerfile, si#201), so the argv names the command.
-    run image typeOf TaskCommand {
-      task = test_image
+    run image typeOf Task {
+      command = test_image
       input image typeOf Binding {
         artifact = kernel
       }
@@ -513,8 +513,8 @@ The model is src/firn/architecture. Its image is private: without access to it t
     // on the push, not on release day; on the tag it runs in the `artifacts` job with the wheel it tests.
     // `python: ["3.14"]` (si#1119): the wheel also installs on the interpreter the Homebrew formula uses, in a job of
     // its own, so `dist` crosses from the job `ci` to that one: the hand-off of a derived workflow, on every push.
-    run wheel typeOf TaskCommand {
-      task = test_wheel
+    run wheel typeOf Task {
+      command = test_wheel
       input wheel typeOf Binding {
         artifact = dist
       }
@@ -532,8 +532,8 @@ The model is src/firn/architecture. Its image is private: without access to it t
       }
     }
     // si#1272: the staged metamodel, the evidence `release maven` holds its upload against.
-    run maven-m2 typeOf TaskCommand {
-      task = test_maven
+    run maven-m2 typeOf Task {
+      command = test_maven
       input maven typeOf Binding {
         artifact = m2-maven
       }
@@ -547,8 +547,8 @@ The model is src/firn/architecture. Its image is private: without access to it t
     // `brew audit` and `brew style` over the formula in the pinned brew image, and its digests against PyPI
     // and the local wheel (si#536). The verdict record is the evidence `release homebrew-tap` consumes.
     // `online` is a step parameter, like `source` above. Not in `all`, for the same 3.2 GB reason.
-    run homebrew-formula typeOf TaskCommand {
-      task = test_homebrew_formula
+    run homebrew-formula typeOf Task {
+      command = test_homebrew_formula
       input formula typeOf Binding {
         artifact = simplon-formula
       }
@@ -563,7 +563,7 @@ The model is src/firn/architecture. Its image is private: without access to it t
         skip = "needs a tagged commit: the formula refuses a wheel with a local version (si#543), measured on ghr-8 in PR #890; the release checks the formula"
       }
     }
-    plan all typeOf AggregateCommand {
+    plan all typeOf AggregateTask {
       help = """Run every test
 
 The pytest suite, the type gate, the firn outputs against their models, the staleness gate, the manifest's own model, then the release-notes guard. `test architecture` and `test generated` need a private image; without access to it, run the others one by one."""
@@ -572,8 +572,8 @@ The pytest suite, the type gate, the firn outputs against their models, the stal
     }
     // `firn validate` over simplon's own pipeline model (si#371, si#410), through the kernel's own `test:model`
     // since si#568: firn's rc passes through unchanged and is named. Started in the root, where firn.toml is.
-    run model typeOf TaskCommand {
-      task = test_model
+    run model typeOf Task {
+      command = test_model
       with image typeOf Value {
         text = "ghcr.io/marcozwyssig/firn:v0.30.0"
       }
@@ -584,8 +584,8 @@ The pytest suite, the type gate, the firn outputs against their models, the stal
     // si#522: the manifest exported fresh and validated against the M2 the kernel ships, in a firn project
     // staged below the output root - the route every product takes, so the kernel takes it on itself.
     // `model` above stays: it also checks `architecture` and `components`, which do not ship.
-    run manifest-model typeOf TaskCommand {
-      task = test_manifest_model
+    run manifest-model typeOf Task {
+      command = test_manifest_model
       with image typeOf Value {
         text = "ghcr.io/marcozwyssig/firn:v0.30.0"
       }
@@ -616,14 +616,14 @@ The pytest suite, the type gate, the firn outputs against their models, the stal
     // fetched and carrying HEAD, no other version tag at HEAD, the tag free or at this commit on origin, and
     // since si#789 a green `ci.yml` run on main for this commit, started by a push or (si#899) a dispatch. The load holds it first, because `all`
     // is the release aggregate.
-    run check typeOf TaskCommand {
-      task = release_check
+    run check typeOf Task {
+      command = release_check
     }
     // The notes are the version's hand-written section of releases.md (si#1137, Marco 2026-12-13), not
     // the merge list: `source: page` writes the `## X.Y.Z` section of `releases: page:`, and a version
     // without one (missing or empty) is red here, after the check and before the tag is cut.
-    run notes typeOf TaskCommand {
-      task = release_notes
+    run notes typeOf Task {
+      command = release_notes
       output release-notes typeOf Binding {
         artifact = kernel-notes
       }
@@ -645,8 +645,8 @@ The pytest suite, the type gate, the firn outputs against their models, the stal
     // Note what is NOT here: a version. There is nowhere to put one. `pyproject.toml` declares
     // `dynamic = ["version"]`, setuptools-scm derives the number from the tag, and the tag is the
     // argument - so `./simplon.sh release tag v0.1.14` IS the whole act of choosing 0.1.14.
-    run tag typeOf TaskCommand {
-      task = release_tag
+    run tag typeOf Task {
+      command = release_tag
       input release-notes typeOf Binding {
         artifact = kernel-notes
       }
@@ -657,8 +657,8 @@ The pytest suite, the type gate, the firn outputs against their models, the stal
     // The metamodel to GitHub Packages (si#1272, Marco 2026-12-23: Maven), for a firn project that builds on it. In
     // `all` before the tag, where rule 8 wants every publish: a refused upload stops the release with no tag pushed
     // and nothing on PyPI. A re-run counts the files that are there with the tested bytes as done (si#1284).
-    run maven typeOf TaskCommand {
-      task = release_maven
+    run maven typeOf Task {
+      command = release_maven
       input maven typeOf Binding {
         artifact = m2-maven
       }
@@ -672,8 +672,8 @@ The pytest suite, the type gate, the firn outputs against their models, the stal
     // is bound to release.yml and that environment, so neither moves. Not a member of `all`: it publishes after
     // the tag, and what consumes `pypi-published` (the image push, the formula) waits for it, so the order is
     // an artefact edge and no `after:`.
-    run pypi typeOf TaskCommand {
-      task = release_pypi
+    run pypi typeOf Task {
+      command = release_pypi
       input wheel typeOf Binding {
         artifact = dist
       }
@@ -698,8 +698,8 @@ The pytest suite, the type gate, the firn outputs against their models, the stal
     // si#789: it publishes the OCI archive `build image` wrote beside the image (`archive:`), as it is, so the
     // published index is the one built and the one `test image` ran the children of; `image:` still names
     // where it goes. Typed in a checkout it needs a full `build image` and `test image` first.
-    run push-image typeOf TaskCommand {
-      task = release_image
+    run push-image typeOf Task {
+      command = release_image
       input image typeOf Binding {
         artifact = kernel
       }
@@ -721,8 +721,8 @@ The pytest suite, the type gate, the firn outputs against their models, the stal
     // origin's main, the branch is pushed with the run's token, ci.yml dispatched on it (si#365) and the pull
     // request opened. A person merges it. It replaces the product's own `push-pin` and the two `run:` steps of
     // the hand-written `image` job.
-    run pin-pr typeOf TaskCommand {
-      task = release_pin_pr
+    run pin-pr typeOf Task {
+      command = release_pin_pr
       input record typeOf Binding {
         artifact = kernel-pushed
       }
@@ -735,8 +735,8 @@ The pytest suite, the type gate, the firn outputs against their models, the stal
     // (si#916), which renders and tests the formula first, after the `pypi` job (si#638: a job of its own, so a
     // failed tap skips neither the site nor the image), so the formula never names a URL that is not live, and
     // for that reason it is not a member of `all`.
-    run homebrew-tap typeOf TaskCommand {
-      task = release_homebrew_tap
+    run homebrew-tap typeOf Task {
+      command = release_homebrew_tap
       input formula typeOf Binding {
         artifact = simplon-formula
       }
@@ -747,7 +747,7 @@ The pytest suite, the type gate, the firn outputs against their models, the stal
         text = "marcozwyssig/homebrew-tap"
       }
     }
-    bundle all typeOf ReleaseCommand {
+    bundle all typeOf ReleaseTask {
       help = """Cut a release: check, notes, the metamodel to GitHub Packages, then the tag
 
 The release check refuses a commit without a green ci.yml run. Typed in a checkout it pushes the tag, and nothing publishes it - simplon releases from the button (release.yml). After PyPI, the homebrew-tap job renders, audits and commits the Homebrew formula: the tap follows PyPI, so the formula never names a URL that is not live."""
@@ -771,23 +771,23 @@ The release check refuses a commit without a green ci.yml run. Typed in a checko
     }
   }
   support support typeOf Group {
-    run doctor typeOf TaskCommand {
-      task = simplon.doctor
+    run doctor typeOf Task {
+      command = simplon.doctor
     }
     // si#1022: the per-product table of derived, declared, exception and foreign workflows, by hand, for whoever runs it. It
     // names private repositories, so it is written below `build/`, which git ignores, and is not published (Marco, 2026-12-28).
-    run workflows-census typeOf TaskCommand {
+    run workflows-census typeOf Task {
       help = """Measure how each product's workflows are made
 
 Run it logged in to gh as the owner of the repositories. The table is written to build/workflow-census.json and is not published. It only reads GitHub. When a repository cannot be read, it is red and the old table stays."""
-      task = docs_workflows_census
+      command = docs_workflows_census
       with output typeOf Value {
         text = "build/workflow-census.json"
       }
     }
     // si#1399: before a release somebody runs it and decides which pin moves; nothing here moves one.
-    run pins typeOf TaskCommand {
-      task = support_pins
+    run pins typeOf Task {
+      command = support_pins
     }
     // si#1194: the CI-host tasks have their own coordinates, `runner:*`, and their own shelf, `support runner`,
     // which the catalogue declares with help and no command. Each is placed here by hand, for the reasons below.
@@ -804,8 +804,8 @@ Run it logged in to gh as the owner of the repositories. The table is written to
       // user first, then grant that user these privileges, then restart the service, because a group is
       // inherited at process start and this command deliberately does not know what the service is
       // called.
-      run privileges typeOf TaskCommand {
-        task = runner_privileges
+      run privileges typeOf Task {
+        command = runner_privileges
       }
       // PLACED FOR THE SAME REASON AND WITH THE SAME CAVEAT (si#327). simplon provisions a CI host, so
       // simplon is the product that may ask for the command that configures one. `disk-hygiene` needs
@@ -814,18 +814,18 @@ Run it logged in to gh as the owner of the repositories. The table is written to
       // a job.
       //
       // The in-job ones, the disk pair and the docker probe, are the kernel's to place since si#1437.
-      run disk-hygiene typeOf TaskCommand {
-        task = runner_disk_hygiene
+      run disk-hygiene typeOf Task {
+        command = runner_disk_hygiene
       }
-      run arm64 typeOf TaskCommand {
-        task = runner_arm64
+      run arm64 typeOf Task {
+        command = runner_arm64
       }
     }
     // si#1061: placed here since the catalogue stopped placing it in every product. simplon's own firn project has
     // no Java functions, so it says there is nothing to generate; it stays because simplon is a firn product.
     group firn typeOf Group {
-      run editor typeOf TaskCommand {
-        task = support_firn_editor
+      run editor typeOf Task {
+        command = support_firn_editor
       }
     }
   }
@@ -943,7 +943,7 @@ Run it logged in to gh as the owner of the repositories. The table is written to
       path = "src/python/simplon/catalogue.yaml"
       by = "build model"
     }
-    // The loader's TASK_KEYS and INHERITED (si#561), generated WHOLE by firn from the M2's CatalogueTask and
+    // The loader's TASK_KEYS and INHERITED (si#561), generated WHOLE by firn from the M2's Command and
     // Task properties: it has no protected region, so a hand edit is red here first.
     entry task-keys typeOf GeneratedEntry {
       path = "src/python/simplon/manifest/taskkeys.py"
@@ -1155,7 +1155,7 @@ Run it logged in to gh as the owner of the repositories. The table is written to
   // here anyway, because there is no second way to declare a body any more: the flat form that let a
   // command carry its own `impl:` was deleted in si#33, and this manifest was one of the two things still
   // written in it.
-  tasks wheel typeOf ProductTask {
+  commands wheel typeOf ProductCommand {
     body = "orchestrator.cli:build_wheel"
     // si#537: python -m build writes the wheel into dist/, and `build homebrew-formula` reads it from there.
     output directory typeOf Port {
@@ -1168,12 +1168,12 @@ Run it logged in to gh as the owner of the repositories. The table is written to
   // pytest run and nothing else; `all` is now the AGGREGATE over it and the release-notes guard, and a
   // command either instantiates a task or plans other commands (si#895/si#896), so the leaf had to give
   // the name `all` up to get one of its own.
-  tasks suite typeOf ProductTask {
+  commands suite typeOf ProductCommand {
     body = "orchestrator.cli:test_suite"
     help = "Run the pytest suite"
     unattended = true
   }
-  tasks doctor typeOf ProductTask {
+  commands doctor typeOf ProductCommand {
     body = "orchestrator.cli:doctor"
     help = "Check the tools and the environment"
     unattended = true

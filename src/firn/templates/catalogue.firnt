@@ -22,11 +22,11 @@ template Catalogue {
       |  env_first: true
     }
     |  help: "${g.help}"
-    if g.command {
+    if g.task {
       |  commands:
-      for c : g.command {
+      for c : g.task {
         |    ${c.name.replace("_", "-")}:
-        |      task: "${c.task.key}"
+        |      task: "${c.command.key}"
         if c.params {
           |      params:
           for p : c.params {
@@ -65,7 +65,7 @@ template Catalogue {
     }
     |
     |tasks:
-    for t : `simplon.pipeline.CatalogueTask` {
+    for t : `simplon.pipeline.Command` {
       |  ${t.key}:
       |    help: "${t.help}<<if t.details>>\n\n${t.details}<<end>>"
       |    unattended: ${t.unattended}

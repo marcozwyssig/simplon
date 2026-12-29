@@ -153,7 +153,7 @@ def test_every_wrapper_wraps_the_body_the_model_names():
 
 
 def test_every_catalogue_instance_is_named_as_the_export_references_it():
-    # arrange: manifestmodel writes `task = simplon.catalogue.<mangle(coordinate)>`; a misnamed instance
+    # arrange: manifestmodel writes `command = simplon.catalogue.<mangle(coordinate)>`; a misnamed instance
     # passes every pure test and is firn's E200 only where docker runs
     import re
     from pathlib import Path
@@ -162,7 +162,7 @@ def test_every_catalogue_instance_is_named_as_the_export_references_it():
 
     # act
     declared = dict(re.findall(
-        r'^(\w+) typeOf simplon\.pipeline\.CatalogueTask \{\n  key = "([^"]+)"$', text, re.MULTILINE))
+        r'^(\w+) typeOf simplon\.pipeline\.Command \{\n  key = "([^"]+)"$', text, re.MULTILINE))
 
     # assert
     assert declared == {mangle(c): c for c in catalogue.load().tasks}

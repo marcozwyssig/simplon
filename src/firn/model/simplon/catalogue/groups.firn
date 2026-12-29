@@ -119,24 +119,24 @@ support typeOf simplon.pipeline.CatalogueGroup {
   // The one command that PROVISIONS rather than inspects. It sits at the support level rather than
   // in a subgroup because it is about the machine as a whole, and a fresh checkout should reach it
   // without knowing which tool is missing.
-  command install typeOf simplon.pipeline.CatalogueCommand {
-    task = simplon.catalogue.support_install
+  task install typeOf simplon.pipeline.PlacedTask {
+    command = simplon.catalogue.support_install
   }
   // `support sources` (si#873): placed like `install`, because every generated job runs it right after the
   // checkout and a product with no `sources:` is told so in one line and succeeds.
-  command sources typeOf simplon.pipeline.CatalogueCommand {
-    task = simplon.catalogue.support_sources
+  task sources typeOf simplon.pipeline.PlacedTask {
+    command = simplon.catalogue.support_sources
   }
   // `support layout` (si#936): placed like `sources`, because the scaffold's `src/` README and the manifest's
   // `layout:` comment both tell every product to run it, and a command nobody has is a promise nobody keeps.
-  command layout typeOf simplon.pipeline.CatalogueCommand {
-    task = simplon.catalogue.support_layout
+  task layout typeOf simplon.pipeline.PlacedTask {
+    command = simplon.catalogue.support_layout
   }
   // PLACED since si#550, by the same bar. si#525 made `toolchains:` a list every product has (init
   // writes claude and gh), and this is the command that adds to it, so a product without a compiled
   // language uses it too. Unplaced, the scaffold's comment promised a command nobody had.
-  command toolchain typeOf simplon.pipeline.CatalogueCommand {
-    task = simplon.catalogue.support_toolchain
+  task toolchain typeOf simplon.pipeline.PlacedTask {
+    command = simplon.catalogue.support_toolchain
   }
   // PLACED rather than offered (si#58), and it is the same argument `install` above is placed on.
   // The placement bar is "useful in EVERY product": this one reads no manifest section - the command
@@ -152,14 +152,14 @@ support typeOf simplon.pipeline.CatalogueGroup {
   // raised for: the tool declining to say what it already knows.
   // No `params:` here - the TASK below carries the presentation for `check`, and repeating it in
   // the placement would be a second source for one option's help text.
-  command completion typeOf simplon.pipeline.CatalogueCommand {
-    task = simplon.catalogue.support_completion
+  task completion typeOf simplon.pipeline.PlacedTask {
+    command = simplon.catalogue.support_completion
   }
   // `support launchers` (si#690): placed by the same bar as `completion` above. Every product `simplon init`
   // scaffolded has the two launchers it re-renders and checks, and the only other route to that check was
   // a guard test each product wrote for itself (netctl's `test_launcher_is_the_kernels_plus_two.py`).
-  command launchers typeOf simplon.pipeline.CatalogueCommand {
-    task = simplon.catalogue.support_launchers
+  task launchers typeOf simplon.pipeline.PlacedTask {
+    command = simplon.catalogue.support_launchers
   }
   // `support claude` (si#867, Marco 2026-11-22): the Claude Code helpers as one agnostic subgroup, like
   // `support git`. The words `claude-md` / `claude-plugins` that stood at the support level until then
@@ -169,12 +169,12 @@ support typeOf simplon.pipeline.CatalogueGroup {
     // PLACED since si#525, which made it useful in every product: without the `claude` toolchain it
     // says Claude support is off and exits 0, so a product with no Claude Code pays one help line.
     // Before si#525 it read a `claude:` section every product had to write, and was a task only.
-    command plugins typeOf simplon.pipeline.CatalogueCommand {
-      task = simplon.catalogue.support_claude_plugins
+    task plugins typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.support_claude_plugins
     }
     // Placed by the same argument (si#525): without the `claude` toolchain it says so and exits 0.
-    command md typeOf simplon.pipeline.CatalogueCommand {
-      task = simplon.catalogue.support_claude_md
+    task md typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.support_claude_md
     }
   }
   // `support firn` (si#1061, Marco 2026-12-23): a shelf with help and no command, like `runner` below. Until then
@@ -191,8 +191,8 @@ support typeOf simplon.pipeline.CatalogueGroup {
   // into the derived case.
   group github typeOf simplon.pipeline.CatalogueGroup {
     help = "Maintain the product's GitHub files"
-    command workflows typeOf simplon.pipeline.CatalogueCommand {
-      task = simplon.catalogue.support_workflows
+    task workflows typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.support_workflows
     }
   }
   // `support runner` (si#1194, Marco 2026-12-14): the shelf for the `runner:*` tasks a CI host needs. Those that
@@ -210,60 +210,60 @@ support typeOf simplon.pipeline.CatalogueGroup {
   group runner typeOf simplon.pipeline.CatalogueGroup {
     help = "Set up and check a CI host"
     shelf = true
-    command disk_preflight typeOf simplon.pipeline.CatalogueCommand {
-      task = simplon.catalogue.runner_disk_preflight
+    task disk_preflight typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.runner_disk_preflight
     }
-    command disk_cleanup typeOf simplon.pipeline.CatalogueCommand {
-      task = simplon.catalogue.runner_disk_cleanup
+    task disk_cleanup typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.runner_disk_cleanup
     }
     // Not `docker-preflight`: `support docker-preflight` is the editor's check, and a product that places it and names
     // it bare in a `depends_on:` (firn does) would find the word ambiguous after the kernel bump and not load.
-    command docker_probe typeOf simplon.pipeline.CatalogueCommand {
-      task = simplon.catalogue.runner_docker_preflight
+    task docker_probe typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.runner_docker_preflight
     }
   }
   group git typeOf simplon.pipeline.CatalogueGroup {
     help = "Commit, push and tidy the repository"
-    command commit typeOf simplon.pipeline.CatalogueCommand {
-      task = simplon.catalogue.vcs_commit
+    task commit typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.vcs_commit
       // `argument: true` is what keeps `message` a variadic POSITIONAL - without it Typer would
       // render a single `--message TEXT`.
-      params p_message typeOf simplon.pipeline.TaskParam {
+      params p_message typeOf simplon.pipeline.CommandParam {
         key = "message"
         help = "commit message"
         argument = true
       }
     }
-    command push typeOf simplon.pipeline.CatalogueCommand {
-      task = simplon.catalogue.vcs_push
+    task push typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.vcs_push
     }
-    command prune_branches typeOf simplon.pipeline.CatalogueCommand {
-      task = simplon.catalogue.vcs_prune_branches
-      params p_dry_run typeOf simplon.pipeline.TaskParam {
+    task prune_branches typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.vcs_prune_branches
+      params p_dry_run typeOf simplon.pipeline.CommandParam {
         key = "dry_run"
         help = "preview only"
         short = "-n"
       }
-      params p_remote typeOf simplon.pipeline.TaskParam {
+      params p_remote typeOf simplon.pipeline.CommandParam {
         key = "remote"
         help = "also delete merged branches on origin"
       }
-      params p_unmerged typeOf simplon.pipeline.TaskParam {
+      params p_unmerged typeOf simplon.pipeline.CommandParam {
         key = "unmerged"
         help = "ALSO delete branches that cannot be proven merged (destructive)"
       }
     }
-    command clean typeOf simplon.pipeline.CatalogueCommand {
-      task = simplon.catalogue.vcs_clean
-      params p_force typeOf simplon.pipeline.TaskParam {
+    task clean typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.vcs_clean
+      params p_force typeOf simplon.pipeline.CommandParam {
         key = "force"
         help = "remove what the preview lists (without it nothing is removed)"
       }
     }
     // Credentials, not tooling - which is why this is here and not in `support install`: it opens
     // a browser and asks a human to authorise something, rather than touching the machine.
-    command auth_scopes typeOf simplon.pipeline.CatalogueCommand {
-      task = simplon.catalogue.vcs_auth_scopes
+    task auth_scopes typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.vcs_auth_scopes
     }
   }
   // tasks: the task machinery itself, NESTED under support for the same reason `git` is - it is host
@@ -277,12 +277,12 @@ support typeOf simplon.pipeline.CatalogueGroup {
   // like the vcs verbs' `git-commit`): a bare `generate` was generic enough to collide with a product's.
   group tasks typeOf simplon.pipeline.CatalogueGroup {
     help = "Regenerate the CLI module and list the tasks"
-    command catalogue typeOf simplon.pipeline.CatalogueCommand {
-      task = simplon.catalogue.tasks_catalogue
+    task catalogue typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.tasks_catalogue
     }
-    command generate typeOf simplon.pipeline.CatalogueCommand {
-      task = simplon.catalogue.tasks_generate
-      params p_check typeOf simplon.pipeline.TaskParam {
+    task generate typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.tasks_generate
+      params p_check typeOf simplon.pipeline.CommandParam {
         key = "check"
         help = "report drift and write nothing"
       }
@@ -293,22 +293,22 @@ support typeOf simplon.pipeline.CatalogueGroup {
   // root and publishes nothing.
   group manifest typeOf simplon.pipeline.CatalogueGroup {
     help = "Migrate and export the manifest"
-    command migrate typeOf simplon.pipeline.CatalogueCommand {
-      task = simplon.catalogue.support_migrate
+    task migrate typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.support_migrate
     }
-    command model typeOf simplon.pipeline.CatalogueCommand {
-      task = simplon.catalogue.support_model
+    task model typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.support_model
     }
   }
   // model: the product's manifest as a firn model. PLACED: `show` (si#1333) answers in every product, on a model or
   // on YAML; `migrate` (si#1219) makes the YAML one, beside `support manifest migrate` for the same reason.
   group model typeOf simplon.pipeline.CatalogueGroup {
     help = "Show the manifest this product starts from"
-    command show typeOf simplon.pipeline.CatalogueCommand {
-      task = simplon.catalogue.support_model_show
+    task show typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.support_model_show
     }
-    command migrate typeOf simplon.pipeline.CatalogueCommand {
-      task = simplon.catalogue.support_model_migrate
+    task migrate typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.support_model_migrate
     }
   }
 }

@@ -518,6 +518,11 @@ ARTIFACT = "simplon.pipeline.ArtifactEntry"
 AREAS = ("ci", "cd", "support")
 
 
+#: The two properties the model names otherwise than the manifest's key, until the YAML's words change (si#1422): the
+#: template's `yamlKey` writes them so. (class, property) -> the key.
+KEYS = {(PRODUCT, "commands"): "tasks", ("simplon.pipeline.Task", "command"): "task"}
+
+
 class Property(NamedTuple):
     kind: str      # Attribute, Composition, Association, SelectorRelation
     range: str     # the range's full name
@@ -543,7 +548,7 @@ def model_classes() -> dict[str, tuple[str, dict[str, Property]]]:
                 rng = re.search(r"range = ([\w.]+)", pbody)
                 card = re.search(r"subjectCardinality = (\S+)", pbody)
                 assert rng and card, f"{path}: property {pname} without range or cardinality"
-                props[pname] = Property(kind, rng.group(1), card.group(1).endswith("N"))
+                props[KEYS.get((f"{package.group(1)}.{name}", pname), pname)] = Property(kind, rng.group(1), card.group(1).endswith("N"))
             out[f"{package.group(1)}.{name}"] = (base, props)
     assert PRODUCT in out and COMMAND_BASE in out, "the M2 reader found neither Product nor Command"
     return out

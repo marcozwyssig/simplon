@@ -1,7 +1,7 @@
 // simplon.pipeline (si#371, si#346): the metamodel of simplon's delivery pipeline, written for firn.
 //
 // What it says: a CommandBase is a filter type with input and output Ports, each accepting an ArtifactKind; a
-// TaskCommand is a filter instance that runs one of them and REFERENCES what it produces and what it
+// Task is a filter instance that runs one of them and REFERENCES what it produces and what it
 // consumes: the Product owns every artifact, and several commands may produce one, but no plan holds two of
 // them (si#344 C.2, decided 2026-10-14). A Group holds commands and
 // belongs to one Area (ci, cd, support). The two bases, CommandBase and TaskBase, already carry the names
@@ -193,13 +193,13 @@ CommandBase typeOf firn.core.Class extends simplon.pipeline.Keyed {
 // si#561: what catalogue.yaml's `tasks:` says of a task beyond its coordinate, its body and its ports, so firn
 // generates that section from here. `help` and `unattended` are on every task (`unattended` is false, true, or
 // absent - and absent is refused at load, so it is 1..1 here); the other three are written only where they are
-// true or set. `params` is the task's `params:`, one TaskParam per parameter presented.
+// true or set. `params` is the task's `params:`, one CommandParam per parameter presented.
 //
 // THE ORDER OF THESE PROPERTIES IS READ (si#561): src/firn/templates/taskkeys.firnt writes the loader's
 // `TASK_KEYS` and `INHERITED` (simplon/manifest/taskkeys.py) from them, in this order. Every attribute here is
 // one a command inherits from its task; `params` is merged instead. `TASK_KEYS` is `impl` (a product task's
 // spelling of `body`), these, then CommandBase's compositions, `input` and `output`.
-CatalogueTask typeOf firn.core.Class extends simplon.pipeline.CommandBase {
+Command typeOf firn.core.Class extends simplon.pipeline.CommandBase {
   allowRoot = true
   // Required here and optional on every other keyed thing (si#400 part 4, decision 4): a coordinate holds a `:`,
   // which no name can, so a catalogue task without a key would have none.
@@ -222,7 +222,7 @@ CatalogueTask typeOf firn.core.Class extends simplon.pipeline.CommandBase {
     subjectCardinality = 0..1
   }
   property params typeOf firn.core.Composition {
-    range = simplon.pipeline.TaskParam
+    range = simplon.pipeline.CommandParam
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }
@@ -253,7 +253,7 @@ CatalogueTask typeOf firn.core.Class extends simplon.pipeline.CommandBase {
   // si#916: the token scopes the task's step needs beyond the `contents: read` every derived job has. A derived
   // promotion job carries them as its own `permissions:`; generated as `artifactschema.PERMISSIONS`.
   property permission typeOf firn.core.Composition {
-    range = simplon.pipeline.TaskPermission
+    range = simplon.pipeline.CommandPermission
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }
@@ -262,7 +262,7 @@ CatalogueTask typeOf firn.core.Class extends simplon.pipeline.CommandBase {
 // One token scope of a catalogue task (si#916): `packages`, `write`, and why the task needs it. Its own class and
 // not `simplon.workflow.Permission`: this package is loaded without the workflow package (the manifest check and
 // the firn pipeline fixtures read it alone).
-TaskPermission typeOf firn.core.Class extends firn.core.NamedResource {
+CommandPermission typeOf firn.core.Class extends firn.core.NamedResource {
   property scope typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 1..1
@@ -282,7 +282,7 @@ TaskPermission typeOf firn.core.Class extends firn.core.NamedResource {
 // `p_` prefix, so a parameter and a port of one name (`test:file`'s `file`)
 // do not collide. A port's `param` is restated here where the catalogue presents it: the help is the task's own,
 // and a port the catalogue does not present (`release:github-attach`'s `assets`) has none.
-TaskParam typeOf firn.core.Class extends firn.core.NamedResource {
+CommandParam typeOf firn.core.Class extends firn.core.NamedResource {
   property key typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 1..1
@@ -316,9 +316,9 @@ TaskParam typeOf firn.core.Class extends firn.core.NamedResource {
 }
 
 // A task the PRODUCT declares, one entry of the manifest's `tasks:` (si#1219): the body and the ports of CommandBase, `body`
-// written as `impl:`, and what a command inherits from its task. A CatalogueTask says more and needs more, so this is
+// written as `impl:`, and what a command inherits from its task. A Command says more and needs more, so this is
 // a class beside it. Its name is its key, so `key` is needed only where firn cannot spell the name.
-ProductTask typeOf firn.core.Class extends simplon.pipeline.CommandBase {
+ProductCommand typeOf firn.core.Class extends simplon.pipeline.CommandBase {
   allowRoot = true
   property help typeOf firn.core.Attribute {
     range = firn.core.TextLiteral
@@ -351,7 +351,7 @@ ProductTask typeOf firn.core.Class extends simplon.pipeline.CommandBase {
   }
 }
 
-// One `params:` entry a product writes, on its own task or on a command: how a body parameter is presented. TaskParam
+// One `params:` entry a product writes, on its own task or on a command: how a body parameter is presented. CommandParam
 // is the catalogue's, whose `key` and `help` are required and which carries `required`, no key of a manifest.
 ParamPresentation typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property help typeOf firn.core.Attribute {
@@ -400,8 +400,8 @@ CatalogueGroup typeOf firn.core.Class extends firn.core.NamedResource {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
-  property command typeOf firn.core.Composition {
-    range = simplon.pipeline.CatalogueCommand
+  property task typeOf firn.core.Composition {
+    range = simplon.pipeline.PlacedTask
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }
@@ -415,14 +415,14 @@ CatalogueGroup typeOf firn.core.Class extends firn.core.NamedResource {
 // A command the catalogue PLACES in every product's tree (si#561): its name is the command word with `_` for
 // `-` (as a kind's is: firn v0.2.0, which a product may still pin, refuses a `-` in a name), `task` the
 // catalogue task it runs, `params` the presentation it adds.
-CatalogueCommand typeOf firn.core.Class extends firn.core.NamedResource {
-  property task typeOf firn.core.Association {
-    range = simplon.pipeline.CatalogueTask
+PlacedTask typeOf firn.core.Class extends firn.core.NamedResource {
+  property command typeOf firn.core.Association {
+    range = simplon.pipeline.Command
     subjectCardinality = 1..1
     objectCardinality = 0..N
   }
   property params typeOf firn.core.Composition {
-    range = simplon.pipeline.TaskParam
+    range = simplon.pipeline.CommandParam
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }
@@ -524,7 +524,7 @@ CiVariant typeOf firn.core.Class extends simplon.pipeline.CiSection {
     objectCardinality = 0..1
   }
   // si#1436: `true` where the leaf reads more than the content of the commit (its history, the tags, the date), so the
-  // derived ci.yml runs it even where `ci: take_over:` took over another run. `CatalogueTask.reads_history` says the same
+  // derived ci.yml runs it even where `ci: take_over:` took over another run. `Command.reads_history` says the same
   // of a task of the catalogue.
   property after_take_over typeOf firn.core.Attribute {
     range = firn.core.BooleanLiteral
@@ -646,7 +646,7 @@ CiRelease typeOf firn.core.Class extends simplon.pipeline.CiSection {
 }
 
 // What a command's `env:` passes (si#492): the names its `toolchain:run` line hands on BY NAME.
-CommandEnv typeOf firn.core.Class extends simplon.pipeline.Keyed {
+TaskEnv typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property pass typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..N
@@ -655,7 +655,7 @@ CommandEnv typeOf firn.core.Class extends simplon.pipeline.Keyed {
 
 // One port of a command and the artifacts bound to it (si#1219): `produces: { directory: dist }` is
 // `output directory { artifact = ... }`. `evidence` is written as a list, every other port as one name unless it
-// binds several. `produces` and `consumes` of a TaskCommand name the artifacts without the port, which is all the
+// binds several. `produces` and `consumes` of a Task name the artifacts without the port, which is all the
 // one-way export says; a manifest needs the port.
 Binding typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property artifact typeOf firn.core.Association {
@@ -663,12 +663,13 @@ Binding typeOf firn.core.Class extends simplon.pipeline.Keyed {
     subjectCardinality = 1..N
     objectCardinality = 0..N
   }
-  // The port of the command's task this names, and the artifacts here that are of no kind it accepts (si#647).
+  // The port of the command's task this names, and the artifacts here that are of no kind it accepts (si#647). `Task` in
+  // full: a selector is compiled in the project that loads it, and cleon-firn has classes of that name too.
   property port typeOf firn.core.SelectorRelation {
     range = simplon.pipeline.Port
     subjectCardinality = 0..N
     objectCardinality = 0..N
-    selector = "(self.owner():TaskCommand[.input contains self].task.input union self.owner():TaskCommand[.output contains self].task.output)[(.key else .name()).replace(\"_\", \"-\") == (self.key else self.name()).replace(\"_\", \"-\")]"
+    selector = "(self.owner():`simplon.pipeline.Task`[.input contains self].command.input union self.owner():`simplon.pipeline.Task`[.output contains self].command.output)[(.key else .name()).replace(\"_\", \"-\") == (self.key else self.name()).replace(\"_\", \"-\")]"
   }
   property unfit typeOf firn.core.SelectorRelation {
     range = simplon.pipeline.ArtifactEntry
@@ -703,10 +704,10 @@ Binding typeOf firn.core.Class extends simplon.pipeline.Keyed {
   }
 }
 
-TaskCommand typeOf firn.core.Class extends simplon.pipeline.TaskBase {
+Task typeOf firn.core.Class extends simplon.pipeline.TaskBase {
   // Absent on a command that refines one the catalogue places (`help:`, `with:`) and leaves its task. A command
   // with neither a task nor a plan is the loader's to refuse, which alone knows what the catalogue places.
-  property task typeOf firn.core.Association {
+  property command typeOf firn.core.Association {
     range = simplon.pipeline.CommandBase
     subjectCardinality = 0..1
     objectCardinality = 0..N
@@ -757,7 +758,7 @@ TaskCommand typeOf firn.core.Class extends simplon.pipeline.TaskBase {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
-  // si#490, si#858: inherited from the task where the command writes none (CatalogueTask).
+  // si#490, si#858: inherited from the task where the command writes none (Command).
   property publishes typeOf firn.core.Attribute {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
@@ -787,7 +788,7 @@ TaskCommand typeOf firn.core.Class extends simplon.pipeline.TaskBase {
     subjectCardinality = 0..1
   }
   property env typeOf firn.core.Composition {
-    range = simplon.pipeline.CommandEnv
+    range = simplon.pipeline.TaskEnv
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
@@ -818,9 +819,9 @@ TaskCommand typeOf firn.core.Class extends simplon.pipeline.TaskBase {
 }
 
 // `depends_on` (#895) names the commands an aggregate plans; until si#1021 the model called it `member`, and a
-// property is now the manifest's key. The four flags shape how the plan runs (`AggregateCommand` in
+// property is now the manifest's key. The four flags shape how the plan runs (`AggregateTask` in
 // simplon/model/command.py says how).
-AggregateCommand typeOf firn.core.Class extends simplon.pipeline.TaskBase {
+AggregateTask typeOf firn.core.Class extends simplon.pipeline.TaskBase {
   // 0..N since si#1219: a plan whose members the manifest spells in another form than the writer's is an `entry`.
   // The loader refuses a command that plans nothing.
   property depends_on typeOf firn.core.Association {
@@ -857,7 +858,7 @@ AggregateCommand typeOf firn.core.Class extends simplon.pipeline.TaskBase {
   }
 }
 
-ReleaseCommand typeOf firn.core.Class extends simplon.pipeline.AggregateCommand {
+ReleaseTask typeOf firn.core.Class extends simplon.pipeline.AggregateTask {
   property release typeOf firn.core.Composition {
     range = simplon.vocabulary.Release
     subjectCardinality = 0..1
@@ -1140,7 +1141,7 @@ EnvironmentDirectory typeOf firn.core.Class extends simplon.pipeline.ListEntry {
   }
 }
 
-Deploy typeOf firn.core.Class extends simplon.pipeline.TaskCommand {
+Deploy typeOf firn.core.Class extends simplon.pipeline.Task {
   property environment typeOf firn.core.Association {
     range = simplon.pipeline.Environment
     subjectCardinality = 1..1
@@ -1160,25 +1161,25 @@ Group typeOf firn.core.Class extends simplon.pipeline.Keyed {
     subjectCardinality = 0..1
     objectCardinality = 0..N
   }
-  property command typeOf firn.core.Composition {
+  property task typeOf firn.core.Composition {
     range = simplon.pipeline.TaskBase
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }
   // The three kinds of command, each with a concrete range, so an author writes no `typeOf` (si#1219): `run` runs a
   // task, `plan` plans other commands, `bundle` is the release aggregate. All three are commands of the group.
-  property run typeOf firn.core.Composition extends simplon.pipeline.Group.command {
-    range = simplon.pipeline.TaskCommand
+  property run typeOf firn.core.Composition extends simplon.pipeline.Group.task {
+    range = simplon.pipeline.Task
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }
-  property plan typeOf firn.core.Composition extends simplon.pipeline.Group.command {
-    range = simplon.pipeline.AggregateCommand
+  property plan typeOf firn.core.Composition extends simplon.pipeline.Group.task {
+    range = simplon.pipeline.AggregateTask
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }
-  property bundle typeOf firn.core.Composition extends simplon.pipeline.Group.command {
-    range = simplon.pipeline.ReleaseCommand
+  property bundle typeOf firn.core.Composition extends simplon.pipeline.Group.task {
+    range = simplon.pipeline.ReleaseTask
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }

@@ -18,7 +18,7 @@ _MODEL = """package product.demo
 demo typeOf simplon.manifest.Product {
   ci test {
     run unit {
-      task = simplon.catalogue.test_unit
+      command = simplon.catalogue.test_unit
       with path { text = "tests" }
     }
   }

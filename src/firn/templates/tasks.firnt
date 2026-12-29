@@ -18,7 +18,7 @@ template Tasks {
   // One file per catalogue task (part 4, decision 5), its body in two protected regions: the import at
   // module level (mypy refuses a class-scoped one) and `run` in the class (decision 2). Their first content
   // is the wrapper over today's `impl:` (decision 3).
-  for t : `simplon.pipeline.CatalogueTask` {
+  for t : `simplon.pipeline.Command` {
     file "tasks/${t.name}.py" language python {
       |"""GENERATED from simplon.catalogue.${t.name} by `./simplon.sh build model`: the task `${t.key}`.
       |
@@ -43,7 +43,7 @@ template Tasks {
       for p : t.output {
         |${@port(p, "output")}
       }
-      // si#887: the parameters the body cannot run without (`TaskParam.required`), read by the derived CI. A task
+      // si#887: the parameters the body cannot run without (`CommandParam.required`), read by the derived CI. A task
       // with none inherits `Task.REQUIRED`, the empty tuple. `== true`: since firn v0.22.0 (firn#1510) a bare
       // `[.required]` keeps a param saying `required = false`.
       if t.params[.required == true] {

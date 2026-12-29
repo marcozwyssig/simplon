@@ -77,7 +77,7 @@ template ArtifactSchema {
     |
     |#: Each catalogue task that takes or gives an artifact -> its ports, inputs first.
     |PORTS: dict[str, tuple[Port, ...]] = {
-    for t : `simplon.pipeline.CatalogueTask` {
+    for t : `simplon.pipeline.Command` {
       // a task with no port is no entry: PORTS answers "the tasks that take or give an artifact" (si#400 4a)
       if t.input or t.output {
         |    "${t.key}": (
@@ -105,7 +105,7 @@ template ArtifactSchema {
     |#: si#789, rule 6: the (task, input port) pairs whose body holds the artifact the port reads against the evidence
     |#: the command consumes. Only there is a test about an artifact the same command produced beside it a test about it.
     |VERIFIED_AGAINST_EVIDENCE: frozenset[tuple[str, str]] = frozenset({
-    for t : `simplon.pipeline.CatalogueTask` {
+    for t : `simplon.pipeline.Command` {
       for p : t.input {
         if p.verifies_against_evidence {
           |    ("${t.key}", "${p.name.replace("_", "-")}"),
@@ -117,7 +117,7 @@ template ArtifactSchema {
     |#: si#938, rule 6: the (task, evidence port) pairs whose body holds every reference it publishes against what the
     |#: bound evidence ran (`results.untested`). Only these must be bound under `ci: release:` with nothing else consumed.
     |COMPARES_EVIDENCE: frozenset[tuple[str, str]] = frozenset({
-    for t : `simplon.pipeline.CatalogueTask` {
+    for t : `simplon.pipeline.Command` {
       for p : t.input {
         if p.compares_evidence {
           |    ("${t.key}", "${p.name.replace("_", "-")}"),
@@ -130,7 +130,7 @@ template ArtifactSchema {
     |#: `permissions:` spells them. A derived promotion job (`releasepipeline`) carries them as its own, and the
     |#: release job the union over the tasks it runs (si#984); a task with none is no entry.
     |PERMISSIONS: dict[str, dict[str, str]] = {
-    for t : `simplon.pipeline.CatalogueTask` {
+    for t : `simplon.pipeline.Command` {
       if t.permission {
         |    "${t.key}": {<<for s : t.permission sep ", ">>"${s.scope}": "${s.access}"<<end>>},
       }
@@ -140,7 +140,7 @@ template ArtifactSchema {
     |#: si#1436: the catalogue tasks that read the history or the tags of the repository and not only the content of the
     |#: commit. A derived ci.yml runs them even where `ci: take_over:` took over another run (`cipipeline`).
     |READS_HISTORY: frozenset[str] = frozenset({
-    for t : `simplon.pipeline.CatalogueTask` {
+    for t : `simplon.pipeline.Command` {
       if t.reads_history {
         |    "${t.key}",
       }
@@ -149,7 +149,7 @@ template ArtifactSchema {
     |
     |#: Every catalogue task -> the body the model names. Since si#400 4c the one place a body is named.
     |BODIES: dict[str, str] = {
-    for t : `simplon.pipeline.CatalogueTask` {
+    for t : `simplon.pipeline.Command` {
       |    "${t.key}": "${t.body}",
     }
     |}

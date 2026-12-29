@@ -189,7 +189,7 @@ class CiRelease(CiSection):
 # Begin Protected Region [[command.kinds]]
 @dataclass(frozen=True)
 class TaskCommand(Command):
-    """A command that runs one task: `simplon.pipeline.TaskCommand`.
+    """A command that runs one task: `simplon.pipeline.Task`.
 
     `task` is the coordinate or the product task's bare name the command named; the class is resolved only
     when `task_class` is asked, so loading a manifest imports no body. `impl` is the `module:attribute`
@@ -261,7 +261,7 @@ class Deploy(TaskCommand):
 
 @dataclass(frozen=True)
 class AggregateCommand(Command):
-    """A command that runs other commands: `simplon.pipeline.AggregateCommand`. It moved here from
+    """A command that runs other commands: `simplon.pipeline.AggregateTask`. It moved here from
     `CommandSpec` with si#400 4d; the reasoning for each field is what it was there.
 
     `depends_on` (#895) names the commands this one depends on: the runner resolves them transitively,
@@ -330,7 +330,7 @@ class AggregateCommand(Command):
 
 @dataclass(frozen=True)
 class ReleaseCommand(AggregateCommand):
-    """An aggregate that names its release bundle: `simplon.pipeline.ReleaseCommand` (si#344 C.3).
+    """An aggregate that names its release bundle: `simplon.pipeline.ReleaseTask` (si#344 C.3).
 
     Until 4d the bundle WAS `produces: {release: (<bundle>,)}`; it is `release` now, and nothing else."""
     release: str = ""

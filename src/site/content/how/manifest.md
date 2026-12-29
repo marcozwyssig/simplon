@@ -3592,8 +3592,8 @@ ci:
 In a firn model the same command is:
 
 ```firn
-run massif-pin typeOf TaskCommand {
-  task = vcs_maven_pin
+run massif-pin typeOf Task {
+  command = vcs_maven_pin
   with pin typeOf Value {
     text = "massif"
   }
@@ -5725,18 +5725,18 @@ import simplon.vocabulary.*
 
 myctl typeOf Product {
   ci build typeOf Group {
-    run wheel typeOf TaskCommand {
-      task = pack
+    run wheel typeOf Task {
+      command = pack
       output directory typeOf Binding {
         artifact = dist
       }
     }
-    plan all typeOf AggregateCommand {
+    plan all typeOf AggregateTask {
       help = "Build everything"
       depends_on = wheel
     }
   }
-  tasks pack typeOf ProductTask {
+  commands pack typeOf ProductCommand {
     body = "myctl.build:pack"
     help = "Pack the files"
     output directory typeOf Port {
@@ -5761,7 +5761,7 @@ myctl typeOf Product {
 `vocabulary` and `catalogue`, whose names are the catalogue's tasks (`docs:site` is `docs_site`). What the product
 declares itself needs no import. The migration writes the imports the model needs and every name as short as it can be.
 `firn fmt` keeps it so. It also writes the class where it may be left out: `run wheel {` becomes `run wheel typeOf
-TaskCommand {`. Three things to know:
+Task {`. Three things to know:
 
 - The nearest thing of a name wins. Inside a command `wheel` the task `wheel` is `myctl.wheel`.
 - `Deploy` stands in two of the packages and is written in full, `simplon.manifest.Deploy`.

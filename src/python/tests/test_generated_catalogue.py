@@ -38,7 +38,7 @@ def test_the_catalogue_is_generated_whole_with_no_hand_written_region():
 
 def test_every_task_in_the_model_is_in_the_generated_section():
     # arrange
-    model = re.findall(r'^\w+ typeOf simplon\.pipeline\.CatalogueTask \{\n  key = "([^"]+)"',
+    model = re.findall(r'^\w+ typeOf simplon\.pipeline\.Command \{\n  key = "([^"]+)"',
                        TASKS_MODEL.read_text(), re.M)
 
     # act

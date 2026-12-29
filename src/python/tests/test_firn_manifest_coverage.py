@@ -50,7 +50,8 @@ def _product_properties() -> set[str]:
     text = M2.read_text(encoding="utf-8")
     block = re.search(r"^Product typeOf .*?^\}", text, re.MULTILINE | re.DOTALL)
     assert block, "manifest.firn declares no Product class"
-    return set(re.findall(r"^\s+property (\w+) typeOf", block.group(0), re.MULTILINE)) - _structure()
+    return {nestedreads.KEYS.get((nestedreads.PRODUCT, name), name)
+            for name in re.findall(r"^\s+property (\w+) typeOf", block.group(0), re.MULTILINE)} - _structure()
 
 
 def test_the_manifest_package_models_exactly_what_the_kernel_reads():

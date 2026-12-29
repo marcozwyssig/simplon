@@ -81,7 +81,7 @@ def test_a_name_that_is_not_a_firn_name_keeps_its_original_in_key():
     out = _export()
 
     # assert
-    assert 'key = "nuget-config"' in _block(out, "command nuget_config typeOf simplon.pipeline.TaskCommand {")
+    assert 'key = "nuget-config"' in _block(out, "task nuget_config typeOf simplon.pipeline.Task {")
 
 
 def test_a_command_runs_the_task_its_task_names_and_the_task_carries_the_impl():
@@ -95,14 +95,14 @@ def test_a_command_runs_the_task_its_task_names_and_the_task_carries_the_impl():
     out = _export(text)
 
     # assert
-    assert "task = product.demo.demo.t_wheel" in _block(out, "command wheel typeOf simplon.pipeline.TaskCommand {")
-    task = _block(out, "tasks t_wheel typeOf simplon.pipeline.ProductTask {")
+    assert "command = product.demo.demo.t_wheel" in _block(out, "task wheel typeOf simplon.pipeline.Task {")
+    task = _block(out, "commands t_wheel typeOf simplon.pipeline.ProductCommand {")
     assert 'key = "wheel"' in task and 'body = "orchestrator.cli:build_wheel"' in task
 
 
 def test_an_aggregate_names_its_members_and_runs_no_task():
     # act
-    block = _block(_export(), "command all typeOf simplon.pipeline.AggregateCommand {")
+    block = _block(_export(), "task all typeOf simplon.pipeline.AggregateTask {")
 
     # assert
     assert "depends_on = product.demo.demo.build.image" in block
@@ -164,7 +164,7 @@ def test_a_test_result_is_exported_as_a_test_result():
 def test_the_release_aggregate_is_exported_with_its_bundle_inside():
     # act
     text = _own()
-    command = text.split("command all typeOf simplon.pipeline.ReleaseCommand {", 1)[1]
+    command = text.split("task all typeOf simplon.pipeline.ReleaseTask {", 1)[1]
 
     # assert: the bundle is composed in its aggregate (ReleaseCommand.release), and nowhere else - firn would
     # otherwise hold two resources for one manifest entry
@@ -409,13 +409,13 @@ def test_the_export_drops_nothing(name):
 
     # assert
     assert sum(len(members) for members in mf.groups.values()) > 0
-    assert _count(out, r"command \w+") == sum(len(members) for members in mf.groups.values())
+    assert _count(out, r"task \w+") == sum(len(members) for members in mf.groups.values())
     assert len(re.findall(r"typeOf simplon\.pipeline\.Group \{$", out, re.MULTILINE)) == len(mf.groups)
     assert _count(out, r"environments \w+") == len(envs)
     assert len(re.findall(r"^  default = ", out, re.MULTILINE)) == (matrix["default"] is not None)
     # since si#400 4a a command on a catalogue task references the catalogue's instance; the demo places none
     assert placed or name == "demo"
-    assert _count(out, r"tasks \w+") == len(placed)
+    assert _count(out, r"commands \w+") == len(placed)
     assert _values(out, "produces") == sum(
         len(names) for s in specs if isinstance(s, command.TaskCommand) for names in s.produces.values())
     assert _values(out, "consumes") == sum(
@@ -436,8 +436,8 @@ def test_a_command_on_a_modelled_catalogue_task_references_it_and_declares_no_ta
     out = _export(BOUND)
 
     # assert: si#344 C.2 - the catalogue task is the one source of its ports
-    command = _block(out, "command image typeOf simplon.pipeline.TaskCommand {")
-    assert "task = simplon.catalogue.build_image" in command
+    command = _block(out, "task image typeOf simplon.pipeline.Task {")
+    assert "command = simplon.catalogue.build_image" in command
     assert "t_simplon_tasks_image_build" not in out
 
 
@@ -449,7 +449,7 @@ def test_a_command_on_a_portless_catalogue_task_references_the_catalogue_instanc
     out = _export(text)
 
     # assert
-    assert "task = simplon.catalogue.vcs_push" in _block(out, "command push typeOf simplon.pipeline.TaskCommand {")
+    assert "command = simplon.catalogue.vcs_push" in _block(out, "task push typeOf simplon.pipeline.Task {")
     assert "simplon.tasks.vcs:push" not in out
 
 
@@ -462,7 +462,7 @@ def test_the_export_declares_no_task_on_a_catalogue_coordinate():
         out = manifestmodel.export(mf, yaml.safe_load(text), name, manifestmodel.KERNEL_SECTIONS)
 
         # assert
-        keys = re.findall(r'^\s+tasks \w+ typeOf simplon\.pipeline\.ProductTask \{\n\s+key = "([^"]+)"', out, re.MULTILINE)
+        keys = re.findall(r'^\s+commands \w+ typeOf simplon\.pipeline\.ProductCommand \{\n\s+key = "([^"]+)"', out, re.MULTILINE)
         assert keys or name == "demo", name   # a pattern that matched nothing would pass on nothing
         assert [k for k in keys if ":" in k] == [], name
 
@@ -479,7 +479,7 @@ def test_the_export_counts_two_product_tasks_on_one_impl_as_two_tasks():
     out = _export(text)
 
     # assert
-    assert _count(out, r"tasks \w+") == len(_placed_product_tasks(_load(text))) == 2
+    assert _count(out, r"commands \w+") == len(_placed_product_tasks(_load(text))) == 2
 
 
 def test_a_binding_is_exported_as_a_reference_to_the_artifact():
@@ -488,7 +488,7 @@ def test_a_binding_is_exported_as_a_reference_to_the_artifact():
 
     # assert
     assert "produces = product.demo.demo.a_kernel" in _block(
-        out, "command image typeOf simplon.pipeline.TaskCommand {")
+        out, "task image typeOf simplon.pipeline.Task {")
 
 
 def test_a_product_tasks_ports_are_exported_on_its_task():
@@ -501,7 +501,7 @@ def test_a_product_tasks_ports_are_exported_on_its_task():
     out = _export(text)
 
     # assert
-    task = _block(out, "tasks t_pack typeOf simplon.pipeline.ProductTask {")
+    task = _block(out, "commands t_pack typeOf simplon.pipeline.ProductCommand {")
     assert "output bundle typeOf simplon.pipeline.Port {" in task
     assert "accepts = simplon.vocabulary.Directory" in task and 'param = "name"' in task
 
@@ -520,8 +520,8 @@ def test_two_product_tasks_on_one_impl_are_two_tasks_with_their_own_ports():
     out = _export(text)
 
     # assert
-    a = _block(out, "tasks t_pack_a typeOf simplon.pipeline.ProductTask {")
-    b = _block(out, "tasks t_pack_b typeOf simplon.pipeline.ProductTask {")
+    a = _block(out, "commands t_pack_a typeOf simplon.pipeline.ProductCommand {")
+    b = _block(out, "commands t_pack_b typeOf simplon.pipeline.ProductCommand {")
     assert 'key = "pack-a"' in a and 'body = "orchestrator.cli:pack"' in a and "output a typeOf" in a
     assert 'key = "pack-b"' in b and 'body = "orchestrator.cli:pack"' in b and "output b typeOf" in b
-    assert "task = product.demo.demo.t_pack_b" in _block(out, "command pb typeOf simplon.pipeline.TaskCommand {")
+    assert "command = product.demo.demo.t_pack_b" in _block(out, "task pb typeOf simplon.pipeline.Task {")
