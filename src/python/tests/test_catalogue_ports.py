@@ -91,6 +91,9 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         "release:nuget": (P("nuget", "input", "nuget", "name", ("registry", "path")), EVIDENCE),
         "release:open-vsx": (P("vsix", "input", "vsix", "name", ("path", "image", "extension")), EVIDENCE),
         # si#1272: the metamodel's jar, written by one task and validated against by the other
+        # si#1418: the generated pages, and the site that takes them
+        "docs:reference": (P("page", "output", "file", "", ("path",)),),
+        "docs:acceptance": (P("page", "output", "file", "", ("path",)),),
         "build:m2-library": (P("library", "output", "file", "library", ("path",)),),
         "test:manifest-model": (P("library", "input", "file", "library", ("path",)),),
         # si#1128: the editor's binary, which an image takes through its `contexts:`
@@ -124,7 +127,7 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
                                          P("test-result", "output", "test-result", "results", ("path",))),
         "release:maven": (P("maven", "input", "maven", "name", ("registry", "group", "modules", "path")),
                           EVIDENCE),
-        "docs:site": (P("site", "output", "site", "", ()),),
+        "docs:site": (P("pages", "input", "file", "", ()), P("site", "output", "site", "", ())),
         # si#435: bound by `deploy: source:`, so no `param:` - the body reads the section itself
         "deploy:up": (P("source", "input", "artifact", "", ()),),
         "toolchain:run": (P("source", "input", "artifact", "", ()), P("out", "output", "artifact", "", ())),

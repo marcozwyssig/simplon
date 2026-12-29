@@ -567,3 +567,70 @@ def test_a_notes_artifact_at_the_page_that_release_notes_does_not_produce_loads(
           artifacts=f"{_PAGE}artifacts:\n  own: {{ kind: release-notes, path: build/release/notes.md }}\n"
                     "  unwritten: { kind: release-notes, path: CHANGELOG.md }\n"
                     "  page-copy: { kind: file, path: CHANGELOG.md }\n")
+
+
+PAGE = ARTIFACTS + "  cli: { kind: file, path: src/site/content/cli.md }\n  nowhere: { kind: file }\n"
+
+
+@pytest.mark.parametrize("task", ["docs:reference", "docs:acceptance"])
+def test_a_page_artifact_hands_its_path_to_output(task):
+    # act
+    spec = _load("  build:\n    commands:\n"
+                 f'      page: {{ task: "{task}", produces: {{ page: cli }}, with: {{ title: T }} }}\n'
+                 '      site: { task: "docs:site", consumes: { pages: [cli] } }\n', artifacts=PAGE)
+
+    # assert: the PATH, not the artifact's name
+    assert spec.spec_for("build", "page").with_ == {"title": "T", "output": "src/site/content/cli.md"}
+    assert spec.spec_for("build", "page").produces == {"page": ("cli",)}
+    assert spec.spec_for("build", "site").consumes == {"pages": ("cli",)}
+
+
+@pytest.mark.parametrize("task", ["docs:reference", "docs:acceptance"])
+def test_a_pinned_output_stays_a_path_and_binds_nothing(task):
+    # act: how every product writes it today
+    spec = _load("  build:\n    commands:\n"
+                 f'      page: {{ task: "{task}", with: {{ output: src/site/content/cli.md }} }}\n'
+                 ).spec_for("build", "page")
+
+    # assert
+    assert spec.with_ == {"output": "src/site/content/cli.md"}
+    assert spec.produces == {}
+
+
+def test_a_page_pinned_and_bound_is_refused():
+    # act
+    said = _refusal("  build:\n    commands:\n"
+                    '      page: { task: "docs:reference", produces: { page: cli }, with: { output: a.md } }\n',
+                    artifacts=PAGE)
+
+    # assert
+    assert "drop `output` from `with:`, or the binding" in said
+
+
+def test_a_page_artifact_without_a_path_is_refused():
+    # act
+    said = _refusal("  build:\n    commands:\n"
+                    '      page: { task: "docs:reference", produces: { page: nowhere } }\n', artifacts=PAGE)
+
+    # assert
+    assert "names no `path:`" in said
+
+
+def test_a_page_artifact_that_is_not_declared_is_refused():
+    # act
+    said = _refusal("  build:\n    commands:\n"
+                    '      page: { task: "docs:reference", produces: { page: absent } }\n', artifacts=PAGE)
+
+    # assert
+    assert "declares no 'absent'" in said
+
+
+def test_a_site_planned_before_its_page_is_refused():
+    # act
+    said = _refusal("  build:\n    commands:\n"
+                    '      page: { task: "docs:reference", produces: { page: cli } }\n'
+                    '      site: { task: "docs:site", consumes: { pages: [cli] } }\n'
+                    "      docs: { depends_on: [site, page], help: h }\n", artifacts=PAGE)
+
+    # assert
+    assert "first in `depends_on`" in said

@@ -12,7 +12,7 @@ import os
 
 import pytest
 
-from simplon.manifest import context
+from simplon.manifest import bound, context
 from simplon.manifest.context import ProductContext
 from simplon.kernel.run import Result
 from simplon.tasks import site as site_task
@@ -532,6 +532,27 @@ def test_build_is_green_and_says_where_when_hugo_produced_a_site(monkeypatch, tm
     assert rc == 0
     assert "build/website" in out.out
     assert out.err == ""
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_a_bound_page_that_is_not_there_is_named(monkeypatch, tmp_path, capsys, there):
+    # arrange
+    ctx = _register(monkeypatch, tmp_path, {"image": _IMAGE, "source": "website", "output": "build/website"})
+    data = {**ctx.manifest_data(), "artifacts": {"cli": {"kind": "file", "path": "website/content/cli.md"}}}
+    monkeypatch.setattr(ProductContext, "manifest_data", lambda self: data)
+    _docker(monkeypatch)
+    _stub_run(monkeypatch, rc=0, writes=["index.html"])
+    if there:
+        _page(tmp_path / "website", "content/cli.md")
+
+    # act
+    rc = bound.within({"pages": ("cli",)}, site_task.build)
+
+    # assert: a site is a site, and what it lacks is said
+    said = "without cli (website/content/cli.md)"
+    out = capsys.readouterr()
+    assert rc == 0
+    assert (said in out.out + out.err) is not there
 
 
 # --- the outcome object, so a caller can tell the two no-site cases apart --------------------------------

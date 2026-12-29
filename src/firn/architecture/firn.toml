@@ -1,0 +1,9 @@
+# The architecture model as a firn project, for firn's editor (si#1418). Generation runs src/firn.toml, because firn writes only
+# below a project's root. It needs cleon-firn's folder at the path its image has.
+name = "simplon-architecture"
+model = ["model"]
+templates = ["templates"]
+
+[dependencies]
+simplon = { path = "../../.." }
+architecturemethods-arc42 = { path = "/opt/cleon-firn/src/firn/architecturemethods/arc42" }

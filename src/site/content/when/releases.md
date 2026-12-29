@@ -42,8 +42,25 @@ This is M5.1.
   sends a file again by itself, as before, and only after asking whether it is there; elsewhere run the step again. Nothing is overwritten that was not before. Reading a file back
   from Maven or NuGet ends as well, two minutes and the time of the size the registry names.
 
+- **`test:asciidoc` finds what is broken in AsciiDoc documents** (si#1440). It converts every document in the image the product pins, and is red, with
+  file and line, for a broken table, a missing include, a dead link and a diagram that does not render, and when there is no document. Asciidoctor itself
+  prints a line for these and ends with 0. The product is mounted read-only, and `attributes` sets what Asciidoctor's `-a` sets. No product gets it by
+  itself: a product that wants it names it in its manifest.
+- **A generated page can be an artifact that the site takes** (si#1418). `docs:reference` and `docs:acceptance` can write their page to an artifact
+  (`produces: { page: ... }`), and `docs:site` can take such pages (`consumes: { pages: [...] }`). A plan then keeps the order, and a site built alone names
+  the pages that are missing. `with: { output: ... }` works as before; both at once are refused.
+- **What firn says about a library outside the product is counted, not printed** (si#1418), by the commands that `how/manifest.md` names. An error keeps
+  its code and the product's own places. `DELIVERY_FIRN_DEPENDENCIES=show` shows the rest on your own machine.
+- **`build:model` names file, line and column** of what firn reports, and `build:model-decorate` takes `binary`; empty runs the firn of the image (si#1418).
+- **A refused pull of an image says that commands which do not run it still work** (si#1418).
+
 **Also in this release:** the kernel pins its own 0.98.0 image (#1445), and a proxy that refuses is no longer asked four times, by a download (si#1444) or when
 PyPI or Open VSX (si#1441), Maven or NuGet (si#1446) is read.
+
+**For who works on simplon itself:** its architecture is a model in arc42 now, a firn project of its own under `src/firn/architecture`, and nothing of it is in the
+package or the image (si#1418). `build architecture` writes the page and `test architecture` checks it. The page shows the pipeline as pipes and filters and every
+check that decides whether main is green and whether a release is published; tests hold it to the code, the manifest and the workflows. Both commands need an
+image that only maintainers can pull. In a checkout from before, run `./simplon.sh build architecture` once after `build model`.
 
 ## 0.98.0
 

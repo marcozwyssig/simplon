@@ -270,6 +270,24 @@ tasks:
     output: { bundle: { accepts: directory, param: name } }
 ```
 
+`docs:reference` and `docs:acceptance` write one page. Where it goes is said once, in one of two ways: with
+`with: { output: <path> }`, or by the artifact the command produces, whose `path:` is then the page's place.
+`docs:site` can consume such pages. A plan with the site before its pages is then refused, and a site built alone names
+the pages that are not there yet:
+
+```yaml
+ci:
+  build:
+    commands:
+      reference: { task: "docs:reference", produces: { page: command-reference } }
+      site: { task: "docs:site", consumes: { pages: [command-reference] } }
+artifacts:
+  command-reference: { kind: file, path: src/site/content/with-what/commands.md }
+```
+
+Writing both `produces: { page: ... }` and `with: { output: ... }` is refused. With neither, `output` is an argument
+the command asks for.
+
 The loader holds every binding before anything runs:
 
 - the port exists on the task, on the side the key binds;
@@ -1169,6 +1187,19 @@ All of them need it, the two format commands too: firn resolves every name befor
 library, not only simplon's. A jar that is not there, or is no firn library, is red and named before firn starts; firn
 itself skips such a jar in silence and then reports each name it cannot resolve. These tasks do not compare the jar with
 the installed kernel; `test:manifest-model` does.
+
+**What firn says about a file outside the product is counted, not shown** (si#1418). A project can build on a library inside
+the pinned image, and firn's diagnostics about it quote its lines. If that library is private and the product's CI log
+is public, they do not belong there, and nobody can act on them in this checkout. So these tasks say
+`30 warnings in dependencies outside this product, not shown`; an error keeps its code and the places of it that are the
+product's own. Where the project has such a library, output of firn that is no diagnostic is counted too. On your own
+machine `DELIVERY_FIRN_DEPENDENCIES=show` shows all of it; in CI it does nothing. A rule the library itself defines and
+the product's model breaks is shown whole, with the library's message: it names a place in the product, and says what to
+change there. `build:model-projects`, `test:model-projects` and `build:model-binary` show what firn and Gradle print as
+they print it.
+
+`build:model-decorate` runs the product's own firn, `build/firn/firn`. With `binary: ""` it runs the image's, for an image
+that was built with every function the model's selectors call.
 
 ```yaml
 ci:
@@ -4332,7 +4363,8 @@ two languages have a picture of the same name, and an entry in a folder of its o
 A picture is `image::context.png[]`, and a shared diagram `plantuml::../diagrams/context.puml[format=svg]`, without the
 `../` where there is one language. Both paths start at the entry, also inside a chapter. `test:plantuml` checks the
 `.puml` files. A `[plantuml]` block that includes one through `{docdir}` renders too, but `test:plantuml` cannot follow it
-and is red.
+and is red. `test:asciidoc` converts the documents as a whole and names
+[what Asciidoctor only prints](../../with-what/phases/#test): a broken table, a missing include, a dead link.
 
 **Give diagrams of different documents different file names.** docToolchain keeps the diagrams of all PDFs in one folder. On
 a second render without a clean `build/`, a PDF showed the other document's diagram of the same name.

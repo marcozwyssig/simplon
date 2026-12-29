@@ -593,7 +593,8 @@ def check_task(name: str, spec: dict) -> None:
 
 def resolve(flat: dict, product_tasks: dict, catalogue_tasks: dict,
             section_bound: dict[str, str] | None = None,
-            entry_bound: dict[str, tuple[str, ...]] | None = None) -> dict:
+            entry_bound: dict[str, tuple[str, ...]] | None = None,
+            entry_paths: dict[str, str] | None = None) -> dict:
     """Every command's `task:` replaced by the template it names.
 
     ONE resolution function, two sources: a name CONTAINING a colon is a catalogue coordinate, a name
@@ -602,7 +603,8 @@ def resolve(flat: dict, product_tasks: dict, catalogue_tasks: dict,
 
     `section_bound` is `ports.section_bound` of the manifest: the artifact a section binds to a
     `ports.SECTION_BOUND` task's port (si#435). `entry_bound` is `ports.entry_bound`: the files an
-    artifact's own entry binds to a `ports.ENTRY_BOUND` task's port (si#343).
+    artifact's own entry binds to a `ports.ENTRY_BOUND` task's port (si#343). `entry_paths` is
+    `ports.entry_paths`: where each artifact lies, for a `ports.PATH_BOUND` task (si#1418).
     """
     out: dict[str, dict] = {}
     for path, members in (flat or {}).items():
@@ -610,7 +612,7 @@ def resolve(flat: dict, product_tasks: dict, catalogue_tasks: dict,
         for name, spec in (members or {}).items():
             resolved[str(name)] = _resolve_one(dict(spec or {}), f"{path} {name}",
                                                product_tasks, catalogue_tasks, section_bound or {},
-                                               entry_bound or {})
+                                               entry_bound or {}, entry_paths or {})
         out[str(path)] = resolved
     return out
 
@@ -641,7 +643,8 @@ def _no_longer_placed(where: str, catalogue_tasks: dict) -> str:
 
 
 def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: dict,
-                 section_bound: dict[str, str], entry_bound: dict[str, tuple[str, ...]]) -> dict:
+                 section_bound: dict[str, str], entry_bound: dict[str, tuple[str, ...]],
+                 entry_paths: dict[str, str]) -> dict:
     if "impl" in spec:
         raise ValueError(
             f"command '{where}' declares `impl:`. A command is an instance of a task: declare the body "
@@ -729,6 +732,20 @@ def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: d
         via_bound = bound[ports.SIDE[via_port.direction]].get(via)
         if via_bound and via_bound[0] in entry_bound:
             bound["consumes"][port_name] = entry_bound[via_bound[0]]
+    # A port that hands its artifact's path (si#1418). An artifact `artifacts:` does not declare is `ports.check`'s to refuse.
+    by_path: dict[str, str] = {}
+    port_name, path_param = ports.PATH_BOUND.get(ref, ("", ""))
+    if port_name in bound["produces"]:
+        artifact = bound["produces"][port_name][0]
+        if path_param in (with_ or {}):
+            raise ValueError(
+                f"command '{where}' binds `produces: {port_name}` and also pins `{path_param}` with `with:`. "
+                f"The page goes to the `path:` of the artifact '{artifact}' - drop `{path_param}` from `with:`, or the binding")
+        if entry_paths.get(artifact) == "":
+            raise ValueError(
+                f"command '{where}' binds `produces: {port_name}` to '{artifact}', which names no `path:` - say there "
+                f"where the page goes")
+        by_path = {path_param: entry_paths[artifact]} if artifact in entry_paths else {}
     by_binding: dict[str, str] = {}
     handed: dict[str, str] = {}   # param -> the port that handed it, for the message below
     for p in task_ports:
@@ -759,7 +776,7 @@ def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: d
     # documents a parameter once, every instance may pin it), and any command that leaves it unpinned
     # still gets that documentation - so a pinned key is dropped from the merged map rather than rejected.
     own = spec.get("params") or {}
-    pinned_values = {**(with_ or {}), **by_binding}
+    pinned_values = {**(with_ or {}), **by_binding, **by_path}
     presented = [p for p in task_ports if p.param in by_binding and p.param in own
                  and p.name in bound[ports.SIDE[p.direction]] and p.param not in (with_ or {})]
     if presented:
@@ -774,7 +791,7 @@ def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: d
             f"command '{where}' pins {', '.join(pinned)} with `with:` and also declares `params:` for "
             f"it. A pinned parameter is off the command line, so its presentation renders nowhere - "
             f"drop the `params:` entry, or drop the pin if the user should still be able to set it")
-    if by_binding:
+    if by_binding or by_path:
         out["with"] = pinned_values
     params = {key: value for key, value in {**(template.get("params") or {}), **own}.items()
               if key not in pinned_values}
