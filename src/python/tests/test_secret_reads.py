@@ -749,6 +749,8 @@ UNREDACTED: dict[tuple[str, str], str] = {
     # what pip reads for one run, in a directory of its own that is removed: the lines of the product's own files
     ("simplon.tasks.pythonlock", "render"): _GENERATED,
     ("simplon.tasks.migrate", "migrate"): _GENERATED,
+    # si#1422: the CLI module the product commits, with five names changed in it
+    ("simplon.tasks.migratefirn", "renew_modules"): _GENERATED,
     ("simplon.tasks.nuget", "_env_file"): _HANDOVER,
     ("simplon.tasks.nuget", "config"): f"{_GENERATED}; the token crosses by `_env_file`, never here",
     # si#1315: the consumer project, its config and a copy of the product's committed nuget.config

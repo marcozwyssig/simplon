@@ -292,7 +292,7 @@ def test_a_phase_group_that_is_not_a_mapping_is_named_where_it_is_written():
         _load(text)
     assert str(caught.value) == (
         "`ci: build:` is not a mapping: found int instead. A group node's value must be a mapping with "
-        "its own keys (help, env_first, groups, commands) - check the indentation under this entry")
+        "its own keys (help, env_first, groups, tasks) - check the indentation under this entry")
 
 
 def test_an_unknown_key_on_a_nested_support_group_is_named_where_it_is_written():
