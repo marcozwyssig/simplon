@@ -219,7 +219,7 @@ def test_a_runner_task_under_test_is_refused_naming_its_shelf():
 
     # act / assert: the message names the shelf the way the manifest writes it
     with pytest.raises(ValueError, match=r"'test preflight' places the coordinate 'runner:disk-preflight' "
-                                         r"under 'test'.*Move the command to "
+                                         r"under 'test'.*Move the task to "
                                          r"`support: groups: runner: tasks: preflight:`"):
         manifest_mod.load(text, catalogue=catalogue_mod.load())
 
