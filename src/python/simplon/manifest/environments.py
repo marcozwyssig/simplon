@@ -1137,7 +1137,7 @@ class Provider:
 
 
 def bound_command(command: str, env: str) -> str:
-    """The command line that reaches `task` for `env` in this product, or "" when no command binds it."""
+    """The command line that reaches `command` for `env` in this product, or "" when no task runs it."""
     from simplon.manifest import context
     from simplon.model.work import Task
 

@@ -121,7 +121,9 @@ def gone_message(old: str) -> str:
         gone = GONE[rel]
         names = ", ".join(f"`{before}` is `{after}`" for before, after in gone.names.items())
         return (f"{old} has moved to {gone.home}; import it from there. The old path was removed in "
-                f"{gone.removed_in}." + (f" Names changed with it: {names}." if names else ""))
+                f"{gone.removed_in}." + (f" Names changed with it: {names}." if names else "")
+                + (" In a CLI module that `support tasks generate` wrote, `simplon manifest migrate` changes it, run at "
+                   "the product's root from the orchestrator's `.venv/bin/`." if rel.startswith("tasks.") else ""))
     children = {child: GONE[child] for child in sorted(GONE) if child.startswith(rel + ".")}
     removed = ", ".join(dict.fromkeys(gone.removed_in for gone in children.values()))
     return (f"{old} no longer exists; it was removed in {removed}. Its modules moved: "

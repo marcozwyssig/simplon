@@ -1044,7 +1044,7 @@ def migrate(manifest: str = "") -> int:
     if result.status == "current":
         log.ok(f"{path.name}: already in the current form (ci / cd / support, every artifact with its kind, "
                f"`{migratewords.KEY}: {migratewords.VERSION}`) - nothing to migrate")
-        return 0
+        return migratefirn.renew_modules(path.resolve().parent, yaml.load(text, Loader=UniqueKeyLoader))
     if result.status == "refused":
         log.error(f"{path.name}: not migrated, nothing written - {result.reason}")
         return 1
@@ -1060,7 +1060,8 @@ def migrate(manifest: str = "") -> int:
         log.error(f"{path.name}: not migrated - cannot write {path.name}: {error}")
         return 1
     to_check = f", {len(result.checks)} to check above" if result.checks else ""
-    migratefirn.say_leftovers(path.resolve().parent, path.name,
-                              treeform.misplaced(yaml.load(result.text, Loader=UniqueKeyLoader)))
+    data = yaml.load(result.text, Loader=UniqueKeyLoader)
+    rc = migratefirn.renew_modules(path.resolve().parent, data)
+    migratefirn.say_leftovers(path.resolve().parent, path.name, treeform.misplaced(data))
     log.ok(f"{path.name}: migrated to the current form ({len(result.moved)} change(s){to_check})")
-    return 0
+    return rc

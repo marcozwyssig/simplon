@@ -53,9 +53,10 @@ exist**, so a product adds to a group and never rewrites its `help:` or its `env
 
 ---
 
-One YAML file per product. It declares what commands exist, what they run, what they are called and
+One YAML file per product. It declares which tasks a product has, what they run, what they are called and
 which of them take an environment - and the CLI is assembled from it, so there is no second place where
-any of that is also true.
+any of that is also true. The program's own help lists the tasks under the heading "Commands": that is the ordinary word for what
+a person types, and every command-line program says it so.
 
 ## The words, and the line that names them
 
@@ -84,8 +85,10 @@ The `command:` of a gate, of a workflow step and `logs_command:` are the words a
 message names the command that migrates it. The old and the new words are the same ones at other places, so without the
 line an old file could be read as another manifest. A firn model has no such line: the template writes it.
 
-`simplon manifest migrate` rewrites a manifest in place, by either route its refusal prints. It loads no manifest, so it
-also works on the one that is refused:
+**After a new pin, first run `./<product>.sh help`.** It installs the new version, refuses the manifest and prints the line to
+copy, `simplon manifest migrate`, for the venv and for the container. Run before that, the venv still holds the old simplon,
+which finds nothing to migrate and ends with 0. The migration rewrites a manifest in place. It loads none, so it also works on the one
+that is refused:
 
 - **YAML**: the three words, the five names and the new line change, and nothing else: comments, order, quotes and line endings stay. An
   older form (`groups:`, `images:`) is brought up in the same run.
@@ -103,6 +106,10 @@ refused, with the same text:
 - leave it where it is, and let it run a command of the manifest's own with the kernel's body, as the message writes it:
   `commands: site: { impl: "simplon.tasks.site:build", ... }`. The typed word and the CI stay as they are. The token for the
   packages a site includes is derived for `build:site` alone, so there the task says `token: github` and `token_reads: [packages]`.
+
+**A CLI module that `support tasks generate` wrote** imports each command by the name of its class, and the CLI imports the module, so
+with an old name no command would start. The migration changes the five names in it, says so, and prints the
+`support tasks generate` to run for the rest of the file. Other Python of the product it only names.
 
 What it cannot judge it leaves as it is and says why, and run again it changes nothing. It also names, for a look by hand, or with the command that writes it
 where the file says it is generated:
@@ -2874,7 +2881,8 @@ declared on the command, so a catalogue command brings its own and a command of 
 
   In a firn model it is `token = "github"` and `token_reads = "packages"`. A task takes it from its command and can say its
   own, `token_reads: []` for none. It names reads alone: a write, a name that is no scope and a list without
-  `token: github` are refused. In a job you write yourself the `permissions:` are yours.
+  `token: github` are refused. **The scope belongs to the whole job:** every other task in it with `token: github` can read the same,
+  and a task without it gets no token. In a job you write yourself the `permissions:` are yours.
 - **`env: pass:`** on the leaf's command (si#836): a secret a publish reads under its own fixed name, such
   as the Gradle Plugin Portal's `GRADLE_PUBLISH_KEY` and `GRADLE_PUBLISH_SECRET`, is named there and
   nowhere else. The leaf's step gets each name in its own `env:` as `${{ secrets.<NAME> }}`, and no other

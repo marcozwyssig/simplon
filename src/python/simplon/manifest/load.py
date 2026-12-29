@@ -2136,7 +2136,7 @@ def _enforce_the_catalogue_owns_the_groups(members: dict[str, tuple[str, ...]],
             + (f" (also: {', '.join(unknown[1:])})" if len(unknown) > 1 else "")
             + f". The platform owns which groups exist, so that the same groups and the same general "
               f"tasks are there in every product. Available: {', '.join(sorted(catalogue_taxonomy))}. "
-              f"Either put these commands in one of those, or declare the new group in the catalogue's "
+              f"Either put these tasks in one of those, or declare the new group in the catalogue's "
               f"`groups:` - once, for everybody")
 
 

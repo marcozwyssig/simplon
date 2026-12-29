@@ -403,7 +403,7 @@ def merge(kernel: dict, product: dict, _path: tuple[str, ...] = (),
             raise ValueError(
                 f"`{written_at(path)}` is not a mapping: found {type(node).__name__} instead. A "
                 f"group node's value must be a mapping with its own keys (help, env_first, groups, "
-                f"commands) - check the indentation under this entry")
+                f"tasks) - check the indentation under this entry")
         node = dict(node or {})
         own = name not in out and not locked
         if own:
@@ -420,7 +420,7 @@ def merge(kernel: dict, product: dict, _path: tuple[str, ...] = (),
                 f"`{written_at(path)}` names a group the platform's tree does not declare. "
                 f"The platform owns which groups exist, so that the same groups and the same general "
                 f"tasks are there in every product. Available {beside}: "
-                f"{', '.join(sorted(out)) or '(none)'}. Either put these commands in one of those, or "
+                f"{', '.join(sorted(out)) or '(none)'}. Either put these tasks in one of those, or "
                 f"declare the new group in the platform's `groups:` - once, for everybody")
         _check_node_keys(node, f"`{written_at(path)}`")
         base = out[name]
@@ -1417,6 +1417,20 @@ def _to_move(ref: str, home: str, name: str, placed_in: str, spec: object) -> st
             f"publishes: false{ports} }}`, and `{yamlwords.RUNS}: {name}` on the task"
             + (". The token for a package the site includes is derived for `build:site` alone: such a site also "
                "says `token: github` and `token_reads: [packages]`" if ref == "build:site" else ""))
+
+
+def running(data: dict, coordinate: str, placed_as: str) -> dict[str, dict]:
+    """Each task of a raw document that runs `coordinate`, by the words it is typed with, and what its `with:` pins. The
+    one the catalogue places as `placed_as` counts too where the document refines it without a `command:`."""
+    found = {}
+    for path, node in _group_nodes(data):
+        entries = node.get(yamlwords.MEMBERS)
+        for name, spec in (entries.items() if isinstance(entries, dict) else ()):
+            words = f"{_cli_path(path)} {name}"
+            if isinstance(spec, dict) and spec.get(yamlwords.RUNS, coordinate if words == placed_as else None) == coordinate:
+                pins = spec.get("with")
+                found[words] = pins if isinstance(pins, dict) else {}
+    return found
 
 
 def misplaced(data: dict) -> dict[str, str]:

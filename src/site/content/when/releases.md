@@ -30,12 +30,15 @@ This is M5.2.
 **Two words changed places** (si#1422): a **command** is what simplon offers, a **task** is what a product has of it, with its own
 settings. No manifest of before is read any more. What a person types stays the same, unless a task has to move to another group (below).
 
-**What a product has to do**, right after the new pin:
+**What a product has to do**, in this order:
 
-- **A YAML manifest:** run `<orch-dir>/.venv/bin/simplon manifest migrate <product>.yaml`. Every command refuses until then and prints this line, and one for the container.
-- **A firn model:** `<orch-dir>/.venv/bin/simplon manifest migrate`, in the product's root; it needs docker. A product on a release before 0.99.0 moves to 0.99.0 first.
-- **Both:** read what it lists at the end, because it leaves these to you. Then run `support tasks generate`, `support github workflows` and `support launchers`, and
-  `support claude md` where the product has it, and commit everything.
+1. Set the new pin and run `./<product>.sh help`. It installs the new version, refuses, and prints the line to copy. Without this step the old
+   simplon answers, and it says "nothing to migrate".
+2. **A YAML manifest:** run that line, `simplon manifest migrate <product>.yaml`, for the venv or for the container.
+   **A firn model:** the line is `simplon manifest migrate`, run in the product's root, and it needs docker. A product on a release before 0.99.0 moves to 0.99.0 first.
+3. Read what it lists at the end, because it leaves these to you.
+4. Run `support launchers`, and what your repository has of these: `support tasks generate` only if it holds a generated CLI module (the migration
+   then prints the line), `support github workflows` only if simplon writes its workflows, `support claude md` only if simplon writes its CLAUDE.md. Commit everything.
 
 What it lists, and why:
 
@@ -64,7 +67,8 @@ The names of the catalogue that changed, with no alias ([the whole migration](..
   ([how](../../how/manifest/#workflows---the-ci-files-generated-from-this-same-manifest)). A workflow written by hand keeps its own `permissions:`.
 - **`simplon manifest migrate` takes a firn model** (si#1422), and writes only when firn has shown that the old and the new model say the same.
 
-**Python that imports from simplon** (si#1422). An old import fails and says the new name; the two attributes at the end are just missing:
+**Python that imports from simplon** (si#1422). An import of an old module, of `CommandDecl` or of a class from `simplon.manifest.load` fails and
+says the new name. Everything else is just missing; [this page](../../with-what/surface/#the-names-that-are-just-missing-si1422) lists the rest, and no product is known to use it:
 
 | Until 0.99.0 | Since 0.100.0 |
 |---|---|
@@ -79,6 +83,7 @@ The names of the catalogue that changed, with no alias ([the whole migration](..
 | `simplon.tasks.docs_acceptance` | `simplon.tasks.build_acceptance_page` |
 | `simplon.tasks.docs_render` | `simplon.tasks.build_documents` |
 | `simplon.tasks.docs_workflows_census` | `simplon.tasks.support_workflows_census` |
+| the same classes from `simplon.cli`, `simplon.tasks.taskgen` or `simplon.tasks.workflowgen` | from `simplon.model.work` |
 | `Manifest.commands` | `Manifest.tasks` |
 | `TaskCommand.task`, `TaskCommand.task_class()` | `Task.command`, `Task.command_class()` |
 

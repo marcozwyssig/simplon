@@ -30,7 +30,7 @@ from pathlib import Path
 import yaml
 
 from simplon.adapters import modelstart
-from simplon.kernel import log
+from simplon.kernel import log, moved
 from simplon.manifest import context, modelfiles, modelwords, treeform, yamlkeys, yamlwords
 from simplon.tasks import migratewords
 
@@ -175,6 +175,49 @@ def _to_do(root: Path, place: str) -> str:
     return f"generated, so run `{' '.join(words)}` once the manifest is right"
 
 
+#: How a module `support tasks generate` wrote begins (`templates/cli.py.j2`), under any encoding of its line ends.
+_GENERATED_MODULE = re.compile(rb'"""GENERATED from [^\n]*Do not edit\.\s+Regenerate with the product\'s `support tasks generate`')
+#: What such a module says of the commands that moved: the module it imports, and the class it calls out of it.
+_MODULE_NAMES = [(re.compile(rf"\bsimplon\.{re.escape(old)}\b(\.{before}\b)?".encode()),
+                  gone.home.encode(), f".{after}".encode())
+                 for old, gone in moved.GONE.items() if old.startswith("tasks.") for before, after in gone.names.items()]
+
+
+def _outdated_modules(root: Path) -> dict[Path, bytes]:
+    """The product's committed CLI modules that import a class which moved, with the text that names it as it is now."""
+    found = {}
+    for path in _sources(root):
+        if path.suffix != ".py" or not _GENERATED_MODULE.match(before := path.read_bytes()):
+            continue
+        now = before
+        for old, home, name in _MODULE_NAMES:
+            now = old.sub(lambda said, home=home, name=name: home + (name if said[1] else b""), now)
+        if now != before:
+            found[path] = now
+    return found
+
+
+def renew_modules(root: Path, data: dict) -> int:
+    """Name the new classes in the CLI module the product commits (si#1422), and say what brings the rest up to date. The
+    product's CLI imports it, so until then every command dies on it, `support tasks generate` first of all. `data` is the
+    migrated manifest. rc 1 when one could not be written: a second run does it."""
+    rc = 0
+    for path, content in _outdated_modules(root).items():
+        shown = path.relative_to(root).as_posix()
+        try:
+            path.write_bytes(content)
+        except OSError as failed:
+            log.error(f"{shown}: it imports commands under their old names, so every command of the product fails, and it "
+                      f"cannot be written: {failed}. Make it writable and run the same command again")
+            rc = 1
+            continue
+        placed = treeform.running(data, "tasks:generate", "support tasks generate")
+        words = next((words for words, pins in placed.items() if pins.get("target") == shown), f"support tasks generate {shown}")
+        log.warn(f"{shown}: generated, and it imported commands under their old names, which would stop every command. The names "
+                 f"are changed; run `./{data.get('product', '<product>')}.sh {words}` once the manifest is right, for the rest of it")
+    return rc
+
+
 def say_leftovers(root: Path, manifest: str = "", misplaced: Iterable[str] = ()) -> None:
     names, keys, others = leftovers(root, manifest)
     wrong = list(misplaced)
@@ -226,6 +269,7 @@ def migrate(root: Path) -> int:
     """Rewrite the delivery model below `root`. rc 0 when it is rewritten and when there was nothing to rewrite, each
     with its own sentence; rc 1, with nothing written, when the proof could not be made."""
     where = f"{modelfiles.PROJECT_DIR}/"
+    name = "this product"   # nothing here has read what it is called, and in a container the directory is `/src`
     try:
         model = modelfiles.model_files(root)
         new = {path: modelwords.swap(content.decode("utf-8")).encode("utf-8") for path, content in model.items()}
@@ -235,8 +279,15 @@ def migrate(root: Path) -> int:
     changed = {path: content for path, content in new.items() if content != model[path]}
     if not changed:
         log.ok(f"{where}: the model is already in the current words (si#1422) - nothing to migrate")
-        return 0
-    name = "this product"   # nothing here has read what it is called, and in a container the directory is `/src`
+        if not _outdated_modules(root):
+            return 0
+        try:
+            return renew_modules(root, yaml.load(modelstart.rendered(name, root, modelfiles.kernel_files(), model),
+                                                 Loader=yamlkeys.UniqueKeyLoader))
+        except (modelstart.ModelWrong, context.ManifestUnreadable, RuntimeError) as unread:
+            log.error(f"the product's CLI module imports commands under their old names, and it is not changed, because the "
+                      f"model gives no manifest: {str(unread).removeprefix('simplon: ')}")
+            return 1
     try:
         try:
             before = modelstart.rendered(name, root, modelwords.kernel_before(model), model)
@@ -267,12 +318,14 @@ def migrate(root: Path) -> int:
     for path, content in changed.items():
         pairs = zip(model[path].decode("utf-8").split("\n"), content.decode("utf-8").split("\n"))
         log.info(f"{path}: the words on {sum(old != now for old, now in pairs)} line(s)")
-    misplaced = treeform.misplaced(yaml.load(after, Loader=yamlkeys.UniqueKeyLoader))
+    data = yaml.load(after, Loader=yamlkeys.UniqueKeyLoader)
+    misplaced = treeform.misplaced(data)
     for said in misplaced.values():
         log.warn(said)
-    say_leftovers(root, misplaced=misplaced)
     if failed := _written(root, changed, model):
         log.error(f"{where}: not migrated - {failed}")
         return 1
+    rc = renew_modules(root, data)
+    say_leftovers(root, misplaced=misplaced)
     log.ok(f"{where}: migrated to the words of si#1422 ({len(changed)} file(s)), and the model gives the same manifest")
-    return 0
+    return rc

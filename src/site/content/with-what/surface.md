@@ -361,6 +361,21 @@ An import of an old module, of `CommandDecl` or of a class from the loader fails
 notices, and `GONE_DUE_AFTER` there says how long they stand. The attributes in the last two rows are simply
 missing, so a read of one is an `AttributeError`.
 
+### The names that are just missing (si#1422)
+
+These changed with the words too and leave no notice. No product is known to use one:
+
+| Old name | New name |
+|---|---|
+| `TaskCommand`, `AggregateCommand`, `Command` from `simplon.cli`, `simplon.tasks.taskgen` or `simplon.tasks.workflowgen` | `Task`, `AggregateTask`, `TaskBase` from `simplon.model.work` |
+| `simplon.manifest.load.release_commands` | `release_tasks` |
+| `TaxonomyNode.commands` | `TaxonomyNode.tasks` |
+| `simplon.manifest.environments.bound_command(task=...)` | `bound_command(command=...)` |
+| in `simplon.manifest.treeform`: `TASK_KEYS`, `check_task`, `old_form_tasks` | `COMMAND_KEYS`, `check_command`, `old_form_commands` |
+| in `simplon.manifest.treeform`: `COMMAND_ONLY_KEYS`, `paths_with_commands`, `check_no_shadowed_task_declaration` | `TASK_ONLY_KEYS`, `paths_with_tasks`, `check_no_shadowed_command_declaration` |
+| the parameters `product_tasks` and `catalogue_tasks` in `simplon.manifest.treeform` | `product_commands`, `catalogue_commands` |
+| in `simplon.tasks.workflowgen`: `INSTALL_TASK`, `REPORT_TASK`, `SOURCES_TASK` | `INSTALL_COMMAND`, `REPORT_COMMAND`, `SOURCES_COMMAND` |
+
 **The notices of the second period stood through 0.33; since 0.34.0 those paths are a plain miss.** The tombstones of si#473
 named the new home in the error for the one release that removed the paths, and they went in 0.34.0 on
 their deadline (si#485), as the aliases had in 0.33.0. An old path is now a `ModuleNotFoundError` like any

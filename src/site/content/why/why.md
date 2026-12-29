@@ -37,7 +37,7 @@ because a product's tree is merged onto the platform's:
 
 > `ci: publish:` names a group the platform's tree does not declare. The platform owns which groups
 > exist, so that the same groups and the same general tasks are there in every product. Available under
-> `ci:`: build, release, test. Either put these commands in one of those, or declare the new group in the
+> `ci:`: build, release, test. Either put these tasks in one of those, or declare the new group in the
 > platform's `groups:` - once, for everybody
 
 So `test` means *verify* in every product, and `deploy prod up` reads the same to somebody who has never
