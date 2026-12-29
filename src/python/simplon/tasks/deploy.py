@@ -38,7 +38,8 @@ from pathlib import Path
 import typer
 
 from simplon.adapters import backend, carriernexus, devcontainer, estates, githubpackages, instancerecord, library, portainer
-from simplon.manifest import artifactsection, context, deployment, environments, launcherenv, treeform, vsixregistry
+from simplon.manifest import (artifactsection, context, deployment, environments, launcherenv, treeform, vsixregistry,
+                              yamlwords)
 from simplon.manifest import load as manifest_load
 from simplon.kernel import log, secrets
 from simplon.model import artifactschema, carrierspec
@@ -512,7 +513,7 @@ def _sets_also(data: Mapping[str, object], task: str) -> bool:
     _, flat = treeform.lower(treeform.tree_from_areas(dict(data), {}))
     for members in flat.values():
         for spec in (members or {}).values():
-            if isinstance(spec, Mapping) and spec.get("task") == task:
+            if isinstance(spec, Mapping) and spec.get(yamlwords.RUNS) == task:
                 params = spec.get("with")
                 if isinstance(params, Mapping) and params.get("also"):
                     return True

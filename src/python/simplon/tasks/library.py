@@ -42,7 +42,7 @@ from simplon.adapters import githubpackages, portainer
 from simplon.adapters import library as lib
 from simplon.kernel import log, secrets
 from simplon.kernel.run import run
-from simplon.manifest import artifactsection, context, deployment, environments, launcherenv, treeform
+from simplon.manifest import artifactsection, context, deployment, environments, launcherenv, treeform, yamlwords
 from simplon.manifest.layout import validate_relative_dir
 from simplon.model import artifactschema, carrierspec
 from simplon.tasks import artifact, image, kernelpins, librarycode
@@ -212,7 +212,7 @@ def _cut(data: Mapping[str, Any], named: list[str], commands: list[str]) -> tupl
     kept = {name: _environment(name, matrix[name] or {}) for name in named}
     area = data.get("cd") or {}
     default = str(area.get("default") or "")
-    wanted, tasks = set(commands), data.get("tasks") or {}
+    wanted, tasks = set(commands), data.get(yamlwords.BODIES) or {}
     held: set[tuple[str, ...]] = set()
     modules: list[str] = []
     carried: dict[str, Any] = {}
@@ -224,7 +224,7 @@ def _cut(data: Mapping[str, Any], named: list[str], commands: list[str]) -> tupl
             words = " ".join((*way, command))
             if way[0] not in AREAS or not isinstance(spec, Mapping):
                 continue
-            task = str(spec.get("task") or "")
+            task = str(spec.get(yamlwords.RUNS) or "")
             if words in wanted:
                 wanted.discard(words)
                 if isinstance(tasks.get(task), Mapping):
@@ -257,7 +257,7 @@ def _cut(data: Mapping[str, Any], named: list[str], commands: list[str]) -> tupl
     if carriers:
         packed["carriers"] = carriers
     if carried:
-        packed["tasks"] = carried
+        packed[yamlwords.BODIES] = carried
     return packed, [module for module in dict.fromkeys(modules) if module and not module.startswith("simplon.")]
 
 
@@ -265,7 +265,7 @@ def _held(tree: Mapping[str, Any], held: set[tuple[str, ...]], at: tuple[str, ..
     """`tree` with the commands of `held` and the groups on the way to them; a group's own `help:` stays."""
     out: dict[str, Any] = {}
     for key, value in tree.items():
-        way = at if key in ("commands", "groups") else (*at, key)
+        way = at if key in (yamlwords.MEMBERS, "groups") else (*at, key)
         if way in held or not isinstance(value, Mapping):
             out[key] = value
         elif any(one[:len(way)] == way for one in held) and (inner := _held(value, held, way)):

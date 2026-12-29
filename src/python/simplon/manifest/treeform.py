@@ -19,13 +19,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from simplon.manifest import artifactsection, ports
+from simplon.manifest import artifactsection, ports, yamlwords
 from simplon.manifest.taskkeys import INHERITED, TASK_KEYS
 
 # A group node's own keys. Everything else under a node would be ambiguous, which is why members live
 # under `commands:` rather than directly on the node: otherwise `help:` would be a group attribute in one
 # place and a command name in another.
-NODE_KEYS = ("help", "env_first", "transparent", "groups", "commands")
+NODE_KEYS = ("help", "env_first", "transparent", "groups", yamlwords.MEMBERS)
 
 
 def _check_node_keys(node: dict, where: str) -> None:
@@ -69,13 +69,13 @@ def lower(tree: dict, _path: tuple[str, ...] = ()) -> tuple[dict, dict]:
                 f"groups, commands) - check the indentation under this entry")
         node = node or {}
         _check_node_keys(node, f"group '{'.'.join(path)}'")
-        shape = {key: node[key] for key in NODE_KEYS if key in node and key not in ("groups", "commands")}
+        shape = {key: node[key] for key in NODE_KEYS if key in node and key not in ("groups", yamlwords.MEMBERS)}
         child_taxonomy, child_flat = lower(node.get("groups") or {}, path)
         if child_taxonomy:
             shape["groups"] = child_taxonomy
         taxonomy[str(name)] = shape
         flat[".".join(path)] = {str(command): dict(spec or {})
-                                for command, spec in (node.get("commands") or {}).items()}
+                                for command, spec in (node.get(yamlwords.MEMBERS) or {}).items()}
         flat.update(child_flat)
     return taxonomy, flat
 
@@ -114,7 +114,7 @@ def elide_transparent(tree: dict) -> tuple[dict, dict[str, str]]:
         name = str(name)
         node = node or {}
         if node.get("transparent"):
-            if node.get("commands"):
+            if node.get(yamlwords.MEMBERS):
                 raise ValueError(
                     f"group '{name}' is transparent and declares `commands:`. A transparent node is "
                     f"skipped when the CLI path is built, so a command on it would have no path - place "
@@ -228,7 +228,7 @@ def tree_from_areas(data: dict, phases: dict[str, tuple[str, ...]]) -> dict:
             # The area is skipped on the command line, so a command written on it has no path. Said here,
             # first, because left alone it is read as a phase group called "commands" and surfaces as a
             # group-lock message about a group the product never meant (or, with no catalogue, as a group).
-            if name == "commands":
+            if name == yamlwords.MEMBERS:
                 first = known[0] if known else ("build" if area == "ci" else "deploy")
                 raise ValueError(
                     f"`{area}: commands:` stands directly under the area. Commands belong to a phase "
@@ -310,7 +310,7 @@ def _is_empty(node: dict) -> bool:
     leaves this way announced something it does not have. Whether an empty group RENDERS at all is a
     separate question `merge` does not answer - see `declared_paths` and its caller in `load()`.
     """
-    if node.get("commands"):
+    if node.get(yamlwords.MEMBERS):
         return False
     return not node.get("groups")
 
@@ -429,10 +429,10 @@ def merge(kernel: dict, product: dict, _path: tuple[str, ...] = (),
                 merged["groups"] = merge(base.get("groups") or {}, value, path,
                                          product_tasks=product_tasks, catalogue_tasks=catalogue_tasks,
                                          locked=locked)
-            elif key == "commands":
-                merged["commands"] = _merge_commands(base.get("commands") or {}, value, path,
-                                                     product_tasks=product_tasks or {},
-                                                     catalogue_tasks=catalogue_tasks or {})
+            elif key == yamlwords.MEMBERS:
+                merged[yamlwords.MEMBERS] = _merge_commands(base.get(yamlwords.MEMBERS) or {}, value, path,
+                                                            product_tasks=product_tasks or {},
+                                                            catalogue_tasks=catalogue_tasks or {})
             elif own:
                 merged[key] = value
             else:
@@ -505,15 +505,16 @@ def _merge_commands(base: dict, extra: dict, path: tuple[str, ...],
         if inherited is None:
             out[name] = spec
             continue
-        if ("depends_on" in spec and "task" in inherited) or ("task" in spec and "depends_on" in inherited):
+        if (("depends_on" in spec and yamlwords.RUNS in inherited)
+                or (yamlwords.RUNS in spec and "depends_on" in inherited)):
             raise ValueError(
                 f"command '{where} {name}' is declared as one kind of command and refined as another. A "
                 f"refinement may set help, params, hidden, with and task; moving a command between "
                 f"task-backed and aggregate is a different command wearing the same name - give it one")
-        new_task = spec.get("task")
-        if new_task is not None and inherited.get("task") not in (None, new_task):
+        new_task = spec.get(yamlwords.RUNS)
+        if new_task is not None and inherited.get(yamlwords.RUNS) not in (None, new_task):
             if not override:
-                old_ref, new_ref = inherited["task"], new_task
+                old_ref, new_ref = inherited[yamlwords.RUNS], new_task
                 old_impl = _impl_of(old_ref, product_tasks, catalogue_tasks)
                 new_impl = _impl_of(new_ref, product_tasks, catalogue_tasks)
                 raise ValueError(
@@ -561,7 +562,7 @@ def _check_command_is_mapping(spec, where: str, name: str) -> None:
 # Both are GENERATED since si#561 (simplon/manifest/taskkeys.py), from the properties of the M2's
 # CatalogueTask and Task in their declared order: they were a third hand list of what the model says.
 COMMAND_ONLY_KEYS = ("hidden", "keep_awake", "stop_on_failure", "parallel", "depends_on", "passes", "with",
-                     "task", "env")
+                     yamlwords.RUNS, "env")
 
 
 def check_task(name: str, spec: dict) -> None:
@@ -649,7 +650,7 @@ def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: d
         raise ValueError(
             f"command '{where}' declares `impl:`. A command is an instance of a task: declare the body "
             f"once under `tasks:` and point this command at it with `task:`")
-    ref = spec.pop("task", None)
+    ref = spec.pop(yamlwords.RUNS, None)
     if ref is None:
         if "consumes" in spec:
             raise ValueError(
@@ -891,7 +892,7 @@ def check_no_old_form(data: dict) -> None:
     # (`check_no_pre_si344_form`), and its migration carries a flat node across unchanged - so the areas
     # are where a flat-form manifest is still found, one refusal after the cut's.
     groups = old_form_groups(_area_groups(data))
-    tasks = old_form_tasks(data.get("tasks") or {})
+    tasks = old_form_tasks(data.get(yamlwords.BODIES) or {})
     stale_import = bool(data.get("import"))
     if not groups and not tasks and not stale_import:
         return
@@ -1002,7 +1003,7 @@ def _distance(a: str, b: str) -> int:
     return d[len(a)][len(b)]
 
 
-_AREA_KEYS = ("commands", "environments")
+_AREA_KEYS = (yamlwords.MEMBERS, "environments")
 
 
 def _area_key_at(value: object, path: str) -> str | None:
@@ -1038,7 +1039,7 @@ def check_no_misspelt_area(data: dict, manifest_path: str | None) -> None:
     """
     name = manifest_path or "the manifest"
     for key, value in data.items():
-        if key in AREAS or key in ("tasks", "groups"):
+        if key in AREAS or key in (yamlwords.BODIES, "groups"):
             continue
         where = _area_key_at(value, str(key))
         if where is None:
@@ -1185,16 +1186,16 @@ def check_no_shadowed_task_declaration(flat: dict, product_tasks: dict,
     `catalogue_tasks` is here for the MESSAGE only: `commit` and `commit` read identically, and naming
     the two `module:function` bodies is what lets a human see which half is dead.
     """
-    used = {str(spec.get("task")) for members in (flat or {}).values()
-            for spec in (members or {}).values() if isinstance(spec, dict) and spec.get("task")}
+    used = {str(spec.get(yamlwords.RUNS)) for members in (flat or {}).values()
+            for spec in (members or {}).values() if isinstance(spec, dict) and spec.get(yamlwords.RUNS)}
     for name in sorted(str(key) for key in (product_tasks or {})):
         if name in used:
             continue
         for path in sorted(flat or {}):
             spec = ((flat or {})[path] or {}).get(name)
-            if not isinstance(spec, dict) or str(spec.get("task") or "") == name:
+            if not isinstance(spec, dict) or str(spec.get(yamlwords.RUNS) or "") == name:
                 continue
-            ref = spec.get("task")
+            ref = spec.get(yamlwords.RUNS)
             dead = _impl_of(name, product_tasks or {}, catalogue_tasks or {})
             runs = (f"runs `{ref}` ({_impl_of(str(ref), product_tasks or {}, catalogue_tasks or {})})"
                     if ref is not None else
@@ -1242,10 +1243,10 @@ def placed_bodies(node: object, product_tasks: dict, catalogue_tasks: dict) -> "
     if not isinstance(node, dict):
         return set()
     found: set[str] = set()
-    commands, groups = node.get("commands"), node.get("groups")
+    commands, groups = node.get(yamlwords.MEMBERS), node.get("groups")
     for spec in (commands.values() if isinstance(commands, dict) else ()):
-        if isinstance(spec, dict) and spec.get("task") is not None:
-            found.add(_impl_of(str(spec["task"]), product_tasks, catalogue_tasks))
+        if isinstance(spec, dict) and spec.get(yamlwords.RUNS) is not None:
+            found.add(_impl_of(str(spec[yamlwords.RUNS]), product_tasks, catalogue_tasks))
     for child in (groups.values() if isinstance(groups, dict) else ()):
         found |= placed_bodies(child, product_tasks, catalogue_tasks)
     return found
@@ -1275,20 +1276,20 @@ def yield_shelves(kernel: dict, product: dict, *, product_tasks: dict, catalogue
             inside = own.get("groups") if isinstance(own, dict) else None
             own = inside.get(step) if isinstance(inside, dict) else None
         else:
-            written = own.get("commands") if isinstance(own, dict) else None
+            written = own.get(yamlwords.MEMBERS) if isinstance(own, dict) else None
             written = written if isinstance(written, dict) else {}
-            node["commands"] = {
-                name: spec for name, spec in (node.get("commands") or {}).items()
+            node[yamlwords.MEMBERS] = {
+                name: spec for name, spec in (node.get(yamlwords.MEMBERS) or {}).items()
                 if _refines(written.get(name), name in written)
-                or _impl_of(str(spec.get("task")), product_tasks, catalogue_tasks) not in placed}
-            if not node["commands"]:
-                del node["commands"]
+                or _impl_of(str(spec.get(yamlwords.RUNS)), product_tasks, catalogue_tasks) not in placed}
+            if not node[yamlwords.MEMBERS]:
+                del node[yamlwords.MEMBERS]
     return out
 
 
 def _refines(spec: object, written: bool) -> bool:
     """Whether the product's entry of that name changes the kernel's command and names no body itself."""
-    return written and not (isinstance(spec, dict) and {"task", "depends_on"} & set(spec))
+    return written and not (isinstance(spec, dict) and {yamlwords.RUNS, "depends_on"} & set(spec))
 
 
 def check_coordinate_placement(flat: dict, platform_groups: frozenset[str],
@@ -1357,7 +1358,7 @@ def check_coordinate_placement(flat: dict, platform_groups: frozenset[str],
         placed_in = str(group_path).replace(".", " ")
         group = str(group_path).split(".", 1)[0]
         for name, spec in (members or {}).items():
-            ref = (spec or {}).get("task")
+            ref = (spec or {}).get(yamlwords.RUNS)
             if ref is None or ":" not in str(ref):
                 continue
             namespace = str(ref).split(":", 1)[0]

@@ -51,7 +51,7 @@ from typing import NoReturn
 import typer
 import yaml
 
-from simplon.manifest import catalogue, context, deliverymodel, launcherenv, layout, outputs, yamllines
+from simplon.manifest import catalogue, context, deliverymodel, launcherenv, layout, outputs, yamllines, yamlwords
 from simplon.adapters import cachedir, docker, hostpath, labinstance, nexusclient
 from simplon.kernel import log
 from simplon.tasks import buildcopy, launchers, packageserver, profiles, uptodate
@@ -762,7 +762,7 @@ def scaffold(language: str, version: str = "") -> int:
         # `toolchain:run`.
         # `image: None` is a task that takes no image (si#1061).
         pins = {k: v for k, v in {"image": prof.image, **body}.items() if k != "task" and v is not None}
-        by_phase.setdefault(phase, {})[name] = {"task": body.get("task", "toolchain:run"),
+        by_phase.setdefault(phase, {})[name] = {yamlwords.RUNS: body.get("task", "toolchain:run"),
                                                 **({"with": pins} if pins else {})}
         written.append(label)
     if modelled and (by_phase or listed != text):
@@ -908,9 +908,9 @@ def _path(phase: str) -> tuple[str, ...]:
     """The keys down to a group's commands: a phase of `ci:`, or for a dotted name (`support.firn`, si#1061) the
     nested group it names from its own top-level section down."""
     if "." not in phase:
-        return (_AREA, phase, "commands")
+        return (_AREA, phase, yamlwords.MEMBERS)
     top, *nested = phase.split(".")
-    return (top, *(key for group in nested for key in ("groups", group)), "commands")
+    return (top, *(key for group in nested for key in ("groups", group)), yamlwords.MEMBERS)
 
 
 def _declared_commands(text: str, phase: str) -> Mapping[str, object]:
@@ -1012,7 +1012,7 @@ def _place(lines: list[str], phase: str = "build") -> tuple[int, bool, int, int]
     key_indent = yamllines.child_indent(lines, build[0] + 1, build_end)
     if key_indent is None:
         return None
-    commands = _find(lines, "commands", build[0] + 1, build_end, key_indent)
+    commands = _find(lines, yamlwords.MEMBERS, build[0] + 1, build_end, key_indent)
     if commands is None or commands[1] not in ("", "{}"):
         return None
     _, insert_at = yamllines.span(lines, commands[0], key_indent)

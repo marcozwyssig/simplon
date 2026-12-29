@@ -87,7 +87,7 @@ from importlib.resources import files
 import yaml
 
 from simplon.kernel import log, secrets
-from simplon.manifest import sources, treeform
+from simplon.manifest import sources, treeform, yamlwords
 
 #: The retired top-level section (si#467's form), refused by name since si#492. Not a `SECTION`: the kernel
 #: reads it only to refuse it.
@@ -102,9 +102,6 @@ PASS = "pass"
 #: or inherits it from its task, onto the launcher's list and that command's keep-list, as si#810 derives
 #: `deploy:up`'s names: the declaration says the body reads it, so a product repeats nothing under `env: pass:`.
 APP_TOKEN = "GH_APP_TOKEN"
-
-#: The manifest's own task declarations, a command's `token:` inherited from where it writes none (si#561).
-TASKS = "tasks"
 
 #: The names the running command passes to its `toolchain:run` line; () outside a command.
 _running: ContextVar[tuple[str, ...]] = ContextVar("env_pass", default=())
@@ -271,7 +268,7 @@ def catalogue_tokens() -> Mapping[str, object]:
     module, and what it refuses is the kernel's own file, decided on no manifest. `test_app_token_env_derived`
     holds this reading to what `catalogue.load` answers."""
     text = files("simplon").joinpath("catalogue.yaml").read_text(encoding="utf-8")
-    tasks = (yaml.safe_load(text) or {}).get("tasks") or {}
+    tasks = (yaml.safe_load(text) or {}).get(yamlwords.BODIES) or {}
     return {str(coordinate): spec.get("token") for coordinate, spec in tasks.items() if isinstance(spec, Mapping)}
 
 
@@ -281,12 +278,12 @@ def _token(spec: Mapping[str, object], data: Mapping[str, object]) -> object:
     (`taskkeys.INHERITED`). None where neither says."""
     if "token" in spec:
         return spec.get("token")
-    task = spec.get("task")
+    task = spec.get(yamlwords.RUNS)
     if not isinstance(task, str):
         return None
     if ":" in task:
         return catalogue_tokens().get(task)
-    own = data.get(TASKS)
+    own = data.get(yamlwords.BODIES)
     declaration = own.get(task) if isinstance(own, Mapping) else None
     return declaration.get("token") if isinstance(declaration, Mapping) else None
 
@@ -304,11 +301,11 @@ def _commands(data: Mapping[str, object], source: str,
     _, flat = treeform.lower(treeform.tree_from_areas(dict(data), {}))
     for group, members in flat.items():
         for name, spec in (members or {}).items():
-            if not isinstance(spec, Mapping) or not isinstance(spec.get("task"), str):
+            if not isinstance(spec, Mapping) or not isinstance(spec.get(yamlwords.RUNS), str):
                 continue
             parts = group.split(".")
             where = " ".join([*(parts[1:] if parts[0] in ("ci", "cd") else parts), str(name)])
-            derived = derive(spec["task"])
+            derived = derive(spec[yamlwords.RUNS])
             yield of_command(spec.get(KEY), where), (*derived, *(n for n in app_token(_token(spec, data))
                                                                   if n not in derived))
 

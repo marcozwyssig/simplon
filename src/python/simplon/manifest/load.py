@@ -36,7 +36,8 @@ from typing import Any, Callable, NamedTuple, cast
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from simplon.manifest import artifactsection, handoffs, launcherenv, merge, ports, runners, sources, vsixregistry, yamlkeys
+from simplon.manifest import (artifactsection, handoffs, launcherenv, merge, ports, runners, sources, vsixregistry, yamlkeys,
+                              yamlwords)
 from simplon.model import task, workflowschema
 from simplon.model.command import (AggregateCommand, CiGate, CiMatrix, CiRelease, CiRunner, CiSection, CiVariant, Command,
                                     Deploy, EnvValue, ParamPresentation,
@@ -984,7 +985,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # rule binds the kernel with the product rather than exempting it.
     for name, node in ((kernel_tree.get("ci") or {}).get("groups") or {}).items():
         treeform.refuse_area_shape(node, "ci", name)
-    tasks_block = data.get("tasks")
+    tasks_block = data.get(yamlwords.BODIES)
     if tasks_block is not None and not isinstance(tasks_block, dict):
         raise ValueError(
             f"`tasks:` is not a mapping: found {type(tasks_block).__name__} instead. It maps each "
@@ -1063,7 +1064,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     resolved = treeform.resolve(flat, product_tasks, getattr(catalogue, "tasks", {}) or {},
                                 ports.section_bound(data), ports.entry_bound(data),
                                 ports.entry_paths(data))
-    data = {**data, "groups": resolved, "tasks": {}}
+    data = {**data, "groups": resolved, yamlwords.BODIES: {}}
     try:
         model = _ManifestModel.model_validate(data)
     except ValidationError as exc:

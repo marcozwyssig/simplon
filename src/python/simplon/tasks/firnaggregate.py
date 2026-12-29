@@ -37,7 +37,7 @@ import typer
 
 from simplon.adapters import docker, hostpath
 from simplon.kernel import log
-from simplon.manifest import context, layout, outputs, treeform
+from simplon.manifest import context, layout, outputs, treeform, yamlwords
 from simplon.tasks import buildcopy, firneditor, firngen, generated, gitops, imagefile, profiles, toolchain
 from simplon.tasks.hostnative import FOREIGN
 
@@ -154,7 +154,7 @@ def placed(data: Mapping[str, object], task: str = TASK) -> list[tuple[str, str]
     found = []
     for group, commands in flat.items():
         for name, spec in (commands or {}).items():
-            if not isinstance(spec, Mapping) or spec.get("task") != task:
+            if not isinstance(spec, Mapping) or spec.get(yamlwords.RUNS) != task:
                 continue
             with_ = spec.get("with")
             image = with_.get("image") if isinstance(with_, Mapping) else None

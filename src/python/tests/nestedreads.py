@@ -176,9 +176,9 @@ class _Flow:
             self.env.update({name: {"handed": paths} for name, paths in handed.items()})
         # the keys the kernel writes into a spread of what it read (`{**data, "groups": resolved}`) are its own
         # output, not the manifest's: the census's rule, for the model a spread is validated into
-        self.written = {key.value for node in self.body.binds if isinstance(getattr(node, "value", None), ast.Dict)
+        self.written = {string for node in self.body.binds if isinstance(getattr(node, "value", None), ast.Dict)
                         and None in node.value.keys
-                        for key in node.value.keys if isinstance(key, ast.Constant) and isinstance(key.value, str)}
+                        for key in node.value.keys if key is not None for string in self.keys(key)}
         self._settle()
 
     def _at(self, node) -> None:

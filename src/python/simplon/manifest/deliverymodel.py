@@ -34,6 +34,7 @@ from typing import NamedTuple
 import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
+from simplon.manifest import yamlwords
 from simplon.manifest.catalogue import Catalogue
 from simplon.manifest.manifestmodel import KERNEL_SECTIONS, ModelExportError
 from simplon.manifest.modelschema import KINDS, RECORDS, SECTIONS, Field
@@ -154,7 +155,7 @@ class _Export:
             for name, group, path in self.groups_of(area):
                 self.name_group(name, group, path, self.names, "group", self.root, ())
         self.artifacts = self.refs("artifacts", "artifact")
-        self.tasks = self.refs("tasks", "task")
+        self.tasks = self.refs(yamlwords.BODIES, "task")
         self.members = {self.member(command): command.ref for command in self.commands}
         self.paths = {" ".join(command.words): command.ref for command in self.commands}
 
@@ -189,7 +190,7 @@ class _Export:
                    above: tuple[str, ...]) -> None:
         own = self.group_names[path] = names(name, prefix)
         ref, words, inner = f"{owner}.{own}", (*above, name), _Names()
-        for kind in ("commands", "groups"):
+        for kind in (yamlwords.MEMBERS, "groups"):
             below = group.get(kind)
             if not isinstance(below, Mapping) or not all(isinstance(v, Mapping) for v in below.values()):
                 continue
@@ -396,7 +397,7 @@ class _Export:
             text = self.printable(rest.pop("help"), (*path, "help"))
             block.items.append(_Assign("help", [(_q(text), (*path, "help"))], (*path, "help")))
         placed: list[_Item] = []
-        for kind in ("commands", "groups"):
+        for kind in (yamlwords.MEMBERS, "groups"):
             below = rest.get(kind)
             if not isinstance(below, Mapping) or not below or not all(isinstance(v, Mapping) for v in below.values()):
                 continue
@@ -415,7 +416,7 @@ class _Export:
     def command(self, key: str, spec: Mapping, path: Path) -> _Block:
         """`run` a task, `plan` other commands, or `bundle` what a plan built into the release."""
         prop, cls = "run", "simplon.pipeline.TaskCommand"
-        if "task" not in spec and "depends_on" in spec:
+        if yamlwords.RUNS not in spec and "depends_on" in spec:
             prop, cls = (("bundle", "simplon.pipeline.ReleaseCommand") if "produces" in spec
                          else ("plan", "simplon.pipeline.AggregateCommand"))
         return self._with(_keyed(prop, self.command_names[path], key, path), self.record(spec, path, cls))
@@ -452,7 +453,7 @@ class _Export:
 
     def known(self, section: Field, value: object, path: Path) -> list[_Item] | None:
         """One kernel section. The entries of `artifacts` and `tasks` were named before anything referred to them."""
-        named = {"artifacts": self.artifacts, "tasks": self.tasks}.get(section.key)
+        named = {"artifacts": self.artifacts, yamlwords.BODIES: self.tasks}.get(section.key)
         if named is None:
             return self.typed(section, value, path, self.names)
         if not named or not isinstance(value, Mapping) or not all(isinstance(v, Mapping) for v in value.values()):
@@ -672,7 +673,7 @@ def _placed_words(groups: Mapping[str, dict]) -> set[str]:
     """The words of the commands the catalogue places, at any depth."""
     words: set[str] = set()
     for node in groups.values():
-        words |= {*(node.get("commands") or {}), *_placed_words(node.get("groups") or {})}
+        words |= {*(node.get(yamlwords.MEMBERS) or {}), *_placed_words(node.get("groups") or {})}
     return words
 
 

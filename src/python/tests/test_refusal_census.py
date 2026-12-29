@@ -3087,14 +3087,18 @@ def _borrowers() -> dict[str, tuple[str, ...]]:
 
 
 def _string_constants(module: _Module) -> dict[str, tuple[str, ...]]:
-    """name -> the strings a module-level constant binds (`SECTION = "x"`, `SECTIONS = ("a", "b")`)."""
+    """name -> the strings a module-level constant binds (`SECTION = "x"`, `SECTIONS = ("a", "b")`), and as
+    `module.NAME` the ones of `yamlwords` where the module imports it (si#1422): the keys every reader of a command
+    tree takes from there."""
     out: dict[str, tuple[str, ...]] = {}
+    if module.imports.get("yamlwords") == "manifest.yamlwords":
+        out = {f"yamlwords.{name}": strings for name, strings in _string_constants(_module("manifest.yamlwords")).items()}
     for node in module.tree.body:
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
             items = node.value.elts if isinstance(node.value, ast.Tuple) else [node.value]
-            strings = tuple(i.value for i in items if isinstance(i, ast.Constant) and isinstance(i.value, str))
+            strings = [s for item in items if not isinstance(item, ast.Name) for s in _strings(item, out)]
             if strings and len(strings) == len(items):
-                out[node.targets[0].id] = strings
+                out[node.targets[0].id] = tuple(strings)
     return out
 
 
@@ -3103,6 +3107,8 @@ def _strings(node: ast.AST, names: dict[str, tuple[str, ...]]) -> tuple[str, ...
         return (node.value,)
     if isinstance(node, ast.Name):
         return names.get(node.id, ())
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        return names.get(f"{node.value.id}.{node.attr}", ())
     if isinstance(node, ast.Tuple):
         return tuple(s for element in node.elts for s in _strings(element, names))
     return ()

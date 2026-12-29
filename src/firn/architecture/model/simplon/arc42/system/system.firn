@@ -564,6 +564,10 @@ manifest_code typeOf ComponentCode {
   module m_manifest_yamllines typeOf Module {
     path = "manifest.yamllines"
   }
+  // si#1422: the keys a manifest says its commands with, and nothing else.
+  module m_manifest_yamlwords typeOf Module {
+    path = "manifest.yamlwords"
+  }
   module m_manifest_artifactsection typeOf Module {
     path = "manifest.artifactsection"
   }

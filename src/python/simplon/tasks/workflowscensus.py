@@ -73,7 +73,7 @@ import yaml
 
 from simplon.adapters import github, githubpackages, modelstart
 from simplon.kernel import log, secrets
-from simplon.manifest import context, modelfiles
+from simplon.manifest import context, modelfiles, yamlwords
 from simplon.manifest.layout import validate_relative_dir
 from simplon.tasks import gitops, workflowgen
 
@@ -189,8 +189,8 @@ def is_estate(manifest: str) -> bool:
     artifacts = data.get("artifacts") or {}
     built = [one for one in artifacts.values()
              if not (isinstance(one, Mapping) and one.get("kind") == "image" and "dockerfile" not in one)]
-    commands = [phase for phase in (data.get("ci") or {}).values() if isinstance(phase, Mapping) and phase.get("commands")]
-    return bool(data.get("cd") or data.get("carriers")) and not (built or commands or data.get("suites") or data.get("tasks"))
+    commands = [phase for phase in (data.get("ci") or {}).values() if isinstance(phase, Mapping) and phase.get(yamlwords.MEMBERS)]
+    return bool(data.get("cd") or data.get("carriers")) and not (built or commands or data.get("suites") or data.get(yamlwords.BODIES))
 
 
 def _listing(get: Get, repository: str, path: str) -> list[Mapping[str, object]]:

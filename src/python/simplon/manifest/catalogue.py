@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from simplon.model import task
-from simplon.manifest import yamlkeys
+from simplon.manifest import yamlkeys, yamlwords
 from simplon.manifest.load import _CommandSpecModel
 
 # The catalogue file belongs to the kernel, so it travels INSIDE the package. This used to read
@@ -120,7 +120,7 @@ def loads(text: str) -> Catalogue:
     if not isinstance(data, dict):
         raise ValueError(f"a catalogue is a mapping with 'tasks', 'taxonomy' and 'groups', not a "
                          f"{type(data).__name__}")
-    tasks = data.get("tasks") or {}
+    tasks = data.get(yamlwords.BODIES) or {}
     if not isinstance(tasks, dict):
         raise ValueError("catalogue 'tasks' must be a mapping of '<namespace>:<name>' to a declaration")
     taxonomy = data.get("taxonomy") or {}
@@ -159,7 +159,7 @@ def load(path: Path | str = DEFAULT_PATH) -> Catalogue:
     # its generated class, seeded by the model's `body`, and an `impl:` written beside it would be a second
     # source of that body - which one runs?
     data = yamlkeys.load(text)
-    declared = (data.get("tasks") if isinstance(data, dict) else None) or {}   # loads() refused any other shape
+    declared = (data.get(yamlwords.BODIES) if isinstance(data, dict) else None) or {}   # loads() refused any other shape
     written = sorted(c for c, spec in declared.items() if isinstance(spec, dict) and "impl" in spec)
     if written:
         raise ValueError(f"catalogue {path}: `impl:` is written on {', '.join(written)}; a task's body lives in "

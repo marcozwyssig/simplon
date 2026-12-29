@@ -62,6 +62,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from simplon.model.artifactschema import BODIES
+from simplon.manifest import yamlwords
 from simplon.manifest.environments import matrix_section
 from simplon.model.command import AggregateCommand, ReleaseCommand, TaskCommand
 from simplon.manifest.load import Manifest
@@ -78,12 +79,12 @@ from simplon.model.task import mangle
 KERNEL_SECTIONS: tuple[str, ...] = (
     "artifacts", "assets", "build", "carriers", "cd", "ci", "claude", "deploy", "doctoolchain_version",
     "env_var", "generate", "generated", "gh", "handoffs", "instance", "lab_egress", "layout", "merge", "nexus", "node",
-    "output", "releases", "runner", "sources", "suites", "support", "system_packages", "tasks", "taxonomy",
+    "output", "releases", "runner", "sources", "suites", "support", "system_packages", yamlwords.BODIES, "taxonomy",
     "toolchains", "tracker", "website", "workflows",
 )
 
 #: Sections the bridge models as structure rather than as a section class of their own.
-_STRUCTURE = frozenset({"ci", "cd", "support", "tasks", "artifacts"})
+_STRUCTURE = frozenset({"ci", "cd", "support", yamlwords.BODIES, "artifacts"})
 _AREAS = ("ci", "cd", "support")
 
 
