@@ -1,27 +1,25 @@
 template CommandKeys {
 
-  // The loader's two lists of a task's keys (si#561, the ticket's item 3), generated WHOLE from the properties
-  // of simplon.pipeline.Command and CommandBase, in their declared order. They were a third hand list of what
+  // The loader's two lists of a command's keys (si#561, the ticket's item 3), generated WHOLE from the properties
+  // of simplon.pipeline.ProductCommand and CommandBase, in their declared order. They were a third hand list of what
   // the M2 and the catalogue already say. treeform.py imports them and keeps the why beside its use.
   //
-  // INHERITED: every attribute Command declares, which a command takes from its task where it says
-  // nothing itself. COMMAND_KEYS: `impl` (a product task names its body so in the manifest; the model's `body`),
-  // then every property Command declares (`params` the composition among them), then CommandBase's
-  // compositions, the ports. `key` is the coordinate, never a key inside a task's mapping. `permission` (si#916)
-  // is the catalogue's alone: the token scopes a derived promotion job carries are the kernel's to grant, so a
-  // product task does not declare them (`artifactschema.PERMISSIONS` holds them). Nor is `details` (si#1188) a key:
-  // the catalogue writes it into `help` as a second paragraph, and a product writes its own `help` that way too. Nor is
-  // `reads_history` (si#1436, `artifactschema.READS_HISTORY`): a product says it on the command, `ci: after_take_over:`.
+  // INHERITED: every attribute ProductCommand declares, which a task takes from its command where it says
+  // nothing itself. COMMAND_KEYS: `impl` (the manifest's name for the model's `body`), then every property ProductCommand
+  // declares (`params` the composition among them), then CommandBase's compositions, the ports. What Command, the
+  // catalogue's class, says beyond these is the catalogue's alone and no key of a manifest: `permission` (si#916, whose
+  // writes are the kernel's to grant; a product names its reads with `token_reads`, si#1451), `details` (si#1188, a second
+  // paragraph of `help`) and `reads_history` (si#1436, which a product says on the task, `ci: after_take_over:`).
   file "manifest/commandkeys.py" language python {
     |"""GENERATED from simplon.pipeline (src/firn/model/simplon/pipeline/pipeline.firn) by `./simplon.sh build model`.
     |
-    |The keys a task's mapping may carry, read off the M2's Command and CommandBase (si#561). Do not edit:
+    |The keys a command's mapping may carry, read off the M2's ProductCommand and CommandBase (si#561). Do not edit:
     |firn rewrites the whole file, and `test generated` is red over a hand edit. The why is in treeform.py."""
     |
-    |#: What a command inherits from the task it instantiates, where it does not say otherwise.
-    |INHERITED = (<<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.Command"].property:Attribute[.name != "key"][.name != "details"][.name != "reads_history"] sep ", ">>"${p.name}"<<end>>)
+    |#: What a task inherits from the command it runs, where it does not say otherwise.
+    |INHERITED = (<<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.ProductCommand"].property:Attribute sep ", ">>"${p.name}"<<end>>)
     |
-    |#: What a TASK may declare.
-    |COMMAND_KEYS = ("impl", <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.Command"].property[.name != "key"][.name != "permission"][.name != "details"][.name != "reads_history"] sep ", ">>"${p.name}"<<end>>, <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CommandBase"].property:Composition sep ", ">>"${p.name}"<<end>>)
+    |#: What a COMMAND may declare.
+    |COMMAND_KEYS = ("impl", <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.ProductCommand"].property sep ", ">>"${p.name}"<<end>>, <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CommandBase"].property:Composition sep ", ">>"${p.name}"<<end>>)
   }
 }

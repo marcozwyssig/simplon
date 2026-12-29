@@ -1415,7 +1415,8 @@ def _to_move(ref: str, home: str, name: str, placed_in: str, spec: object) -> st
     return (f"{move}. Or leave the task where it is, and typed and run as it is, and let it run a command of this manifest's "
             f"own with the kernel's body: `{yamlwords.BODIES}: {name}: {{ impl: \"{IMPLS[ref]}\", help: \"...\", unattended: true, "
             f"publishes: false{ports} }}`, and `{yamlwords.RUNS}: {name}` on the task"
-            + (". The token for a package the site includes is derived for `build:site` alone" if ref == "build:site" else ""))
+            + (". The token for a package the site includes is derived for `build:site` alone: such a site also "
+               "says `token: github` and `token_reads: [packages]`" if ref == "build:site" else ""))
 
 
 def misplaced(data: dict) -> dict[str, str]:

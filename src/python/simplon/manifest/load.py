@@ -361,6 +361,13 @@ class _ParamPresentationModel(BaseModel):
         return value
 
 
+#: si#1451: the scopes of a run's token that have a `read`, as GitHub's workflow syntax lists them for `permissions:`
+#: (docs.github.com, read on 2026-12-29). `id-token` and `copilot-requests` have a `write` alone.
+TOKEN_SCOPES = ("actions", "artifact-metadata", "attestations", "checks", "code-quality", "contents", "deployments",
+                "discussions", "issues", "packages", "pages", "pull-requests", "security-events", "statuses",
+                "vulnerability-alerts")
+
+
 class _TaskSpecModel(BaseModel):
     """Parse/validate view of one command declaration. Coerces the scalars exactly like the former loader
     and IGNORES unknown keys inside a spec. The non-empty-impl/help and 'module:function' rules live on the
@@ -385,6 +392,8 @@ class _TaskSpecModel(BaseModel):
     before_all: bool = False
     advisory: bool = False
     token: str = ""
+    # si#1451: raw, validated in `_task` (`_token_reads`), where the task's path is known.
+    token_reads: object = None
     command: str = ""
     produces: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     consumes: dict[str, tuple[str, ...]] = Field(default_factory=dict)
@@ -1902,6 +1911,36 @@ def _reads_its_includes(task: TaskBase, included: bool) -> TaskBase:
     return task
 
 
+def _token_reads(spec: "_TaskSpecModel", where: str, aggregate: bool) -> tuple[str, ...]:
+    """si#1451: `token_reads:`, the scopes the run's token reads for this task beside the repository's contents. Names alone
+    and no `packages: read`, so that a write is not written down by a slip."""
+    value = spec.token_reads
+    if value is None or value == []:
+        return ()
+    said = json.dumps(value, default=str)
+    if "write" in said:
+        raise ValueError(
+            f"'{where}' says `token_reads: {said}`, and that names a write: the key says what the run's token READS and nothing "
+            f"else, `token_reads: [packages]`. A job that writes is derived from a command of the catalogue that publishes, "
+            f"such as `release:maven`; for another one, write the job yourself under `workflows:`")
+    if not isinstance(value, list) or not all(isinstance(scope, str) for scope in value):
+        raise ValueError(f"'{where}' says `token_reads: {said}`; it is a list of names, `token_reads: [packages]`")
+    for scope in value:
+        if scope not in TOKEN_SCOPES:
+            raise ValueError(f"'{where}' says `token_reads:` and names '{scope}', which is no scope a token can read. There are "
+                             f"{', '.join(TOKEN_SCOPES)}")
+    if aggregate:
+        raise ValueError(
+            f"aggregate '{where}' says `token_reads:`, and an aggregate holds no token: each task it plans gets its own. "
+            f"Say `token: github` and `token_reads:` on the task that reads")
+    if spec.token != "github":
+        raise ValueError(
+            f"task '{where}' says `token_reads:` and {f'`token: {spec.token}`' if spec.token else 'no `token: github`'}. The "
+            f"scopes are those of the run's own token, so nothing would read with them. Write `token: github` beside it, or "
+            f"take it out; what its command says is taken out on the task with `token_reads: []`")
+    return tuple(dict.fromkeys(value))
+
+
 def _task(spec: "_TaskSpecModel", group: str, name: str, taxonomy: CommandTaxonomy,
              areas: dict[str, str], product_commands: dict) -> TaskBase:
     """The object of the class a validated spec's kind names (si#400 4d), carrying only that kind's fields:
@@ -1923,6 +1962,7 @@ def _task(spec: "_TaskSpecModel", group: str, name: str, taxonomy: CommandTaxono
             f"aggregate '{group.replace('.', ' ')} {name}' declares `env:`, and an aggregate runs no "
             f"`toolchain:run` line of its own, so the names would reach nothing - declare `env: {{ pass: "
             f"[...] }}` on the member commands whose toolchain needs them")
+    token_reads = _token_reads(spec, f"{group.replace('.', ' ')} {name}", aggregate)
     env_pass = launcherenv.of_command(spec.env, f"{group.replace('.', ' ')} {name}")
     top = group.split(".", 1)[0]
     ci_leaf = areas.get(top) == "ci" and top in ("build", "test") and not taxonomy.group_requires_env(group)
@@ -1975,7 +2015,7 @@ def _task(spec: "_TaskSpecModel", group: str, name: str, taxonomy: CommandTaxono
     return kind(**common, impl=spec.impl, passthrough_args=spec.passthrough_args, with_=spec.with_,
                 depends_on=spec.depends_on, passes=spec.passes, stop_on_failure=spec.stop_on_failure,
                 parallel=spec.parallel, keep_awake=spec.keep_awake,
-                publishes=bool(spec.publishes), publishes_said=spec.publishes is not None, after_all=spec.after_all, before_all=spec.before_all, advisory=spec.advisory, token=spec.token, env_pass=env_pass,
+                publishes=bool(spec.publishes), publishes_said=spec.publishes is not None, after_all=spec.after_all, before_all=spec.before_all, advisory=spec.advisory, token=spec.token, token_reads=token_reads, env_pass=env_pass,
                 ci=ci, command=spec.command, produces=spec.produces, consumes=spec.consumes,
                 ports=ports.of(spec.command, product_commands) if spec.command else (),
                 params={pname: ParamPresentation(help=p.help, short=p.short, argument=p.argument,

@@ -4,6 +4,7 @@
 same manifest before and after is `test_migratefirn_e2e.py`. AAA throughout.
 """
 import hashlib
+import re
 from pathlib import Path
 
 import pytest
@@ -83,10 +84,14 @@ def test_what_is_no_word_of_the_model_stays(kept):
     assert modelwords.swap(kept) == kept
 
 
+#: The shapes without what came after 0.99.0: `token_reads:` (si#1451).
+SHAPES_OF_THEN = re.sub(r", (?:token: github, )?token_reads: \[[\w, ]*\]", "", SHAPES)
+
+
 def test_every_shape_a_manifest_has_comes_out_as_todays_export_writes_it():
     """The fixture is what 0.99.0's `support model migrate` made of the old `shapes.yaml`; the other side is today's export
     of the migrated one."""
-    assert modelwords.swap(OLD_MODEL) == _export(SHAPES).text != OLD_MODEL
+    assert modelwords.swap(OLD_MODEL) == _export(SHAPES_OF_THEN).text != OLD_MODEL
 
 
 # --- the proof ----------------------------------------------------------------------------------------------------

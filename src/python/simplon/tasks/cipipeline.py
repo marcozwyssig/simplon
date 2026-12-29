@@ -2182,21 +2182,22 @@ def _job(manifest: Manifest, data: Mapping[str, object], key: str, selection: Se
         steps.append(workflowschema.Step(kernel_step=DISK_CLEANUP))
     # si#1112: the token scopes the catalogue gives the job's tasks (`artifactschema.PERMISSIONS`, si#916), on this
     # job alone - `test:failures`' `checks: write` reaches no other job of the file.
-    needs = tuple(dict.fromkeys(workflowschema.Permission(scope=scope, access=access)
-                                for leaf in (*first, *runs, *last)
-                                for scope, access in scopes_of(leaf.spec).items()))
+    held: dict[str, str] = {}
+    for leaf in (*first, *runs, *last):
+        for scope, access in scopes_of(leaf.spec).items():
+            held[scope] = "write" if "write" in (access, held.get(scope)) else access
+    needs = tuple(workflowschema.Permission(scope=scope, access=access) for scope, access in held.items())
     return workflowschema.Job(key=key, step=tuple(steps), condition=condition, permission=needs,
                               runner=workflowschema.Runner(kind=kind, labels=labels,
                                                            python="" if own_machine else python_of(data)))
 
 
 def scopes_of(spec: Task) -> Mapping[str, str]:
-    """The token scopes a derived job gives `spec`: what the catalogue gives its task (`artifactschema.PERMISSIONS`),
-    and `packages: read` for a `build:site` that holds the run's token - derived where the site includes an artifact
+    """The token scopes a derived job gives `spec`: what the catalogue gives its command (`artifactschema.PERMISSIONS`),
+    what the task says its token reads (`token_reads:`, si#1451), and `packages: read` for a `build:site` that holds the run's token - derived where the site includes an artifact
     from GitHub Packages (si#1298, `load._reads_its_includes`), which is what the token is for."""
-    if spec.command == SITE and spec.token == "github":
-        return {"packages": "read"}
-    return artifactschema.PERMISSIONS.get(spec.command, {})
+    said = dict.fromkeys((*spec.token_reads, *(("packages",) if spec.command == SITE and spec.token == "github" else ())), "read")
+    return {**said, **artifactschema.PERMISSIONS.get(spec.command, {})}
 
 
 def read_scopes(specs: Iterable[Task]) -> tuple[workflowschema.Permission, ...]:

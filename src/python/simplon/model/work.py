@@ -221,6 +221,9 @@ class Task(TaskBase):
     #: asks it of a product's own command that is handed a token or a secret (`releasecells`).
     publishes_said: bool = False
     token: str = ""
+    #: si#1451: inherited from the command like `token` - what the run's token may read for this leaf beside the
+    #: repository's contents, by GitHub's names, for a command whose needs the catalogue cannot know.
+    token_reads: tuple[str, ...] = ()
     #: si#858: inherited from the command like `publishes` - a derived CI job places this leaf after every other
     #: one and runs it `if: always()`, so a failed leaf still leaves its report.
     after_all: bool = False

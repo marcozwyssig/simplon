@@ -46,10 +46,10 @@ different answer to the second one twice over.
 
 ## Which keys belong to which
 
-A task takes exactly ten keys:
+A task takes exactly eleven keys:
 
 ```text
-impl   help   passthrough_args   params   unattended   publishes   token   after_all   input   output
+impl   help   passthrough_args   params   unattended   publishes   token   token_reads   after_all   input   output
 ```
 
 A command takes those it needs to place a task, plus the ones that describe *this* placement:
@@ -58,8 +58,8 @@ A command takes those it needs to place a task, plus the ones that describe *thi
 task   with   produces   consumes   help   params   hidden   keep_awake   stop_on_failure   parallel   depends_on   passes   override   ci
 ```
 
-Six of the task's keys are **inherited** by every command that instantiates it unless the command says
-otherwise: `help`, `passthrough_args`, `unattended`, `publishes`, `token` and `after_all`. That is the template doing its job - one task
+Seven of the task's keys are **inherited** by every command that instantiates it unless the command says
+otherwise: `help`, `passthrough_args`, `unattended`, `publishes`, `token`, `token_reads` and `after_all`. That is the template doing its job - one task
 documents itself once, and every placement gets that wording for free while remaining free to override
 it.
 
@@ -126,7 +126,7 @@ are worth reading as a group, because together they are the whole of the rule.
 > task 'wheel' declares `with:`, which belongs on a command rather than on the task it instantiates. Move
 > it to the command under `ci:`, `cd:` or `support:`.
 
-**A task that declares a key nobody reads.** Anything outside the ten is rejected rather than dropped,
+**A task that declares a key nobody reads.** Anything outside the eleven is rejected rather than dropped,
 including keys that read as entirely plausible on a template:
 
 > task 'wheel' declares unknown key `group:`. A task takes impl, help, passthrough_args, params,

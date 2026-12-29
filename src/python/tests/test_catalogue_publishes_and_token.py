@@ -378,6 +378,75 @@ def test_a_fetch_with_a_release_asset_for_a_mirror_is_handed_the_token_and_no_ot
     assert len(holders) == 1 and " build leaf" in holders[0]
 
 
+# --- si#1451: a command of the product's own names what its token reads ------------------------------------------------
+
+OWN = PACKAGE_READERS.replace("artifacts:\n", """\
+commands:
+  own: { impl: "simplon.test_impls:nullary", help: "Fetch from Maven.", unattended: true, token: github, token_reads: [packages, checks] }
+artifacts:
+""", 1)
+
+
+@pytest.mark.parametrize("kind", JOB_KINDS)
+def test_the_job_of_a_products_own_command_gets_the_reads_it_names(kind, tmp_path):
+    commands, file, key = JOB_KINDS[kind]
+
+    workflow = _rendered(OWN + commands % ("own", "help: l"), tmp_path)[file]
+
+    job = workflow["jobs"][key]
+    assert job["permissions"] == {"contents": "read", "packages": "read", "checks": "read"}
+    (step,) = [each for each in job["steps"] if " build leaf" in str(each.get("run", ""))]
+    assert step["env"]["GITHUB_TOKEN"] == "${{ secrets.GITHUB_TOKEN }}"
+    # and no job that does not run it is given the scope; one that calls a file which does has to grant it
+    for name, other in workflow["jobs"].items():
+        runs = "uses" in other or any(" build leaf" in str(each.get("run")) for each in other["steps"])
+        assert runs or "checks" not in (other.get("permissions") or {}), name
+
+
+@pytest.mark.parametrize("task", ["token_reads: [issues]", "token_reads: []"])
+def test_what_a_task_says_itself_goes_before_what_its_command_says(task, tmp_path):
+    job = _rendered(OWN + _LEAF % ("own", task), tmp_path)["ci.yml"]["jobs"]["ci"]
+    assert job.get("permissions", {}).get("issues") == ("read" if "issues" in task else None)
+    assert "packages" not in job.get("permissions", {})
+
+
+def test_a_command_of_the_catalogue_may_be_given_a_read_too(tmp_path):
+    """`toolchain:run` runs what the product says, so the catalogue cannot know what that reads."""
+    leaf = '      leaf: { command: "toolchain:run", unattended: true, with: { image: "b:1", argv: [mvn] }, token: github, token_reads: [packages] }\n'
+    job = _rendered(PACKAGE_READERS + leaf, tmp_path)["ci.yml"]["jobs"]["ci"]
+    assert job["permissions"] == {"contents": "read", "packages": "read"}
+
+
+def test_a_read_beside_a_write_of_the_same_scope_leaves_the_write(monkeypatch, tmp_path):
+    """Two lines for one scope would be a key written twice, and the last one would decide."""
+    monkeypatch.setitem(artifactschema.PERMISSIONS, "build:conan-cache", {"packages": "write"})
+    job = _rendered(OWN + _LEAF % ("own", "help: l") + _PLAIN, tmp_path)["ci.yml"]["jobs"]["ci"]
+    assert job["permissions"]["packages"] == "write"
+
+
+@pytest.mark.parametrize("keys, says", [
+    ("token: github, token_reads: { packages: write }", r"names a write.*READS and nothing else"),
+    ("token: github, token_reads: [{ packages: write }]", r"names a write"),
+    ("token: github, token_reads: ['packages:write']", r"names a write"),
+    ("token: github, token_reads: packages", r"a list of names, `token_reads: "),
+    ("token: github, token_reads: { packages: read }", r"a list of names"),
+    ("token: github, token_reads: [package]", r"names 'package', which is no scope .*packages"),
+    ("token: github, token_reads: [id-token]", r"names 'id-token', which is no scope"),
+    ("token_reads: [packages]", r"'build leaf' says `token_reads:` and no `token: github`"),
+    ("token: app, token_reads: [packages], with: { repository: o/r }", r"'build leaf' says `token_reads:` and `token: app`"),
+])
+def test_what_no_token_could_read_is_refused(keys, says):
+    text = PACKAGE_READERS.replace("artifacts:\n", 'commands:\n  own: { impl: "simplon.test_impls:nullary", help: o, unattended: true }\nartifacts:\n', 1)
+    with pytest.raises(ValueError, match=f"(?s){says}"):
+        manifest.load(text + _LEAF % ("own", keys), catalogue=catalogue.load(), manifest_path="app.yaml")
+
+
+def test_an_aggregate_has_no_token_and_names_nothing_it_reads():
+    many = "      many: { depends_on: [leaf], help: m, token: github, token_reads: [packages] }\n"
+    with pytest.raises(ValueError, match="aggregate 'build many' says `token_reads:`"):
+        manifest.load(OWN + _LEAF % ("own", "help: l") + many, catalogue=catalogue.load(), manifest_path="app.yaml")
+
+
 SITE_INCLUDES = PACKAGE_READERS.replace("artifacts:\n", """\
 website: { image: "hugomods/hugo:exts-0.148.2", include: { p2: updates } }
 artifacts:

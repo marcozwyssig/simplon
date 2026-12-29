@@ -71,9 +71,13 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 753 | nothing - the declaration had no working meaning |
-| expression rule | 109 | something it could otherwise have said |
-| **all load-time refusals** | **862** | |
+| diagnosis | 757 | nothing - the declaration had no working meaning |
+| expression rule | 110 | something it could otherwise have said |
+| **all load-time refusals** | **867** | |
+
+si#1451 added four diagnoses and one expression rule for `token_reads:`, what the run's token reads for a task. The
+expression rule: **a write is refused there**. GitHub would grant it, but a job that may write is derived from a command of
+the catalogue, and one of a product's own that has to write stands in a job the product writes itself.
 
 si#1422 added six diagnoses and one expression rule around `words: 2`, the line that says which words a manifest is written in. The expression rule: a
 manifest without it, whose old words could still be told by their places, and would then stay beside the new ones for ever. The diagnoses: a number this
@@ -770,7 +774,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 94 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 95 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 15 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

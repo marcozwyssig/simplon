@@ -33,7 +33,7 @@ ci:
   test:
     tasks:
       unit: { command: "test:gate", with: { name: unit }, help: "Unit tests.", ci: { after_take_over: true } }
-      pack: { command: check, help: "Check the pack.", consumes: { directory: dist } }
+      pack: { command: check, help: "Check the pack.", token_reads: [packages], consumes: { directory: dist } }
       every:
         help: "Every test."
         # the qualified name of a word that is unique, and one that is not
@@ -79,7 +79,7 @@ commands:
     params: { level: { help: "how hard", short: "-l" }, dry: { help: "write nothing" } }
     output: { directory: { accepts: directory } }
   notes: { impl: "shapes.cli:notes", help: "Write notes.", unattended: true, output: { file: { accepts: file } } }
-  check: { impl: "shapes.cli:check", help: "Check.", input: { directory: { accepts: directory } } }
+  check: { impl: "shapes.cli:check", help: "Check.", token: github, token_reads: [packages, checks], input: { directory: { accepts: directory } } }
   ready: { impl: "shapes.cli:ready", help: "Ready." }
 
 artifacts:

@@ -9,8 +9,8 @@ from conftest import docker_is_usable
 from simplon.adapters import modelstart
 from simplon.manifest import modelfiles, modelwords
 from simplon.tasks import migratefirn
-from test_deliverymodel import SHAPES, _export
-from test_migratefirn import OLD_MODEL
+from test_deliverymodel import _export
+from test_migratefirn import OLD_MODEL, SHAPES_OF_THEN
 
 pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run firn in")
 
@@ -30,7 +30,7 @@ def test_a_model_of_the_last_release_is_migrated_and_gives_the_migrated_manifest
     # assert: and what it gives now is what the hand-written YAML of the same product says
     assert rc == 0 and path.read_text(encoding="utf-8") == modelwords.swap(OLD_MODEL)
     now = modelstart.generated("shapes", tmp_path)
-    assert yaml.safe_load(now) == yaml.safe_load(SHAPES)
+    assert yaml.safe_load(now) == yaml.safe_load(SHAPES_OF_THEN)
 
 
 def test_a_rewriting_that_says_something_else_writes_nothing(tmp_path, monkeypatch, capsys):

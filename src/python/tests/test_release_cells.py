@@ -326,6 +326,16 @@ def test_the_summary_of_a_real_run_with_every_cell_says_neither(tmp_path):
     assert "Dry run" not in summary and "**release later**: runs after linux-x64, linux-arm64" in summary
 
 
+def test_the_cells_and_the_job_after_them_get_the_reads_their_own_commands_name():
+    """si#1451: `make` in each cell, `stage` in the job after them."""
+    text = _text().replace("unattended: true, output: { dist: {", "unattended: true, token: github, publishes: false, token_reads: [checks], output: { dist: {", 1)
+    text = text.replace('help: "Stage.", unattended: true', 'help: "Stage.", unattended: true, token: github, publishes: false, token_reads: [issues]')
+    jobs, before = _release(text)["jobs"], _release(_text())["jobs"]
+    for key, scope in (("each", "checks"), ("later", "issues")):
+        (name,) = [each for each in jobs if (jobs[each].get("permissions") or {}).get(scope) == "read"]
+        assert {k: v for k, v in jobs[name]["permissions"].items() if k != scope} == before[name]["permissions"]
+
+
 # --- what is refused ------------------------------------------------------------------------------------------------
 
 _COMMAND = '      verify: { command: "release:check" }\n      cut: { command: "release:tag" }\n      all: { help: "All.", depends_on: [verify, cut], passes: [tag], stop_on_failure: true, produces: { release: rel } }\n'

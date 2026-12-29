@@ -91,7 +91,7 @@ refused, with the same text:
   the task says `unattended: false`;
 - leave it where it is, and let it run a command of the manifest's own with the kernel's body, as the message writes it:
   `commands: site: { impl: "simplon.tasks.site:build", ... }`. The typed word and the CI stay as they are. The token for the
-  packages a site includes is derived for `build:site` alone.
+  packages a site includes is derived for `build:site` alone, so there the task says `token: github` and `token_reads: [packages]`.
 
 What it cannot judge it leaves as it is and says why, and run again it changes nothing. It also names, for a look by hand, or with the command that writes it
 where the file says it is generated:
@@ -2850,6 +2850,20 @@ declared on the task, so a catalogue task brings its own and a task of your own 
   does not reach the container. What that container may write is a second question, answered by
   [a job that can publish](#a-job-that-can-publish). A build that resolves from a private registry cannot be packed
   with it today. The first product that needs it reopens the decision: it would get a job of its own with read access.
+- **`token_reads: [packages]`** beside `token: github` (si#1451): what the token reads for this task beyond the repository's
+  contents, by GitHub's names for `permissions:`. The kernel knows it for its own commands; for one of yours, or for what
+  `toolchain:run` runs, you say it. Every derived job that runs the task gets the scopes, as it does for the commands above, and no
+  other job does:
+
+  ```yaml
+  commands:
+    contract: { impl: "app.checks:contract", help: "Test against the published library.", unattended: true,
+                token: github, token_reads: [packages] }
+  ```
+
+  In a firn model it is `token = "github"` and `token_reads = "packages"`. A task takes it from its command and can say its
+  own, `token_reads: []` for none. It names reads alone: a write, a name that is no scope and a list without
+  `token: github` are refused. In a job you write yourself the `permissions:` are yours.
 - **`env: pass:`** on the leaf's command (si#836): a secret a publish reads under its own fixed name, such
   as the Gradle Plugin Portal's `GRADLE_PUBLISH_KEY` and `GRADLE_PUBLISH_SECRET`, is named there and
   nowhere else. The leaf's step gets each name in its own `env:` as `${{ secrets.<NAME> }}`, and no other

@@ -1188,6 +1188,13 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # does not implement, so a glob with one would silently never match what it says.
     ("load", "_ci_gate", "subset of GitHub's filter syntax: `*` within one directory"): DIAGNOSIS,
     ("load", "_issuer", "'token' is github, app or absent, got"): DIAGNOSIS,
+    # si#1451: what the run's token reads for a command. A write is an EXPRESSION rule: GitHub would grant it, and a job
+    # that may write is the kernel's to derive, from a command of its own. The others name something no token has.
+    ("load", "_token_reads", "names a write"): EXPRESSION,
+    ("load", "_token_reads", "a list of names"): DIAGNOSIS,
+    ("load", "_token_reads", "which is no scope a token can read"): DIAGNOSIS,
+    ("load", "_token_reads", "says `token_reads:`, and an aggregate holds no token"): DIAGNOSIS,
+    ("load", "_token_reads", "so nothing would read with them"): DIAGNOSIS,
     ("load", "_reject_removed_composites", "which has been removed"): DIAGNOSIS,
     ("load", "_coerce_groups", "'groups' must be a mapping of group name"): DIAGNOSIS,
     ("load", "_coerce_groups", "must be a mapping of command name -> spec"): DIAGNOSIS,
@@ -2586,6 +2593,7 @@ REACH: dict[tuple[str, str, str], str] = {
     ("load", "_validate_taxonomy", "advisory and before_all together"): REACH_MERGED,
     ("load", "_task", "is a deploy, and every later leaf of its job waits for it"): REACH_MERGED,
     ("load", "_task", "publishes, and `advisory` would tolerate its red"): REACH_MERGED,
+    ("load", "_token_reads", "names a write"): REACH_MERGED,
     ("ports", "_check_bundles", "leaves `stop_on_failure` false"): REACH_MERGED,
     ("ports", "_check_bundles", "the aggregate makes its bundle"): REACH_MERGED,
     ("ports", "_check_release_first", "a dispatch release is checked before anything is cut"): REACH_MERGED,
