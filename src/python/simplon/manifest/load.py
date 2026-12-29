@@ -31,7 +31,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
-from typing import Any, Callable, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple, cast
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -44,7 +44,15 @@ from simplon.model.work import (AggregateTask, CiGate, CiMatrix, CiRelease, CiRu
 from simplon.model.artifactschema import Port
 from simplon.manifest.clitaxonomy import CommandTaxonomy, TaxonomyNode, flat_alias, merge_trees
 from simplon.manifest import treeform
+from simplon.kernel import moved
 from simplon.kernel.plan import PlanNode
+
+if not TYPE_CHECKING:      # a type checker would take every unknown name of this module for there
+    def __getattr__(name: str) -> object:
+        """The old name of a class products took from here fails and says the new one (si#1422)."""
+        if f"manifest.load.{name}" in moved.GONE:
+            raise moved.GoneError(moved.gone_message(f"simplon.manifest.load.{name}"))
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _qualified(group: str, name: str) -> str:

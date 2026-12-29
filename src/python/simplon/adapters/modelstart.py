@@ -282,8 +282,9 @@ def _rendered(product: str, root: Path, kernel: modelfiles.KernelFiles, files: M
     if result.not_started:
         _refuse(f"docker could not be started: {result.not_started}")
     if result.rc == _FIRN + 1:
-        raise ModelWrong(f"simplon: {_old_words(product, root, kernel, files)}"
-                         f"the model of {product} is wrong (paths are below {root}):\n{said}")
+        if old := _old_words(product, root, kernel, files, said):
+            raise ModelWrong(f"simplon: {old}")
+        raise ModelWrong(f"simplon: the model of {product} is wrong (paths are below {root}):\n{said}")
     if (result.rc < _NOT_UNPACKED or result.rc == 125) and not docker.reachable():
         state = "running, but this user may not use it" if "permission denied" in said else "installed but not running"
         _refuse(f"docker is {state}, and every command of {product} needs it to read the model. "
@@ -296,16 +297,22 @@ def _rendered(product: str, root: Path, kernel: modelfiles.KernelFiles, files: M
     _refuse(f"{ended} on the model of {product} ({firn}):\n{said}")
 
 
-def _old_words(product: str, root: Path, kernel: modelfiles.KernelFiles, files: Mapping[str, bytes]) -> str:
-    """What stands before firn's errors when the model is still in the words of before si#1422: those errors name each
-    word it cannot resolve, and no reader can tell from them that one command answers all."""
+def _old_words(product: str, root: Path, kernel: modelfiles.KernelFiles, files: Mapping[str, bytes],
+               said: str) -> str:
+    """What is said of a model that is still in the words of before si#1422: firn's first error alone, and the way out
+    last. firn names each word it cannot resolve, some hundred lines that one command answers."""
     old = modelwords.first_old(files) if kernel == modelfiles.kernel_files() else ""
     if not old:
         return ""
     how = context.ProductContext(product, root, root / modelfiles.PROJECT_DIR).with_the_launchers_paths(
         treeform.MIGRATE_MODEL)
-    return (f"the model of {product} is written in the words of before si#1422, first on {old}\n{how}\n"
-            f"What firn says about it as it stands: ")
+    return (f"the model of {product} is written in the words of before si#1422, first on {old}\n"
+            f"firn's first error of it: {_first_error(said)}\n{how}")
+
+
+def _first_error(said: str) -> str:
+    errors = [found.start() for found in re.finditer(r"^.*\berror\b", said, re.MULTILINE)]
+    return said[errors[0]:errors[1] if len(errors) > 1 else None].strip() if errors else said.split("\n\n")[0]
 
 
 def _run_firn(product: str, firn: str, project: str, output: str) -> Result:

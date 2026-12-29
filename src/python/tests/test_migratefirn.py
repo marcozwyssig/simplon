@@ -55,6 +55,10 @@ def _refused_untouched(old: Path, capsys, said: str) -> str:
     ("command = simplon.catalogue.docs_site", "command = simplon.catalogue.build_site"),
     ("task = docs_workflows_census", "command = support_workflows_census"),
     ("import simplon.catalogue.docs_render", "import simplon.catalogue.build_documents"),
+    ("Own typeOf Class extends TaskCommand {", "Own typeOf Class extends Task {"),
+    ("Own typeOf Class extends mine.Base, simplon.pipeline.ProductTask {", "Own typeOf Class extends mine.Base, simplon.pipeline.ProductCommand {"),
+    ("range = simplon.pipeline.TaskCommand", "range = simplon.pipeline.Task"),
+    ("range = AggregateCommand", "range = AggregateTask"),
     ("command x typeOf simplon.pipeline.AggregateCommand {", "task x typeOf simplon.pipeline.AggregateTask {"),
     ("run x typeOf ReleaseCommand {", "run x typeOf ReleaseTask {"),
     ("import simplon.pipeline.TaskCommand", "import simplon.pipeline.Task"),
@@ -126,18 +130,15 @@ def test_a_model_no_kernel_reads_is_told_from_one_the_rewriting_broke(client, ol
     assert "take back" not in _refused_untouched(old, capsys, "error[E2]: new").lower()
 
 
-def test_without_docker_it_says_what_to_type(client, old, capsys, monkeypatch):   # noqa: F811
+def test_without_docker_it_says_to_start_it_and_run_the_same_again(client, old, capsys, monkeypatch):   # noqa: F811
     # arrange
-    (old.parents[3] / "image.pin").write_text("ghcr.io/marcozwyssig/simplon:v0.100.0\n", encoding="utf-8")
-    monkeypatch.setenv("LAUNCH_ORCH_DIR", str(old.parents[3] / "deploy" / "orchestrator"))
-    monkeypatch.setenv("LAUNCH_IMAGE_PIN", str(old.parents[3] / "image.pin"))
     monkeypatch.setenv("PATH", "/nonexistent")
     # act
     said = _refused_untouched(old, capsys, "docker is missing")
     # assert
-    assert "deploy/orchestrator/.venv/bin/simplon manifest migrate" in said
+    assert "Start docker and run the same command again." in said and "<" not in said
     assert "-v /var/run/docker.sock:/var/run/docker.sock" in said
-    assert said.endswith("ghcr.io/marcozwyssig/simplon:v0.100.0 simplon manifest migrate")
+    assert "stat -c %g /var/run/docker.sock 2>/dev/null || stat -f %g /var/run/docker.sock" in said
 
 
 def test_a_file_that_cannot_be_written_puts_every_other_back(client, old, capsys, monkeypatch):   # noqa: F811
@@ -180,16 +181,17 @@ def test_one_file_of_a_model_is_not_migrated_alone(old, capsys):
     assert "without a file" in capsys.readouterr().err and old.read_bytes() == before
 
 
-def test_a_model_in_the_old_words_is_told_the_command_before_firns_errors(client, old, product):   # noqa: F811
+def test_a_model_in_the_old_words_is_told_the_command_last_after_firns_first_error(client, old, product):   # noqa: F811
     # arrange
-    client.says("run", 'echo "error[E101]: TaskCommand is not defined" >&2; exit 101')
+    client.says("run", 'for n in 1 2 3; do printf "error[E10$n]: TaskCommand is not defined\\n  --> here:$n\\n\\n" >&2; done; exit 101')
     # act
     with pytest.raises(context.ManifestUnreadable) as refused:
         product.manifest_data()
-    # assert: the line it was seen by, the command, and then firn
+    # assert: the line it was seen by, one error of firn, and the command
     said = str(refused.value)
     assert "src/firn/delivery/demo.firn:22: task = product.shapes.shapes.pack" in said
-    assert said.index("simplon manifest migrate") < said.index("error[E101]")
+    assert said.index("error[E101]") < said.index("here:1") < said.index("simplon manifest migrate")
+    assert "E102" not in said and said.endswith("simplon manifest migrate")
 
 
 def test_a_model_that_is_wrong_for_another_reason_is_not_sent_to_the_migration(client, old, product):   # noqa: F811
@@ -213,20 +215,53 @@ def test_the_products_own_files_are_named_once_each(tmp_path):
         "orchestrator/read.py": "ctx.manifest_data()['tasks']\n",
         "orchestrator/free.py": "work['tasks']\n",
         "tools/own.py": "import yaml\ndata = yaml.safe_load(text)\nfor name in data.get(\"commands\", {}):\n    pass\n",
+        "tools/other.py": "from ruamel.yaml import YAML\nfor x in YAML().load(open('demo.yaml'))['commands']:\n    pass\n",
+        "tools/node.py": "from yaml import safe_load\nif \"task\" in node:\n    pass\n",
+        "tools/said.py": "import yaml\nyaml.safe_load(t)\n# d['tasks']\ndef f():\n    \"\"\"d['tasks'], a TaskCommand and docs:site\"\"\"\n",
+        "tools/string.py": "print('TaskCommand')\n", "tools/ran.py": "run('docs:site')\n",
+        "model/text.firn": "import simplon.pipeline.Pipe\n// a Task and a TaskCommand\nx { help = \"One Task, a TaskCommand.\" }\n",
+        "model/text.firnt": "// simplon\n\n\n  // `Task`\nThe Task of a Command\nfor t : `Task` {\n",
         "src/firn/delivery/m.firn": "// simplon\ncommand x typeOf TaskCommand {\n",   # the migration's own
         "build/old.py": "from simplon.model.command import Command\n", ".venv/a.py": "import simplon.model.command\n",
     }.items():
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text(text, encoding="utf-8")
     # act
-    found = migratefirn.leftovers(tmp_path)
+    found = migratefirn.leftovers(tmp_path, "demo.yaml")
     # assert
     assert found == ([
         "model/arc.firn: 2 line(s), the first is 2: range = simplon.pipeline.TaskCommand",
         "model/own.firnt: 1 line(s), the first is 2: for t : `simplon.pipeline.Task` {",
-        "orchestrator/cli.py: 1 line(s), the first is 1: from simplon.manifest.load import TaskCommand"], [
+        "model/text.firnt: 1 line(s), the first is 6: for t : `Task` {",
+        "orchestrator/cli.py: 1 line(s), the first is 1: from simplon.manifest.load import TaskCommand",
+        "tools/ran.py: 1 line(s), the first is 1: run('docs:site')"], [
         "orchestrator/read.py: 1 line(s), the first is 1: ctx.manifest_data()['tasks']",
-        "tools/own.py: 1 line(s), the first is 3: for name in data.get(\"commands\", {}):"])
+        "tools/node.py: 1 line(s), the first is 2: if \"task\" in node:",
+        "tools/other.py: 1 line(s), the first is 2: for x in YAML().load(open('demo.yaml'))['commands']:",
+        "tools/own.py: 1 line(s), the first is 3: for name in data.get(\"commands\", {}):"], [])
+
+
+def test_a_form_feed_or_a_dangling_link_does_not_stop_the_list(tmp_path):
+    (tmp_path / "old.py").write_text("import yaml\n\f\n# a note\nx = yaml.safe_load(t)['tasks']  # \u2028 and\n", encoding="utf-8")
+    (tmp_path / "gone.py").symlink_to(tmp_path / "nowhere.py")
+    assert migratefirn.leftovers(tmp_path) == ([], ["old.py: 1 line(s), the first is 4: x = yaml.safe_load(t)['tasks']  # \u2028 and"], [])
+
+
+def test_another_manifest_without_its_words_is_named_and_a_template_too(tmp_path, capsys):
+    for name, text in {
+        "demo.yaml": "product: demo\n", "templates/new/{{name}}.yaml": "product: {{ name }}\ntasks: {}\n",
+        "templates/new.yml.j2": "# a new one\nproduct: {{ name }}\n", "done.yaml": "product: x\nwords: 2\n",
+        "chart.yaml": "name: x\nmeta:\n  product: y\n",
+    }.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    # act
+    found = migratefirn.leftovers(tmp_path, "demo.yaml")
+    migratefirn.say_leftovers(tmp_path, "demo.yaml")
+    # assert
+    assert found == ([], [], ["templates/new.yml.j2", "templates/new/{{name}}.yaml"])
+    out = capsys.readouterr()
+    assert "templates/new/{{name}}.yaml" in out.out + out.err and "does not say its words" in out.out + out.err
 
 
 def test_python_that_reads_the_two_keys_is_named_with_what_they_mean_now(tmp_path, capsys):

@@ -1427,6 +1427,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # that got another name.
     ("treeform", "check_words", "does not say `{key}: {version}`"): EXPRESSION,
     ("treeform", "check_words", "it needs another version of simplon"): DIAGNOSIS,
+    ("treeform", "check_words", "which is no whole number"): DIAGNOSIS,
     ("treeform", "check_words", "at the top level, where nothing reads it"): DIAGNOSIS,
     ("treeform", "check_words", "in these words a group holds"): DIAGNOSIS,
     ("treeform", "check_words", "`{yamlwords.OLD_RUNS}:` on "): DIAGNOSIS,

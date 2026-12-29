@@ -17,9 +17,12 @@ which is gone or, worse, means the other thing now. They are guesses by name, an
 """
 from __future__ import annotations
 
+import io
+import itertools
 import json
 import os
 import re
+import tokenize
 from collections.abc import Iterator, Mapping
 from itertools import zip_longest
 from pathlib import Path
@@ -36,16 +39,21 @@ _NOT_SOURCE = {"build", "dist", "node_modules", "target", "out"}
 
 _GONE = "|".join([*modelwords.CLASSES, "CommandDecl"])
 #: `Task` and `Command` of `simplon.pipeline` are there before and after, over other instances, so a selector that names
-#: one answers and is wrong. That is worth a line even where the word is meant otherwise.
-_IN_FIRN = re.compile(rf"\b(?:{_GONE})\b|(?<![\w-])(?:simplon\.pipeline\.)?(?:Task|Command)\b(?!\s*\()")
+#: one answers and is wrong. In a template both are words of its text too, so there they count where a type stands.
+_IN_FIRN = re.compile(rf"\b(?:{_GONE})\b|\bsimplon\.pipeline\.(?:Task|Command)\b|"
+                      r"(?:\btypeOf\s+|\bextends[\s:]+|\brange\s*=\s*|`)(?:Task|Command)\b")
 _IN_PYTHON = re.compile(rf"\bsimplon\.model\.(?:task|command)\b|\bsimplon\.model import .*\b(?:task|command)\b|\b(?:{_GONE})\b")
 #: The catalogue's commands that moved: by coordinate, by the name in its model, and by the module of its class.
 _MOVED = re.compile(rf"\b(?:{'|'.join([*yamlwords.COORDINATES, *modelwords.NAMES])})\b")
 #: Python that reads a key which changed its meaning, in a file that reads a manifest. It gets no error from it: `tasks` and
 #: `commands` are both there, and each is the other list now.
 _KEY_IN_PYTHON = re.compile(r"""\[\s*["'](?:tasks|commands|task)["']\s*\]|\.(?:get|pop|setdefault)\(\s*["'](?:tasks|commands|task)["']"""
-                            r"""|["'](?:tasks|commands)["']\s+(?:not\s+)?in\b""")
-_READS_A_MANIFEST = re.compile(r"\bmanifest_data\b|\byaml\.(?:safe_)?load\b")
+                            r"""|["'](?:tasks|commands|task)["']\s+(?:not\s+)?in\b""")
+#: Or one that says the manifest's own file name.
+_READS_YAML = re.compile(r"\bmanifest_data\b|\bsafe_load\b|\byaml\.(?:full_|unsafe_)?load\b")
+#: Another manifest than the one migrated, by its text: one with `{{...}}` in it, for new products, does not parse.
+_A_MANIFEST = re.compile(r"^product:", re.MULTILINE)
+_SAYS_ITS_WORDS = re.compile(rf"^{yamlwords.KEY}:", re.MULTILINE)
 KEYS_NOW = (f"In these files `{yamlwords.BODIES}` and `{yamlwords.MEMBERS}` are keys of a manifest: at the top level the bodies are now "
             f"under `{yamlwords.BODIES}`, what a group holds is under `{yamlwords.MEMBERS}`, and a task names its body with "
             f"`{yamlwords.RUNS}`. Where they are read, the old key gives "
@@ -55,37 +63,81 @@ KEYS_NOW = (f"In these files `{yamlwords.BODIES}` and `{yamlwords.MEMBERS}` are 
 def _sources(root: Path) -> Iterator[Path]:
     for folder, inner, names in os.walk(root):
         inner[:] = sorted(name for name in inner if name not in _NOT_SOURCE and not name.startswith("."))
-        yield from (Path(folder) / name for name in sorted(names))
+        yield from (path for name in sorted(names) if (path := Path(folder) / name).is_file())   # a link may lead nowhere
 
 
-def _shown(path: str, text: str, *wanted: re.Pattern[str]) -> list[str]:
-    places = [(number, line.strip()) for number, line in enumerate(text.splitlines(), 1)
-              if not line.lstrip().startswith(("//", "#")) and any(one.search(line) for one in wanted)]
+def _python(text: str) -> tuple[str, str]:
+    """A Python file, line for line, without its comments and docstrings, and without any string beside: a class is said
+    in the code, a key and a coordinate in a string of it. The text itself, twice, where it does not parse."""
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except (tokenize.TokenError, SyntaxError):
+        return text, text
+    lines = text.split("\n")      # not `splitlines`, which ends a line at a form feed too
+    starts = [0, *itertools.accumulate(len(line) + 1 for line in lines)]
+    strings, prose, line_begins = [], [], True
+    for token in tokens:
+        place = (starts[token.start[0] - 1] + token.start[1], starts[token.end[0] - 1] + token.end[1]) \
+            if token.start[0] <= len(lines) else (len(text), len(text))
+        if token.type == tokenize.COMMENT or (token.type == tokenize.STRING and line_begins):
+            prose.append(place)
+        elif token.type == tokenize.STRING:
+            strings.append(place)
+        if token.type not in (tokenize.COMMENT, tokenize.NL):
+            line_begins = token.type in (tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT)
+
+    def without(places: list[tuple[int, int]]) -> str:
+        out, at = [], 0
+        for start, end in sorted(places):
+            out += [text[at:start], "\n" * text.count("\n", start, end)]
+            at = end
+        return "".join([*out, text[at:]])
+    return without(prose), without(prose + strings)
+
+
+def _shown(path: str, text: str, *wanted: tuple[re.Pattern[str], str]) -> list[str]:
+    """The line for a file whose `text`, read as each pattern's own form of it, says one of the words."""
+    lines = text.split("\n")
+    numbers = sorted({number for pattern, form in wanted for number, line in enumerate(form.split("\n")) if pattern.search(line)})
+    places = [(number + 1, lines[number].strip()) for number in numbers]
     return [f"{path}: {len(places)} line(s), the first is {places[0][0]}: {places[0][1]}"] if places else []
 
 
-def leftovers(root: Path) -> tuple[list[str], list[str]]:
+def leftovers(root: Path, manifest: str = "") -> tuple[list[str], list[str], list[str]]:
     """What below `root`, outside the delivery model, has to be looked at by hand: the files that say a name which
-    changed, and the Python that reads a key which did (`KEYS_NOW`). One line for each file, with how many of its lines
+    changed, the Python that reads a key which did (`KEYS_NOW`), and the manifests beside `manifest`, the path below `root`
+    of the one that was migrated, which do not say their words. One line for each file, with how many of its lines
     and the first of them: one for each place would be more than anybody reads."""
     names: list[str] = []
     keys: list[str] = []
+    others: list[str] = []
+    own = re.compile(rf"(?<![\w-]){re.escape(Path(manifest).name)}\b") if manifest else None
     for path in _sources(root):
         shown = path.relative_to(root).as_posix()
+        if re.search(r"\.ya?ml\b", path.name) and shown != manifest:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if _A_MANIFEST.search(text) and not _SAYS_ITS_WORDS.search(text):
+                others.append(shown)
+            continue
         if path.suffix not in (".firn", ".firnt", ".py") or shown.startswith(f"{modelfiles.PROJECT_DIR}/"):
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         if path.suffix == ".py":
-            names += _shown(shown, text, _IN_PYTHON, _MOVED)
-            if _READS_A_MANIFEST.search(text):
-                keys += _shown(shown, text, _KEY_IN_PYTHON)
+            spoken, code = _python(text)
+            names += _shown(shown, text, (_IN_PYTHON, code), (_MOVED, spoken))
+            if _READS_YAML.search(code) or (own and own.search(spoken)):
+                keys += _shown(shown, text, (_KEY_IN_PYTHON, spoken))
         elif "simplon" in text:
-            names += _shown(shown, text, _IN_FIRN, _MOVED)
-    return names, keys
+            code = modelwords.code(text) if path.suffix == ".firn" else re.sub(r"(?m)^[ \t]*//.*", "", text)
+            names += _shown(shown, text, (_IN_FIRN, code), (_MOVED, code))
+    return names, keys, others
 
 
-def say_leftovers(root: Path) -> None:
-    names, keys = leftovers(root)
+def say_leftovers(root: Path, manifest: str = "") -> None:
+    names, keys, others = leftovers(root, manifest)
+    for place in others:
+        log.warn(f"look at by hand, another manifest that does not say its words (`{yamlwords.KEY}:`): {place}. "
+                 f"`{treeform.MIGRATE_COMMAND} {place}` migrates it if it parses; in a template for one, change it by hand")
     for place in names:
         log.warn(f"look at by hand, it says words that si#1422 changed: {place}")
     for place in keys:
@@ -155,10 +207,9 @@ def migrate(root: Path) -> int:
                   f"{str(wrong).removeprefix('simplon: ')}")
         return 1
     except (context.ManifestUnreadable, RuntimeError) as unproved:
-        routes = context.ProductContext(name, root, root / modelfiles.PROJECT_DIR).with_the_launchers_paths(
-            treeform.MIGRATE_MODEL_ROUTES)
         log.error(f"{where}: not migrated, nothing written - firn did not run, and it has to prove the rewriting: "
-                  f"{str(unproved).removeprefix('simplon: ')}\nRun it at the product's root, with docker running and in reach:\n{routes}")
+                  f"{str(unproved).removeprefix('simplon: ')}\nStart docker and run the same command again. In the kernel's container it "
+                  f"also needs these flags of `docker run`: {treeform.DOCKER_IN_REACH}")
         return 1
     except migratewords.Unjudged as reason:
         log.error(f"{where}: not migrated, nothing written - {reason}")

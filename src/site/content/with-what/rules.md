@@ -71,13 +71,13 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 752 | nothing - the declaration had no working meaning |
+| diagnosis | 753 | nothing - the declaration had no working meaning |
 | expression rule | 109 | something it could otherwise have said |
-| **all load-time refusals** | **861** | |
+| **all load-time refusals** | **862** | |
 
-si#1422 added five diagnoses and one expression rule around `words: 2`, the line that says which words a manifest is written in. The expression rule: a
+si#1422 added six diagnoses and one expression rule around `words: 2`, the line that says which words a manifest is written in. The expression rule: a
 manifest without it, whose old words could still be told by their places, and would then stay beside the new ones for ever. The diagnoses: a number this
-simplon does not know, and beside the line each of the three old words, which nothing reads. The fifth is a coordinate that got another name, `docs:site` for one: nothing
+simplon does not know, one that is a text (`words: "2"`), and beside the line each of the three old words, which nothing reads. The last is a coordinate that got another name, `docs:site` for one: nothing
 is behind the old one, and the message says the new one. The names moved into `build:` and `support:`, so the rule about a coordinate's group now
 holds them too, with no rule added.
 

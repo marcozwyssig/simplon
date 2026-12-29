@@ -201,7 +201,10 @@ def swap(text: str) -> Swap:
         old, new = [one for one in found if one.becomes], [one for one in found if not one.becomes]
         moved = _coordinates(found)
         if KEY in data:
-            if type(data[KEY]) is not int or data[KEY] != VERSION:
+            if type(data[KEY]) is not int:
+                raise Unjudged(f"it says `{KEY}: {data[KEY]!r}`, which is no whole number. Write `{KEY}: {VERSION}` if it is in "
+                               f"the words of si#1422, or take the line out, and run again")
+            if data[KEY] != VERSION:
                 raise Unjudged(f"it says `{KEY}: {data[KEY]}`, and this simplon knows `{KEY}: {VERSION}` alone; it needs "
                                f"another version of simplon")
             if old:
@@ -220,12 +223,12 @@ def swap(text: str) -> Swap:
                            f"`{KEY}: {VERSION}` below `product:` by hand; if it is a section of your own, rename it")
         expected = _expected(data)
         edits = {} if KEY in data else {(at, at): line for at, line in [_with_the_key(text, root)]}
-        for one in old:
-            start, end = one.node.start_mark.index, one.node.end_mark.index
-            edits[start, end] = text[start:end].replace(one.node.value, one.becomes)
-        for node in moved:
+        for node, becomes in [*((one.node, one.becomes) for one in old), *((node, COORDINATES[node.value]) for node in moved)]:
             start, end = node.start_mark.index, node.end_mark.index
-            edits[start, end] = text[start:end].replace(node.value, COORDINATES[node.value])
+            if node.value not in text[start:end]:
+                raise Unjudged(f"line {node.start_mark.line + 1} writes `{node.value}` with an escape, {text[start:end]}. Write the "
+                               f"plain word, and run again")
+            edits[start, end] = text[start:end].replace(node.value, becomes)
         out = text
         for (start, end), word in sorted(edits.items(), reverse=True):
             out = out[:start] + word + out[end:]

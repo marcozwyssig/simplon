@@ -987,11 +987,13 @@ _MIGRATE = (
 
 #: The same for a product whose manifest is a firn model (si#1422). It names no file: the model is every `.firn` file at
 #: its one place. Two starts of firn prove it, so the container needs the host's docker.
+DOCKER_IN_REACH = (
+    "-v /var/run/docker.sock:/var/run/docker.sock "
+    "--group-add \"$(stat -c %g /var/run/docker.sock 2>/dev/null || stat -f %g /var/run/docker.sock)\"")
 MIGRATE_MODEL_ROUTES = (
     f"  venv:      {ORCH_DIR_PLACEHOLDER}/.venv/bin/{MIGRATE_COMMAND}\n"
     "  container: docker run --rm --user \"$(id -u):$(id -g)\" -v \"$PWD:/src\" -w /src "
-    "-v /var/run/docker.sock:/var/run/docker.sock --group-add \"$(stat -c %g /var/run/docker.sock)\" "
-    f"{IMAGE_PLACEHOLDER} {MIGRATE_COMMAND}")
+    f"{DOCKER_IN_REACH} {IMAGE_PLACEHOLDER} {MIGRATE_COMMAND}")
 MIGRATE_MODEL = ("Rewrite it, at the product's root, with the migration, which proves with firn that the model still gives the same manifest:\n"
                  f"{MIGRATE_MODEL_ROUTES}")
 
@@ -1123,7 +1125,9 @@ def check_words(data: object, manifest_path: str | None) -> None:
             f"and each names its `{yamlwords.RUNS}:`. Before, these were `{yamlwords.OLD_BODIES}:`, "
             f"`{yamlwords.OLD_MEMBERS}:` and `{yamlwords.OLD_RUNS}:`. {said}.\n{how}")
     said_version = data[yamlwords.KEY]
-    if type(said_version) is not int or said_version != version:
+    if type(said_version) is not int:
+        raise ValueError(f"{name} says `{key}: {said_version!r}`, which is no whole number: write `{key}: {version}`")
+    if said_version != version:
         raise ValueError(
             f"{name} says `{key}: {said_version}`, and this simplon reads `{key}: {version}` alone: it needs another "
             f"version of simplon, the one the manifest was written for")

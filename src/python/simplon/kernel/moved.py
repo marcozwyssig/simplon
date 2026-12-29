@@ -81,8 +81,13 @@ GONE: dict[str, Gone] = {
         "Command": "TaskBase", "TaskCommand": "Task", "AggregateCommand": "AggregateTask",
         "ReleaseCommand": "ReleaseTask"}),
     "model.task": Gone("simplon.model.work", "0.100.0", {"Task": "Command", "task_class": "command_class"}),
-    # A name and not a module: `kernel.plan` is still there and asks this table itself.
+    # Names and not modules: `kernel.plan` and `manifest.load` are still there and ask this table themselves.
     "kernel.plan.CommandDecl": Gone("simplon.kernel.plan.TaskDecl", "0.100.0"),
+    # The loader imported these for itself, and products took them from there.
+    "manifest.load.TaskCommand": Gone("simplon.model.work.Task", "0.100.0"),
+    "manifest.load.AggregateCommand": Gone("simplon.model.work.AggregateTask", "0.100.0"),
+    "manifest.load.ReleaseCommand": Gone("simplon.model.work.ReleaseTask", "0.100.0"),
+    "manifest.load.Command": Gone("simplon.model.work.TaskBase", "0.100.0"),
 }
 
 #: Packages that no longer exist, and whose every old child is a tombstone above: importing one fails

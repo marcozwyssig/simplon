@@ -130,7 +130,11 @@ def test_an_anchored_command_is_changed_once_and_a_merged_key_with_it():
     ("product: d\nwords: 2\ntasks: {}\n", r"says `words: 2` and still writes `tasks:` \(line 3\), which is `commands:`"),
     ("product: d\nwords: 2\nsupport: {tasks: {a: {task: x}}}\n", r"still writes `support: tasks: a: task:`"),
     ("product: d\nwords: 3\n", r"says `words: 3`.*needs another version of simplon"),
-    ("product: d\nwords: true\n", r"says `words: True`"),
+    ("product: d\nwords: true\n", r"says `words: True`, which is no whole number"),
+    ("product: d\nwords: '2'\n", r"says `words: '2'`, which is no whole number. Write `words: 2`"),
+    ('product: d\n"t\\x61sks": {}\n', r"line 2 writes `tasks` with an escape"),
+    ('product: d\nci: {build: {"c\\x6fmmands": {}}}\n', r"line 2 writes `commands` with an escape"),
+    ('product: d\nwords: 2\nci: {build: {tasks: {a: {command: "docs\\x3asite"}}}}\n', r"line 3 writes `docs:site` with an escape"),
     ("product: d\ncommands: {}\n", r"`commands:` at the top level \(line 2\)"),
     ("product: d\nci: &a\n  build: *a\n", "an anchor in it holds itself"),
 ])

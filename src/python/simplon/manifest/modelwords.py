@@ -46,8 +46,12 @@ NAMES = {_name(old): _name(new) for old, new in COORDINATES.items()}
 _TEXT = re.compile(r'"""(?s:.*?)"""|"(?:[^"\\\n]|\\.)*"|//[^\n]*')
 _NAMED = r"(?=\s+[\w$`-]+\s*(?:typeOf\b|\{))"
 _PLACES = (
-    (re.compile(rf"((?:\btypeOf\s+|\bimport\s+)(?:simplon\.pipeline\.)?)({'|'.join(CLASSES)})\b"),
+    (re.compile(rf"((?:\btypeOf\s+|\bimport\s+|\brange\s*=\s*)(?:simplon\.pipeline\.)?)({'|'.join(CLASSES)})\b"),
      lambda found: found[1] + CLASSES[found[2]]),
+    # a class of the product's own, over one or more of the kernel's
+    (re.compile(r"\bextends\s+[\w.]+(?:\s*,\s*[\w.]+)*"),
+     lambda found: re.sub(rf"(?<!\w)((?:simplon\.pipeline\.)?)({'|'.join(CLASSES)})\b(?!\.)",
+                          lambda one: one[1] + CLASSES[one[2]], found[0])),
     (re.compile(r"(?<![\w.$-])task(?=\s*=)"), lambda found: "command"),
     (re.compile(rf"(?<![\w.$-])command{_NAMED}"), lambda found: "task"),
     (re.compile(rf"(?<![\w.$-])tasks{_NAMED}"), lambda found: "commands"),
@@ -69,6 +73,11 @@ def swap(model: str, *, coordinates: bool = True) -> str:
         out += [code(model[at:kept.start()]), kept[0]]
         at = kept.end()
     return "".join([*out, code(model[at:])])
+
+
+def code(model: str) -> str:
+    """The text of a `.firn` file without its strings and comments, line for line."""
+    return _TEXT.sub(lambda found: "\n" * found[0].count("\n"), model)
 
 
 def first_old(model: Mapping[str, bytes]) -> str:

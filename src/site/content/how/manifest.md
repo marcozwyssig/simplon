@@ -87,10 +87,14 @@ group than its new name allows is named and not moved**, because the words a per
 site` would be `build site`. Move it by hand, and change it wherever it is typed or named. Until then every command is
 refused, with the same text.
 
-What it cannot judge it leaves as it is and says why, and run again it changes nothing. It also names the product's own
-Python and firn files that say a class or a key that changed. Look at those by hand, the ones with `Task` and `Command` above
-all: both names are still there and mean the other thing. The same holds for Python that reads `tasks` or `commands` out of a
-manifest, with `manifest_data()` or on its own: it gets the other list, or nothing, and no error.
+What it cannot judge it leaves as it is and says why, and run again it changes nothing. It also names, for a look by hand:
+
+- the product's own Python and firn files that say a class or a coordinate that changed. Where one says `Task` or `Command` of
+  `simplon.pipeline`, both names are still there and mean the other thing;
+- Python that reads `tasks`, `commands` or `task` out of a manifest, with `manifest_data()`, with a YAML reader of its own, or in a
+  file that names the manifest: it gets the other list, or nothing, and no error. A file that is only handed the data by another
+  one is not found;
+- every other YAML file with a top-level `product:` and no `words:`, a template for new products for one.
 
 **From a release before 0.99.0**, a product with a firn model first moves to 0.99.0. A YAML manifest can come from any release.
 

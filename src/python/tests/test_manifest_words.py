@@ -145,7 +145,7 @@ OLD_NAMES = re.compile(r"\b(?:CatalogueTask|ProductTask|TaskParam|TaskPermission
 #: The files that say an old name because they tell a reader what it is called now, and the page of past releases.
 SAYS_AN_OLD_NAME = {
     "src/python/simplon/kernel/moved.py", "src/python/simplon/model/work.py", "src/python/tests/test_surface.py",
-    "src/python/simplon/manifest/modelwords.py", "src/python/simplon/tasks/migratefirn.py", "src/python/tests/test_migratefirn.py",
+    "src/python/simplon/manifest/modelwords.py", "src/python/simplon/tasks/migratefirn.py", "src/python/tests/test_migratefirn.py", "src/python/tests/test_migratefirn_e2e.py",
     "src/python/tests/test_manifest_words.py", "src/python/tests/test_surfacediff.py",
     "src/site/content/with-what/surface.md", "src/site/content/when/releases.md",
 }

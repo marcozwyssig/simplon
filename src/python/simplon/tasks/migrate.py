@@ -1060,6 +1060,6 @@ def migrate(manifest: str = "") -> int:
         log.error(f"{path.name}: not migrated - cannot write {path.name}: {error}")
         return 1
     to_check = f", {len(result.checks)} to check above" if result.checks else ""
-    migratefirn.say_leftovers(path.resolve().parent)
+    migratefirn.say_leftovers(path.resolve().parent, path.name)
     log.ok(f"{path.name}: migrated to the current form ({len(result.moved)} change(s){to_check})")
     return 0

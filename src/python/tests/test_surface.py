@@ -330,6 +330,17 @@ def test_an_import_of_a_name_that_changed_in_a_module_that_stayed_says_the_new_n
     assert plan.TaskDecl and not hasattr(plan, "NoSuchName")
 
 
+@pytest.mark.parametrize("old, new", [("Command", "TaskBase"), ("TaskCommand", "Task"), ("AggregateCommand", "AggregateTask"),
+                                      ("ReleaseCommand", "ReleaseTask")])
+def test_a_class_products_took_from_the_loader_says_its_new_name(old, new):
+    from simplon.manifest import load
+    from simplon.model import work
+
+    with pytest.raises(moved.GoneError, match=rf"moved to simplon\.model\.work\.{new}; .*removed in 0\.100\.0"):
+        exec(f"from simplon.manifest.load import {old}", {})
+    assert hasattr(work, new) and not hasattr(load, "NoSuchName")
+
+
 def test_no_tombstone_shadows_a_module_that_exists():
     """The finder sits first on `sys.meta_path`, so a tombstone named like a real module would make that
     module unimportable - `simplon.manifest` is one such name, and it is a package now (si#473)."""

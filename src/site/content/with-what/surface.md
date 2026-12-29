@@ -352,7 +352,7 @@ after with the other meaning, they stand in a new module, and the two old ones n
 | `Manifest.commands` | `Manifest.tasks` |
 | `TaskCommand.task`, `TaskCommand.task_class()` | `Task.command`, `Task.command_class()` |
 
-An import of an old module or of `CommandDecl` fails and says the new name; `simplon.kernel.moved.GONE` holds the
+An import of an old module, of `CommandDecl` or of a class from the loader fails and says the new name; `simplon.kernel.moved.GONE` holds the
 notices, and `GONE_DUE_AFTER` there says how long they stand. The attributes in the last two rows are simply
 missing, so a read of one is an `AttributeError`.
 

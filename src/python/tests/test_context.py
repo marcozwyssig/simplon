@@ -161,6 +161,29 @@ def test_a_placeholder_with_nothing_to_fill_it_is_left_rather_than_emptied(monke
     assert "-w /src <kernel image> simplon manifest migrate" in message
 
 
+@pytest.mark.parametrize("pin, version, image", [
+    ("ghcr.io/x/pinned:v1\n", "0.100.0", "ghcr.io/x/pinned:v1"),
+    ("", "0.100.0", "ghcr.io/marcozwyssig/simplon:v0.100.0"),       # the product pins none: this simplon's own
+    ("", "0.100.0+dirty", "<kernel image>"),                         # and none was published for a checkout
+])
+def test_without_a_launcher_the_paths_are_read_from_the_products_files(monkeypatch, tmp_path, pin, version, image):
+    """`simplon manifest migrate` and `simplon init --launchers-only` run without one, and print the same way out."""
+    # arrange
+    monkeypatch.delenv("LAUNCH_ORCH_DIR", raising=False)
+    monkeypatch.delenv("LAUNCH_IMAGE_PIN", raising=False)
+    monkeypatch.setattr(context.simplon, "__version__", version)
+    (tmp_path / "other.sh").write_text("echo LAUNCH_ORCH_DIR\n", encoding="utf-8")
+    (tmp_path / "sample.sh").write_text('ROOT=x\nLAUNCH_ORCH_DIR="$ROOT/deploy/orchestrator"\n', encoding="utf-8")
+    if pin:
+        (tmp_path / "deploy/image").mkdir(parents=True)
+        (tmp_path / "deploy/image/image.pin").write_text(pin, encoding="utf-8")
+    # act
+    said = ProductContext("sample", tmp_path, tmp_path / "sample.yaml").with_the_launchers_paths(context._treeform.MIGRATE_MODEL)
+    # assert
+    assert "  venv:      deploy/orchestrator/.venv/bin/simplon manifest migrate\n" in said
+    assert said.endswith(f"{image} simplon manifest migrate")
+
+
 def test_manifest_data_fails_loudly_on_a_missing_file(tmp_path):
     # arrange: a manifest path that does not exist
     ctx = ProductContext("sample", tmp_path, tmp_path / "absent.yaml")

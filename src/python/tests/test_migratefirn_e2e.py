@@ -47,8 +47,22 @@ def test_a_rewriting_that_says_something_else_writes_nothing(tmp_path, monkeypat
 
 def test_the_model_as_it_was_is_refused_with_the_command(tmp_path):
     _product(tmp_path, OLD_MODEL)
-    with pytest.raises(modelstart.ModelWrong, match="(?s)words of before si#1422, first on .*simplon manifest migrate.*error"):
+    with pytest.raises(modelstart.ModelWrong, match="(?s)words of before si#1422, first on .*error.*simplon manifest migrate$") as said:
         modelstart.generated("shapes", tmp_path)
+    assert len(str(said.value).splitlines()) < 20, "one error of firn's, so the way out is on the screen"
+
+
+def test_a_model_with_a_class_of_its_own_is_migrated(tmp_path, capsys):
+    # arrange: what the model runs tasks with is a class of the product, over the kernel's
+    own = "\nPack typeOf firn.core.Class extends simplon.pipeline.TaskCommand {\n}\n"
+    before = OLD_MODEL.replace("run pack {", "run pack typeOf Pack {", 1) + own
+    assert before.count("typeOf Pack {") == 1
+    path = _product(tmp_path, before)
+    # act
+    rc = migratefirn.migrate(tmp_path)
+    # assert
+    assert rc == 0, capsys.readouterr().err
+    assert "extends simplon.pipeline.Task {" in path.read_text(encoding="utf-8")
 
 
 #: Each command that moved, on a task: one at its place, and the census where a derived workflow ran it.
