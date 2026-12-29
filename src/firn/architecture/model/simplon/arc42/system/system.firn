@@ -1007,6 +1007,9 @@ tasks_code typeOf ComponentCode {
   module m_tasks_migrate typeOf Module {
     path = "tasks.migrate"
   }
+  module m_tasks_migratewords typeOf Module {
+    path = "tasks.migratewords"
+  }
   module m_tasks_nexus typeOf Module {
     path = "tasks.nexus"
   }

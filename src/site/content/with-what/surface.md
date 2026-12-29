@@ -150,7 +150,7 @@ take.
 The line that does hold inside `simplon/tasks/` is **named versus unnamed**: a module some catalogue
 coordinate points its body at is reachable, by coordinate first and by import where a composition
 root has reason to. A module in there that **no** coordinate names is innards (`allure`, `automerge`, `binary`, `buildcopy`, `cachehandoff`, `changepr`, `cipipeline`, `dockercontainer`, `firneditor`, `gitops`,
-`handoff`, `homebrewclosure`, `librarycode`, `packageserver`, `profiles`, `proxmoxapi`, `pythonlock`, `releasecells`, `releasepipeline`, `runreport`, `surfacediff`, `takeover` and `uptodate` today), and nothing outside the directory imports any of them, except that the CLI imports `runreport`.
+`handoff`, `homebrewclosure`, `librarycode`, `migratewords`, `packageserver`, `profiles`, `proxmoxapi`, `pythonlock`, `releasecells`, `releasepipeline`, `runreport`, `surfacediff`, `takeover` and `uptodate` today), and nothing outside the directory imports any of them, except that the CLI imports `runreport`.
 `runreport` makes the one test report of a run (si#1368); the CLI, `testrun`, `unittests` and `cipipeline` call it.
 `cipipeline` decides what a product's derived CI workflow contains (si#858); only `tasks.workflows`, the body of `support github workflows`, calls it.
 `dockercontainer` is the kernel's `backend: docker` (si#880); only `deploy.drivable_backends` names it.
@@ -168,6 +168,7 @@ root has reason to. A module in there that **no** coordinate names is innards (`
 `uptodate` says what a `toolchain:run` command need not do again and what has to be there first (si#672); only `toolchain` calls it.
 `binary` reads a `kind: binary` entry and the platform a file's header names (si#447); `hostnative`, the body of `build:compile` since si#1233, and `testrun`, the body of `test:gate`, call it.
 `librarycode` finds the files `build:library` packs: those git tracks, and of the code the modules a command imports (si#1149);
+`migratewords` is the pass of `support:migrate` that swaps the words `tasks:`, `commands:` and `task:` (si#1422);
 only `library` calls it.
 `homebrewclosure` measures a wheel's install closure in the pinned brew image; only `build:homebrew-formula`'s
 body calls it.

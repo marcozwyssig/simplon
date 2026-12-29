@@ -45,9 +45,10 @@ NOT_THE_KEY = {
     ("tasks/toolchain.py", "k != 'task'"): "the profile table's key, left out of what is copied",
 }
 
-#: Whole files, and there are three: the module the words stand in, the forms before si#1422, which do not change any
-#: more, and what firn writes from the model, whose names stand beside the keys the template prints.
-WHOLE = ("manifest/yamlwords.py", "tasks/migrate.py", "manifest/modelschema.py")
+#: Whole files: the module the words stand in, the forms before si#1422, which do not change any more, the pass that
+#: turns the old words into the new ones, and what firn writes from the model, whose names stand beside the keys the
+#: template prints.
+WHOLE = ("manifest/yamlwords.py", "tasks/migrate.py", "tasks/migratewords.py", "manifest/modelschema.py")
 
 
 def _places(tree: ast.AST) -> set[str]:
