@@ -335,9 +335,14 @@ def _another(monkeypatch, digest: str) -> None:
     monkeypatch.setattr(carriernexus, "IMAGE", f"sonatype/nexus3:3.999.0@sha256:{digest}")
 
 
+def _repository(image: str) -> str:
+    return re.sub(r"(:[^:/@]+)?(@.*)?$", "", image)
+
+
 @contextmanager
 def _pulls():
-    """What Docker asks a registry for meanwhile, as a list that is filled at the end. Docker names an image that was up to date, too.
+    """Which images of the stack Docker asks a registry for meanwhile, as a list that is filled at the end. Docker names an image that was
+    up to date, too. Only the stack's, because the tests beside this one load theirs from the same Docker (si#1444).
     Listened to and not looked up afterwards: Docker keeps its last 256 events only, and the health checks alone fill that."""
     asked: list[str] = []
     with subprocess.Popen(["docker", "events", "--since", f"{time.time():.3f}", "--filter", "type=image", "--filter", "event=pull",
@@ -348,7 +353,8 @@ def _pulls():
             assert listening.poll() is None, "docker events ended by itself, so nobody listened"
         finally:
             listening.terminate()
-            asked += listening.stdout.read().splitlines()
+            ours = {_repository(image) for image in (carriernexus.IMAGE, carriernexus.DATABASE_IMAGE)}
+            asked += [image for image in listening.stdout.read().splitlines() if _repository(image) in ours]
 
 
 def _dumped_tables(lab) -> int:
