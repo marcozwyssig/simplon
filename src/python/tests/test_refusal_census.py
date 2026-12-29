@@ -1012,6 +1012,14 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("environments", "parse_data", "defines no environments"): DIAGNOSIS,
     ("environments", "parse_data", "backend must be"): DIAGNOSIS,
     ("environments", "parse_data", "is not a defined environment"): DIAGNOSIS,
+    # si#1419, `sites:`. Nothing stands under it, a site is no mapping or has sites itself, two entries have one name,
+    # and a default that names no environment to run in: no line could run on any of them.
+    ("environments", "_sites_of", "must be a mapping of at least one site"): DIAGNOSIS,
+    ("environments", "_sites_of", "must be a mapping of the keys it states itself"): DIAGNOSIS,
+    ("environments", "_sites_of", "has `sites:` of its own"): DIAGNOSIS,
+    ("environments", "_sites_of", "is both site"): DIAGNOSIS,
+    ("environments", "_sites_of", "is no text"): DIAGNOSIS,
+    ("environments", "parse_data", "'cd: default': {several}"): DIAGNOSIS,
     # --- manifest.py -----------------------------------------------------------------------------
     ("task", "_split_impl", "impl must be 'module:function'"): DIAGNOSIS,
     ("load", "_short_first_needs_a_short_flag_to_order", "needs a `short:` flag to put first"): DIAGNOSIS,
@@ -1104,6 +1112,14 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_ci_trigger", "`ci: trigger:` is"): DIAGNOSIS,
     # si#1058: the key beside a declared `workflows: ci:`, where it shapes nothing the kernel derives.
     ("cipipeline", "_refuse_a_trigger_nobody_derives", "shapes the derived ci.yml"): DIAGNOSIS,
+    # si#1436: `ci: take_over:` is a boolean. The string "false" is true to Python, and CI would skip work somebody asked
+    # for. `ci: after_take_over:` is `true` or left out: `false` would read as taking the catalogue's mark off.
+    ("load", "_ci_take_over", "`ci: take_over:` is"): DIAGNOSIS,
+    ("load", "_ci_after_take_over", "The key is `true` or left out"): DIAGNOSIS,
+    # si#1436: the two keys where nothing reads them, and a marked command whose maker does not run after a takeover.
+    ("cipipeline", "_refuse_a_takeover_nobody_derives", "shapes the derived ci.yml"): DIAGNOSIS,
+    ("cipipeline", "_refuse_marks_nobody_reads", "and nothing reads it"): DIAGNOSIS,
+    ("cipipeline", "_refuse_marks_that_take_from_a_skipped_job", "runs even where a run was taken over"): DIAGNOSIS,
     # si#1058: `ci: gate: synchronize:` that is no boolean. The string "false" is true to Python, so the gate would
     # run on the pushes it was written to stop.
     ("load", "_ci_gate", "`synchronize:` is `true`"): DIAGNOSIS,
@@ -1408,7 +1424,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("treeform", "check_no_pre_si344_form", "which si#344 deleted"): DIAGNOSIS,
     ("treeform", "check_no_pre_si344_form", "at the top level; since si#344"): DIAGNOSIS,
     ("treeform", "check_no_pre_si344_form", "with the documentation site's keys"): DIAGNOSIS,
-    ("treeform", "check_no_pre_si344_form", "The deployment location stands under"): DIAGNOSIS,
+    ("treeform", "check_no_pre_si344_form", "declares a top-level `site:`. The sites"): DIAGNOSIS,
+    # si#1419. A key nothing ever read, so the product that wrote it has no site.
+    ("treeform", "check_no_pre_si344_form", "declares `cd: site:`, which is gone"): DIAGNOSIS,
     ("treeform", "check_no_pre_si344_form", "declares `images:`, which si#344 folded"): DIAGNOSIS,
     ("treeform", "check_no_pre_si344_form", "which si#344 renamed `path:`"): DIAGNOSIS,
     ("treeform", "check_no_pre_si344_form", "declares no `kind:`; since si#344"): DIAGNOSIS,

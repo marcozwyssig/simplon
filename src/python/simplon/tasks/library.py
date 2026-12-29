@@ -103,6 +103,7 @@ def build(library: str = "", environments: list[str] | None = None, describe: li
         if near is not None:
             content[(beside[near] / (ctx.root / name).relative_to(near)).as_posix()] = path.read_bytes()
     _starts(content, ctx.name)
+    _say_what_fell_away(packed, data)
     for name in content:
         log.info(f"packed: {name.removeprefix(f'{lib.PACKAGE}/')}")
     plain = [name for name, role in roles.items() if role != secrets.SECRET]
@@ -117,6 +118,13 @@ def build(library: str = "", environments: list[str] | None = None, describe: li
     (folder / lib.NOTE).write_text("".join(f"{key}={value}\n" for key, value in note.items()), encoding="utf-8")
     log.ok(f"packed {wheel.name} for {', '.join(packed['cd']['environments'])}, run by simplon {simplon}")
     return 0
+
+
+def _say_what_fell_away(packed: Mapping[str, Any], data: Mapping[str, Any]) -> None:
+    """si#1419: a library holds no `sites:`, so a run from it cannot say what a site lost, and whoever packs it can change it."""
+    for name in packed["cd"]["environments"]:
+        if lost := environments.said_to_fall_away(name, data):
+            print(f"warning: {lost}", file=sys.stderr)
 
 
 def _loads(name: str, packed: Mapping[str, Any]) -> None:

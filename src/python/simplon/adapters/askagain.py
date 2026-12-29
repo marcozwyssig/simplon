@@ -1,4 +1,4 @@
-"""A question to a registry, asked again when no answer came (si#1434).
+"""A question to a server, asked again when no answer came (si#1434; a download, si#1444).
 
 A release reads its registry at the end of a long job, and one lost connection ended it: a dry run stopped after 13 s, and five minutes
 later the same address answered at once. So no answer (a lost connection, a time limit) is asked again, and so are 429, 502, 503 and
@@ -43,6 +43,10 @@ class Answer(NamedTuple):
     body: bytes = b""
     #: The seconds the server asked to wait, 0 where it named none.
     retry_after: float = 0.0
+    #: What happened, where "no answer" would be wrong.
+    said: str = ""
+    #: The time was not lost, because what arrived is kept and the next attempt goes on from there.
+    kept: bool = False
 
 
 class Asked(NamedTuple):
@@ -74,16 +78,17 @@ class Patience:
         for attempt in range(1, most + 1):
             asked_at = time.monotonic()
             got = question()
-            said = f"HTTP {got.status}" if got.status else "no answer"
+            said = got.said or (f"HTTP {got.status}" if got.status else "no answer")
             self.tried = ""
             if got.status and got.status not in AGAIN:
                 break
-            self._lost += time.monotonic() - asked_at
+            if not got.kept:
+                self._lost += time.monotonic() - asked_at
             pause = min(max(PAUSES[attempt - 1], got.retry_after), LONGEST_PAUSE) if attempt < most else 0.0
             if attempt == most or self._lost + pause > MOST:
                 self.tried = f" in {attempt} attempt{'s' if attempt > 1 else ''} over {time.monotonic() - began:.0f} s"
                 break
-            log.warn(f"{said} to the question for {what}; attempt {attempt + 1} of {most} in {pause:g} s")
+            log.warn(f"{what}: {said}; attempt {attempt + 1} of {most} in {pause:g} s")
             time.sleep(pause)
             self._lost += pause
         return Asked(got.status, got.body, said + self.tried)

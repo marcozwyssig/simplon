@@ -2156,8 +2156,8 @@ def test_a_parameter_the_command_does_not_declare_is_refused(rollout_manifest):
 # self-hosted kind gets them without asking; a product that writes `runs-on:` itself gets nothing, because
 # that spelling says "the machine is mine" and the kernel has no table entry to reason from.
 
-#: A product that has PLACED the two in-job coordinates, which is what the kernel needs in order to call
-#: them by name. Placement is the product's; the kernel only asks whether it happened.
+#: A product that wrote the two in-job coordinates itself, as every product had to before the kernel placed them
+#: (si#1437; `test_runner_placement.py` holds the product that writes neither).
 _WITH_DISK_COMMANDS = """
 tasks:
   suite: { impl: "simplon.test_impls:nullary", help: "Run every test." }
@@ -2296,21 +2296,23 @@ def test_a_job_that_names_its_own_machine_gets_no_disk_steps(disk_manifest):
     assert runs == ["exec ./sample.sh test all"]
 
 
-def test_a_product_that_placed_neither_coordinate_is_told_so_in_the_generated_file(manifest):
-    # arrange: the module's ORIGINAL fixture product, which places no disk command at all. The kernel
-    # will not write a step calling a command that does not exist - that fails on the runner with the
-    # manifest looking correct - and it will not silently drop the protection either, which is this
-    # repository's hunted defect. It says so, in the file, where the reader is standing.
+def test_a_product_that_put_its_own_body_under_the_kernels_name_is_told_so_in_the_generated_file():
+    # arrange: the kernel places both commands (si#1437), and this product replaced one on purpose. The kernel will
+    # not write a step calling a command that does something else, and it will not silently drop the protection either.
+    # It says so, in the file, where the reader is standing.
+    manifest = manifest_mod.load(_WITH_DISK_COMMANDS.replace(
+        'disk-cleanup: { task: "runner:disk-cleanup" }', "disk-cleanup: { task: suite, override: true }"),
+        catalogue=catalogue_mod.load())
     text = _render(manifest, _SELF_HOSTED)
     doc = yaml.safe_load(text)
 
     # act
     runs = [s.get("run") for s in doc["jobs"]["build"]["steps"] if "run" in s and not _reaps(s)]
 
-    # assert
+    # assert: only the missing one is named
     assert runs == ["exec ./sample.sh test all"]
-    assert "runner:disk-preflight" in text
     assert "runner:disk-cleanup" in text
+    assert "runner:disk-preflight" not in text
 
 
 def test_the_note_about_the_disk_steps_says_which_machine_it_is_about(disk_manifest):
@@ -2364,15 +2366,16 @@ def test_a_github_hosted_job_gets_no_docker_probe(docker_manifest):
     assert runs == ["exec ./sample.sh test all"]
 
 
-def test_a_product_without_the_probe_keeps_its_disk_steps_and_is_told(disk_manifest):
-    # arrange / act: the probe is a separate placement, so a product that placed only the disk pair loses
-    # nothing at the kernel bump - and is told, in the file, what it is not getting
-    text = _render(disk_manifest, _SELF_HOSTED)
+def test_a_product_that_put_its_own_body_under_the_probes_name_keeps_its_disk_steps_and_is_told():
+    # arrange / act: the kernel places the probe too (si#1437), and this product replaced it on purpose
+    manifest = manifest_mod.load(_WITH_DISK_COMMANDS + "        docker-probe: { task: suite, override: true }\n",
+                                 catalogue=catalogue_mod.load())
+    text = _render(manifest, _SELF_HOSTED)
     runs = [s.get("run") for s in yaml.safe_load(text)["jobs"]["build"]["steps"] if "run" in s and not _reaps(s)]
 
     # assert
     assert runs[0] == "exec ./sample.sh support runner disk-preflight"
-    assert 'docker-preflight: { task: "runner:docker-preflight" }' in text
+    assert 'task: "runner:docker-preflight"' in text
 
 
 # --- a manifest step's params: (si#368) ------------------------------------------------------------------

@@ -92,6 +92,11 @@ class Manifest(NamedTuple):
     main_queue: str = ""
     # `ci: trigger:` (si#1058): one of `TRIGGERS`, "" when unwritten, which is `pull_request`.
     trigger: str = ""
+    # `ci: take_over:` (si#1436): whether a push to the default branch takes over a green run for the same content.
+    take_over: bool = False
+    # si#1437: whether the product placed the docker probe itself, beside the kernel's own placement. Then every job on a
+    # machine that outlives it starts with the probe; otherwise only one whose commands name an image.
+    asks_for_the_probe: bool = False
 
     def area_of(self, group: str) -> str | None:
         """`ci` or `cd` for a phase group and everything nested under it; None for `support` and its
@@ -1000,9 +1005,13 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # says nothing about groups at all - and an unconditional lock against an empty kernel tree would
     # reject every group any manifest could possibly declare, which is a rule about nothing enforced over
     # everything. The kernel's own catalogue declares all six, so every real product is locked.
+    catalogue_tasks = getattr(catalogue, "tasks", {}) or {}
+    asks_for_the_probe = (task.body_identity(runners.DOCKER_PREFLIGHT[1])
+                          in treeform.placed_bodies({"groups": tree}, product_tasks, catalogue_tasks))
+    kernel_tree = treeform.yield_shelves(kernel_tree, tree, product_tasks=product_tasks, catalogue_tasks=catalogue_tasks)
     merged = treeform.merge(kernel_tree, tree,
                             product_tasks=product_tasks,
-                            catalogue_tasks=getattr(catalogue, "tasks", {}) or {},
+                            catalogue_tasks=catalogue_tasks,
                             locked=bool(catalogue_groups))
     # The transparent level folded away (si#344): from here on `merged` holds `build`, `deploy`, ...
     # where the tree holds `ci.build`, `cd.deploy`, and every path below is the one the CLI has always
@@ -1113,7 +1122,8 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     loaded = Manifest(groups=groups, env_groups=env_groups, commands=commands, tree=tree,
                       generate=generate, areas=areas, sources=declared_sources,
                       prepare=_ci_prepare(data.get("ci"), commands), main_queue=_ci_main_queue(data.get("ci")),
-                      trigger=_ci_trigger(data.get("ci")))
+                      trigger=_ci_trigger(data.get("ci")), take_over=_ci_take_over(data.get("ci")),
+                      asks_for_the_probe=asks_for_the_probe)
     ports.check(loaded, artifactsection.declared(data),
                 getattr(catalogue, "kinds", {}) or artifactsection.REFINES,
                 _release_commands(loaded))
@@ -1312,7 +1322,8 @@ def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool
         raise ValueError(
             f"'{where}' declares `ci: gate:`, and `ci: gate:` sits on an aggregate: the gate runs its members in "
             f"a workflow of their own, so a single leaf is gated by wrapping it, `depends_on: [{where.split()[-1]}]`")
-    known = ("skip", "cadence", "platforms", "python", "timeout_minutes", "emulates", "params", "routes", "env")
+    known = ("skip", "cadence", "platforms", "python", "timeout_minutes", "emulates", "params", "routes", "env",
+             "after_take_over")
     unknown = [str(key) for key in raw if key not in known]
     if unknown:
         raise ValueError(
@@ -1407,7 +1418,8 @@ def _ci_variant(spec: "_CommandSpecModel", where: str) -> CiVariant:
             f"`ci: env:`, or drop `ci: routes:` to run on that one route")
     return CiVariant(cadence=_ci_cadence(raw.get("cadence"), where), platforms=platforms, python=python,
                      timeout_minutes=_ci_timeout(raw.get("timeout_minutes"), where), emulates=emulates,
-                     params=_ci_params(raw.get("params"), where), routes=routes, env=env)
+                     params=_ci_params(raw.get("params"), where), routes=routes, env=env,
+                     after_take_over=_ci_after_take_over(raw.get("after_take_over"), where))
 
 
 def _ci_release(spec: "_CommandSpecModel", where: str) -> CiRelease:
@@ -1645,6 +1657,31 @@ def _ci_trigger(section: object) -> str:
             f"request's events and a push to the default branch start ci.yml, the default) or `{TRIGGER_PUSH}` (a "
             f"push to any branch starts it, and no pull request event does)")
     return value
+
+
+def _ci_take_over(section: object) -> bool:
+    """si#1436: `ci: take_over:`, False when unwritten. A DIAGNOSIS: a quoted "false" is true to Python, and CI would then
+    skip the work somebody asked it to do."""
+    value = section.get("take_over") if isinstance(section, Mapping) else None
+    if value is None:
+        return False
+    if not isinstance(value, bool):
+        raise ValueError(
+            f"`ci: take_over: {json.dumps(value, default=str)}` - `ci: take_over:` is `true` (a push to the default branch "
+            f"takes over a green run of ci.yml for the same content instead of running its jobs again) or `false` (every "
+            f"push runs them, the default)")
+    return value
+
+
+def _ci_after_take_over(value: object, where: str) -> bool | None:
+    """si#1436: `ci: after_take_over:`, `true` or unwritten. A DIAGNOSIS: `false` would read as a way to take the mark off a
+    task the catalogue marks (`artifactschema.READS_HISTORY`), and nothing does that."""
+    if value is None or value is True:
+        return value
+    raise ValueError(
+        f"'{where}' declares `ci: after_take_over: {json.dumps(value, default=str)}`. The key is `true` or left out: it says "
+        f"that the command reads more than the content of the commit, so ci.yml runs it even where `ci: take_over:` took over "
+        f"another run")
 
 
 def _ci_prepare(section: object, commands: Mapping[str, Mapping[str, Command]]) -> tuple[str, ...]:

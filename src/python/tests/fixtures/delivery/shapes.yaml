@@ -7,6 +7,7 @@ product: shapes  # the name
 # above ci
 ci:
   main_queue: single
+  take_over: true
   prepare: ["support ready"]   # by its path
   build:
     # above commands
@@ -30,7 +31,7 @@ ci:
         keep_awake: false
   test:
     commands:
-      unit: { task: "test:gate", with: { name: unit }, help: "Unit tests." }
+      unit: { task: "test:gate", with: { name: unit }, help: "Unit tests.", ci: { after_take_over: true } }
       pack: { task: check, help: "Check the pack.", consumes: { directory: dist } }
       every:
         help: "Every test."
@@ -40,6 +41,29 @@ ci:
           # above an element
           - test pack   # behind an element
         stop_on_failure: true
+cd:
+  default: dev
+  environments:
+    dev: { backend: local }
+    # the common half of the sites
+    prod:
+      backend: portainer
+      stack: shapes
+      required: [NAME, PASSWORD]
+      secret: [PASSWORD]
+      sites:
+        a: { carrier: box-a }
+        # two that are called like a key of the environment
+        proxy: { carrier: box-b, stack: shapes-proxy }
+        container: {}
+        # another version
+        b-2:
+          carrier: box-b
+          deploys: v1.3.0   # stays behind
+          required: [NAME, PASSWORD, REGION]
+          proxy: { host: b.example.org, port: 8081 }
+          directories: [{ path: /srv/b, owner: "1000" }]
+        "on": {}
 support:
   commands:
     ready: { task: ready, help: 'Get ready: "now".' }

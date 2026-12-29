@@ -179,6 +179,12 @@ the better shape. Typing `test all` here gets you the suite, the type gate and
 the notes check in one go, and each leaf is still a command of its own when you
 want just that one.
 
+`test suite` runs its tests side by side, in as many processes as the machine has
+free cores and memory for, four at most, and says how many. `SIMPLON_MAX_PARALLEL=1` runs them
+one after another in one process, and a larger number is taken as it is. A file
+stays in one process, and any two files may run at the same moment; what a test
+must see to for that is said in `src/python/tests/conftest.py`.
+
 The type gate is the
 kernel's own `test:typecheck-python`, placed on itself: what it covers and what
 it excuses is stated in `mypy.ini`, and it pins the language level to the

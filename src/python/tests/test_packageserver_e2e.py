@@ -133,6 +133,12 @@ def _without_server(tool: str, *argv: str, **env: str) -> int:
         return _run(tool, *argv, **env)
 
 
+def _loaded(fill, tool: str, *argv: str, **env: str) -> bool:
+    """Whether `fill` (`_run` or `_without_server`) loaded what a test only needs to begin with. Asked a second time, because the internet may
+    not answer once, and that is not what the test is about. What a test measures is run once."""
+    return any(fill(tool, *argv, **env) == 0 for _ in range(2))
+
+
 # --- npm --------------------------------------------------------------------------------------------------------
 
 LOCK = {"name": "demo", "version": "1.0.0", "lockfileVersion": 3, "requires": True, "packages": {
@@ -184,7 +190,8 @@ def test_npm_ci_stops_at_a_wrong_byte(lab, capfd):
 def test_npm_ci_finds_offline_what_either_loaded(lab, filled_by_the_server):
     # arrange
     _npm(lab.root)
-    assert (_run if filled_by_the_server else _without_server)(NODE, "npm", "ci", "--no-audit", **TRUST) == 0
+    fill = _run if filled_by_the_server else _without_server
+    assert _loaded(fill, NODE, "npm", "ci", "--no-audit", **TRUST)
     assert bool(_asked(lab)) is filled_by_the_server
 
     # act / assert
@@ -309,7 +316,7 @@ def test_maven_finds_offline_what_either_loaded(lab, filled_by_the_server, line,
     _java_trusts(lab, MAVEN)
     (lab.root / "pom.xml").write_text(POM)
     kept = {"MAVEN_OPTS": f"{STORE} -Dmaven.repo.local=/work/build/m2"}
-    assert (_run if filled_by_the_server else _without_server)(MAVEN, "mvn", "-B", "validate", **kept) == 0
+    assert _loaded(_run if filled_by_the_server else _without_server, MAVEN, "mvn", "-B", "validate", **kept)
     assert bool(_asked(lab)) is filled_by_the_server
 
     # act / assert
@@ -394,7 +401,7 @@ def test_gradle_finds_offline_what_either_loaded(lab, filled_by_the_server, name
                          "dependencyResolutionManagement { repositories { mavenCentral() } }\n" + SETTINGS
             if named_in_the_settings else SETTINGS)
     load = ["gradle", "-q", "--no-daemon", "load"]
-    assert (_run if filled_by_the_server else _without_server)(GRADLE, *load, **KEPT) == 0
+    assert _loaded(_run if filled_by_the_server else _without_server, GRADLE, *load, **KEPT)
     assert bool(_asked(lab)) is filled_by_the_server
 
     # act: as a line of its own, in a shell, without a network, and on a machine that names no server
@@ -411,7 +418,7 @@ def test_gradle_finds_offline_what_the_server_gave_when_only_its_cache_was_kept(
     _java_trusts(lab, GRADLE)
     _gradle(lab, PLUGIN)
     load = ["gradle", "-q", "--no-daemon", "load"]
-    assert _run(GRADLE, *load, **KEPT) == 0
+    assert _loaded(_run, GRADLE, *load, **KEPT)
     [script] = (lab.root / "build" / "g" / "init.d").iterdir()
     script.unlink()
 
@@ -424,7 +431,7 @@ def test_gradle_stops_at_a_wrong_byte_when_the_product_keeps_sums(lab, capfd):
     _java_trusts(lab, GRADLE)
     _gradle(lab, PLUGIN)
     home = {"GRADLE_OPTS": STORE, "GRADLE_USER_HOME": "/tmp/g"}
-    assert _without_server(GRADLE, "gradle", "-q", "--no-daemon", "--write-verification-metadata", "sha256", "load", **home) == 0
+    assert _loaded(_without_server, GRADLE, "gradle", "-q", "--no-daemon", "--write-verification-metadata", "sha256", "load", **home)
     lab.mode.write_text("spoil")
 
     # act

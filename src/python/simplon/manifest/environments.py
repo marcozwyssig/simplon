@@ -671,11 +671,117 @@ def matrix_section(document: Mapping) -> dict:
     A top-level `default:`/`environments:` is NOT read: since the si#344 cut the loader refuses it by
     name (`treeform.check_no_pre_si344_form`), so a reader that fell back to it would be reading a key no
     loadable manifest carries.
+
+    AN ENVIRONMENT WITH `sites:` STANDS HERE AS ITS SITES (si#1419): each is an environment `<environment>-<site>` with
+    the environment's keys, and a key it states itself stands instead, as a whole. So no reader knows sites, and what a
+    site is called in a record, a route or a workflow is what an environment of that name was always called.
     """
     cd = document.get("cd") if isinstance(document, Mapping) else None
     if not isinstance(cd, Mapping):
         return {"default": None, "environments": None}
-    return {"default": cd.get("default"), "environments": cd.get("environments")}
+    return {"default": cd.get("default"), "environments": _unfolded(cd.get("environments"))}
+
+
+def _unfolded(declared):
+    """The declared environments with each site in place of the environment that holds it; without one, `declared` itself."""
+    held = _sites_of(declared)
+    if not held:
+        return declared
+    unfolded: dict[object, object] = {}
+    for name, spec in declared.items():
+        if str(name) not in held:
+            unfolded[name] = spec
+            continue
+        common = {key: value for key, value in spec.items() if key != "sites"}
+        unfolded.update({full: {**common, **own} for full, own in held[str(name)].items()})
+    return unfolded
+
+
+def sites(document: Mapping) -> dict[str, dict[str, Mapping]]:
+    """Per environment with `sites:` (si#1419) the full name of each site and the keys it states itself."""
+    cd = document.get("cd") if isinstance(document, Mapping) else None
+    return _sites_of(cd.get("environments")) if isinstance(cd, Mapping) else {}
+
+
+def _sites_of(declared) -> dict[str, dict[str, Mapping]]:
+    """`sites` of the declared environments. Refuses `sites:` that say nothing or two things."""
+    if not isinstance(declared, Mapping):
+        return {}
+    names = {str(name) for name in declared}
+    found: dict[str, dict[str, Mapping]] = {}
+    for name, spec in declared.items():
+        # `in`, not `get`: `environment_keys` records what is asked for, and a site would then take `sites` too
+        if not isinstance(spec, Mapping) or "sites" not in spec:
+            continue
+        held = spec["sites"]
+        if not isinstance(held, Mapping) or not held:
+            raise ValueError(f"environment '{name}': `sites:` must be a mapping of at least one site, such as "
+                             f"`sites: {{ a: {{ carrier: box }} }}`, not {held!r}. Strike it when there is none")
+        for word in (name, *held):
+            if not isinstance(word, str):
+                raise ValueError(f"environment '{name}': the name {word!r} of a site or of the environment is no text (YAML reads a bare "
+                                 f"`no`, `010` or `1.10` as another type); quote it")
+        found[name] = {}
+        for site, own in held.items():
+            own = {} if own is None else own
+            if not isinstance(own, Mapping):
+                raise ValueError(f"environment '{name}': site '{site}' must be a mapping of the keys it states itself, not {own!r}")
+            if "sites" in own:
+                raise ValueError(f"environment '{name}': site '{site}' has `sites:` of its own, and a site has none")
+            full = f"{name}-{site}"
+            if full in names:
+                raise ValueError(f"'{full}' is both site '{site}' of environment '{name}' and another environment or site. "
+                                 f"Rename one of them")
+            names.add(full)
+            found[name][full] = own
+    return found
+
+
+def fell_away(document: Mapping) -> dict[str, tuple[str, ...]]:
+    """Per site what protected it at its environment and no longer does, because a key it states replaces the whole
+    value (si#1419): a value sent as a secret that is now a plain one, and of its name the login, the networks and HTTPS."""
+    declared, unfolded = document["cd"]["environments"] if sites(document) else {}, matrix_section(document)["environments"]
+    found: dict[str, tuple[str, ...]] = {}
+    for environment, held in sites(document).items():
+        common = declared[environment]
+        for full in held:
+            spec = unfolded[full]
+            sent = _listed(spec, "required") + _listed(spec, "optional")
+            plain = [one for one in _listed(common, "secret") if one in sent and one not in _listed(spec, "secret")]
+            said = [f"no longer secret: {', '.join(plain)}"] if plain else []
+            before, now = _protects(common), _protects(spec)
+            if spec.get("proxy"):       # without a name there is nothing to protect
+                said += [f"without the {what} of {environment}" for what in before if what not in now]
+            if said:
+                found[full] = tuple(said)
+    return found
+
+
+def said_to_fall_away(name: str, document: Mapping) -> str:
+    """`fell_away` of one environment as a sentence, or "" where nothing did."""
+    said = fell_away(document).get(name)
+    return f"{name} states a key itself, and so it is {' and '.join(said)}" if said else ""
+
+
+def _listed(spec: Mapping, key: str) -> list[str]:
+    """The names of a list as `_names` reads them; what is no list is refused there, not here."""
+    value = spec.get(key)
+    return [str(one).strip() for one in value] if isinstance(value, list) else []
+
+
+def _protects(spec: Mapping) -> list[str]:
+    """What stands before the name of an environment."""
+    proxy = spec.get("proxy")
+    if not isinstance(proxy, Mapping):
+        return []
+    held = {"login": proxy.get("login"), "networks": proxy.get("networks"), "HTTPS": proxy.get("https") or proxy.get("https_port")}
+    return [what for what, value in held.items() if value]
+
+
+def one_of_its_sites(name: str, document: Mapping) -> str:
+    """Why nothing runs in `name`, an environment with sites, or "" when it has none (si#1419)."""
+    held = sites(document).get(name)
+    return f"environment '{name}' has sites, and a command runs on one of them: {', '.join(held)}" if held else ""
 
 
 def declared_backends(data: "Mapping[str, object]") -> tuple[str, ...]:
@@ -724,15 +830,19 @@ def parse_data(data: Mapping[str, object],
     declared = matrix["environments"] or {}
     if not isinstance(declared, Mapping):
         raise ValueError("'cd: environments' must be a mapping of environment name -> descriptor")
+    stated = {full: (name, own) for name, held in sites(data).items() for full, own in held.items()}
     for name, spec in declared.items():
         spec = spec if isinstance(spec, Mapping) else {}
         # the probe `environment_keys` runs is the one spec not held to the list it is deriving
         taken = () if isinstance(spec, _Reads) else environment_keys()
         unknown = [] if not taken else sorted(str(k) for k in spec if str(k) not in taken)
         if unknown:
+            environment, own = stated.get(name, (name, {}))
+            common = [key for key in unknown if key not in {str(one) for one in own}]     # of the environment, where no site has to look for it
+            where, wrong = (environment, common) if common else (name, unknown)
             raise ValueError(
-                f"environment '{name}': does not take {', '.join(unknown)} - an environment takes "
-                f"{', '.join(taken)}. A key that was ignored would deploy without what it meant")
+                f"environment '{where}': does not take {', '.join(wrong)} - an environment takes "
+                f"{', '.join(taken)}{', and `sites:`' if common else ''}. A key that was ignored would deploy without what it meant")
         backend = str(spec.get("backend", "")).strip()
         if backend not in valid:
             allowed = " or ".join(f"'{b}'" for b in valid)
@@ -833,6 +943,8 @@ def parse_data(data: Mapping[str, object],
         raise ValueError("'cd: environments' defines no environments")
     default = str(matrix["default"] or "").strip()
     if default not in envs:
+        if several := one_of_its_sites(default, data):
+            raise ValueError(f"'cd: default': {several}")
         raise ValueError(f"'cd: default' is '{default}', which is not a defined environment")
     return Registry(envs, default)
 

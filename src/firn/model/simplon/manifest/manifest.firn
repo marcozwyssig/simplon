@@ -66,6 +66,13 @@ Product typeOf firn.core.Class extends simplon.pipeline.Keyed {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
   }
+  // `ci: take_over:` (si#1436): `true` lets a push to the default branch take over a green run of the derived ci.yml for the
+  // same content instead of running its jobs again; unwritten or `false`, every push runs them. Structure too: it stands
+  // under `ci:`, and the kernel reads no top-level `take_over`.
+  property take_over typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
   // `cd: estates:` (si#883, F9): the estates a deploy may name, beside the matrix. Structure too: it stands under
   // `cd:`, and the kernel reads no top-level `estates` (the coverage test derives that from the walk).
   property estates typeOf firn.core.Composition {

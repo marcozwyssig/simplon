@@ -57,8 +57,13 @@ against what was announced, because `HTTPResponse.read` on a truncated body retu
 nothing. And it reports differently depending on who is reading: one line repainted in a terminal, two
 lines and a rare heartbeat in a log, never a carriage return into CI.
 
+When no answer came (a lost connection, a time limit, a body that ended early), or a 429, 502, 503 or 504, it asks again up to three times,
+after 5, 15 and 30 seconds, with a line for each (si#1444). Every other answer stands: a 401, 403 or 404, a body that is not the pinned
+one, a certificate that is not trusted, a full disk. A silent server costs about three minutes. `repeat=False` asks once, for a caller that has another
+source or repeats by itself.
+
 `resume=True` (si#176) is the one thing it does not do by default. With it, a transfer that dies keeps
-what arrived under `<dest>.part` and the next call continues from there, which is what a product
+what arrived under `<dest>.part` and the next attempt or call continues from there, which is what a product
 fetching a five-gigabyte medium over a link that sometimes drops needs, and what the three small
 artefacts the kernel itself fetches do not. It resumes only what it can prove: a sidecar records the URL
 and the object version those bytes came from, the request carries `If-Range`, and anything that is not a
@@ -145,7 +150,7 @@ take.
 The line that does hold inside `simplon/tasks/` is **named versus unnamed**: a module some catalogue
 coordinate points its body at is reachable, by coordinate first and by import where a composition
 root has reason to. A module in there that **no** coordinate names is innards (`allure`, `automerge`, `binary`, `buildcopy`, `cachehandoff`, `changepr`, `cipipeline`, `dockercontainer`, `firneditor`, `gitops`,
-`handoff`, `homebrewclosure`, `librarycode`, `packageserver`, `profiles`, `proxmoxapi`, `pythonlock`, `releasecells`, `releasepipeline`, `runreport`, `surfacediff` and `uptodate` today), and nothing outside the directory imports any of them, except that the CLI imports `runreport`.
+`handoff`, `homebrewclosure`, `librarycode`, `packageserver`, `profiles`, `proxmoxapi`, `pythonlock`, `releasecells`, `releasepipeline`, `runreport`, `surfacediff`, `takeover` and `uptodate` today), and nothing outside the directory imports any of them, except that the CLI imports `runreport`.
 `runreport` makes the one test report of a run (si#1368); the CLI, `testrun`, `unittests` and `cipipeline` call it.
 `cipipeline` decides what a product's derived CI workflow contains (si#858); only `tasks.workflows`, the body of `support github workflows`, calls it.
 `dockercontainer` is the kernel's `backend: docker` (si#880); only `deploy.drivable_backends` names it.
@@ -157,6 +162,7 @@ root has reason to. A module in there that **no** coordinate names is innards (`
 `handoff` works out which artifacts cross a job boundary of a generated workflow; `workflowgen` calls it, and `buildcopy` asks it which paths cover what a job runs.
 `packageserver` leads npm, Maven, Gradle and NuGet to the network's package server (si#1054); `toolchain` and `image` call it.
 `cachehandoff` writes the steps that hand a file on through the Actions cache (si#1389); `workflowgen`, `cipipeline` and `releasepipeline` call it.
+`takeover` holds what lets a push take over a green run for the same content (si#1436); `cipipeline` and `workflowgen` call it.
 `changepr` brings a change in through a pull request (si#1190); `pinpr`, the body of `release:pin-pr`, and `mavenpin`, the body of `vcs:maven-pin`, call it.
 `buildcopy` gives a container build a throwaway copy of the product tree in a job that can publish, and brings its declared output back (si#1311); the bodies that start such a build call it, and `workflowgen` for the rule that goes with it.
 `uptodate` says what a `toolchain:run` command need not do again and what has to be there first (si#672); only `toolchain` calls it.
@@ -219,7 +225,7 @@ no product manifest, command or import is affected either way.
 
 Short enough to state, and the half you most need, because everything else is yours:
 
-`adapters.askagain` · `adapters.brew` · `adapters.carriernexus` · `adapters.carrierproxy` · `adapters.diskguard` · `adapters.firnrelease` · `adapters.gh` · `adapters.github` · `adapters.hostinstall` · `adapters.library` · `adapters.modelstart` · `adapters.nexusapi` · `adapters.nexusclient` · `adapters.nodetool` · `adapters.openvsx` · `adapters.oras` · `adapters.pins` · `adapters.pypi` · `adapters.repofile` · `adapters.systempackages` · `adapters.treearchive` · `adapters.uvtool` · `cli.bootstrap` · `cli.library` · `cli.placeholder` · `cli.product` ·
+`adapters.askagain` · `adapters.brew` · `adapters.carriernexus` · `adapters.carrierproxy` · `adapters.diskguard` · `adapters.firnrelease` · `adapters.gh` · `adapters.github` · `adapters.hostinstall` · `adapters.library` · `adapters.modelstart` · `adapters.nexusapi` · `adapters.nexusclient` · `adapters.nodetool` · `adapters.openvsx` · `adapters.oras` · `adapters.pins` · `adapters.pypi` · `adapters.repofile` · `adapters.systempackages` · `adapters.tempclean` · `adapters.treearchive` · `adapters.uvtool` · `cli.bootstrap` · `cli.library` · `cli.placeholder` · `cli.product` ·
 `manifest.catalogue` · `manifest.clitaxonomy` · `manifest.deliverymodel` · `manifest.handoffs` · `manifest.launcherenv` · `manifest.manifestmodel` · `manifest.merge` · `manifest.modelfiles` · `manifest.modelschema` · `manifest.ports` · `manifest.runners` · `manifest.signatures` · `manifest.sources` · `manifest.starter` · `manifest.taskkeys` · `manifest.vsixregistry` · `manifest.yamlkeys` · `manifest.yamllines` ·
 `model.automerge` · `model.layouttemplate` · `model.workflowschema` · `kernel.limits` · `kernel.moved` · `kernel.provenance` ·
 `kernel.runhost` · `kernel.secrets` · `kernel.steplog` · `test_impls` · `ui.clipboard`

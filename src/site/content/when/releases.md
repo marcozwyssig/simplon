@@ -23,6 +23,50 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.98.0
+
+This is M4.7.
+
+**What a product has to do:** write the generated files again (`support github workflows`, and `support completion` where the file is
+committed), and nothing else but for three cases:
+
+- A product whose `support runner` has a command `disk-preflight`, `disk-cleanup` or `docker-probe` that is not the kernel's is refused with the
+  way out (si#1437): give it another name, or write `override: true` beside it.
+  A command of yours called `disk-cleanup`, `disk-preflight` or `docker-probe` in another group stays, but a bare `depends_on: [disk-cleanup]`
+  no longer says which one is meant and is refused: write it with its group, `depends_on: ["support disk-cleanup"]`.
+- `cd: site:` is refused (si#1419). Nothing ever read it: strike it, or write the sites under the environment's `sites:`.
+- A product with a firn model that has a website among its artifacts runs `firn fmt` once: `typeOf simplon.vocabulary.Site` is now
+  written `typeOf Site`. The old spelling still builds, but the check of the form is red until then. A model
+  that has a `simplon.pipeline.Site` or a deployment's `site` written by hand takes it out: both are gone, and nothing read them.
+
+**What a product can use now:**
+
+- **An environment may have several sites** (si#1419): `sites:` under it says what differs per place, and the rest is written once. Each
+  site is an environment of its own, such as `prod-a`, and `prod` alone is refused with the list
+  ([how, and the steps of the move](../../how/manifest/#an-environment-with-several-sites)). A stack that was deployed as `prod-a` before is still
+  updated by the same command. `support environments` says which keys a site states itself,
+  and which protection of its environment it lost by that.
+- **Every generated workflow cleans up its machine** (si#1437), and the product writes nothing for it. A job on a machine that outlives it
+  starts by looking at docker's disk, the temporary directory and the workspace, and ends by giving back what nobody touched for a day
+  ([what goes and what stays](../../how/ci-hosts/#the-two-halves-that-run-inside-a-job)). Until now it did so only when the product had placed
+  two commands, and it freed one build cache. A disk with less than 15 % of its files (inodes) free now stops the job early, as one without
+  space does. Where a command of the job names an image, the job also starts by asking whether docker can run a container. Run `support github workflows` after the new pin and commit what it writes.
+- **A push to the default branch need not run again what already ran green** (si#1436): with `ci: take_over: true` it takes over a green
+  run of ci.yml for exactly the same content, not older than 24 hours, and names it with its link. It is off until you write it. Only runs
+  started by a push or by hand count, not a pull request's, so it helps a product with `ci: trigger: push`. What reads the history or
+  the tags runs on every push all the same. A CI command of yours that does something on the default branch, such as publishing an
+  `edge` image, does not run after a takeover: mark it with `ci: { after_take_over: true }` or leave the switch off ([what counts, and what a takeover does not cover](../../how/manifest/#a-product-with-no-workflows-ci)).
+  Simplon itself leaves it off: its pull requests are tested by pull request runs.
+- **A download no longer ends at the first lost connection** (si#1444). Whatever simplon loads (oras, Node, uv, the docker CLI, firn's editor, a file
+  `build:fetch` names) is asked for again up to three times when no answer came, with a line for each. A wrong checksum, a 404 or a full disk
+  ends it at once, as before, and a file with `mirrors:` still gets to the next one after one attempt. A product that calls `fetch.download`
+  and repeats by itself passes `repeat=False` ([how it asks](../../with-what/surface/)).
+
+**Also in this release:** the kernel pins its own 0.97.0 image (#1442), its own test suite runs in several processes side by side
+(si#1435), and a fault between Portainer and Docker is named with its reason instead of "Unable to proxy the request" alone (si#1444).
+Stopping, starting or removing a stack through Portainer waits up to ten minutes for the answer, which comes when its containers have stopped or
+started; it said "Portainer unreachable" after 30 seconds before, while Portainer went on with the work (si#1444).
+
 ## 0.97.0
 
 This is M4.5 (work across repositories).

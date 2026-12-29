@@ -193,6 +193,9 @@ adapters typeOf simplon.architecture.Component {
   module m_adapters_checksum typeOf simplon.architecture.Module {
     path = "adapters.checksum"
   }
+  module m_adapters_tempclean typeOf simplon.architecture.Module {
+    path = "adapters.tempclean"
+  }
   module m_adapters_treearchive typeOf simplon.architecture.Module {
     path = "adapters.treearchive"
   }
@@ -597,6 +600,9 @@ tasks typeOf simplon.architecture.Component {
   }
   module m_tasks_surfacediff typeOf simplon.architecture.Module {
     path = "tasks.surfacediff"
+  }
+  module m_tasks_takeover typeOf simplon.architecture.Module {
+    path = "tasks.takeover"
   }
   module m_tasks_stalebranch typeOf simplon.architecture.Module {
     path = "tasks.stalebranch"

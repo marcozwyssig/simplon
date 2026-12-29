@@ -174,13 +174,11 @@ class _Export:
             raise ModelExportError(f"{area}: is not a mapping, and the model has only groups to put there")
         if area == "support":
             return [("support", node, ("support",))]
-        beside = {"ci": ("main_queue", "trigger", "prepare"), "cd": ("default", "environments", "estates")}[area]
+        beside = {"ci": ("main_queue", "trigger", "take_over", "prepare"), "cd": ("default", "environments", "estates")}[area]
         found: list[tuple[str, Mapping, Path]] = []
         for name, group in node.items():
             if name in beside:
                 continue
-            if name == "site":
-                raise ModelExportError("cd.site: the model has no place for a site in the manifest")
             if not isinstance(group, Mapping):
                 raise ModelExportError(f"{area}.{name}: is neither a group nor a key the model knows below `{area}:`")
             found.append((name, group, (area, name)))
@@ -483,7 +481,8 @@ class _Export:
     def beside(self, area: str, node: Mapping) -> list[_Item]:
         """What stands under `ci:` and `cd:` beside the groups, each a property of the Product."""
         text = "firn.core.StringLiteral"
-        shapes = {"ci": (Field("main_queue", "main_queue", "text", text), Field("trigger", "trigger", "text", text)),
+        shapes = {"ci": (Field("main_queue", "main_queue", "text", text), Field("trigger", "trigger", "text", text),
+                         Field("take_over", "take_over", "flag", "firn.core.BooleanLiteral")),
                   "cd": (Field("default", "default", "text", text),
                          Field("environments", "environments", "map", "simplon.pipeline.Environment"),
                          Field("estates", "estates", "one", "simplon.manifest.Estates")),

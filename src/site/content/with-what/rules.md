@@ -71,9 +71,18 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 734 | nothing - the declaration had no working meaning |
+| diagnosis | 746 | nothing - the declaration had no working meaning |
 | expression rule | 107 | something it could otherwise have said |
-| **all load-time refusals** | **841** | |
+| **all load-time refusals** | **853** | |
+
+si#1436 added five diagnoses around `ci: take_over:`. The switch is a boolean, since a quoted `"false"` would switch it on; a command's
+`ci: after_take_over:` is `true` or left out; each is refused where nothing reads it; and so is a command that runs after a takeover
+and takes a file from one that does not.
+
+si#1419 added seven diagnoses around the `sites:` of an environment: nothing under it, a site that is no mapping, sites in a site, a name
+that two entries have, a name YAML reads as a number or a flag, a `default:` that names an environment with sites, and the key `cd: site:`, which nothing read. That `myctl prod`
+is refused when `prod` has one site only is a rule of the command line and not of the manifest, so it is not counted here: a script that
+says `prod` would break on the day the second site comes.
 
 si#1190 added one expression rule: a command that opens pull requests runs on a `cadence:` and nowhere else in CI. `ci.yml` and a gate run
 the code of a pull request, and what that opened would come from code nobody merged; a `ci: prepare:` command runs in every job.
@@ -777,8 +786,8 @@ being talked about? The second one is the one that keeps going missing.
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
 rule is asked what it was actually handed. The catalogue holds **127** coordinates and its own tree places
-**20** of them; those 20 are the platform's half - in the merged tree because the catalogue put them there,
-not because this product asked - and all 20 reach every rule the table calls *held to it too*. Exactly two
+**23** of them; those 23 are the platform's half - in the merged tree because the catalogue put them there,
+not because this product asked - and all 23 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown
 the catalogue until si#85, for the rewrite it no longer prints) and the one that enforces which groups
 exist, and every rule in both is a seam statement. A rule labelled *held to it too* that was handed only the product's

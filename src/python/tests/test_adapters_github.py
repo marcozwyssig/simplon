@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import hashlib
-import socket
 
 import pytest
 from github import GithubException
 
+import freeport
 import githubstandin
 from simplon.adapters import github
 
@@ -117,9 +117,7 @@ def test_a_500_on_the_tag_lookup_is_unanswered_and_asked_once(standin):
 
 def test_a_refused_connection_is_unanswered(monkeypatch):
     # arrange: a port nothing listens on
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    port = freeport.free()
     monkeypatch.setenv("GITHUB_TOKEN", "t")
     monkeypatch.setenv("GITHUB_REPOSITORY", githubstandin.REPO)
     monkeypatch.setenv("GITHUB_API_URL", f"http://127.0.0.1:{port}")
@@ -362,9 +360,7 @@ def test_a_package_answer_without_a_visibility_is_unanswered(standin, body):
 def test_an_unreachable_api_is_unanswered_for_a_package(monkeypatch):
     # arrange: a port nothing listens on
     monkeypatch.setenv("GITHUB_TOKEN", "t")
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    port = freeport.free()
 
     # act / assert
     with pytest.raises(github.Unanswered, match="could not reach"):

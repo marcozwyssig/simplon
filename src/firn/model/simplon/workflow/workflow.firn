@@ -382,6 +382,33 @@ GateLabel typeOf firn.core.Class extends firn.core.NamedResource {
   }
 }
 
+// What the job that may take over a green run for the same content is given (si#1436): the jobs of this file such a run must
+// have run, all of them green, and whether the run left a test report to copy.
+TakeOver typeOf firn.core.Class extends firn.core.NamedResource {
+  property planned typeOf firn.core.Composition {
+    range = simplon.workflow.PlannedJob
+    subjectCardinality = 1..N
+    objectCardinality = 0..1
+  }
+  property reported typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+}
+
+// One job a run taken over must have run (si#1436): its key, and for a matrix job the names of its cells, each a job of
+// its own to GitHub, named `<key> (<cell>)`.
+PlannedJob typeOf firn.core.Class extends firn.core.NamedResource {
+  property job_key typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property cells typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+}
+
 // One GitHub job: a machine, its steps in order, the jobs it needs, its cells, its condition and its time limit
 // (si#720's default when absent).
 Job typeOf firn.core.Class extends firn.core.NamedResource {
@@ -435,6 +462,18 @@ Job typeOf firn.core.Class extends firn.core.NamedResource {
     range = simplon.workflow.Merge
     subjectCardinality = 0..1
     objectCardinality = 0..1
+  }
+  // The job that looks for a run to take over (si#1436) carries it; no other job does.
+  property take_over typeOf firn.core.Composition {
+    range = simplon.workflow.TakeOver
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+  }
+  // si#1436: what the job does where another run was taken over: `skipped` (that run did its work) or `only` (it runs then
+  // and not otherwise). Unset, the job knows of no takeover. A string, not an enum, for `Trigger.event`'s reason.
+  property on_takeover typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
   }
   // The job's own `concurrency:` group, queued and never cancelling a run in progress. Job-level, so only a run whose
   // job passes its `if:` takes it (si#874: a workflow-level group is taken before the `if:`, so a run that does

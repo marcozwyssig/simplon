@@ -140,14 +140,15 @@ def elide_transparent(tree: dict) -> tuple[dict, dict[str, str]]:
 AREAS = ("ci", "cd", "support")
 
 #: Keys under `cd:` that are product DATA rather than groups: the environment matrix (`default`,
-#: `environments`, read by `simplon.manifest.environments`), the estates it is deployed to (`estates`, read by
-#: `simplon.adapters.estates`, si#883) and the location axis (`site`, reserved, si#344).
-CD_DATA_KEYS = ("default", "environments", "estates", "site")
+#: `environments`, read by `simplon.manifest.environments`) and the estates it is deployed to (`estates`, read by
+#: `simplon.adapters.estates`, si#883).
+CD_DATA_KEYS = ("default", "environments", "estates")
 
 #: Keys under `ci:` that are product DATA rather than groups (si#992): `prepare`, the commands every derived job
 #: runs before its leaves, `main_queue` (si#1075), what the derived ci.yml does with waiting default-branch push
-#: runs, and `trigger` (si#1058), the events that start it, all read by `simplon.manifest.load`.
-CI_DATA_KEYS = ("prepare", "main_queue", "trigger")
+#: runs, `trigger` (si#1058), the events that start it, and `take_over` (si#1436), whether a push to the default branch may
+#: take over a green run for the same content, all read by `simplon.manifest.load`.
+CI_DATA_KEYS = ("prepare", "main_queue", "trigger", "take_over")
 
 #: The data keys of each area, by area.
 DATA_KEYS = {"ci": CI_DATA_KEYS, "cd": CD_DATA_KEYS}
@@ -966,7 +967,7 @@ _MIGRATE = (
     f"{IMAGE_PLACEHOLDER} {MIGRATE_COMMAND} {{name}}")
 
 #: The keys that make a top-level `site:` the DOCUMENTATION site (now `website:`) rather than the
-#: deployment location, which si#344 reserved under `cd:`.
+#: site of an environment, which stands in it under `sites:` (si#1419).
 DOCS_SITE_KEYS = ("image", "base_url", "theme", "source", "output")
 
 
@@ -1074,6 +1075,11 @@ def check_no_pre_si344_form(data: dict, manifest_path: str | None) -> None:
             raise ValueError(
                 f"{name} declares `{key}:` at the top level; since si#344 it stands under `cd:`, beside "
                 f"the commands that take an environment.\n{how}")
+    cd = data.get("cd")
+    if isinstance(cd, dict) and "site" in cd:
+        raise ValueError(
+            f"{name} declares `cd: site:`, which is gone (si#1419) and which nothing ever read. The sites of an environment "
+            f"stand in it, under `sites:`: `cd: environments: prod: sites:`")
     # si#344 B2 (cut 2): `images:` folded into `artifacts:`, `source:` renamed `path:`, a `kind:` on every
     # entry. Each would otherwise reach `artifactsection.check` as "an unknown kind" or be ignored outright,
     # which names a symptom; this names the form and the command that rewrites it.
@@ -1108,10 +1114,10 @@ def check_no_pre_si344_form(data: dict, manifest_path: str | None) -> None:
         if isinstance(site, dict) and any(k in site for k in DOCS_SITE_KEYS):
             raise ValueError(
                 f"{name} declares a top-level `site:` with the documentation site's keys; since si#344 "
-                f"that section is `website:`, and `site:` is the deployment location under `cd:`.\n{how}")
+                f"that section is `website:`.\n{how}")
         raise ValueError(
-            f"{name} declares a top-level `site:`. The deployment location stands under `cd: site:` "
-            f"(si#344), and the documentation site is `website:` - move it to whichever it is")
+            f"{name} declares a top-level `site:`. The sites of an environment stand in it, under `sites:` "
+            f"(`cd: environments: prod: sites:`), and the documentation site is `website:` - move it to whichever it is")
 
 
 # --- a declared task nobody places is a task on OFFER (si#53) -----------------------------------------
@@ -1212,6 +1218,60 @@ def namespace_shelves(tree: dict) -> dict[str, str]:
 
     walk(elide_transparent(tree or {})[0], "")
     return {namespace: path for namespace, path in NAMESPACE_SHELVES.items() if path in declared}
+
+
+def placed_bodies(node: object, product_tasks: dict, catalogue_tasks: dict) -> "set[str]":
+    """The bodies the commands of a tree node and its subgroups run, as the node itself writes them."""
+    if not isinstance(node, dict):
+        return set()
+    found: set[str] = set()
+    commands, groups = node.get("commands"), node.get("groups")
+    for spec in (commands.values() if isinstance(commands, dict) else ()):
+        if isinstance(spec, dict) and spec.get("task") is not None:
+            found.add(_impl_of(str(spec["task"]), product_tasks, catalogue_tasks))
+    for child in (groups.values() if isinstance(groups, dict) else ()):
+        found |= placed_bodies(child, product_tasks, catalogue_tasks)
+    return found
+
+
+def yield_shelves(kernel: dict, product: dict, *, product_tasks: dict, catalogue_tasks: dict) -> dict:
+    """The kernel's tree without the shelf commands (`NAMESPACE_SHELVES`) the product placed under a name of its own.
+
+    si#1437: the kernel places the in-job commands in every product, and products placed them before, under
+    names they chose. Such a product keeps its name and gets no second command. By BODY, not by coordinate, because that
+    is how a derived workflow finds the command (`workflowgen._placed`). A command the product only refines (no `task:`)
+    stays, or the refinement would have no body.
+    """
+    placed = placed_bodies({"groups": product}, product_tasks, catalogue_tasks)
+    out = dict(kernel)
+    for shelf in NAMESPACE_SHELVES.values():
+        first, *rest = shelf.split(".")
+        node, own = out.get(first), product.get(first)
+        if node is None:
+            continue
+        node = out[first] = dict(node)
+        for step in rest:
+            groups = node["groups"] = dict(node.get("groups") or {})
+            if step not in groups:
+                break
+            node = groups[step] = dict(groups[step])
+            inside = own.get("groups") if isinstance(own, dict) else None
+            own = inside.get(step) if isinstance(inside, dict) else None
+        else:
+            written = own.get("commands") if isinstance(own, dict) else None
+            written = written if isinstance(written, dict) else {}
+            node["commands"] = {
+                name: spec for name, spec in (node.get("commands") or {}).items()
+                if _refines(written.get(name), name in written)
+                or _impl_of(str(spec.get("task")), product_tasks, catalogue_tasks) not in placed}
+            if not node["commands"]:
+                del node["commands"]
+    return out
+
+
+def _refines(spec: object, written: bool) -> bool:
+    """Whether the product's entry of that name changes the kernel's command and names no body itself."""
+    return written and not (isinstance(spec, dict) and {"task", "depends_on"} & set(spec))
 
 
 def check_coordinate_placement(flat: dict, platform_groups: frozenset[str],

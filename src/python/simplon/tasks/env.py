@@ -16,6 +16,7 @@ column would be exactly the product knowledge this module must not carry.
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 
 from simplon.manifest import context
 from simplon.kernel import log
@@ -49,11 +50,22 @@ def _declared(data: dict) -> tuple[dict, str, str]:
     return envs, default, str(data.get("env_var", "")).strip()
 
 
+def _site(environment: str, own: Mapping) -> str:
+    """Which keys a site states itself (si#1419), with the value where it is one word; the description stands beside it."""
+    said = [f"{key} {value}" if isinstance(value, (str, int)) and key != "description" else str(key)
+            for key, value in own.items()]
+    return f"site of {environment}, states itself: {', '.join(said) or 'nothing'}"
+
+
 def environments() -> int:
     """List the named environments declared in the manifest, marking the active one. Select an
     environment env-first: `<product> <env> <command>` (falls back to `default:` with none given)."""
     ctx = context.current()
     envs, default, env_var = _declared(ctx.manifest_data())
+
+    sites = {full: (name, own) for name, held in environments_mod.sites(ctx.manifest_data()).items()
+             for full, own in held.items()}
+    fell_away = environments_mod.fell_away(ctx.manifest_data())
 
     active = _active(envs, default, env_var)
     log.info(f"environments (active: {active}; select env-first, e.g. `{ctx.name} <env> <command>`)")
@@ -62,6 +74,8 @@ def environments() -> int:
         mark = "*" if name == active else " "
         backend = str(spec.get("backend", ""))
         description = str(spec.get("description", ""))
+        if name in sites:
+            description = f"{description} ({'; '.join((_site(*sites[name]), *fell_away.get(name, ())))})".strip()
         print(f"  {mark} {name:<11} {backend:<9} {description}")
     # A listing has nothing to fail on once past the two validations above (both raise), so it is
     # always the green exit code - explicit `-> int` rather than an implicit `None` return, which is

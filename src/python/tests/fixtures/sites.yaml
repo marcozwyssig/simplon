@@ -1,0 +1,47 @@
+# The repository of `sites-flat.yaml` with `sites:` (si#1419). Every name is invented.
+product: depot
+artifacts:
+  app: { kind: image, registry: ghcr.io/example, repository: depot }
+deploy:
+  kind: server
+  source: { artifacts: app }
+carriers:
+  box-north: { portainer: { url_from: NORTH, endpoint: 1 } }
+  box-south: { portainer: { url_from: SOUTH, endpoint: 1 } }
+cd:
+  default: dev
+  environments:
+    dev: { backend: devcontainer, description: "This checkout." }
+    prod:
+      backend: portainer
+      description: "Production."
+      stack: depot-prod
+      compose: deploy/compose.yml
+      deploys: v1.4.0
+      required: [DEPOT_NAME, DEPOT_DATA, DEPOT_PASSWORD]
+      optional: [DEPOT_COLOUR]
+      secret: [DEPOT_PASSWORD]
+      directories: [{ path: "${DEPOT_DATA}/db", owner: "70:70", mode: "0700" }]
+      sites:
+        north: { carrier: box-north }
+        south: { carrier: box-south, deploys: v1.3.0, description: "The one that waits." }
+  deploy:
+    commands:
+      up: { task: "deploy:up" }
+      down: { task: "deploy:down" }
+      version: { task: "deploy:version" }
+support:
+  commands:
+    environments: { task: "support:environments" }
+    completion: { task: "support:completion" }
+    workflows: { task: "support:workflows" }
+workflows:
+  rollout:
+    file: rollout.yml
+    name: rollout
+    exception: "a rollout somebody starts by hand"
+    on: { workflow_dispatch: {} }
+    runs-on: ubuntu-latest
+    flow:
+      - { to: prod-north }
+      - { to: prod-south, approval: true }

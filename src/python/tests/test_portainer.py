@@ -8,6 +8,11 @@ No network: `_request` is the only place that opens one, and it is replaced.
 """
 from __future__ import annotations
 
+import http.server
+import json
+import threading
+import time
+
 import pytest
 
 from conftest import Recorder  # noqa: F401  (re-exported for readers of this module)
@@ -142,3 +147,46 @@ def test_a_registries_answer_that_is_not_a_list_is_no_verdict(monkeypatch, targe
     # act / assert
     with pytest.raises(portainer.PortainerError, match="cannot tell"):
         portainer.has_registry(target)
+
+
+@pytest.mark.parametrize("order", [portainer.stop, portainer.remove, portainer.start])
+def test_a_portainer_that_answers_when_the_work_is_done_is_waited_for(monkeypatch, order) -> None:
+    """si#1444, measured on 2.45.0: a container with 45 s to stop, or one that others wait for, gave "Portainer unreachable ... timed
+    out" after 30 s, and Portainer did the work all the same. A real server here, that takes longer than any other question may."""
+    # arrange
+    before, after = portainer.STATUS_UP, portainer.STATUS_INACTIVE
+    if order is portainer.start:
+        before, after = after, before
+    stack = {"Id": 1, "Name": STACK, "EndpointId": 1, "Status": before}
+
+    class Slow(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            said = json.dumps([stack]).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(said)))
+            self.end_headers()
+            self.wfile.write(said)
+
+        def do_POST(self):  # noqa: N802
+            time.sleep(0.8)
+            stack["Status"] = after
+            self.do_GET()
+
+        do_DELETE = do_POST  # noqa: N815
+
+        def log_message(self, *_):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(portainer, "_TIMEOUT_S", 0.3)
+
+    # act
+    try:
+        said = order(portainer.PortainerTarget(url=f"http://127.0.0.1:{server.server_port}", token="t", endpoint_id=1, stack_name=STACK))
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    # assert
+    assert STACK in said and stack["Status"] == after

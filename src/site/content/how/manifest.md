@@ -547,6 +547,105 @@ under `ci:` that declares `env_first:` is refused - a build, a test and a releas
 environment. Everything not gated refuses the token. See [Environments](../../with-what/environments/) for
 what the dispatch does with it.
 
+### An environment with several sites
+
+An environment that stands in several places says so with `sites:` (si#1419). What the places share is written once:
+
+```yaml
+product: shop
+carriers:
+  box-a: { portainer: { url_from: BOX_A, endpoint: 1 } }
+  box-b: { portainer: { url_from: BOX_B, endpoint: 1 } }
+cd:
+  default: dev
+  environments:
+    dev: { backend: devcontainer }
+    prod:
+      backend: portainer
+      stack: shop-prod
+      compose: deploy/compose.yml
+      required: [SHOP_NAME, SHOP_PASSWORD]
+      secret: [SHOP_PASSWORD]
+      sites:
+        a: { carrier: box-a }
+        b: { carrier: box-b, deploys: v1.3.0 }
+```
+
+The same in a model:
+
+```firn
+package product.shop
+import simplon.manifest.*
+import simplon.pipeline.*
+
+shop typeOf Product {
+  default = "dev"
+  environments dev typeOf Environment {
+    backend = "devcontainer"
+  }
+  environments prod typeOf Environment {
+    backend = "portainer"
+    stack = "shop-prod"
+    required = "SHOP_NAME", "SHOP_PASSWORD"
+    secret = "SHOP_PASSWORD"
+    compose = "deploy/compose.yml"
+    sites a typeOf Environment {
+      carrier = "box-a"
+    }
+    sites b typeOf Environment {
+      carrier = "box-b"
+      deploys = "v1.3.0"
+    }
+  }
+  carriers typeOf Carriers {
+    entry box-a typeOf Carrier {
+      portainer typeOf CarrierPortainer {
+        url_from = "BOX_A"
+        entry endpoint typeOf Value {
+          number = 1
+        }
+      }
+    }
+    entry box-b typeOf Carrier {
+      portainer typeOf CarrierPortainer {
+        url_from = "BOX_B"
+        entry endpoint typeOf Value {
+          number = 1
+        }
+      }
+    }
+  }
+}
+```
+
+- **A site is an environment.** Its name is `<environment>-<site>`, here `prod-a` and `prod-b`, and it is used wherever an
+  environment is named: `./shop.sh prod-a deploy up`, `DELIVERY_ENVIRONMENT=prod-a`, `to: prod-a` in a rollout's `flow:`,
+  `default:`, completion.
+- **A site may state everything an environment may**, except `sites:`. What it states replaces the environment's value as a
+  whole: nothing is merged. A site that needs one name more writes the whole list, `required: [SHOP_NAME, SHOP_PASSWORD, SHOP_REGION]`, and one
+  that does without the password states both lists, `required: [SHOP_NAME]` and `secret: []`. A site that states nothing is `a: {}`.
+- **Two keys protect, and a site that states them has to state the protection too.** A site that adds a secret with
+  `required: [SHOP_NAME, SHOP_PASSWORD, SHOP_KEY]` and `secret: [SHOP_KEY]` makes `SHOP_PASSWORD` a plain value there: write `secret: [SHOP_KEY, SHOP_PASSWORD]`. And `proxy: { host: ..., port: ... }` at a site has no
+  `login:`, no `networks:` and no `https:`, also when the environment's `proxy:` has them: write them again in the site's.
+  `support environments` says what fell away (`no longer secret: SHOP_PASSWORD`, `without the login of prod`), and so do `deploy up` of that
+  site and `build:library` when it packs it.
+- **Two sites on one machine need a `stack:` each**; `deploy up` refuses the second one otherwise.
+- **A name YAML reads as something else is quoted**, `"no":`, `"010":` or `"1.10":`; without the quotes it is refused.
+- **`prod` alone is refused** with the list of its sites, also when there is only one, so that a second site breaks no script.
+  There is no line that runs on all of them.
+- `support environments` lists the sites and says which keys each one states itself.
+
+**Moving environments that are written out today.** Where `prod-a` and `prod-b` stand as two environments:
+
+1. Write `prod:` with the keys that are the same in both, and under `sites:` what differs. Keep the names: `prod-a` becomes site `a`
+   of `prod`. If the stacks are called differently today, `stack:` stands in each site.
+2. Run `support environments`. It has to list the same names as before, each with its backend and with the keys that differ.
+3. Run `support workflows` and `support completion`. With the same names in the same order the files stay as they are.
+4. Deploy as before, `prod-a deploy up`. It updates the stack that is there, and no `deploy down` is needed.
+
+An environment whose name is not `<environment>-<site>` gets a new name by the move, and `deploy up` refuses a stack that is recorded for
+the old one. Leave it as it is, or remove the stack under the old name first.
+
 ## Product data sections
 
 Beyond the command tree, a manifest carries the **data** its tasks read. This is the seam that makes a
@@ -1454,7 +1553,8 @@ ci:
       mirrors: ["https://mirror.example.net/tool-{version}.iso"]
   ```
 
-  `url:` is asked first, then the mirrors in the order written, each once. A 404, any other HTTP error, no
+  `url:` is asked first, then the mirrors in the order written. Each is asked once, and only the last one again when it gives no answer
+  (si#1444), so a silent url does not keep its mirror waiting for minutes. A 404, any other HTTP error, no
   connection, a stalled or a truncated download asks the next one; when none delivers, the run is red and
   names what each answered. **A source that sends a file with another sha256 ends the run red**, and no mirror
   is asked after it: other content under a declared url is a finding, not an outage. When a mirror steps
@@ -1557,8 +1657,8 @@ ci:
   keyed `simplon-dist-<sha256>-<hash of url, file name and mirrors>` (what an entry must match to be used), and
   saves it last, whatever the verdict, when the restore missed. An entry is taken only when it holds exactly the
   expected files (si#1389), otherwise a warning says so and the file is downloaded. What is taken is checked like any hit.
-  A cold cache still downloads, once: a download is not retried, and a failed one says the url, the one
-  attempt, the seconds it took and what the cache held. Only platform cells get this: a job on another
+  A cold cache still downloads. A source that gives no answer, or a 429, 502, 503 or 504, is asked again up to three times (si#1444), and a
+  failed download says the url, how often it was asked, the seconds it took and what the cache held. Only platform cells get this: a job on another
   GitHub-hosted kind (`github-ubuntu`) starts empty too and stays uncached, which a stalled download
   turning such a job red would reopen.
 - **`build:image` consumes the file without a `consumes:`.** The loader derives the binding from
@@ -3026,24 +3126,23 @@ last: it does not need to be, as the next paragraph says.
 
 **One red leaf hides none of the others.** A GitHub job stops at its first red step, so every leaf after
 the first runs `if: ${{ !cancelled() && ... }}` and the job is red if any leaf was. The `...` is the
-preparation: the docker probe and the disk preflight where the machine's disk persists and the product
-places them, and the commands it names in `ci: prepare:` (below). They run first, carry the ids
+preparation: the disk preflight where the machine's disk persists, before it the docker probe if the job uses
+docker, and the commands it names in `ci: prepare:` (below). They run first, carry the ids
 `prepare_docker`, `prepare_disk` and `prepare_install`, and every later leaf also asks that each one
 present succeeded, so after a red preparation the leaves are skipped instead of every one turning red
 for the same cause. The report and its upload still run (`after_all`, below) and say what they found.
 
-**The probe, the disk preflight and the cleanup are the `runner:*` tasks** (si#1194), and a product places
-them under `support runner`, a group the catalogue declares with help and no command. The job runs them in
-the words you place them under, and finds them by task, not by name:
+**The probe, the disk preflight and the cleanup are `runner:*` tasks** (si#1194) under `support runner`. Every product
+has all three (si#1437), and the probe goes into a job when one of its commands names an image
+([when, and how to ask for it](../ci-hosts/#can-the-kernel-run-a-container-at-all-si623)). The job finds them by task, not by name, so
+one you place under a name of your own runs under that name:
 
 ```yaml
 support:
   groups:
     runner:
       commands:
-        docker-preflight: { task: "runner:docker-preflight" }
-        disk-preflight: { task: "runner:disk-preflight" }
-        disk-cleanup: { task: "runner:disk-cleanup" }
+        docker-probe: { task: "runner:docker-preflight" }
 ```
 
 They are placed there and nowhere else: a `runner:` task under another group is refused at load.
@@ -3232,6 +3331,54 @@ ci:
   condition instead of `github.event_name == 'pull_request'`. The default branch is `main` here as in every
   derived file. With `workflows: ci:` declared the key is refused, as `main_queue:` is.
 
+**`ci: take_over: true` lets a push to the default branch take over a green run for the same content** (si#1436)
+instead of running every job a second time. It is off until you write it:
+
+```yaml
+ci:
+  trigger: push
+  take_over: true   # false (the default) | true
+```
+
+ci.yml then starts with a job `takeover` on a GitHub-hosted machine, which asks GitHub for such a run. All of
+this must hold, and where anything is missing or unclear the jobs run as they do without the key, and the log of
+`takeover` says why:
+
+- **The content is the same**: the tree id of the two commits, never a message, a time or a branch name.
+- **The run is one of ci.yml in this repository, started by a push or by hand.** A pull request's run does not count: it
+  tests the merge with the base, and GitHub does not say which commit that was. So the key does something under
+  `trigger: push`, or where somebody starts ci.yml by hand on the branch before the merge, and nothing where only pull
+  request runs exist.
+- **It is the newest run of that content.** A newer red or cancelled one is not passed over, and while a run of the same
+  content has not ended, the jobs run too.
+- **The run ended green, and so did every job of today's plan**, each cell of a matrix included. A job that is
+  missing or was skipped is not green.
+- **It is fresh**: none of these jobs started more than 24 hours ago.
+
+A forced push, a push to a `release/v*` branch, a run started by hand and one that is started again always do the work.
+
+**How to tell the two apart.** A run that ran shows its jobs. A run that took over shows them as skipped, and its summary
+says "Taken over, not run again" with a link to the run that did the work; the test report of that run is copied to this one.
+The commit counts as green for a release and for the website, as one that ran does. A run that took over is never taken
+over itself. A merge that `merge: auto` makes starts ci.yml by hand (a dispatch), so it always runs.
+
+**What a takeover does not cover** is everything a verdict depends on besides the content of the commit:
+
+- **The history and the tags.** `test:release-notes` and `test:stale-branch` read them, so they run on every push, in a job
+  `history` where a run was taken over, and red there makes the run red. A command of your own that reads the history, the tags
+  or the date says so with [`after_take_over: true`](#variant-keys-how-a-leaf-runs).
+- **What a command does on the default branch.** One that publishes an `edge` image, uploads a coverage figure or writes check
+  runs does none of it after a takeover. Mark it with the same key, or leave the takeover off. `test:failures` writes check
+  runs and cannot carry the mark, because it runs after all the others: a commit that took over has none of its check runs.
+- **The version of a build.** An image or a package takes its version from the tags (`git describe`), and its
+  commit from `HEAD`. A run that took over built nothing, so it has no such file; a release builds its own as always.
+  `test:image-provenance`, which compares an image with `HEAD`, did so for the commit of the other run.
+- **The world outside**: a moving image tag, a package released since, a server a test asks. For up to 24 hours the older
+  answer stands. A command on a [`cadence:`](#variant-keys-how-a-leaf-runs) is the place to notice those.
+- **Caches.** A skipped job saves none, so what ci.yml keeps in the Actions cache is not renewed on the default branch.
+
+With `workflows: ci:` declared the key is refused, as `main_queue:` is.
+
 A leaf with `ci: python:` or
 `ci: platforms:` adds a job of its own beside it ([the variant keys](#variant-keys-how-a-leaf-runs)).
 
@@ -3282,7 +3429,7 @@ packages: write } }`, because only the catalogue's publishing tasks carry their 
 #### Variant keys: how a leaf runs
 
 **`skip:` says whether a leaf runs; `cadence:`, `platforms:`, `python:`, `routes:`, `timeout_minutes:`,
-`emulates:`, `params:` and `env:` under the same `ci:` say how** (si#860, si#863, si#1018). Each is
+`emulates:`, `params:`, `env:` and `after_take_over:` under the same `ci:` say how** (si#860, si#863, si#1018, si#1436). Each is
 read at load, and a value of the wrong shape is refused with the form it should take:
 
 ```yaml
@@ -3381,6 +3528,11 @@ outside the cell would not.
   secret reaches a job through the secrets module (si#833), and so is `DELIVERY_ROUTE` beside `routes:`,
   which would put every cell on one route. It is the one env form: an aggregate's `ci: env:` is the same
   reader, and the env of the one job the aggregate runs in (si#1018).
+- **`after_take_over: true`** is for a product with `ci: take_over: true` ([above](#a-product-with-no-workflows-ci)): the
+  command reads more than the content of the commit, so it runs even where another run was taken over (si#1436). It runs in the
+  job `history` then, and a leaf with cells in its own cells. The catalogue's `test:release-notes` and `test:stale-branch` do
+  so without it. What such a command consumes must come from a command that carries the key too, and the key is refused where
+  nothing reads it: without `take_over: true`, on a `cadence:`, in a gate or on an `after_all` command.
 
 `skip:` beside any of them is refused, since the leaf does not run, save `cadence: tag`, which puts a skipped
 leaf on the tag (si#1098, [above](#a-product-with-no-workflows-ci)). Three pairs are refused on one leaf:
@@ -5578,7 +5730,7 @@ declares itself needs no import. The migration writes the imports the model need
 TaskCommand {`. Three things to know:
 
 - The nearest thing of a name wins. Inside a command `wheel` the task `wheel` is `myctl.wheel`.
-- `Deploy` and `Site` stand in two of the packages and are written in full, `simplon.manifest.Deploy`.
+- `Deploy` stands in two of the packages and is written in full, `simplon.manifest.Deploy`.
 - firn warns about an import nothing needs (W011) and about a name something else in reach has too (W012); `firn fmt`
   settles the second.
 

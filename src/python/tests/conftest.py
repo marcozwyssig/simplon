@@ -38,6 +38,41 @@ AMBIENT = ("DELIVERY_HOST_ROOT", "DELIVERY_MOUNT_ROOT", "DELIVERY_DIR_CACHE", "D
            # si#1054: what the run this suite is part of remembers of the package server; one test's dead server is not the next one's
            "DELIVERY_NEXUS_PAST")
 
+def pytest_collection_modifyitems(config, items) -> None:
+    """In a process of a run that goes side by side (si#1435): the files with real containers first, because few tests there take
+    minutes and would otherwise be what everybody waits for at the end.
+
+    A FILE STAYS IN ONE PROCESS and any two files may run at the same moment. So a name outside the process (a container, a tag, a
+    volume, a directory below /tmp) carries something random, a port comes from `freeport`, an image is taken away by its name and
+    never by its id, and nothing is written into this checkout."""
+    if hasattr(config, "workerinput"):
+        items.sort(key=lambda item: not item.path.stem.endswith("_e2e"))
+
+
+_died: "list[str]" = []
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error) -> None:
+    if error:
+        _died.append(f"{node.gateway.id}: {error}")
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session) -> None:
+    """A process that died is red also when it died between two tests, where xdist finds no test to blame and stays green."""
+    if _died and session.exitstatus == pytest.ExitCode.OK:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+def pytest_terminal_summary(terminalreporter) -> None:
+    for one in _died:
+        terminalreporter.write_line(f"a process of this run died, so the run is red: {one}", red=True)
+    if _died:
+        from xdist.dsession import get_default_max_worker_restart   # only a run with xdist gets here
+        if len(_died) > (get_default_max_worker_restart(terminalreporter.config) or 0):
+            terminalreporter.write_line("no new process took over from the last one, so the rest of its file did not run", red=True)
+
 
 @pytest.fixture(autouse=True)
 def _this_suite_runs_as_if_on_a_host(monkeypatch):
@@ -103,6 +138,19 @@ def _no_product_context_outlives_its_test():
 
 
 @pytest.fixture(autouse=True)
+def _no_step_log_goes_into_this_checkout(monkeypatch):
+    """Importing simplon's own CLI registers this checkout as the product (si#1435). A test that runs steps then wrote its logs into
+    `build/logs`, over those of the run it is part of and over another process's. Here such a test has no place for them."""
+    from simplon.kernel import steplog
+    real = steplog.log_directory
+
+    def elsewhere() -> "Path | None":
+        found = real()
+        return None if found == ROOT / "build" / "logs" else found
+    monkeypatch.setattr(steplog, "log_directory", elsewhere)
+
+
+@pytest.fixture(autouse=True)
 def _no_secret_outlives_its_test():
     """`simplon.kernel.secrets` is process state (si#833): a value one test registers would be redacted in
     every later test's output - a fake token `t` would mask every `t`. And `cli.main` wraps `sys.stdout` and
@@ -133,7 +181,7 @@ class Recorder:
         self.answers = answers
         self.calls: list = []
 
-    def __call__(self, _target, method: str, path: str, body: dict | None = None) -> object:
+    def __call__(self, _target, method: str, path: str, body: dict | None = None, **_named: object) -> object:
         self.calls.append((method, path, body))
         for prefix, answer in self.answers.items():
             if path.startswith(prefix):

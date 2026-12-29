@@ -35,8 +35,8 @@ What is left to meet is two originals in one owner that mangle alike (`nuget-con
 silently holds one command where the manifest has two is the defect this kernel hunts.
 
 What is NOT exported, said so that "drops nothing" stays true of the rest:
-  - `cd: site:` - the M2 has a Site class, but nothing holds one until a deploy reads a site (spec,
-    "What this is NOT"); a manifest's `cd: site:` is not in the model.
+  - `sites:` of an environment (si#1419) - `matrix_section` hands over each site as the environment it is, and so the
+    export holds `prod-a` and not `prod`.
   - `cd: estates:` and an environment's `estate:` (si#883) - the estate is opaque to the kernel until it is
     modelled in firn (M3), so the model holds no estate yet.
   - a `tasks:` entry no command places - one Task per task a command USES (plan rule 2), so a task the
@@ -285,6 +285,10 @@ class _Export:
         """`ci: trigger:` (si#1058) as written, a word `load` has held to `TRIGGERS`; nothing when unwritten."""
         return [f"trigger = {_q(self.manifest.trigger)}"] if self.manifest.trigger else []
 
+    def take_over(self) -> list[str]:
+        """`ci: take_over:` (si#1436); nothing when it is off, which is what an unwritten key says."""
+        return ["take_over = true"] if self.manifest.take_over else []
+
     def prepare(self) -> list[str]:
         """`ci: prepare:` (si#992), one reference per command in the order written. `load` resolved every entry
         against the merged tree, so each names a group `name_groups` has already given a path."""
@@ -370,6 +374,7 @@ def export(manifest: Manifest, document: Mapping[str, object], product: str,
     body += run.prepare()
     body += run.main_queue()
     body += run.trigger()
+    body += run.take_over()
     body += run.artifacts(document)
     body += run.sections(document, frozenset(kernel_sections))
     lines = [

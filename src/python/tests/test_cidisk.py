@@ -18,9 +18,12 @@ and a second run of an already-configured host must not touch the engine at all.
 AAA; the name states the behaviour under test.
 """
 import json
+import tempfile
+from types import SimpleNamespace
 
 import pytest
 
+from simplon.adapters import tempclean
 from simplon.tasks import cidisk
 
 
@@ -212,3 +215,117 @@ def test_dry_run_changes_nothing_on_the_host(host, monkeypatch):
     assert not cidisk.DAEMON_JSON.exists()
     assert not (cidisk.UNIT_DIR / cidisk.TIMER).exists()
     assert [c for c in calls if c[0] == "systemctl"] == []
+
+
+# --- the two in-job halves: which directories a job has (si#1437) ------------------------------------------
+
+
+@pytest.fixture
+def job(monkeypatch, tmp_path):
+    """A job on the host whose temporary directory and docker are stand-ins; `said` is what the commands print."""
+    root, temp, said = tmp_path / "work", tmp_path / "temp", []
+    root.mkdir(), temp.mkdir()
+    monkeypatch.delenv("DELIVERY_ROUTE", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(cidisk.context, "current", lambda: SimpleNamespace(root=root, name="sample"))
+    for name in ("TEMP", "TMP"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TMPDIR", str(temp))
+    monkeypatch.setattr(cidisk.shutil, "which", lambda _: None)
+    for level in ("info", "ok", "warn", "error"):
+        monkeypatch.setattr(cidisk.log, level, lambda msg, level=level: said.append(f"{level}: {msg}"))
+    return SimpleNamespace(root=root, temp=temp, said=said)
+
+
+def test_the_preflight_looks_at_the_temporary_directory_and_the_workspace(monkeypatch, job):
+    asked: list = []
+    monkeypatch.setattr(cidisk.diskguard, "preflight", lambda *, also: asked.extend(also) or 0)
+    assert cidisk.preflight() == 0
+    assert asked == [("the temporary directory", str(job.temp)), ("the workspace", str(job.root))]
+
+
+def test_a_refusing_preflight_names_what_fills_the_directories(monkeypatch, job):
+    monkeypatch.setattr(cidisk.diskguard, "preflight", lambda *, also: 1)
+    (job.temp / "a-lot").write_bytes(b"x" * 1000)
+    assert cidisk.preflight() == 1
+    assert any(str(job.temp) in line and "'a-lot'" in line for line in job.said)
+
+
+def test_inside_the_kernel_container_its_own_temporary_directory_is_not_taken_for_the_machines(monkeypatch, job):
+    monkeypatch.setenv("DELIVERY_ROUTE", "inside")
+    asked: list = []
+    monkeypatch.setattr(cidisk.diskguard, "preflight", lambda *, also: asked.extend(also) or 0)
+    monkeypatch.setattr(cidisk.diskguard, "cleanup", lambda: 0)
+    monkeypatch.setattr(cidisk.tempclean, "clean", lambda *a, **kw: pytest.fail("the container's /tmp was cleaned"))
+    assert cidisk.preflight() == 0 and cidisk.cleanup() == 0
+    assert asked == [("the workspace", str(job.root))]
+    assert sum("cannot be seen" in line for line in job.said) == 2
+
+
+@pytest.mark.parametrize("docker_rc, failed, rc", [(0, [], 0), (1, [], 1), (0, [("pip-x", "no")], 1)])
+def test_the_cleanup_does_both_halves_and_is_red_when_either_was_refused(monkeypatch, job, docker_rc, failed, rc):
+    cleaned = []
+    monkeypatch.setattr(cidisk.diskguard, "cleanup", lambda: docker_rc)
+    monkeypatch.setattr(cidisk.tempclean, "clean", lambda directory, *, now: cleaned.append(directory)
+                        or tempclean.Cleaned(0, 0, failed, [], []))
+    assert cidisk.cleanup() == rc
+    assert cleaned == [job.temp]
+    assert [line for line in job.said if line.startswith("warn")] == [f"warn: not removed: {name!r}: {why}" for name, why in failed]
+
+
+def test_in_ci_the_log_holds_sizes_and_counts_and_the_command_that_shows_the_names(monkeypatch, job):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setattr(cidisk.sys, "argv", ["simplon", "support", "runner", "room"])
+    monkeypatch.setattr(cidisk.diskguard, "preflight", lambda *, also: 1)
+    monkeypatch.setattr(cidisk.diskguard, "cleanup", lambda: 0)
+    (job.temp / "a-lot").write_bytes(b"x" * 3 * 2**20)
+    (job.root / "in-the-tree").write_bytes(b"x")
+    cleaned = tempclean.Cleaned(0, 0, [("pytest-of-somebody", "Permission denied")], [("simplon-secret", "it holds a git checkout")],
+                                [tempclean.measure(job.temp / "a-lot")])
+    monkeypatch.setattr(cidisk.tempclean, "clean", lambda directory, *, now: cleaned)
+
+    assert cidisk.preflight() == 1 and cidisk.cleanup() == 1
+
+    printed = "\n".join(job.said)
+    assert not any(name in printed for name in ("a-lot", "in-the-tree", "somebody", "secret"))
+    assert printed.count("3 MB, 1 files") == 2 and "Permission denied" in printed
+    assert "`./sample.sh support runner room`" in printed
+    assert any(line.startswith("info: 1 ") and "it holds a git checkout" in line for line in job.said)
+
+
+def test_what_was_left_alone_is_named_on_the_machine_and_is_no_failure(monkeypatch, job):
+    monkeypatch.setattr(cidisk.diskguard, "cleanup", lambda: 0)
+    monkeypatch.setattr(cidisk.tempclean, "clean", lambda directory, *, now: tempclean.Cleaned(
+        0, 0, [], [("/tmp/simplon-x", "it holds a git checkout")], []))
+    assert cidisk.cleanup() == 0
+    assert any("simplon-x" in line and "it holds a git checkout" in line for line in job.said)
+
+
+def test_the_temporary_directory_is_chosen_without_writing_into_it(monkeypatch, job):
+    """`tempfile` writes a file to choose one, so a full /tmp made it choose the next: /var/tmp, then the checkout."""
+    monkeypatch.setattr(tempfile, "_get_default_tempdir", lambda: pytest.fail("a write was tried"))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    assert cidisk._temporary_directory() == job.temp
+
+
+@pytest.mark.parametrize("given, chosen", [
+    ({"TMPDIR": "a", "TEMP": "b", "TMP": "c"}, "a"), ({"TEMP": "b", "TMP": "c"}, "b"), ({"TMP": "c"}, "c"),
+    ({"TMPDIR": "absent", "TMP": "c"}, "c"), ({}, "/tmp"), ({"TMPDIR": ""}, "/tmp")])
+def test_the_variables_name_the_temporary_directory_in_pythons_order(monkeypatch, job, given, chosen):
+    for name in "abc":
+        (job.temp / name).mkdir()
+    monkeypatch.delenv("TMPDIR")
+    for name, value in given.items():
+        monkeypatch.setenv(name, str(job.temp / value) if value else "")
+    assert cidisk._temporary_directory() == job.temp / chosen   # an absolute second half wins
+
+
+@pytest.mark.parametrize("temporary", [".", "inside", "..", "/", "link"])
+def test_the_workspace_what_is_in_it_and_what_holds_it_are_never_cleaned(monkeypatch, job, temporary):
+    (job.root / "inside").mkdir()
+    (job.root / "link").symlink_to(job.root)
+    monkeypatch.setenv("TMPDIR", str(job.root / temporary))
+    monkeypatch.setattr(cidisk.diskguard, "cleanup", lambda: 0)
+    monkeypatch.setattr(cidisk.tempclean, "clean", lambda *a, **kw: pytest.fail("cleaned"))
+    assert cidisk.cleanup() == 0
+    assert any(line.startswith("warn") and "nothing in it is removed" in line for line in job.said)

@@ -238,7 +238,9 @@ def _context(target: PortainerTarget) -> "ssl.SSLContext | None":
     return ssl._create_unverified_context() if target.insecure else None
 
 
-def _request(target: PortainerTarget, method: str, path: str, body: dict | None = None) -> object:
+def _request(target: PortainerTarget, method: str, path: str, body: dict | None = None, *,
+             timeout: "float | None" = None) -> object:
+    """One question to Portainer's own API. `timeout` for one that is answered only when the work is done; else `_TIMEOUT_S`."""
     try:
         request = urllib.request.Request(
             f"{target.url}/api{path}",
@@ -250,7 +252,7 @@ def _request(target: PortainerTarget, method: str, path: str, body: dict | None 
             },
         )
         with urllib.request.urlopen(  # noqa: S310
-                request, timeout=_TIMEOUT_S, context=_context(target)) as response:
+                request, timeout=timeout or _TIMEOUT_S, context=_context(target)) as response:
             payload = response.read()
     except urllib.error.HTTPError as error:
         answer = error.read().decode(errors="replace")
@@ -967,13 +969,17 @@ def remove(target: PortainerTarget) -> str:
     refuses a version it never installed. "Removed nothing" and "removed the stack" are two outcomes and
     an operator tearing an environment down has to be able to tell them apart - especially here, where
     the likely cause is a `stack:` that does not say what they think it says.
+
+    PORTAINER ANSWERS WHEN THE WORK IS DONE, here, in `stop` and in `start` (measured on 2.45.0, si#1444): when every container has
+    stopped, for which a stack may give one minutes (`stop_grace_period:`; the kernel's own Nexus has two), or when those that others
+    wait for are healthy. So it is waited for as long as for a deployment.
     """
     existing = find_stack(target)
     if existing is None:
         raise PortainerError(
             f"there is no stack named '{target.stack_name}' on endpoint {target.endpoint_id}, so nothing "
             f"was removed. This Portainer carries: {_names(target) or '(no stacks)'}")
-    _request(target, "DELETE", f"/stacks/{existing['Id']}?endpointId={target.endpoint_id}")
+    _request(target, "DELETE", f"/stacks/{existing['Id']}?endpointId={target.endpoint_id}", timeout=SETTLE_TIMEOUT_S)
     return f"stack {target.stack_name} removed"
 
 
@@ -1051,7 +1057,7 @@ def stop(target: PortainerTarget) -> str:
     stack = _existing(target)
     if stack.get("Status") == STATUS_INACTIVE:
         return f"stack {target.stack_name} was already stopped; nothing was changed"
-    _request(target, "POST", f"/stacks/{stack['Id']}/stop?endpointId={target.endpoint_id}")
+    _request(target, "POST", f"/stacks/{stack['Id']}/stop?endpointId={target.endpoint_id}", timeout=SETTLE_TIMEOUT_S)
     after = find_stack(target)
     if after is None or after.get("Status") != STATUS_INACTIVE:
         raise PortainerError(
@@ -1066,7 +1072,7 @@ def start(target: PortainerTarget) -> str:
     stack = _existing(target)
     if stack.get("Status") == STATUS_UP:
         return f"stack {target.stack_name} was already running; nothing was changed"
-    _request(target, "POST", f"/stacks/{stack['Id']}/start?endpointId={target.endpoint_id}")
+    _request(target, "POST", f"/stacks/{stack['Id']}/start?endpointId={target.endpoint_id}", timeout=SETTLE_TIMEOUT_S)
     _settled(target, find_stack(target), "started")
     return f"stack {target.stack_name} started"
 
@@ -2029,14 +2035,20 @@ def _docker(target: PortainerTarget, method: str, path: str, body: "bytes | None
 
 
 def _said(error: BaseException) -> str:
-    """What a failed Docker call said - Docker's own `message` when it gave one."""
+    """What a failed Docker call said - Docker's own `message` when it gave one. Portainer's is one sentence for every fault between it
+    and Docker, and its `details` name the fault (si#1444): the text of an error of its HTTP client, which quotes an address at
+    most and no header, so no token. An address is shown without its login (`_shown`)."""
     if isinstance(error, urllib.error.HTTPError):
-        detail = error.read().decode(errors="replace")[:300]
+        detail = answer = error.read().decode(errors="replace")
         try:
-            detail = str(json.loads(detail).get("message", detail))
+            said = json.loads(answer)
+            detail = str(said.get("message", answer))
+            why = str(said.get("details") or "")
+            if why and why.lower() != detail.lower():
+                detail = f"{detail[:300]}: {_shown(why)}"
         except (ValueError, AttributeError):
             pass
-        return f"{error.code} {detail}".strip()
+        return f"{error.code} {detail[:600]}".strip()
     return str(error) or type(error).__name__
 
 

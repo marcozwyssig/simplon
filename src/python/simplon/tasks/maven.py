@@ -536,7 +536,7 @@ def _again(url: str, relative: str, data: bytes, token: str) -> int:
     for attempt, pause in enumerate(PAUSES, start=2):
         log.warn(f"no answer to the upload of {relative}; attempt {attempt} of {len(PAUSES) + 1} in {pause:g} s")
         time.sleep(pause)
-        status, there, _ = askagain.Answer(0) if _is_metadata(relative) else _get(url, token)
+        status, there = (askagain.Answer(0) if _is_metadata(relative) else _get(url, token))[:2]
         if 200 <= status < 300:
             return status if there == data else OTHER_BYTES
         status = _put(url, data, token)

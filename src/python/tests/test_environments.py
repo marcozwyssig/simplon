@@ -294,7 +294,7 @@ def test_a_top_level_matrix_is_not_read():
 
 def test_a_cd_without_a_matrix_yields_neither_key_rather_than_failing():
     # act / assert
-    assert envs_mod.matrix_section({"cd": {"site": {}}}) == {"default": None, "environments": None}
+    assert envs_mod.matrix_section({"cd": {"deploy": {}}}) == {"default": None, "environments": None}
     assert envs_mod.matrix_section({}) == {"default": None, "environments": None}
 
 

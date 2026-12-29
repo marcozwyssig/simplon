@@ -31,6 +31,7 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
+import sys
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
@@ -185,6 +186,8 @@ def up(version: str = "") -> int:
     what = f"{resolved.selector} (the current build)" if resolved.builds else resolved.tag
     log.info(f"deploying {what} to {env.name} ({env.backend})"
              + (f", estate {estate[0]} ({estate[1]})" if estate is not None else ""))
+    if said := environments.said_to_fall_away(env.name, context.current().manifest_data()):
+        print(f"warning: {said}", file=sys.stderr)
     driver = backend.resolve(env, drivable_backends())
     with _in_words("deploy:up"):
         _refuse_anothers(env, _held(env, driver))
