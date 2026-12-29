@@ -3615,6 +3615,7 @@ def test_a_refused_pull_is_red_names_the_image_and_still_leaves_no_login(tmp_pat
     assert done.returncode == 1
     assert "::error::this run could not pull ghcr.io/o/firn:v1 with its token" in done.stdout
     assert "Manage Actions access, and add o/product with role Read" in done.stdout
+    assert "In a pull request from a fork the change itself may be fine" in done.stdout
     assert "pull --quiet ghcr.io/o/builder@sha256:abc" in (tmp_path / "argv").read_text()
     assert list((tmp_path / "temp").iterdir()) == []
 
@@ -3659,6 +3660,7 @@ def test_a_refused_read_is_red_and_names_the_image_and_the_way_out(tmp_path):
     assert done.returncode == 1
     assert "::error::ghcr.io answered 403 to this run's read of ghcr.io/o/firn:v1" in done.stdout
     assert "Manage Actions access, and add o/product with role Read" in done.stdout
+    assert "In a pull request from a fork the change itself may be fine" in done.stdout
     assert "packages: read" in done.stdout
     # every pin is asked, a digest by its digest
     assert "/v2/o/other/manifests/sha256:abc" in (tmp_path / "argv").read_text()

@@ -37,7 +37,7 @@ from simplon.kernel import log
 from simplon.kernel.run import Result
 from simplon.manifest import context
 from simplon.model.command import TaskCommand
-from simplon.tasks import imagefile, toolchain
+from simplon.tasks import firnscreen, imagefile, toolchain
 
 #: firn's diagnostics that leave a file behind with rc 0 (docs/04 §2.5; still rc 0 in v0.5.0).
 #: W301 (and the `kept` list below) stays for a product that pins firn older than v0.3.0 (si#645, Marco
@@ -455,6 +455,12 @@ def _report(out: str) -> object:
         return None
 
 
+def _place(diagnostic: dict) -> str:
+    """`file:line:column: ` of a diagnostic, or nothing where it names none (`firnscreen` holds a library's back)."""
+    at = diagnostic.get("primary") or {}
+    return f"{at.get('file')}:{at.get('line')}:{at.get('column')}: " if at else ""
+
+
 def _say_diagnostics(report: object) -> list[str]:
     """Print the diagnostics of a report, or the one error it holds in their place, and return their codes."""
     if isinstance(report, dict):
@@ -466,8 +472,7 @@ def _say_diagnostics(report: object) -> list[str]:
         report = report.get("diagnostics")
     codes = []
     for d in report if isinstance(report, list) else []:
-        at = d.get("primary") or {}
-        print(f"firn {d.get('code')}: {at.get('file')}:{at.get('line')}:{at.get('column')}: {d.get('message')}"
+        print(f"firn {d.get('code')}: {_place(d)}{d.get('message')}"
               + (f"; {d['label']}" if d.get("label") else ""), file=sys.stderr)
         codes.append(str(d.get("code")))
     return codes
@@ -599,18 +604,19 @@ def model_binary(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
 
 
 def decorate(ctx: typer.Context, image: str = "", cwd: str | None = None, network: str | None = None,
-             check: bool = False, timeout: int = FIRN_TIMEOUT, library: str = "") -> int:
+             check: bool = False, timeout: int = FIRN_TIMEOUT, library: str = "", binary: str = BINARY) -> int:
     """Run `firn decorate --format=json` with the product's own firn, and say which of its three outcomes it
     was: nothing to decorate, changed (the files), refused (firn's diagnostics). si#940, for cleon-firn.
 
-    THE PROJECT'S BINARY ONLY: a pair whose selector needs a Java function the running firn lacks is skipped in
+    THE PROJECT'S BINARY, UNLESS `binary` IS EMPTY, which runs the image's firn (si#1418): for an image that is itself
+    built with the functions the selectors call. That is the product's to know, so it is said and never tried: a pair whose selector needs a Java function the running firn lacks is skipped in
     silence (firn docs/03 section 5.4), so the stock image's firn would under-decorate and say nothing.
     firn exits 0 for "nothing" and for "changed" alike, so the outcome is read from the report, never from the
     rc; firn's rc reaches the caller unchanged (1 under `--check` when a file would change). An rc 0 whose
     report says neither is simplon's rc 1: no verdict is not "nothing to decorate".
     """
     where = ctx.command_path or "build:model-decorate"
-    result = _run(where, image, ["decorate", "--format=json", *(["--check"] if check else [])], cwd, network, BINARY,
+    result = _run(where, image, ["decorate", "--format=json", *(["--check"] if check else [])], cwd, network, binary,
                   timeout, library, "build:model-decorate")
     if result is None:
         return 1
@@ -653,9 +659,7 @@ def decorate(ctx: typer.Context, image: str = "", cwd: str | None = None, networ
     elif isinstance(report, list):
         log.error(f"{where}: firn refused the pass - the model does not resolve:")
         for d in report:                    # the diagnostics as `firn validate --format=json` writes them
-            at = d.get("primary") or {}
-            print(f"firn {d.get('code')}: {at.get('file')}:{at.get('line')}:{at.get('column')}: {d.get('message')}",
-                  file=sys.stderr)
+            print(f"firn {d.get('code')}: {_place(d)}{d.get('message')}", file=sys.stderr)
     elif result.out.strip():
         print(result.out, file=sys.stderr, end="" if result.out.endswith("\n") else "\n")
     name_rc(result.rc, who=where)
@@ -713,7 +717,11 @@ def _started(where: str, image: str, argv: list[str], cwd: str | None, network: 
                                network=network, cwd=cwd, extra=[], entrypoint=entrypoint)
     if got is None:
         return None
-    result = docker.run_container(*got, capture=True, timeout=timeout)
+    # Before anything reads or prints it (si#1418): what firn says about a library outside the product is not the log's.
+    def screened(said: Result) -> Result:
+        return firnscreen.screen(where, said, cwd or "", _WORKDIR, context.current().root, jar)
+
+    result = screened(docker.run_container(*got, capture=True, timeout=timeout, shown=lambda said: screened(said).err))
     if result.err.strip():
         print(result.err, file=sys.stderr, end="")
     return result
@@ -753,7 +761,7 @@ def verdict(rc: int, out: str, root: Path) -> int:
         log.error(f"build:model: firn's output is not its JSON report (rc {rc}), so nothing can be ruled on:\n{out}")
         return rc or 1
     for d in diagnostics:
-        print(f"firn {d.get('code')}: {d.get('message')}", file=sys.stderr)
+        print(f"firn {d.get('code')}: {_place(d)}{d.get('message')}", file=sys.stderr)
     for w in report.get("warnings") or []:      # firn v0.10.0 on: W101-W105 here, no longer on stderr (si#594)
         print(f"firn {w.get('sentence')} ({w.get('where')})", file=sys.stderr)
     if rc != 0:

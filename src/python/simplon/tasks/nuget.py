@@ -126,8 +126,8 @@ from xml.sax.saxutils import quoteattr
 from simplon.manifest import artifactsection, context, outputs
 from simplon.manifest import results as results_mod
 from simplon.model import artifactschema
-from simplon.adapters import askagain, docker, githubpackages, hostpath
-from simplon.kernel import log, secrets
+from simplon.adapters import askagain, docker, githubpackages, hostpath, wholelimit
+from simplon.kernel import limits, log, secrets
 from simplon.kernel.run import stream
 from simplon.tasks import buildcopy
 
@@ -644,7 +644,7 @@ def on_feed(registry: str, package: Package, version: str, token: str,
         if patience is not None:
             return patience.ask(what, lambda: _get(url, token))
         once = _get(url, token)
-        return once[0], once[1], f"HTTP {once[0]}" if once[0] else "no answer"
+        return once[0], once[1], once.said or (f"HTTP {once.status}" if once.status else "no answer")
 
     status, there, answered = ask(package_url(registry, package.id, version), package.reference)
     if status == 404:
@@ -673,7 +673,7 @@ PUBLISH_TYPE = "PackagePublish/2.0.0"
 SILENCE = 120.0
 
 #: The slowest line a push is given time for, in bytes per second (half a megabit), on top of `SILENCE`. Chosen.
-SLOWEST = 64 * 1024
+SLOWEST = limits.SLOWEST_UPLOAD
 
 #: The seconds an answer may take that a feed gave, or did not, before it stopped taking the package.
 LATE_ANSWER = 10.0
@@ -743,8 +743,16 @@ class _Upload(http.client.HTTPSConnection):
 
 
 class _UploadHandler(urllib.request.HTTPSHandler):
+    def __init__(self, end: wholelimit.End) -> None:
+        super().__init__()
+        self._end = end
+
     def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
-        return self.do_open(_Upload, req)
+        def connection(*args: Any, **kwargs: Any) -> _Upload:
+            made: Any = _Upload(*args, **kwargs)
+            made._create_connection = self._end.connect
+            return made
+        return self.do_open(connection, req)
 
 
 def push_limit(size: int) -> float:
@@ -752,13 +760,10 @@ def push_limit(size: int) -> float:
     return SILENCE + size / SLOWEST
 
 
-def _pieces(parts: Sequence[bytes], limit: float) -> Iterator[bytes]:
-    """`parts` in small pieces, so that nothing holds the package a second time; TimeoutError after `limit` seconds."""
-    end = time.monotonic() + limit
+def _pieces(parts: Sequence[bytes]) -> Iterator[bytes]:
+    """`parts` in small pieces, so that nothing holds the package a second time."""
     for part in parts:
         for start in range(0, len(part), SLOWEST):
-            if time.monotonic() > end:
-                raise TimeoutError(f"the upload was not finished within {limit:.0f} s")
             yield part[start:start + SLOWEST]
 
 
@@ -781,19 +786,23 @@ def _put_package(address: str, data: bytes, user: str, token: str) -> tuple[int,
     boundary = uuid.uuid4().hex
     parts = [(f"--{boundary}\r\nContent-Disposition: form-data; name=\"package\"; filename=\"package.nupkg\"\r\n"
               "Content-Type: application/octet-stream\r\n\r\n").encode("ascii"), data, f"\r\n--{boundary}--\r\n".encode("ascii")]
-    request = urllib.request.Request(address, data=_pieces(parts, push_limit(len(data))), method="PUT")
+    request = urllib.request.Request(address, data=_pieces(parts), method="PUT")
     request.add_unredirected_header("Authorization", f"Basic {credential}")
     request.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
     request.add_header("Content-Length", str(sum(map(len, parts))))
     began = time.monotonic()
-    try:
-        with urllib.request.build_opener(_UploadHandler).open(request, timeout=SILENCE) as answer:
-            return int(answer.status), _in_short(answer)
-    except urllib.error.HTTPError as refused:
-        return int(refused.code), _in_short(refused)
-    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as lost:
-        reason = lost.reason if isinstance(lost, urllib.error.URLError) else lost
-        return 0, secrets.redact(f"after {time.monotonic() - began:.0f} s: {type(reason).__name__}: {reason}")
+    with wholelimit.End(push_limit(len(data))) as end:
+        late = f"the upload was not finished within {push_limit(len(data)):.0f} s"
+        try:
+            with urllib.request.build_opener(_UploadHandler(end)).open(request, timeout=SILENCE) as answer:
+                said = _in_short(answer)
+                return (0, late) if end.over else (int(answer.status), said)
+        except urllib.error.HTTPError as refused:
+            return int(refused.code), _in_short(refused)
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as lost:
+            reason = lost.reason if isinstance(lost, urllib.error.URLError) else lost
+            why = late if end.over else f"{type(reason).__name__}: {reason}"
+            return 0, secrets.redact(f"after {time.monotonic() - began:.0f} s: {why}")
 
 
 def _not_taken(feed: str, package: Package, status: int, said: str) -> str:

@@ -278,7 +278,7 @@ def test_the_site_is_divided_into_the_sections_it_says_it_is():
     question for, and it reaches the reader through a navigation that does not offer it.
     """
     # act
-    found = {page.parent.name for page in sitepages.pages() if page.parent != CONTENT}
+    found = {page.relative_to(CONTENT).parts[0] for page in sitepages.pages() if page.parent != CONTENT}
 
     # assert
     assert found == set(sitepages.SECTIONS), (

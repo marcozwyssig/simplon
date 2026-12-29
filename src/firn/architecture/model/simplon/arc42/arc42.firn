@@ -1,0 +1,141 @@
+// simplon.arc42 (si#1418): what simplon's own architecture says beyond cleon-firn's arc42, whose own classes are the
+// building blocks. In the firn project src/firn.toml and not the root's, so that nothing a product gets needs cleon-firn.
+package simplon.arc42
+import cleon.architecturemethods.arc42.metamodel.spec._07_deployment_view.test.*
+import cleon.architecturemethods.arc42.metamodel.spec._09_concepts.software.architecture_and_design_patterns.architecture_pattern.*
+import cleon.architecturemethods.arc42.metamodel.spec._10_design_decisions.*
+import cleon.modelinglanguages.uml.metamodel.spec.structural.packages.*
+import firn.core.selector.element.*
+import simplon.arc42.patterns.*
+import simplon.pipeline.*
+
+// simplon's Task and Artifact take the general roles: each reference is narrowed once, never per kind.
+TaskFilter typeOf Class extends Filter {
+  property task typeOf Association extends Filter.runs {
+    range = TaskCommand
+    subjectCardinality = 1..1
+    objectCardinality = 0..1
+  }
+  allowRoot = false
+}
+
+ArtifactPipe typeOf Class extends Pipe {
+  property artifact typeOf Association extends Pipe.carries {
+    range = ArtifactEntry
+    subjectCardinality = 1..1
+    objectCardinality = 0..1
+  }
+  allowRoot = false
+}
+
+// simplon's pipeline as pipes and filters, read from its delivery model: a task with a bound port is at work as a filter, an
+// artifact bound to a port is at work as a pipe. An artifact no port binds is no pipe.
+PipelineView typeOf Class extends PipesAndFiltersView {
+  property filters typeOf Composition extends PipesAndFiltersView.filters {
+    aspect typeOf ResourceSelectorAspectImplementation {
+      implements = DecoratingRelationAspect
+      selector = "(`simplon.pipeline.Binding`.-`simplon.pipeline.TaskCommand.input` union `simplon.pipeline.Binding`.-`simplon.pipeline.TaskCommand.output`).distinct@BuiltIn()"
+      allowNewObjectPlacement = false
+    }
+    aspect typeOf AutoDecoratingConfigAspectImplementation {
+      implements = OwnRelation.AutoDecoratingConfigAspect
+      config = AutoDecoratingConfig.AddRemoveDecorator
+    }
+    subjectCardinality = 1..1
+    objectCardinality = 0..1
+    range = TaskFilter
+  }
+  property pipes typeOf Composition extends PipesAndFiltersView.pipes {
+    aspect typeOf ResourceSelectorAspectImplementation {
+      implements = DecoratingRelationAspect
+      selector = "`simplon.pipeline.Binding`.artifact.distinct@BuiltIn()"
+      allowNewObjectPlacement = false
+    }
+    aspect typeOf AutoDecoratingConfigAspectImplementation {
+      implements = OwnRelation.AutoDecoratingConfigAspect
+      config = AutoDecoratingConfig.AddRemoveDecorator
+    }
+    subjectCardinality = 1..1
+    objectCardinality = 0..1
+    range = ArtifactPipe
+  }
+  allowRoot = false
+}
+
+// A test of simplon's own: arc42's Test, where what runs it is always a task of the delivery model.
+TaskTest typeOf Class extends Test {
+  property task typeOf Association extends Test.runs {
+    range = TaskCommand
+    subjectCardinality = 1..1
+    objectCardinality = 0..N
+  }
+}
+
+// A criterion of a gate of simplon's own: what decides it beside a test is a task too, such as a build that has to succeed.
+TaskCriterion typeOf Class extends QualityGateCriterion {
+  property succeeds typeOf Association extends QualityGateCriterion.decidedBy {
+    range = TaskCommand
+    subjectCardinality = 0..N
+    objectCardinality = 0..N
+  }
+}
+
+// The Python code of one building block, beside the block and not in it: arc42 has no place for the modules a block is made of,
+// nor for an order among the parts of the core. An import may stay inside its block or go to a strictly lower layer.
+ComponentCode typeOf Class extends NamedResource {
+  allowRoot = true
+  property component typeOf Association {
+    range = ComponentByTemplate
+    subjectCardinality = 1..1
+    objectCardinality = 0..1
+  }
+  property layer typeOf Attribute {
+    range = IntegerLiteral
+    subjectCardinality = 1..1
+  }
+  property module typeOf Composition {
+    range = Module
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+}
+
+// One module below src/python/simplon/, by its dotted path ("kernel.steps", "tasks.image", "__init__").
+Module typeOf Class extends NamedPackage {
+  property path typeOf Attribute {
+    range = StringLiteral
+    subjectCardinality = 1..1
+  }
+}
+
+// A module that belongs to no component, and why.
+Excluded typeOf Class extends NamedResource {
+  allowRoot = true
+  property path typeOf Attribute {
+    range = StringLiteral
+    subjectCardinality = 1..1
+  }
+  property reason typeOf Attribute {
+    range = StringLiteral
+    subjectCardinality = 1..1
+  }
+}
+
+// One import against the layers, a decision of chapter 10 until its ticket resolves it. One module edge, never a
+// component edge, so a new wrong import cannot pass behind an old one. Why is the decision's text.
+Exception typeOf Class extends DecisionTopic {
+  property importer typeOf Association {
+    range = Module
+    subjectCardinality = 1..1
+    objectCardinality = 0..N
+  }
+  property imported typeOf Association {
+    range = Module
+    subjectCardinality = 1..1
+    objectCardinality = 0..N
+  }
+  property ticket typeOf Attribute {
+    range = StringLiteral
+    subjectCardinality = 1..1
+  }
+}

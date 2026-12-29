@@ -71,9 +71,12 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 746 | nothing - the declaration had no working meaning |
-| expression rule | 107 | something it could otherwise have said |
-| **all load-time refusals** | **853** | |
+| diagnosis | 747 | nothing - the declaration had no working meaning |
+| expression rule | 108 | something it could otherwise have said |
+| **all load-time refusals** | **855** | |
+
+si#1418 added one diagnosis and one expression rule around the page `docs:reference` and `docs:acceptance` write: an artifact bound to it that names
+no `path:`, and that artifact beside `with: output:`, which says the page's place twice. No reachable manifest writes the second: the port is new.
 
 si#1436 added five diagnoses around `ci: take_over:`. The switch is a boolean, since a quoted `"false"` would switch it on; a command's
 `ci: after_take_over:` is `true` or left out; each is refused where nothing reads it; and so is a command that runs after a takeover
@@ -156,8 +159,8 @@ token is ever sent to.
 
 si#1299 added four diagnoses and two expression rules around a `kind: file` entry's `mirrors:`. The diagnoses: an empty
 list, a mirror written twice, a mirror that is not https and so could never be fetched, and a malformed url, `url:`
-included. The expression rules: `url:` written again as a mirror, which might deliver on the second try and is
-the retry decided against (si#1265); and beside `version_from:` a mirror without `{version}`, which works until the
+included. The expression rules: `url:` written again as a mirror, which would be a retry, and
+the last source is already asked again (si#1444); and beside `version_from:` a mirror without `{version}`, which works until the
 version moves and then delivers the old archive as the new version (the si#493 defect). Both bind the kernel's own
 manifest with the product's.
 
@@ -761,7 +764,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 93 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 94 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 14 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
@@ -785,7 +788,7 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **127** coordinates and its own tree places
+rule is asked what it was actually handed. The catalogue holds **128** coordinates and its own tree places
 **23** of them; those 23 are the platform's half - in the merged tree because the catalogue put them there,
 not because this product asked - and all 23 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown

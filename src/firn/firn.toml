@@ -1,0 +1,5 @@
+# simplon's metamodel as a firn project, for firn's editor (si#1418): it takes the nearest firn.toml above a file, which
+# without this one is src/firn.toml, and that needs cleon-firn. Generation reads the one in the repository's root.
+name = "simplon-model"
+model = ["model"]
+templates = ["templates"]

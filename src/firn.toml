@@ -1,0 +1,24 @@
+# simplon's own architecture as an arc42 model (si#1418), built on cleon-firn, whose image `build architecture` runs. A project of
+# its own, so that nothing else needs that image. It stands in src/ because firn writes only below a project's root (E104,
+# through a link neither), and what it writes is for src/python and src/site.
+name = "simplon-architecture"
+model = ["firn/architecture/model", "firn/delivery"]
+templates = ["firn/architecture/templates"]
+
+[dependencies]
+simplon = { path = ".." }
+architecturemethods-arc42 = { path = "/opt/cleon-firn/src/firn/architecturemethods/arc42" }
+
+# The architecture's data (si#390 part 1): test code, read by src/python/tests/test_architecture.py, never shipped.
+# Its own directory, which firn owns whole: firn v0.1.0 deletes, with rc 0, any file in a target that holds a
+# line shaped like its id line - with `path = "src/tests"` that was src/tests/test_own_whole_files.py, whose test
+# cases spell id lines (measured twice, 2026-10-13; firn#968).
+[target.tests]
+path = "python/tests/generated"
+templates = ["BlockData"]
+
+# The architecture page (si#390) of the website, in a directory of its own: the root project wrote `architecture.md` until
+# si#1418, and firn's cache in a checkout from before would delete that name once more.
+[target.site]
+path = "site/content/with-what/architecture"
+templates = ["BlockPage"]

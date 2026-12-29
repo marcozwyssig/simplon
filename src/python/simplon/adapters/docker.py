@@ -29,7 +29,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -798,7 +798,8 @@ def lifecycle(product: str | None = None, instance: str = "") -> tuple[str, list
     return name, lifecycle_args(name, product, instance)
 
 
-def run_container(argv: list[str], name: str, *, capture: bool = False, timeout: float | None = None) -> Result:
+def run_container(argv: list[str], name: str, *, capture: bool = False, timeout: float | None = None,
+                  shown: Callable[[Result], str] = lambda result: result.err) -> Result:
     """`run(argv)` for a `docker run` line whose container is called `name`, inside
     `stopped_on_interrupt(name)` - see that for why (si#409). Returns the real Result.
 
@@ -808,7 +809,8 @@ def run_container(argv: list[str], name: str, *, capture: bool = False, timeout:
     container never started" from a tool's own 1, and `build:model` named it firn's MODEL_ERROR (CI run
     42979640016). The rc does not carry the difference, so the daemon is asked: one `docker version` after
     a red run, none after a green one, and an unreachable daemon dies with `ensure_docker`'s diagnosis
-    instead of handing the caller an rc that is not the tool's. What the client said is printed first.
+    instead of handing the caller an rc that is not the tool's. What the client said is printed first, and it may
+    hold the tool's own words when the daemon went away during the run: `shown` answers what of it a log may hold.
 
     A RUN PAST `timeout` IS STOPPED BY NAME (si#976): `run` kills only the client and returns `timed_out`
     (si#653), which would leave the container running, so it is removed here with `remove(name)` and the
@@ -823,8 +825,8 @@ def run_container(argv: list[str], name: str, *, capture: bool = False, timeout:
                       f"still be running: remove it by hand with `docker rm -f {name}`")
         return result
     if result.rc != 0 and not _daemon_reachable():
-        if result.err:
-            print(result.err, file=sys.stderr, end="")
+        if said := shown(result):
+            print(said, file=sys.stderr, end="")
         log.die(unreachable())
     if result.rc != 0 and (refused := refused_pull(result.err or "") if capture else _streamed_refusal(argv, result)):
         log.error(refused)
@@ -936,7 +938,8 @@ def refused_pull(err: str, image: str = "") -> str:
     said = f"{host} refused the pull of {name} ({refused.group(1)})"
     if host != "ghcr.io":
         return f"{said}: log in to it first, `docker login {host}`"
-    return (f"{said}. A stored ghcr.io login whose token expired is refused the same way: `docker logout ghcr.io`. "
+    return (f"{said}. If the image is private and you were given no access to it, every command that does not run it still "
+            f"works here, and a maintainer runs this one. A stored ghcr.io login whose token expired is refused the same way: `docker logout ghcr.io`. "
             f"In GitHub Actions: the package must let this repository read it (the package's Package settings, "
             f"Manage Actions access, the repository with role Read), and the job needs `packages: read` and a login "
             f"to ghcr.io with the run's token before the pull. The workflows simplon derives do both where the "

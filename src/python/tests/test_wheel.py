@@ -149,6 +149,53 @@ def test_the_wheel_carries_the_m2_packages_byte_for_byte(wheel):
     assert expected and shipped == expected, sorted(set(shipped) ^ set(expected))
 
 
+#: What a file that needs cleon-firn says (si#1418): a class of its metamodel, its folder in its image, the image. Prose may
+#: name the product: a comment that says who asked for a task does.
+CLEON_FIRN = re.compile(rb"\bcleon\.[a-z]\w*\.\w|/opt/cleon-firn|ghcr\.io/[\w.-]+/cleon-firn")
+#: The packages of simplon's own architecture model, which build on it.
+ARCHITECTURE = re.compile(rb"\bpackage simplon\.(?:architecture|components|arc42)\b")
+
+
+def test_the_wheel_carries_nothing_that_needs_cleon_firn(wheel):
+    """si#1418: simplon's own architecture is modelled with cleon-firn, which is private. A product gets none of it: not its
+    classes, not the model that uses them. The m2 library jar is packed from these same files."""
+    # arrange
+    archive = zipfile.ZipFile(wheel)
+
+    # act
+    found = sorted(name for name in archive.namelist() for text in [archive.read(name)]
+                   if CLEON_FIRN.search(text) or name.startswith("simplon/m2/") and ARCHITECTURE.search(text))
+
+    # assert
+    assert not found, f"the wheel names cleon-firn's classes or simplon's own architecture model: {found}"
+
+
+@pytest.mark.parametrize("text", [
+    b"X typeOf cleon.architecturemethods.arc42.metamodel.spec.Doc {}", b'path = "/opt/cleon-firn/src/firn"',
+    b"image: ghcr.io/marcozwyssig/cleon-firn:v0.6.0"])
+def test_what_needs_cleon_firn_is_recognised(text):
+    assert CLEON_FIRN.search(text)
+
+
+@pytest.mark.parametrize("text", [b"demand from cleon-firn and netctl", b"`biz-cockpit.yaml` and `cleon.yaml`"])
+def test_prose_about_the_product_is_not(text):
+    assert not CLEON_FIRN.search(text)
+
+
+def test_the_kernel_image_takes_only_the_wheel_from_the_checkout():
+    """si#1418: the build stage copies the whole repository, so what holds the wheel clean holds the image clean only as long
+    as the image takes nothing else."""
+    # arrange
+    text = (ROOT / "src" / "docker" / "simplon" / "Dockerfile").read_text(encoding="utf-8")
+
+    # act
+    last = re.split(r"^FROM ", re.sub(r"^#.*\n", "", text, flags=re.M), flags=re.M)[-1]
+
+    # assert
+    assert re.findall(r"^(?:COPY|ADD)\b.*$", last, re.M) == ["COPY --from=build /wheels/*.whl /tmp/wheels/"]
+    assert "--mount" not in last, "a mount can bring files of the checkout or of the build stage in as well"
+
+
 def test_the_wheel_carries_the_editor_aggregates_m2_and_template(wheel):
     """si#930: `support firn editor` stages the M2 and the template it renders the aggregate with from package
     data, so an installed kernel without them could render nothing."""

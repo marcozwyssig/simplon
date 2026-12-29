@@ -13,10 +13,21 @@ WHAT THE NUMBERS ARE. Only `GH` rests on a measurement: it is the 60 s `adapters
 The others are generous bounds chosen without one, so that a slow but working transfer is not cut off;
 a measured run that needs more is the reason to change them.
 
-`stream()` is outside this on purpose: an upload (`oras push`, `gh release upload`, `docker push`) is a
-transfer somebody is watching, and its length is the size of what it carries.
+AN UPLOAD'S LIMIT IS ITS SIZE'S (si#1446): `upload`, for `oras push`, `oras cp`, `docker push` and `ovsx publish`. They had none, because
+somebody is watching a transfer; in a release nobody is, and measured, a registry whose answer trickles held `oras push` and
+`ovsx publish` for as long as it liked. ONE HAS NONE STILL: `docker buildx bake` of an image for several platforms (si#1448), which
+builds and pushes in one command, so its size is not known before.
 """
 from __future__ import annotations
+
+#: The slowest line an upload is given time for, in bytes per second: half a megabit. Chosen, not measured.
+SLOWEST_UPLOAD = 64 * 1024
+
+
+def upload(size: int, start: float = 120.0) -> float:
+    """The seconds an upload of `size` bytes may take as a whole, `start` of them for everything but the bytes: 500 MB get over two hours."""
+    return start + size / SLOWEST_UPLOAD
+
 
 #: git operations that talk to a remote. `gitops._git` gives each of them `GIT_REMOTE`. `submodule` is here
 #: for `submodule update --init`, which clones (si#741); a local `submodule` subcommand under the same

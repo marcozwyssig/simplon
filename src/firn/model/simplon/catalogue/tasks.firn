@@ -825,6 +825,41 @@ test_plantuml typeOf simplon.pipeline.CatalogueTask {
   }
 }
 
+// si#1440: Asciidoctor drops a broken table cell or a missing include, prints a line and ends 0. Beside `test:plantuml` and
+// for its reasons: a verdict that leaves no file, the image the product's pin, DECLARED and NOT PLACED.
+test_asciidoc typeOf simplon.pipeline.CatalogueTask {
+  key = "test:asciidoc"
+  body = "simplon.tasks.asciidoc:check"
+  help = "Check that every AsciiDoc document converts"
+  details = "Converts each document with Asciidoctor, diagrams included, and names each message with file and line: a broken table, a missing include, a dead link, a missing diagram program. No document found is red."
+  unattended = true
+  params p_image typeOf simplon.pipeline.TaskParam {
+    key = "image"
+    required = true
+    help = "the pinned Asciidoctor image, one with Ruby's asciidoctor and asciidoctor-diagram (asciidoctor/docker-asciidoctor)"
+  }
+  params p_documents typeOf simplon.pipeline.TaskParam {
+    key = "documents"
+    help = "the documents, a list of files or patterns relative to the product root (default '**/*.adoc'); a file another one includes whole is checked as its part, and an entry without a file is red"
+  }
+  params p_level typeOf simplon.pipeline.TaskParam {
+    key = "level"
+    help = "the severity from which a message is red: info (default; a dead link is no more than that to Asciidoctor), warning or error"
+  }
+  params p_diagrams typeOf simplon.pipeline.TaskParam {
+    key = "diagrams"
+    help = "render the diagrams too, so that a missing program is red (default true)"
+  }
+  params p_attributes typeOf simplon.pipeline.TaskParam {
+    key = "attributes"
+    help = "the attributes the documents are converted with, a list of '<name>', '<name>=<value>' or '<name>!', as Asciidoctor's -a takes them"
+  }
+  params p_timeout typeOf simplon.pipeline.TaskParam {
+    key = "timeout"
+    help = "seconds Asciidoctor may run (default 300); a run past it is red and its container removed"
+  }
+}
+
 // --- support: host and tooling upkeep ---------------------------------------------------------------
 support_nexus typeOf simplon.pipeline.CatalogueTask {
   key = "support:nexus"
@@ -1135,6 +1170,11 @@ docs_site typeOf simplon.pipeline.CatalogueTask {
   help = "Build the documentation website with Hugo in Docker"
   details = "HTML only."
   unattended = true
+  // si#1418: the pages other commands write into the site's sources, so that they run before it. Optional, and no
+  // `param`: Hugo reads what lies under `content/`, and the files are there when their commands ran.
+  input pages typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.File
+  }
   output site typeOf simplon.pipeline.Port {
     accepts = simplon.vocabulary.Site
   }
@@ -1161,6 +1201,12 @@ docs_reference typeOf simplon.pipeline.CatalogueTask {
   params p_title typeOf simplon.pipeline.TaskParam {
     key = "title"
     help = "the page title in the front matter (default: '<product> command reference')"
+  }
+  // si#1418: the page as an artifact. Its entry's `path:` is handed to `output` (`ports.PATH_BOUND`), and `with: output:`
+  // stays the other way to say it; both at once are refused.
+  output page typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.File
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -1197,6 +1243,10 @@ docs_acceptance typeOf simplon.pipeline.CatalogueTask {
   params p_title typeOf simplon.pipeline.TaskParam {
     key = "title"
     help = "the page title in the front matter (default: '<product> acceptance scenarios')"
+  }
+  output page typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.File
+    needs = simplon.vocabulary.Artifact.path
   }
 }
 
@@ -2392,6 +2442,11 @@ build_model_decorate typeOf simplon.pipeline.CatalogueTask {
   params p_check typeOf simplon.pipeline.TaskParam {
     key = "check"
     help = "write nothing; rc 1 and the files that would change"
+  }
+  // si#1418: an image can itself be a firn with a project's functions, and then there is no binary to build.
+  params p_binary typeOf simplon.pipeline.TaskParam {
+    key = "binary"
+    help = "the firn that runs, below cwd (default build/firn/firn); empty for the image's own, when it was built with every function the model calls"
   }
   params p_timeout typeOf simplon.pipeline.TaskParam {
     key = "timeout"

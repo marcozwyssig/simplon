@@ -527,7 +527,8 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
     nested group `support runner` (`treeform.NAMESPACE_SHELVES`), so the rule still rules on all six, now
     against that shelf (38). Since si#1272 simplon places `build:m2-library`, `build:maven-pack`, `test:maven` and
     `release:maven`, and the catalogue `support:model-show` (si#1333) and `support:model-migrate` (si#1219).
-    Since si#1399 simplon places `support:pins` on itself."""
+    Since si#1399 simplon places `support:pins` on itself, and since si#1418 `build:model` and `test:model-verify` a second
+    time each, for its architecture, and `build:model-decorate`."""
     # arrange
     calls = []
     original = treeform.check_coordinate_placement
@@ -542,4 +543,4 @@ def test_the_kernels_own_manifest_rules_on_as_many_placements_as_before_the_tran
         ownmanifest.loaded()
 
     # assert
-    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 29]
+    assert calls == [PLACEMENTS_BEFORE_THE_TRANSPARENT_LEVEL + 32]

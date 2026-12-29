@@ -23,6 +23,45 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.99.0
+
+This is M5.1.
+
+**What a product has to do:** nothing.
+
+**What a product can use now:**
+
+- **An upload to a GitHub release ends, and says which file it is** (si#1441). `release:github-attach` and `release:asset` write a line before and after each
+  file, with its name, size and seconds. Each upload has a limit as a whole: 30 seconds and what the file takes at 64 KB/s, so 14 minutes for 54 MB. After it, or
+  after a lost connection, simplon looks at what the release holds: a complete file with the right sha256 is done, a half or foreign one is
+  deleted and sent once more. One that GitHub names no sha256 for is looked at again, and then the step is red with nothing deleted. A refusal (401, 403, 404) ends it at once. Until now GitHub's upload host had no time limit at all, and one release job stood for four hours
+  without a word.
+- **The other uploads end too, but for one** (si#1446): Maven, NuGet, Open VSX, `oras push`, the copy of an image archive and `docker push`. Each has a limit as a whole that grows with the
+  size, two minutes and the bytes at 64 KB/s (Maven 30 seconds a file, and the bytes): 500 MB get over two hours. The one exception is an image for several platforms, which `docker buildx bake` builds and pushes in one
+  command: it has no limit yet (si#1448). Past its limit a step is red and names what was on its way. Only Maven
+  sends a file again by itself, as before, and only after asking whether it is there; elsewhere run the step again. Nothing is overwritten that was not before. Reading a file back
+  from Maven or NuGet ends as well, two minutes and the time of the size the registry names.
+
+- **`test:asciidoc` finds what is broken in AsciiDoc documents** (si#1440). It converts every document in the image the product pins, and is red, with
+  file and line, for a broken table, a missing include, a dead link and a diagram that does not render, and when there is no document. Asciidoctor itself
+  prints a line for these and ends with 0. The product is mounted read-only, and `attributes` sets what Asciidoctor's `-a` sets. No product gets it by
+  itself: a product that wants it names it in its manifest.
+- **A generated page can be an artifact that the site takes** (si#1418). `docs:reference` and `docs:acceptance` can write their page to an artifact
+  (`produces: { page: ... }`), and `docs:site` can take such pages (`consumes: { pages: [...] }`). A plan then keeps the order, and a site built alone names
+  the pages that are missing. `with: { output: ... }` works as before; both at once are refused.
+- **What firn says about a library outside the product is counted, not printed** (si#1418), by the commands that `how/manifest.md` names. An error keeps
+  its code and the product's own places. `DELIVERY_FIRN_DEPENDENCIES=show` shows the rest on your own machine.
+- **`build:model` names file, line and column** of what firn reports, and `build:model-decorate` takes `binary`; empty runs the firn of the image (si#1418).
+- **A refused pull of an image says that commands which do not run it still work** (si#1418).
+
+**Also in this release:** the kernel pins its own 0.98.0 image (#1445), and a proxy that refuses is no longer asked four times, by a download (si#1444) or when
+PyPI or Open VSX (si#1441), Maven or NuGet (si#1446) is read.
+
+**For who works on simplon itself:** its architecture is a model in arc42 now, a firn project of its own under `src/firn/architecture`, and nothing of it is in the
+package or the image (si#1418). `build architecture` writes the page and `test architecture` checks it. The page shows the pipeline as pipes and filters and every
+check that decides whether main is green and whether a release is published; tests hold it to the code, the manifest and the workflows. Both commands need an
+image that only maintainers can pull. In a checkout from before, run `./simplon.sh build architecture` once after `build model`.
+
 ## 0.98.0
 
 This is M4.7.

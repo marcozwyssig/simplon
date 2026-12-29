@@ -914,6 +914,7 @@ def test_a_refused_ghcr_pull_names_the_image_and_every_way_out(err, word):
     said = docker.refused_pull(err)
 
     assert said.startswith(f"ghcr.io refused the pull of ghcr.io/marcozwyssig/firn:v0.20.0 ({word})")
+    assert "every command that does not run it still works here, and a maintainer runs this one" in said
     assert "Manage Actions access" in said and "`packages: read`" in said
     assert "`docker logout ghcr.io`" in said and "read:packages" in said
 

@@ -50,7 +50,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
-from simplon.manifest import artifactsection, context, outputs
+from simplon.manifest import artifactsection, bound, context, outputs, ports
 from simplon.adapters import docker, githubpackages, hostpath, pins
 from simplon.kernel import log
 from simplon.manifest.layout import validate_relative_dir
@@ -776,6 +776,14 @@ def _include(include: Include, out: Path) -> bool:
     return True
 
 
+def _missing_pages(document: Mapping[str, object], root: Path) -> list[str]:
+    """si#1418: the bound pages (`consumes: { pages: [...] }`) that do not lie there, each as `name (path)`. A plan runs
+    their commands first, so this is a site built alone in a checkout where nothing wrote them yet."""
+    paths = ports.entry_paths(document)
+    return [f"{name} ({paths.get(name) or 'no `path:`'})" for name in bound.names("pages") or ()
+            if not paths.get(name) or not (root / paths[name]).is_file()]
+
+
 def build() -> int:
     """Build the product's documentation website with Hugo, in the pinned image its manifest names, into
     the destination its manifest declares.
@@ -797,6 +805,10 @@ def build() -> int:
     if fault:
         log.error(fault)
         return 1
+    missing = _missing_pages(ctx.manifest_data(), ctx.root)
+    if missing:
+        log.warn(f"the site is built without {', '.join(missing)}: the command that writes it has not run here. an "
+                 f"aggregate that lists it before this one builds the whole site")
     built = build_site(cfg, ctx.root)
     if built.failed:
         return 1

@@ -47,6 +47,11 @@ jobs:
   # `build model` - it is the `by:` of a `generated:` entry, which `test generated`
   #   (`test:generated`) regenerates and compares with the committed tree itself; run before it in
   #   the same job, it would leave that gate comparing the regenerated tree with itself (si#886)
+  # `build architecture` - it is the `by:` of a `generated:` entry, which `test generated`
+  #   (`test:generated`) regenerates and compares with the committed tree itself; run before it in
+  #   the same job, it would leave that gate comparing the regenerated tree with itself (si#886)
+  # `build architecture-decorate` - writes the model, which a person commits; `test architecture`
+  #   is red where it is missing
   # `build maven-pack` - needs a release tag, whose version it stages; `release all` runs it
   # `test walk` - it needs a person at the terminal (`unattended: false`)
   # `test maven-m2` - needs a release tag, as `build maven-pack` does; `release all` runs it
@@ -252,7 +257,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
+          IMAGES: ghcr.io/marcozwyssig/cleon-firn:v0.6.0 ghcr.io/marcozwyssig/firn:v0.30.0
         run: |
           set -euo pipefail
           config="$RUNNER_TEMP/docker-config-ghcr"
@@ -355,7 +360,7 @@ jobs:
               echo "$image: this run may read it"
               continue
             fi
-            echo "::error::ghcr.io answered $code to this run's read of $image, so no step of this job can pull it. Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+            echo "::error::ghcr.io answered $code to this run's read of $image, so no step of this job can pull it. Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read. In a pull request from a fork the change itself may be fine: such a run may be refused a private package, and a maintainer runs the change from a branch of $GITHUB_REPOSITORY."
             refused=1
           done
           exit "$refused"
@@ -401,14 +406,17 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           overwrite: true
-      - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
+      - id: leaf_build_reference
+        if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
           == 'success' && steps.prepare_disk.outcome == 'success' }}
         run: exec ./simplon.sh build reference
-      - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
+      - id: leaf_build_acceptance
+        if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
           == 'success' && steps.prepare_disk.outcome == 'success' }}
         run: exec ./simplon.sh build acceptance
       - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
-          == 'success' && steps.prepare_disk.outcome == 'success' }}
+          == 'success' && steps.prepare_disk.outcome == 'success' && steps.leaf_build_reference.outcome == 'success'
+          && steps.leaf_build_acceptance.outcome == 'success' }}
         run: exec ./simplon.sh build site
       - id: leaf_build_image
         if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
@@ -431,6 +439,9 @@ jobs:
       - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
           == 'success' && steps.prepare_disk.outcome == 'success' }}
         run: exec ./simplon.sh test model-verify
+      - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
+          == 'success' && steps.prepare_disk.outcome == 'success' }}
+        run: exec ./simplon.sh test architecture
       - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
           == 'success' && steps.prepare_disk.outcome == 'success' }}
         run: exec ./simplon.sh test generated
@@ -671,7 +682,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
+          IMAGES: ghcr.io/marcozwyssig/cleon-firn:v0.6.0 ghcr.io/marcozwyssig/firn:v0.30.0
         run: |
           set -euo pipefail
           config="$RUNNER_TEMP/docker-config-ghcr"
@@ -774,7 +785,7 @@ jobs:
               echo "$image: this run may read it"
               continue
             fi
-            echo "::error::ghcr.io answered $code to this run's read of $image, so no step of this job can pull it. Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+            echo "::error::ghcr.io answered $code to this run's read of $image, so no step of this job can pull it. Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read. In a pull request from a fork the change itself may be fine: such a run may be refused a private package, and a maintainer runs the change from a branch of $GITHUB_REPOSITORY."
             refused=1
           done
           exit "$refused"
@@ -1001,7 +1012,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
+          IMAGES: ghcr.io/marcozwyssig/cleon-firn:v0.6.0 ghcr.io/marcozwyssig/firn:v0.30.0
         run: |
           set -euo pipefail
           config="$RUNNER_TEMP/docker-config-ghcr"
@@ -1104,7 +1115,7 @@ jobs:
               echo "$image: this run may read it"
               continue
             fi
-            echo "::error::ghcr.io answered $code to this run's read of $image, so no step of this job can pull it. Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+            echo "::error::ghcr.io answered $code to this run's read of $image, so no step of this job can pull it. Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read. In a pull request from a fork the change itself may be fine: such a run may be refused a private package, and a maintainer runs the change from a branch of $GITHUB_REPOSITORY."
             refused=1
           done
           exit "$refused"
@@ -1385,7 +1396,7 @@ jobs:
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGES: ghcr.io/marcozwyssig/firn:v0.30.0
+          IMAGES: ghcr.io/marcozwyssig/cleon-firn:v0.6.0 ghcr.io/marcozwyssig/firn:v0.30.0
         run: |
           set -euo pipefail
           config="$RUNNER_TEMP/docker-config-ghcr"
@@ -1488,7 +1499,7 @@ jobs:
               echo "$image: this run may read it"
               continue
             fi
-            echo "::error::ghcr.io answered $code to this run's read of $image, so no step of this job can pull it. Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+            echo "::error::ghcr.io answered $code to this run's read of $image, so no step of this job can pull it. Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read. In a pull request from a fork the change itself may be fine: such a run may be refused a private package, and a maintainer runs the change from a branch of $GITHUB_REPOSITORY."
             refused=1
           done
           exit "$refused"
@@ -1740,7 +1751,7 @@ jobs:
               echo "$image: pulled with this run's token"
               continue
             fi
-            echo "::error::this run could not pull $image with its token (docker's words are above). Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+            echo "::error::this run could not pull $image with its token (docker's words are above). Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read. In a pull request from a fork the change itself may be fine: such a run may be refused a private package, and a maintainer runs the change from a branch of $GITHUB_REPOSITORY."
             refused=1
           done
           echo "the login is gone with $config: no later step of this job holds the run's token"

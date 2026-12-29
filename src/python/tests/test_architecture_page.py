@@ -4,7 +4,7 @@ from pathlib import Path
 
 from generated import architecture
 
-PAGE = Path(__file__).resolve().parents[2] / "site" / "content" / "with-what" / "architecture.md"
+PAGE = Path(__file__).resolve().parents[2] / "site" / "content" / "with-what" / "architecture" / "index.md"
 
 
 def test_the_page_lists_every_component_with_its_layer():

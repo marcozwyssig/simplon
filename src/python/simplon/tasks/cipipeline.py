@@ -2484,7 +2484,7 @@ for image in $IMAGES; do
     echo "$image: this run may read it"
     continue
   fi
-  echo "::error::ghcr.io answered $code to this run's read of $image, so no step of this job can pull it. Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+  echo "::error::ghcr.io answered $code to this run's read of $image, so no step of this job can pull it. Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read. In a pull request from a fork the change itself may be fine: such a run may be refused a private package, and a maintainer runs the change from a branch of $GITHUB_REPOSITORY."
   refused=1
 done
 exit "$refused"
@@ -2555,7 +2555,7 @@ for image in $IMAGES; do
     echo "$image: pulled with this run's token"
     continue
   fi
-  echo "::error::this run could not pull $image with its token (docker's words are above). Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read."
+  echo "::error::this run could not pull $image with its token (docker's words are above). Either that tag is not published, or the package does not let $GITHUB_REPOSITORY read it: open the package on GitHub, Package settings, Manage Actions access, and add $GITHUB_REPOSITORY with role Read. This job's token already has packages: read. In a pull request from a fork the change itself may be fine: such a run may be refused a private package, and a maintainer runs the change from a branch of $GITHUB_REPOSITORY."
   refused=1
 done
 echo "the login is gone with $config: no later step of this job holds the run's token"

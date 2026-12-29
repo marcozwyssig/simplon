@@ -1,0 +1,1151 @@
+// simplon's own architecture as an arc42 document (si#1418): its building blocks after the microkernel (chapter 5), its pipeline as
+// pipes and filters (6), what is tested and what a commit has to pass (7), the microkernel as the pattern (9) and the named
+// exceptions to the layers (10). Every module below src/python/simplon/ is in exactly one block or excluded with a reason;
+// src/python/tests/test_architecture.py holds the model to the files and to every import. A module's firn name is `m_` and its
+// path with `_` for `.`, because a firn name has no `.`; its spelling is `path`.
+//
+// A `$x...` is the id of an element that has no name of its own. firn needs one to refer to it, and it never changes: a new
+// element gets a new random one.
+package simplon.arc42.system
+import cleon.architecturemethods.arc42.metamodel.spec.*
+import cleon.architecturemethods.arc42.metamodel.spec._05_buildingblock_view.*
+import cleon.architecturemethods.arc42.metamodel.spec._05_buildingblock_view.software.*
+import cleon.architecturemethods.arc42.metamodel.spec._05_buildingblock_view.software.architecture_pattern.*
+import cleon.architecturemethods.arc42.metamodel.spec._07_deployment_view.*
+import cleon.architecturemethods.arc42.metamodel.spec._07_deployment_view.test.*
+import cleon.architecturemethods.arc42.metamodel.spec._09_concepts.software.*
+import cleon.architecturemethods.arc42.metamodel.spec._09_concepts.software.architecture_and_design_patterns.*
+import cleon.architecturemethods.arc42.metamodel.spec._09_concepts.software.architecture_and_design_patterns.architecture_pattern.*
+import cleon.architecturemethods.arc42.metamodel.spec._09_concepts.software.architecture_and_design_patterns.architecture_pattern.microkernel.*
+import cleon.architecturemethods.arc42.metamodel.spec._10_design_decisions.*
+import cleon.common.language.metamodel.spec.language_settings.*
+import cleon.modelinglanguages.uml.metamodel.spec.structural.components.*
+import simplon.arc42.*
+import simplon.arc42.patterns.*
+
+Simplon typeOf NamedSoftwareArc42Document {
+  withToC = true
+  languageSettings = LanguageSettings_en
+  isEnabled = true
+  _05_buildingblock_view $x0a167e2995f421009263cc5d787dd23a typeOf BuildingBlockViewSoftware {
+    isEnabled = true
+    // The blocks and what each may use. The test reads the pairs and holds them to the imports.
+    rootSystem simplon typeOf SoftwareArchitecturePattern {
+      components kernel typeOf ComponentByTemplate {
+        componentTemplate = Microkernel.Core
+        descriptions = "Running a plan: steps, outcomes, the subprocess seam, the log."
+      }
+      components model typeOf ComponentByTemplate {
+        componentTemplate = Microkernel.Core
+        descriptions = "The vocabulary a pipeline is said in: the task and command base classes, the artifact schema and the carrier spec. It imports nothing outside itself."
+      }
+      components manifest typeOf ComponentByTemplate {
+        componentTemplate = Microkernel.Core
+        descriptions = "Reading the configuration, validating it, and building the plan from it."
+        depends typeOf AbstractComponentDependency {
+          cmp = kernel
+        }
+        depends typeOf AbstractComponentDependency {
+          cmp = model
+        }
+      }
+      components adapters typeOf ComponentByTemplate {
+        componentTemplate = Microkernel.Adapter
+        descriptions = "The tools and platforms a task drives: docker, oras, a registry, a lab, a proxy."
+        depends typeOf AbstractComponentDependency {
+          cmp = kernel
+        }
+        depends typeOf AbstractComponentDependency {
+          cmp = model
+        }
+        depends typeOf AbstractComponentDependency {
+          cmp = manifest
+        }
+      }
+      components tasks typeOf ComponentByTemplate {
+        componentTemplate = Microkernel.PlugIn
+        descriptions = "The catalogue's task bodies, and the generators they call."
+        depends typeOf AbstractComponentDependency {
+          cmp = kernel
+        }
+        depends typeOf AbstractComponentDependency {
+          cmp = model
+        }
+        depends typeOf AbstractComponentDependency {
+          cmp = manifest
+        }
+        depends typeOf AbstractComponentDependency {
+          cmp = adapters
+        }
+      }
+      components cli typeOf ComponentByTemplate {
+        componentTemplate = Microkernel.CompositionRoot
+        descriptions = "The command line: simplon and simplon init, and what a product may import."
+        depends typeOf AbstractComponentDependency {
+          cmp = kernel
+        }
+        depends typeOf AbstractComponentDependency {
+          cmp = model
+        }
+        depends typeOf AbstractComponentDependency {
+          cmp = manifest
+        }
+        depends typeOf AbstractComponentDependency {
+          cmp = adapters
+        }
+        depends typeOf AbstractComponentDependency {
+          cmp = tasks
+        }
+        depends typeOf AbstractComponentDependency {
+          cmp = ui
+        }
+      }
+      components ui typeOf ComponentByTemplate {
+        componentTemplate = Microkernel.PlugIn
+        descriptions = "Running a plan in front of a person."
+        depends typeOf AbstractComponentDependency {
+          cmp = kernel
+        }
+      }
+    }
+    // Level 1: simplon opened, its blocks closed. Level 2: each block opened.
+    level_1_whitebox $x21dd2bb3bd9b423d8b30fa8df2f9661d typeOf WhiteboxSoftware {
+      whiteboxBuildingBlock = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon
+      blackboxes $x80a4b70c803c45f09a1aa2e910f53078 typeOf Blackbox {
+        blackBoxbuildingBlock = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.kernel
+      }
+      blackboxes $x6386ebb6ef6e470baa92a9dd6b442acb typeOf Blackbox {
+        blackBoxbuildingBlock = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.model
+      }
+      blackboxes $xc0b2d05cd2e5420bbca9ffa196eebfce typeOf Blackbox {
+        blackBoxbuildingBlock = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.manifest
+      }
+      blackboxes $x74703d1dcba34275a66dde37ed1a0c17 typeOf Blackbox {
+        blackBoxbuildingBlock = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.adapters
+      }
+      blackboxes $xf7c9f202112c40e993284ffca4f25d19 typeOf Blackbox {
+        blackBoxbuildingBlock = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.tasks
+      }
+      blackboxes $x931c489f512d487d9b08994e66a56ced typeOf Blackbox {
+        blackBoxbuildingBlock = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.ui
+      }
+      blackboxes $xa53a72529fc0417992ccc7f5bc7b4be8 typeOf Blackbox {
+        blackBoxbuildingBlock = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.cli
+      }
+    }
+    level_2_whitebox $x4f188e9ed6e641fd91e92c1ac759d626 typeOf WhiteboxSoftware {
+      whiteboxBuildingBlock = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.kernel
+    }
+    level_2_whitebox $x90de79e2a81143e5b475f6ef26b47cfe typeOf WhiteboxSoftware {
+      whiteboxBuildingBlock = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.model
+    }
+    level_2_whitebox $x8c418be9cce3420586896625559fb9a1 typeOf WhiteboxSoftware {
+      whiteboxBuildingBlock = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.manifest
+    }
+    level_2_whitebox $xbb5e3c486b8247ce8bd0cc67a95413d4 typeOf WhiteboxSoftware {
+      whiteboxBuildingBlock = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.adapters
+    }
+    level_2_whitebox $x2809be4cc9774872aae8e436be930e8c typeOf WhiteboxSoftware {
+      whiteboxBuildingBlock = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.tasks
+    }
+    level_2_whitebox $x3d392d1bb93b45dd99656c6811cca068 typeOf WhiteboxSoftware {
+      whiteboxBuildingBlock = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.ui
+    }
+    level_2_whitebox $x600a2650a8c64f2d8114717da63d6e92 typeOf WhiteboxSoftware {
+      whiteboxBuildingBlock = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.cli
+    }
+  }
+  // Generated by `build architecture-decorate`, from the bindings of the delivery model: a task with a bound port is a filter,
+  // a bound artifact is a pipe.
+  _06_runtime_view $xcbdaae8d31eab2f2a97af2a4d47dd3b1 typeOf PipelineView {
+    pipes $x1b82594611e64b9a8084d980fe48d5f2 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.dist
+    }
+    pipes $x5a34faf2470d4dba91d1bc1c7f7557ce typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.command-reference
+    }
+    pipes $x957672c046b74b1385dfc9bcaff69651 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.acceptance-page
+    }
+    pipes $x6bd7a7ee63e848c48cf445fd4f7f0913 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.kernel
+    }
+    pipes $x14b83e41e39447fab0eac3ce91ad03e5 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.kernel-oci
+    }
+    pipes $x31ee7d1b52e14f90bb551fce498072a4 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.pypi-published
+    }
+    pipes $xffec4ec7ff124ff0ad3dec1cdbba4dde typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.simplon-formula
+    }
+    pipes $x04879eb31b954a84b96a1772a30bb821 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.m2-library
+    }
+    pipes $xeb4f3143efb546529da0af683a8dfb18 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.m2-maven
+    }
+    pipes $xa4d9fe1ad0344ecdb4696ec955cccdcc typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.kernel-checked
+    }
+    pipes $xb8e99419452a4dd99acd13a8d5a88995 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.wheel-checked
+    }
+    pipes $xf856b1129bfb4b32983c3f85bb45756a typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.m2-maven-checked
+    }
+    pipes $x742fe00b24f643cfbf9118c17ae616f6 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.simplon-formula-checked
+    }
+    pipes $x89183fd564754ba7a26db7b97a47aab8 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.kernel-notes
+    }
+    pipes $x85296aa46beb4a888d2cefbe71696c66 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.kernel-tag
+    }
+    pipes $x570cc31fa95c479db9766f7c46462298 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.kernel-pushed
+    }
+    pipes $xfbc8cd4a5f1a4fc2997eb0feabc83bc4 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.kernel-release
+    }
+    filters $x8c6d96601fa340fdac5e0b394404bcad typeOf TaskFilter {
+      task = product.simplon.simplon.build.site
+    }
+    filters $x58fffc3b77df4c05844a04f84ba2a15e typeOf TaskFilter {
+      task = product.simplon.simplon.build.homebrew-formula
+    }
+    filters $x546786a8921a4d15ac9d5e8857adeafc typeOf TaskFilter {
+      task = product.simplon.simplon.build.wheel
+    }
+    filters $x569509b52bc7489bbf07149fb44f7363 typeOf TaskFilter {
+      task = product.simplon.simplon.build.reference
+    }
+    filters $xd8ce12e6e9b542718986052a5c99ac91 typeOf TaskFilter {
+      task = product.simplon.simplon.build.acceptance
+    }
+    filters $x084811f8f7f04d10b75315d4ee938aa5 typeOf TaskFilter {
+      task = product.simplon.simplon.build.image
+    }
+    filters $x1b22bb8357f947e8bc3645cc35451edc typeOf TaskFilter {
+      task = product.simplon.simplon.build.m2-library
+    }
+    filters $x3ce0642e2c6141b788ace2422e7603bd typeOf TaskFilter {
+      task = product.simplon.simplon.build.maven-pack
+    }
+    filters $x87c65c2c4cad4a2b83e989b7481e284d typeOf TaskFilter {
+      task = product.simplon.simplon.test.image
+    }
+    filters $xcd4bd687e1504fce9cd66d33493410e5 typeOf TaskFilter {
+      task = product.simplon.simplon.test.wheel
+    }
+    filters $x50c880ff4e834997adbefc6e114d1971 typeOf TaskFilter {
+      task = product.simplon.simplon.test.maven-m2
+    }
+    filters $x9a08da8572da4dd4a14315d5b9297b86 typeOf TaskFilter {
+      task = product.simplon.simplon.test.homebrew-formula
+    }
+    filters $xde53a1a58b9448c9b6c3b6625cb660ce typeOf TaskFilter {
+      task = product.simplon.simplon.release.tag
+    }
+    filters $xc9fd6d9561dd4c779d3a3e41665b84c5 typeOf TaskFilter {
+      task = product.simplon.simplon.release.maven
+    }
+    filters $xc2229887ff8746f3b623c333541da789 typeOf TaskFilter {
+      task = product.simplon.simplon.release.pypi
+    }
+    filters $xf851434a1b2f42bf956f4670f2d3ffa8 typeOf TaskFilter {
+      task = product.simplon.simplon.release.push-image
+    }
+    filters $xc5f4e8828c614b1986b9941ebf5d0379 typeOf TaskFilter {
+      task = product.simplon.simplon.release.pin-pr
+    }
+    filters $x8578639df3b6444b949f45ec51206ee5 typeOf TaskFilter {
+      task = product.simplon.simplon.release.homebrew-tap
+    }
+    filters $xd1fd7af7c2294fe395566a481e06678c typeOf TaskFilter {
+      task = product.simplon.simplon.release.notes
+    }
+    isEnabled = true
+    runtimePattern = PipesAndFilters
+  }
+  _07_deployment_view $x7d1c5e0a94b24c7f8a36f0c2b1e4d901 typeOf DeploymentView {
+    isEnabled = true
+    testView $x2f8b6a4dc05e4b1f9d73a86e5c1204b7 typeOf TestView {
+      isEnabled = true
+      tests Suite typeOf TaskTest {
+        descriptions = "The kernel's functions one by one, with pytest."
+        level = level.unit
+        type = type.functional
+        task = product.simplon.simplon.test.suite
+      }
+      tests EndToEnd typeOf TaskTest {
+        descriptions = "The kernel with the real tools it drives, in the same pytest run."
+        level = level.integration
+        type = type.functional
+        task = product.simplon.simplon.test.suite
+      }
+      tests Types typeOf TaskTest {
+        descriptions = "mypy over the kernel."
+        level = level.unit
+        type = type.maintainability
+        task = product.simplon.simplon.test.typecheck-python
+        isStatic = true
+      }
+      tests Model typeOf TaskTest {
+        descriptions = "The metamodel and the delivery model, read by firn."
+        level = level.unit
+        type = type.maintainability
+        task = product.simplon.simplon.test.model
+        isStatic = true
+      }
+      tests ModelOutput typeOf TaskTest {
+        descriptions = "The files firn generates are what the models give."
+        level = level.unit
+        type = type.maintainability
+        task = product.simplon.simplon.test.model-verify
+        isStatic = true
+      }
+      tests ArchitectureOutput typeOf TaskTest {
+        descriptions = "This page and its data are what the architecture model gives."
+        level = level.unit
+        type = type.maintainability
+        task = product.simplon.simplon.test.architecture
+        isStatic = true
+      }
+      tests Generated typeOf TaskTest {
+        descriptions = "Every generated file is what its command writes, whatever tool that is."
+        level = level.integration
+        type = type.maintainability
+        task = product.simplon.simplon.test.generated
+      }
+      tests ManifestModel typeOf TaskTest {
+        descriptions = "simplon's own manifest, exported and read as a model of the shipped metamodel."
+        level = level.integration
+        type = type.functional
+        task = product.simplon.simplon.test.manifest-model
+      }
+      tests ReleaseNotes typeOf TaskTest {
+        descriptions = "The page of the releases names every tag and every merged ticket."
+        level = level.system
+        type = type.maintainability
+        task = product.simplon.simplon.test.release-notes
+        isStatic = true
+      }
+      tests Wheel typeOf TaskTest {
+        descriptions = "The wheel, installed into an empty environment and started."
+        level = level.system
+        type = type.portability
+        task = product.simplon.simplon.test.wheel
+      }
+      tests Image typeOf TaskTest {
+        descriptions = "The kernel image, started once."
+        level = level.system
+        type = type.functional
+        task = product.simplon.simplon.test.image
+      }
+      tests MavenPackage typeOf TaskTest {
+        descriptions = "The Maven package of the metamodel, as it is staged for the upload."
+        level = level.system
+        type = type.portability
+        task = product.simplon.simplon.test.maven-m2
+        isStatic = true
+      }
+      tests HomebrewFormula typeOf TaskTest {
+        descriptions = "The Homebrew formula, audited by brew itself."
+        level = level.system
+        type = type.portability
+        task = product.simplon.simplon.test.homebrew-formula
+      }
+      tests Walk typeOf TaskTest {
+        descriptions = "A person goes through the acceptance list."
+        level = level.acceptance
+        type = type.functional
+        task = product.simplon.simplon.test.walk
+        isManual = true
+      }
+      qualityGates MainIsGreen typeOf QualityGate {
+        name = "main is green"
+        descriptions = "A commit on main can be released."
+        criteria $xa4c09f1b7e2d4f5c8b61d3e70f952a18 typeOf QualityGateCriterion {
+          text = "The kernel does what its tests say, and its types fit."
+          tests = Suite, EndToEnd, Types
+        }
+        criteria $x3e7b0c52d18f4a6fb9d2605c41ea87f3 typeOf QualityGateCriterion {
+          text = "What is generated or written about the code is up to date."
+          tests = Model, ModelOutput, ArchitectureOutput, Generated, ManifestModel, ReleaseNotes
+        }
+        criteria $x5be27d903f6a4188a9c4e10b76fd83c2 typeOf QualityGateCriterion {
+          text = "What is shipped installs and starts."
+          tests = Wheel, Image
+        }
+        criteria $xc81e5f0294b74a6db3270d9ae4861f57 typeOf TaskCriterion {
+          text = "What is shipped can be built."
+          succeeds = product.simplon.simplon.build.wheel, product.simplon.simplon.build.image, product.simplon.simplon.build.m2-library, product.simplon.simplon.build.reference, product.simplon.simplon.build.acceptance, product.simplon.simplon.build.site
+        }
+      }
+      qualityGates ReleaseIsPublished typeOf QualityGate {
+        name = "a release is published"
+        descriptions = "Each package leaves only after its own check."
+        criteria $x90d6f4ab37c14e2c8a5b1fe2706d3c84 typeOf QualityGateCriterion {
+          text = "Every package of the release passes its own check."
+          tests = Wheel, Image, MavenPackage, HomebrewFormula
+        }
+      }
+    }
+  }
+  _09_concepts $xa0181decadab03df8fb57699b07cc7d0 typeOf SoftwareCrosscuttingConcepts {
+    isEnabled = true
+    architecture_and_design_patterns_concepts $x7da5d334b673d8a93a04d03d0469d29f typeOf ArchitectureAndDesignPatternConcept {
+      isEnabled = true
+      architecturePattern = Microkernel
+    }
+  }
+  _10_architectural_decisions $x997b5d82af6bee7a36d216df420639fd typeOf ArchitecturalDecisions {
+    isEnabled = true
+    // Every reader of the manifest asks `ProductContext`, a product's own code at import included, and there is no
+    // layer above it by then that could have registered a way to start firn.
+    decisions x_the_start_from_a_model typeOf Exception {
+      isEnabled = true
+      importer = manifest_code.m_manifest_context
+      imported = adapters_code.m_adapters_modelstart
+      ticket = "si#1333"
+      problem typeOf Problem {
+        descriptions = "The core imports an adapter, against the pattern."
+      }
+      decision typeOf Decision {
+        descriptions = "The manifest of a product on a firn model comes from firn's container, and starting one is an adapter's work. The import is inside the function, so a product on YAML never reaches it."
+      }
+    }
+  }
+}
+
+e_init typeOf Excluded {
+  path = "__init__"
+  reason = "The package itself; it imports `_version`, which is excluded too, and `kernel.moved`, whose alias it installs (si#399)."
+}
+
+e_version typeOf Excluded {
+  path = "_version"
+  reason = "Written by setuptools-scm; it imports nothing."
+}
+
+e_adapters___init typeOf Excluded {
+  path = "adapters.__init__"
+  reason = "A package marker; it imports no simplon module."
+}
+
+e_model___init typeOf Excluded {
+  path = "model.__init__"
+  reason = "A package marker; it imports no simplon module."
+}
+
+e_manifest___init typeOf Excluded {
+  path = "manifest.__init__"
+  reason = "A package marker; it imports no simplon module."
+}
+
+e_kernel___init typeOf Excluded {
+  path = "kernel.__init__"
+  reason = "A package marker; it imports no simplon module."
+}
+
+e_ui___init typeOf Excluded {
+  path = "ui.__init__"
+  reason = "A package marker; it imports no simplon module."
+}
+
+e_tasks___init typeOf Excluded {
+  path = "tasks.__init__"
+  reason = "A package marker; it imports no simplon module."
+}
+
+e_test_impls typeOf Excluded {
+  path = "test_impls"
+  reason = "Bodies for the generator tests, not part of any component; it imports `tasks.testrun`, and no module imports it."
+}
+
+kernel_code typeOf ComponentCode {
+  component = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.kernel
+  layer = 0
+  module m_kernel_steps typeOf Module {
+    path = "kernel.steps"
+  }
+  module m_kernel_product typeOf Module {
+    path = "kernel.product"
+  }
+  module m_kernel_plan typeOf Module {
+    path = "kernel.plan"
+  }
+  module m_kernel_run typeOf Module {
+    path = "kernel.run"
+  }
+  module m_kernel_limits typeOf Module {
+    path = "kernel.limits"
+  }
+  module m_kernel_awake typeOf Module {
+    path = "kernel.awake"
+  }
+  module m_kernel_provenance typeOf Module {
+    path = "kernel.provenance"
+  }
+  module m_kernel_runhost typeOf Module {
+    path = "kernel.runhost"
+  }
+  module m_kernel_log typeOf Module {
+    path = "kernel.log"
+  }
+  module m_kernel_verdict typeOf Module {
+    path = "kernel.verdict"
+  }
+  module m_kernel_steplog typeOf Module {
+    path = "kernel.steplog"
+  }
+  module m_kernel_secrets typeOf Module {
+    path = "kernel.secrets"
+  }
+  module m_kernel_waits typeOf Module {
+    path = "kernel.waits"
+  }
+  module m_kernel_degraded typeOf Module {
+    path = "kernel.degraded"
+  }
+  module m_kernel_filelock typeOf Module {
+    path = "kernel.filelock"
+  }
+  module m_kernel_moved typeOf Module {
+    path = "kernel.moved"
+  }
+}
+
+model_code typeOf ComponentCode {
+  component = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.model
+  layer = 1
+  module m_model_command typeOf Module {
+    path = "model.command"
+  }
+  module m_model_artifactschema typeOf Module {
+    path = "model.artifactschema"
+  }
+  module m_model_workflowschema typeOf Module {
+    path = "model.workflowschema"
+  }
+  module m_model_automerge typeOf Module {
+    path = "model.automerge"
+  }
+  module m_model_layouttemplate typeOf Module {
+    path = "model.layouttemplate"
+  }
+  module m_model_carrierspec typeOf Module {
+    path = "model.carrierspec"
+  }
+  module m_model_task typeOf Module {
+    path = "model.task"
+  }
+}
+
+manifest_code typeOf ComponentCode {
+  component = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.manifest
+  layer = 2
+  module m_manifest_load typeOf Module {
+    path = "manifest.load"
+  }
+  module m_manifest_treeform typeOf Module {
+    path = "manifest.treeform"
+  }
+  // si#561: TASK_KEYS and INHERITED, generated from the M2 for treeform.
+  module m_manifest_taskkeys typeOf Module {
+    path = "manifest.taskkeys"
+  }
+  module m_manifest_yamlkeys typeOf Module {
+    path = "manifest.yamlkeys"
+  }
+  // si#670 item 11: the one line-based block reader the manifest's text splices share.
+  module m_manifest_yamllines typeOf Module {
+    path = "manifest.yamllines"
+  }
+  module m_manifest_artifactsection typeOf Module {
+    path = "manifest.artifactsection"
+  }
+  module m_manifest_ports typeOf Module {
+    path = "manifest.ports"
+  }
+  module m_manifest_results typeOf Module {
+    path = "manifest.results"
+  }
+  module m_manifest_bound typeOf Module {
+    path = "manifest.bound"
+  }
+  module m_manifest_environments typeOf Module {
+    path = "manifest.environments"
+  }
+  module m_manifest_layout typeOf Module {
+    path = "manifest.layout"
+  }
+  module m_manifest_launcherenv typeOf Module {
+    path = "manifest.launcherenv"
+  }
+  module m_manifest_outputs typeOf Module {
+    path = "manifest.outputs"
+  }
+  module m_manifest_deployment typeOf Module {
+    path = "manifest.deployment"
+  }
+  module m_manifest_signatures typeOf Module {
+    path = "manifest.signatures"
+  }
+  module m_manifest_context typeOf Module {
+    path = "manifest.context"
+  }
+  module m_manifest_catalogue typeOf Module {
+    path = "manifest.catalogue"
+  }
+  module m_manifest_runners typeOf Module {
+    path = "manifest.runners"
+  }
+  module m_manifest_handoffs typeOf Module {
+    path = "manifest.handoffs"
+  }
+  module m_manifest_merge typeOf Module {
+    path = "manifest.merge"
+  }
+  module m_manifest_sources typeOf Module {
+    path = "manifest.sources"
+  }
+  module m_manifest_vsixregistry typeOf Module {
+    path = "manifest.vsixregistry"
+  }
+  module m_manifest_manifestmodel typeOf Module {
+    path = "manifest.manifestmodel"
+  }
+  module m_manifest_modelfiles typeOf Module {
+    path = "manifest.modelfiles"
+  }
+  module m_manifest_modelschema typeOf Module {
+    path = "manifest.modelschema"
+  }
+  module m_manifest_deliverymodel typeOf Module {
+    path = "manifest.deliverymodel"
+  }
+  module m_manifest_starter typeOf Module {
+    path = "manifest.starter"
+  }
+  module m_manifest_clitaxonomy typeOf Module {
+    path = "manifest.clitaxonomy"
+  }
+}
+
+adapters_code typeOf ComponentCode {
+  component = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.adapters
+  layer = 3
+  module m_adapters_backend typeOf Module {
+    path = "adapters.backend"
+  }
+  module m_adapters_brew typeOf Module {
+    path = "adapters.brew"
+  }
+  module m_adapters_cachedir typeOf Module {
+    path = "adapters.cachedir"
+  }
+  module m_adapters_checksum typeOf Module {
+    path = "adapters.checksum"
+  }
+  module m_adapters_tempclean typeOf Module {
+    path = "adapters.tempclean"
+  }
+  module m_adapters_treearchive typeOf Module {
+    path = "adapters.treearchive"
+  }
+  module m_adapters_clablifecycle typeOf Module {
+    path = "adapters.clablifecycle"
+  }
+  module m_adapters_clabrender typeOf Module {
+    path = "adapters.clabrender"
+  }
+  module m_adapters_compose typeOf Module {
+    path = "adapters.compose"
+  }
+  module m_adapters_credentials typeOf Module {
+    path = "adapters.credentials"
+  }
+  module m_adapters_devcontainer typeOf Module {
+    path = "adapters.devcontainer"
+  }
+  module m_adapters_disk typeOf Module {
+    path = "adapters.disk"
+  }
+  module m_adapters_diskguard typeOf Module {
+    path = "adapters.diskguard"
+  }
+  module m_adapters_docker typeOf Module {
+    path = "adapters.docker"
+  }
+  module m_adapters_fetch typeOf Module {
+    path = "adapters.fetch"
+  }
+  module m_adapters_firnrelease typeOf Module {
+    path = "adapters.firnrelease"
+  }
+  module m_adapters_gh typeOf Module {
+    path = "adapters.gh"
+  }
+  module m_adapters_github typeOf Module {
+    path = "adapters.github"
+  }
+  module m_adapters_githubpackages typeOf Module {
+    path = "adapters.githubpackages"
+  }
+  module m_adapters_healthgate typeOf Module {
+    path = "adapters.healthgate"
+  }
+  module m_adapters_host typeOf Module {
+    path = "adapters.host"
+  }
+  module m_adapters_hostinstall typeOf Module {
+    path = "adapters.hostinstall"
+  }
+  module m_adapters_hostpath typeOf Module {
+    path = "adapters.hostpath"
+  }
+  module m_adapters_imagenames typeOf Module {
+    path = "adapters.imagenames"
+  }
+  module m_adapters_interact typeOf Module {
+    path = "adapters.interact"
+  }
+  module m_adapters_estates typeOf Module {
+    path = "adapters.estates"
+  }
+  module m_adapters_labegress typeOf Module {
+    path = "adapters.labegress"
+  }
+  module m_adapters_library typeOf Module {
+    path = "adapters.library"
+  }
+  module m_adapters_labhost typeOf Module {
+    path = "adapters.labhost"
+  }
+  module m_adapters_carrierproxy typeOf Module {
+    path = "adapters.carrierproxy"
+  }
+  module m_adapters_carriernexus typeOf Module {
+    path = "adapters.carriernexus"
+  }
+  module m_adapters_nexusapi typeOf Module {
+    path = "adapters.nexusapi"
+  }
+  module m_adapters_nexusclient typeOf Module {
+    path = "adapters.nexusclient"
+  }
+  module m_adapters_instancerecord typeOf Module {
+    path = "adapters.instancerecord"
+  }
+  module m_adapters_labinstance typeOf Module {
+    path = "adapters.labinstance"
+  }
+  module m_adapters_askagain typeOf Module {
+    path = "adapters.askagain"
+  }
+  module m_adapters_wholelimit typeOf Module {
+    path = "adapters.wholelimit"
+  }
+  module m_adapters_labnet typeOf Module {
+    path = "adapters.labnet"
+  }
+  module m_adapters_linux typeOf Module {
+    path = "adapters.linux"
+  }
+  module m_adapters_modelstart typeOf Module {
+    path = "adapters.modelstart"
+  }
+  module m_adapters_nexusproxy typeOf Module {
+    path = "adapters.nexusproxy"
+  }
+  module m_adapters_pins typeOf Module {
+    path = "adapters.pins"
+  }
+  module m_adapters_oras typeOf Module {
+    path = "adapters.oras"
+  }
+  module m_adapters_openvsx typeOf Module {
+    path = "adapters.openvsx"
+  }
+  module m_adapters_portainer typeOf Module {
+    path = "adapters.portainer"
+  }
+  module m_adapters_ports typeOf Module {
+    path = "adapters.ports"
+  }
+  module m_adapters_pypi typeOf Module {
+    path = "adapters.pypi"
+  }
+  module m_adapters_pyvenv typeOf Module {
+    path = "adapters.pyvenv"
+  }
+  module m_adapters_repofile typeOf Module {
+    path = "adapters.repofile"
+  }
+  module m_adapters_tools typeOf Module {
+    path = "adapters.tools"
+  }
+  module m_adapters_topology typeOf Module {
+    path = "adapters.topology"
+  }
+  module m_adapters_tracker typeOf Module {
+    path = "adapters.tracker"
+  }
+  module m_adapters_nodetool typeOf Module {
+    path = "adapters.nodetool"
+  }
+  module m_adapters_systempackages typeOf Module {
+    path = "adapters.systempackages"
+  }
+  module m_adapters_uvtool typeOf Module {
+    path = "adapters.uvtool"
+  }
+}
+
+tasks_code typeOf ComponentCode {
+  component = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.tasks
+  layer = 4
+  module m_tasks_completiongen typeOf Module {
+    path = "tasks.completiongen"
+  }
+  module m_tasks_runreport typeOf Module {
+    path = "tasks.runreport"
+  }
+  module m_tasks_taskgen typeOf Module {
+    path = "tasks.taskgen"
+  }
+  module m_tasks_acceptance typeOf Module {
+    path = "tasks.acceptance"
+  }
+  module m_tasks_allure typeOf Module {
+    path = "tasks.allure"
+  }
+  module m_tasks_artifact typeOf Module {
+    path = "tasks.artifact"
+  }
+  module m_tasks_asset typeOf Module {
+    path = "tasks.asset"
+  }
+  module m_tasks_buildfiles typeOf Module {
+    path = "tasks.buildfiles"
+  }
+  module m_tasks_carrier typeOf Module {
+    path = "tasks.carrier"
+  }
+  module m_tasks_ciarm64 typeOf Module {
+    path = "tasks.ciarm64"
+  }
+  module m_tasks_cidisk typeOf Module {
+    path = "tasks.cidisk"
+  }
+  module m_tasks_automerge typeOf Module {
+    path = "tasks.automerge"
+  }
+  module m_tasks_cipipeline typeOf Module {
+    path = "tasks.cipipeline"
+  }
+  module m_tasks_releasepipeline typeOf Module {
+    path = "tasks.releasepipeline"
+  }
+  module m_tasks_releasecells typeOf Module {
+    path = "tasks.releasecells"
+  }
+  module m_tasks_ciprivileges typeOf Module {
+    path = "tasks.ciprivileges"
+  }
+  module m_tasks_dockerdisk typeOf Module {
+    path = "tasks.dockerdisk"
+  }
+  module m_tasks_dockerpreflight typeOf Module {
+    path = "tasks.dockerpreflight"
+  }
+  module m_tasks_claudemd typeOf Module {
+    path = "tasks.claudemd"
+  }
+  module m_tasks_claudeplugins typeOf Module {
+    path = "tasks.claudeplugins"
+  }
+  module m_tasks_cliref typeOf Module {
+    path = "tasks.cliref"
+  }
+  module m_tasks_completion typeOf Module {
+    path = "tasks.completion"
+  }
+  module m_tasks_launchers typeOf Module {
+    path = "tasks.launchers"
+  }
+  module m_tasks_pythonlock typeOf Module {
+    path = "tasks.pythonlock"
+  }
+  module m_tasks_conan typeOf Module {
+    path = "tasks.conan"
+  }
+  module m_tasks_deploy typeOf Module {
+    path = "tasks.deploy"
+  }
+  module m_tasks_monitor typeOf Module {
+    path = "tasks.monitor"
+  }
+  module m_tasks_composestack typeOf Module {
+    path = "tasks.composestack"
+  }
+  module m_tasks_dockercontainer typeOf Module {
+    path = "tasks.dockercontainer"
+  }
+  module m_tasks_devservers typeOf Module {
+    path = "tasks.devservers"
+  }
+  module m_tasks_docs typeOf Module {
+    path = "tasks.docs"
+  }
+  module m_tasks_workflowscensus typeOf Module {
+    path = "tasks.workflowscensus"
+  }
+  module m_tasks_fetchfile typeOf Module {
+    path = "tasks.fetchfile"
+  }
+  module m_tasks_binary typeOf Module {
+    path = "tasks.binary"
+  }
+  module m_tasks_firneditor typeOf Module {
+    path = "tasks.firneditor"
+  }
+  module m_tasks_firngen typeOf Module {
+    path = "tasks.firngen"
+  }
+  module m_tasks_firnscreen typeOf Module {
+    path = "tasks.firnscreen"
+  }
+  module m_tasks_firnaggregate typeOf Module {
+    path = "tasks.firnaggregate"
+  }
+  module m_tasks_firnprojects typeOf Module {
+    path = "tasks.firnprojects"
+  }
+  module m_tasks_library typeOf Module {
+    path = "tasks.library"
+  }
+  module m_tasks_m2library typeOf Module {
+    path = "tasks.m2library"
+  }
+  module m_tasks_env typeOf Module {
+    path = "tasks.env"
+  }
+  module m_tasks_layoutreport typeOf Module {
+    path = "tasks.layoutreport"
+  }
+  module m_tasks_pinreport typeOf Module {
+    path = "tasks.pinreport"
+  }
+  module m_tasks_generated typeOf Module {
+    path = "tasks.generated"
+  }
+  module m_tasks_gitops typeOf Module {
+    path = "tasks.gitops"
+  }
+  module m_tasks_defaultbranch typeOf Module {
+    path = "tasks.defaultbranch"
+  }
+  module m_tasks_librarycode typeOf Module {
+    path = "tasks.librarycode"
+  }
+  module m_tasks_buildcopy typeOf Module {
+    path = "tasks.buildcopy"
+  }
+  module m_tasks_uptodate typeOf Module {
+    path = "tasks.uptodate"
+  }
+  module m_tasks_packageserver typeOf Module {
+    path = "tasks.packageserver"
+  }
+  module m_tasks_cachehandoff typeOf Module {
+    path = "tasks.cachehandoff"
+  }
+  module m_tasks_handoff typeOf Module {
+    path = "tasks.handoff"
+  }
+  module m_tasks_hosttools typeOf Module {
+    path = "tasks.hosttools"
+  }
+  module m_tasks_image typeOf Module {
+    path = "tasks.image"
+  }
+  module m_tasks_imageprovenance typeOf Module {
+    path = "tasks.imageprovenance"
+  }
+  module m_tasks_imagefile typeOf Module {
+    path = "tasks.imagefile"
+  }
+  module m_tasks_hostnative typeOf Module {
+    path = "tasks.hostnative"
+  }
+  module m_tasks_msi typeOf Module {
+    path = "tasks.msi"
+  }
+  module m_tasks_choco typeOf Module {
+    path = "tasks.choco"
+  }
+  module m_tasks_junitsummary typeOf Module {
+    path = "tasks.junitsummary"
+  }
+  module m_tasks_manifestcheck typeOf Module {
+    path = "tasks.manifestcheck"
+  }
+  module m_tasks_manifestmodel typeOf Module {
+    path = "tasks.manifestmodel"
+  }
+  module m_tasks_modelmigrate typeOf Module {
+    path = "tasks.modelmigrate"
+  }
+  module m_tasks_maven typeOf Module {
+    path = "tasks.maven"
+  }
+  module m_tasks_migrate typeOf Module {
+    path = "tasks.migrate"
+  }
+  module m_tasks_nexus typeOf Module {
+    path = "tasks.nexus"
+  }
+  module m_tasks_nuget typeOf Module {
+    path = "tasks.nuget"
+  }
+  module m_tasks_vsix typeOf Module {
+    path = "tasks.vsix"
+  }
+  module m_tasks_profiles typeOf Module {
+    path = "tasks.profiles"
+  }
+  module m_tasks_proxmoxapi typeOf Module {
+    path = "tasks.proxmoxapi"
+  }
+  module m_tasks_release typeOf Module {
+    path = "tasks.release"
+  }
+  module m_tasks_githubrelease typeOf Module {
+    path = "tasks.githubrelease"
+  }
+  module m_tasks_homebrewformula typeOf Module {
+    path = "tasks.homebrewformula"
+  }
+  module m_tasks_homebrewclosure typeOf Module {
+    path = "tasks.homebrewclosure"
+  }
+  module m_tasks_homebrewtap typeOf Module {
+    path = "tasks.homebrewtap"
+  }
+  module m_tasks_homebrewbinary typeOf Module {
+    path = "tasks.homebrewbinary"
+  }
+  module m_tasks_pypi typeOf Module {
+    path = "tasks.pypi"
+  }
+  module m_tasks_wheeltest typeOf Module {
+    path = "tasks.wheeltest"
+  }
+  module m_tasks_directorytest typeOf Module {
+    path = "tasks.directorytest"
+  }
+  module m_tasks_pinpr typeOf Module {
+    path = "tasks.pinpr"
+  }
+  module m_tasks_changepr typeOf Module {
+    path = "tasks.changepr"
+  }
+  module m_tasks_mavenpin typeOf Module {
+    path = "tasks.mavenpin"
+  }
+  module m_tasks_releasenotes typeOf Module {
+    path = "tasks.releasenotes"
+  }
+  module m_tasks_surfacediff typeOf Module {
+    path = "tasks.surfacediff"
+  }
+  module m_tasks_takeover typeOf Module {
+    path = "tasks.takeover"
+  }
+  module m_tasks_stalebranch typeOf Module {
+    path = "tasks.stalebranch"
+  }
+  module m_tasks_plantuml typeOf Module {
+    path = "tasks.plantuml"
+  }
+  module m_tasks_asciidoc typeOf Module {
+    path = "tasks.asciidoc"
+  }
+  module m_tasks_kernelpins typeOf Module {
+    path = "tasks.kernelpins"
+  }
+  module m_tasks_denylist typeOf Module {
+    path = "tasks.denylist"
+  }
+  module m_tasks_sources typeOf Module {
+    path = "tasks.sources"
+  }
+  module m_tasks_site typeOf Module {
+    path = "tasks.site"
+  }
+  module m_tasks_taskverbs typeOf Module {
+    path = "tasks.taskverbs"
+  }
+  module m_tasks_testrun typeOf Module {
+    path = "tasks.testrun"
+  }
+  module m_tasks_toolchain typeOf Module {
+    path = "tasks.toolchain"
+  }
+  module m_tasks_typecheck typeOf Module {
+    path = "tasks.typecheck"
+  }
+  module m_tasks_unittests typeOf Module {
+    path = "tasks.unittests"
+  }
+  module m_tasks_vcs typeOf Module {
+    path = "tasks.vcs"
+  }
+  module m_tasks_walk typeOf Module {
+    path = "tasks.walk"
+  }
+  module m_tasks_workflows typeOf Module {
+    path = "tasks.workflows"
+  }
+  module m_tasks_workflowgen typeOf Module {
+    path = "tasks.workflowgen"
+  }
+}
+
+cli_code typeOf ComponentCode {
+  component = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.cli
+  layer = 6
+  module m_cli___init__ typeOf Module {
+    path = "cli.__init__"
+  }
+  module m_cli_bootstrap typeOf Module {
+    path = "cli.bootstrap"
+  }
+  module m_cli_placeholder typeOf Module {
+    path = "cli.placeholder"
+  }
+  module m_cli_product typeOf Module {
+    path = "cli.product"
+  }
+  module m_cli_library typeOf Module {
+    path = "cli.library"
+  }
+  module m_cli_surface typeOf Module {
+    path = "cli.surface"
+  }
+}
+
+ui_code typeOf ComponentCode {
+  component = Simplon$x0a167e2995f421009263cc5d787dd23a.simplon.ui
+  layer = 5
+  module m_ui_clipboard typeOf Module {
+    path = "ui.clipboard"
+  }
+  module m_ui_tui typeOf Module {
+    path = "ui.tui"
+  }
+}

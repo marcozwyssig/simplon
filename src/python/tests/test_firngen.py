@@ -122,6 +122,13 @@ def test_firns_own_failure_passes_through_with_what_it_said(tmp_path, capsys):
     assert "E200" in capsys.readouterr().err
 
 
+def test_a_diagnostic_of_the_report_names_its_place(tmp_path, capsys):
+    out = {"diagnostics": [{"code": "E200", "message": "cannot resolve", "primary": {"file": "m/a.firn", "line": 7, "column": 3}}],
+           "files": {}}
+    firngen.verdict(1, json.dumps(out), tmp_path)
+    assert "firn E200: m/a.firn:7:3: cannot resolve" in capsys.readouterr().err
+
+
 def test_rc_0_without_a_report_is_rc_1_not_success(tmp_path, capsys):
     # act
     rc = firngen.verdict(0, "usage: firn gen ...", tmp_path)
@@ -411,7 +418,7 @@ def ran(tmp_path, monkeypatch):
         calls.append(kw)
         return (["docker", "run", kw.get("image", "")], "c")
 
-    def run_container(line, name, capture=True, timeout=None):
+    def run_container(line, name, capture=True, timeout=None, shown=None):
         calls[-1]["timeout"] = timeout
         return Result(rc=answer["rc"], out=answer["out"], err=answer.get("err", ""), timed_out=answer.get("timed_out", False))
 
@@ -1455,6 +1462,7 @@ def _answers(monkeypatch, *results):
     monkeypatch.setattr(firngen.toolchain, "invocation",
                         lambda where, **kw: asked.append(kw["argv"]) or (["docker"], "c"))
     monkeypatch.setattr(firngen.docker, "run_container", lambda *a, **kw: next(left))
+    monkeypatch.setattr(context_mod, "_current", ProductContext("demo", ROOT, ROOT / "demo.yaml"))
     return asked
 
 
@@ -1551,3 +1559,25 @@ def test_a_move_stopped_at_its_limit_is_not_said_to_have_changed_nothing(monkeyp
 
     err = capsys.readouterr().err
     assert "did not finish within 7 s" in err and "may have been made, or begun" in err and "firn exited" not in err
+
+
+# --- si#1418: decorating with the image's firn ------------------------------------------------------------
+
+@pytest.mark.parametrize("binary, there, starts", [("", False, True), (None, False, False), (None, True, True)])
+def test_decorate_runs_the_images_firn_only_when_told_to(tmp_path, monkeypatch, capsys, binary, there, starts):
+    # arrange
+    seen: list[str] = []
+    monkeypatch.setattr(context_mod, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
+    monkeypatch.setattr(firngen.toolchain, "invocation", lambda where, **kw: seen.append(kw["entrypoint"]) or (["docker"], "c"))
+    monkeypatch.setattr(firngen.docker, "run_container",
+                        lambda *a, **kw: Result(rc=0, out=json.dumps({"changed": [], "added": 0, "removed": 0}), err=""))
+    if there:
+        _file(tmp_path, firngen.BINARY)
+
+    # act
+    rc = firngen.decorate(_Move(), image="i", **({} if binary is None else {"binary": binary}))
+
+    # assert: without its own binary a product is told to build it, and the image's is never tried
+    assert (rc == 0) is starts
+    assert seen == ([f"/workspace/{firngen.BINARY}" if there else ""] if starts else [])
+    assert ("build the product's own firn first" in capsys.readouterr().err) is not starts

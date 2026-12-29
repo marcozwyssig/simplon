@@ -784,6 +784,20 @@ def test_an_asset_of_another_repository_is_read_through_the_api_with_the_named_t
     assert NAMED_VALUE not in out.out + out.err
 
 
+def test_an_asset_read_with_a_token_is_asked_for_once_while_a_mirror_follows(product, foreign, monkeypatch):
+    _with_mirror(product, FIRST)
+    asked = []
+
+    def download(url, dest, *, repeat=True, **kwargs):
+        asked.append((url, repeat))
+        raise transfer.DownloadError(f"could not download {url}")
+    monkeypatch.setattr(transfer, "download", download)
+
+    assert fetchfile.fetch(name="plain") == 1
+
+    assert asked == [(OTHER_API, False), (FIRST, True)]
+
+
 def test_the_named_token_goes_to_github_com_whatever_api_the_run_names(foreign, monkeypatch):
     asked = []
     monkeypatch.setenv("GITHUB_API_URL", "https://ghe.example.org/api/v3")

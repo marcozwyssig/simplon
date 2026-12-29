@@ -341,6 +341,9 @@ BORROWS_A_READER = {
     "tasks.plantuml": "`check` asks `outputs` where to stage the diagrams and `toolchain.invocation` for the docker line "
                       "(si#1328); this module rules on the .puml and .adoc files, on PlantUML's report and on the "
                       "images it wrote, never on the manifest",
+    "tasks.asciidoc": "`check` asks `outputs` which directory its patterns leave out and `toolchain.invocation` for the "
+                      "docker line (si#1440); it rules on its `with:` values, on the .adoc files and on what Asciidoctor "
+                      "reported, never on the manifest",
     "tasks.firnprojects": "asks `firneditor.listed` which folders `firn-workspace.toml` lists and "
                           "`toolchain.invocation` for the docker line (si#692); it rules on its `steps:` and on files on "
                           "disk, never on the manifest",
@@ -1286,6 +1289,11 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # so `consumes:` on it says that fact twice - the same expression rule as si#435's, for the same reason. It
     # costs nothing measured: the port did not exist before, and 0 of 8 manifests declare a `kind: file`.
     ("treeform", "_resolve_one", "takes that port from the `contexts:`"): EXPRESSION,
+    # si#1418: the page's place, once by its artifact and once by `with: output:`. When the two agree it would have
+    # worked, so an expression rule as rule 7 is; it costs nothing measured, because the port is new. An artifact
+    # without a `path:` says nothing the body could write to.
+    ("treeform", "_resolve_one", "The page goes to the `path:`"): EXPRESSION,
+    ("treeform", "_resolve_one", "which names no `path:`"): DIAGNOSIS,
     # si#344 C.2 final review: an aggregate runs no task, so a binding on it binds nothing (it crashed the loader
     # before); and a bound parameter's `params:` renders nowhere, the `with:` refusal above for a binding.
     ("treeform", "_resolve_one", "an aggregate runs no task"): DIAGNOSIS,
@@ -2653,6 +2661,7 @@ REACH: dict[tuple[str, str, str], str] = {
     ("treeform", "_resolve_one", "binds a port and also pins"): REACH_MERGED,
     ("treeform", "_resolve_one", "takes that port from `deploy: source:`"): REACH_MERGED,
     ("treeform", "_resolve_one", "takes that port from the `contexts:`"): REACH_MERGED,
+    ("treeform", "_resolve_one", "The page goes to the `path:`"): REACH_MERGED,
     ("treeform", "check_no_old_form", "is written in the flat command form"): REACH_SEAM,
     ("treeform", "check_coordinate_placement", "is one of the platform's own group names"): REACH_MERGED,
     ("treeform", "check_coordinate_placement", "task belongs under `"): REACH_MERGED,

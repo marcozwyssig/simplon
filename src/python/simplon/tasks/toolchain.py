@@ -134,7 +134,7 @@ def docker_argv(cfg: Toolchain, root: Path, product: str, instance: str,
                 build_root: str = "", home: str = "", name: str = "",
                 passes: tuple[str, ...] = (), entrypoint: str = "",
                 cache_dirs: Mapping[str, Path] | None = None, uv_environment: str = "",
-                packages: Sequence[str] = ()) -> list[str]:
+                packages: Sequence[str] = (), readonly: bool = False) -> list[str]:
     """The full docker argv for one toolchain invocation. PURE: it assembles, it runs nothing.
 
     NAMED `docker_argv` SINCE si#105, and the rename is the loader's doing rather than taste: `argv:` is
@@ -176,6 +176,9 @@ def docker_argv(cfg: Toolchain, root: Path, product: str, instance: str,
     default the manifest's `env:` overrides by coming later. `run_toolchain` names one per command; an
     empty one adds nothing, so `firngen` and a product calling this itself get the line they had.
 
+    `readonly` (si#1440) is the kernel's, for a tool that only judges: the product is mounted read-only, the image's own
+    file system too, and what the tool writes goes to a `/tmp` in memory, its home included.
+
     `packages` are the options that lead npm, Maven or NuGet to the network's package server (si#1054). Before the
     manifest's `env:`, so a value a product states still wins.
     """
@@ -196,10 +199,11 @@ def docker_argv(cfg: Toolchain, root: Path, product: str, instance: str,
             *(["--network", network] if network else []),
             *docker.lifecycle_args(name, product, instance),
             *docker.user_args(),
-            "-v", f"{hostpath.translate(root)}:{cfg.workdir}",
+            "-v", f"{hostpath.translate(root)}:{cfg.workdir}{':ro' if readonly else ''}",
+            *(["--read-only", "--tmpfs", "/tmp"] if readonly else []),
             "-w", _start_in(cfg, build_root),
             *volumes,
-            *(["-e", f"HOME={home}"] if home else []),
+            *(["-e", f"HOME={'/tmp' if readonly else home}"] if home else []),
             *(["-e", f"UV_PROJECT_ENVIRONMENT={uv_environment}"] if uv_environment else []),
             *packages,
             *[arg for passed in passes for arg in ("-e", passed)], *env,
@@ -369,13 +373,14 @@ def invocation(where: str, *, image: str, argv: list[str] | None, workdir: str, 
                mounts: object = None, entrypoint: str = "",
                uv_environment: str = "", tree: Callable[[], Path] | None = None,
                launcher_env: bool = True,
-               server: packageserver.Server | None = None) -> tuple[list[str], str] | None:
+               server: packageserver.Server | None = None,
+               readonly: bool = False) -> tuple[list[str], str] | None:
     """The `docker run` line for one toolchain invocation and its container's name, or None when the
     output tree is not the caller's (the fault is logged). Shared by `run_toolchain` and `firngen.generate`
     (si#400 4b), which needs the same line and firn's stdout back. `tree` answers the directory mounted as the
     product root, asked last, when everything is prepared (si#1311, `buildcopy.Tree.root`); without it, the root.
     `launcher_env=False` leaves the manifest's `launcher: env: pass:` out of the container: for a tool that has no
-    use for it (si#1328). `server` is the package server the line may load through (si#1054)."""
+    use for it (si#1328). `readonly`: the tool may write nothing into the tree (`docker_argv`). `server` is the package server the line may load through (si#1054)."""
     # HANDED OVER RAW, not coerced on the way in, and that is not tidiness. `declared` is the gate that
     # decides what is legal and refuses in a command's voice; a `dict(env)` here would meet a stray
     # `--env foo` FIRST and hand the caller `ValueError: dictionary update sequence element #0 has
@@ -427,7 +432,7 @@ def invocation(where: str, *, image: str, argv: list[str] | None, workdir: str, 
     line = docker_argv(replace(cfg, argv=words), root=tree() if tree else product.root, product=product.name, instance=instance,
                        home=outputs.home_in_container(cfg.workdir),
                        build_root=build_root, extra=[], network=network, name=name,
-                       passes=passes, entrypoint=entrypoint, cache_dirs=cache_dirs, packages=packages,
+                       passes=passes, entrypoint=entrypoint, cache_dirs=cache_dirs, packages=packages, readonly=readonly,
                        uv_environment=outputs.in_container(cfg.workdir, *outputs.UV_ENVIRONMENTS, uv_environment)
                        if uv_environment else "")
     return line, name

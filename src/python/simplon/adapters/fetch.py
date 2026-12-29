@@ -679,17 +679,6 @@ def download(url: str, dest: str | Path, *, label: str = "",
     return dest
 
 
-def _unanswered(failure: BaseException, kept: bool) -> "askagain.Answer | None":
-    """What a failure while the network was asked is to `askagain`, or None for one that asking again does not change."""
-    if isinstance(failure, urllib.error.HTTPError):
-        return (askagain.Answer(failure.code, retry_after=askagain.retry_after(failure.headers))
-                if failure.code in askagain.AGAIN else None)
-    reason = failure.reason if isinstance(failure, urllib.error.URLError) else failure
-    if isinstance(reason, (ValueError, http.client.InvalidURL)):    # a certificate that is not trusted is a ValueError, too
-        return None
-    return askagain.Answer(0, kept=kept)
-
-
 def _once(url: str, dest: Path, name: str, timeout: float, resume: bool, sha256: str,
           headers: Mapping[str, str] | None) -> Path:
     """One attempt of `download`."""
@@ -787,7 +776,7 @@ def _once(url: str, dest: Path, name: str, timeout: float, resume: bool, sha256:
                        f"{type(failure).__name__}: {failure}"
                        + (f" {held}" if held is not None else ""))
         if asking:
-            stopped.again = _unanswered(failure, kept=keep and received > 0)
+            stopped.again = askagain.unanswered(failure, kept=keep and received > 0)
         raise stopped from failure
     finally:
         if progress is not None:

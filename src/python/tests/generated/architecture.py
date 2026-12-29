@@ -1,4 +1,4 @@
-# GENERATED from src/firn/model/simplon/components/components.firn by `./simplon.sh build model`. Do not
+# GENERATED from src/firn/architecture/model/simplon/arc42/system/system.firn by `./simplon.sh build architecture`. Do not
 # edit: firn rewrites the whole file on every run. Read by src/python/tests/test_architecture.py (si#390).
 """simplon's components, the module each one holds, and the named exceptions to the layers (si#390)."""
 from __future__ import annotations
@@ -104,6 +104,7 @@ MODULES: tuple[tuple[str, str], ...] = (
     ("adapters.instancerecord", "adapters"),
     ("adapters.labinstance", "adapters"),
     ("adapters.askagain", "adapters"),
+    ("adapters.wholelimit", "adapters"),
     ("adapters.labnet", "adapters"),
     ("adapters.linux", "adapters"),
     ("adapters.modelstart", "adapters"),
@@ -158,6 +159,7 @@ MODULES: tuple[tuple[str, str], ...] = (
     ("tasks.binary", "tasks"),
     ("tasks.firneditor", "tasks"),
     ("tasks.firngen", "tasks"),
+    ("tasks.firnscreen", "tasks"),
     ("tasks.firnaggregate", "tasks"),
     ("tasks.firnprojects", "tasks"),
     ("tasks.library", "tasks"),
@@ -209,6 +211,7 @@ MODULES: tuple[tuple[str, str], ...] = (
     ("tasks.takeover", "tasks"),
     ("tasks.stalebranch", "tasks"),
     ("tasks.plantuml", "tasks"),
+    ("tasks.asciidoc", "tasks"),
     ("tasks.kernelpins", "tasks"),
     ("tasks.denylist", "tasks"),
     ("tasks.sources", "tasks"),
@@ -263,6 +266,7 @@ MODULES: tuple[tuple[str, str], ...] = (
     ("tasks.test_model_verify", "tasks"),
     ("tasks.test_model_projects", "tasks"),
     ("tasks.test_plantuml", "tasks"),
+    ("tasks.test_asciidoc", "tasks"),
     ("tasks.support_nexus", "tasks"),
     ("tasks.support_install", "tasks"),
     ("tasks.support_sources", "tasks"),
@@ -372,8 +376,111 @@ EXCLUDED: tuple[tuple[str, str], ...] = (
     ("test_impls", "Bodies for the generator tests, not part of any component; it imports `tasks.testrun`, and no module imports it."),
 )
 
+#: (component, component it uses), as the model draws it. The test holds the pairs to the imports.
+DEPENDS: tuple[tuple[str, str], ...] = (
+    ("manifest", "kernel"),
+    ("manifest", "model"),
+    ("adapters", "kernel"),
+    ("adapters", "model"),
+    ("adapters", "manifest"),
+    ("tasks", "kernel"),
+    ("tasks", "model"),
+    ("tasks", "manifest"),
+    ("tasks", "adapters"),
+    ("cli", "kernel"),
+    ("cli", "model"),
+    ("cli", "manifest"),
+    ("cli", "adapters"),
+    ("cli", "tasks"),
+    ("cli", "ui"),
+    ("ui", "kernel"),
+)
+
+#: The commands that are filters in the runtime view and the artifacts that are pipes, in the page's order.
+FILTERS: tuple[str, ...] = (
+    "build site",
+    "build homebrew-formula",
+    "build wheel",
+    "build reference",
+    "build acceptance",
+    "build image",
+    "build m2-library",
+    "build maven-pack",
+    "test image",
+    "test wheel",
+    "test maven-m2",
+    "test homebrew-formula",
+    "release tag",
+    "release maven",
+    "release pypi",
+    "release push-image",
+    "release pin-pr",
+    "release homebrew-tap",
+    "release notes",
+)
+PIPES: tuple[str, ...] = (
+    "dist",
+    "command-reference",
+    "acceptance-page",
+    "kernel",
+    "kernel-oci",
+    "pypi-published",
+    "simplon-formula",
+    "m2-library",
+    "m2-maven",
+    "kernel-checked",
+    "wheel-checked",
+    "m2-maven-checked",
+    "simplon-formula-checked",
+    "kernel-notes",
+    "kernel-tag",
+    "kernel-pushed",
+    "kernel-release",
+)
+
+#: (test, the command that runs it, whether a person does), and (gate, a command that decides it).
+TESTS: tuple[tuple[str, str, bool], ...] = (
+    ("Suite", "test suite", False),
+    ("EndToEnd", "test suite", False),
+    ("Types", "test typecheck-python", False),
+    ("Model", "test model", False),
+    ("ModelOutput", "test model-verify", False),
+    ("ArchitectureOutput", "test architecture", False),
+    ("Generated", "test generated", False),
+    ("ManifestModel", "test manifest-model", False),
+    ("ReleaseNotes", "test release-notes", False),
+    ("Wheel", "test wheel", False),
+    ("Image", "test image", False),
+    ("MavenPackage", "test maven-m2", False),
+    ("HomebrewFormula", "test homebrew-formula", False),
+    ("Walk", "test walk", True),
+)
+GATES: tuple[tuple[str, str], ...] = (
+    ("main is green", "test suite"),
+    ("main is green", "test suite"),
+    ("main is green", "test typecheck-python"),
+    ("main is green", "test model"),
+    ("main is green", "test model-verify"),
+    ("main is green", "test architecture"),
+    ("main is green", "test generated"),
+    ("main is green", "test manifest-model"),
+    ("main is green", "test release-notes"),
+    ("main is green", "test wheel"),
+    ("main is green", "test image"),
+    ("main is green", "build wheel"),
+    ("main is green", "build image"),
+    ("main is green", "build m2-library"),
+    ("main is green", "build reference"),
+    ("main is green", "build acceptance"),
+    ("main is green", "build site"),
+    ("a release is published", "test wheel"),
+    ("a release is published", "test image"),
+    ("a release is published", "test maven-m2"),
+    ("a release is published", "test homebrew-formula"),
+)
+
 #: (importer, imported, reason, ticket): each import against the layers, until its ticket resolves it.
 EXCEPTIONS: tuple[tuple[str, str, str, str], ...] = (
     ("manifest.context", "adapters.modelstart", "The manifest of a product on a firn model comes from firn's container, and starting one is an adapter's work. The import is inside the function, so a product on YAML never reaches it.", "si#1333"),
 )
-# Generated by firn, do not edit outside protected regions. id=[ArchitectureData:,608de3385a6fb622]
+# Generated by firn, do not edit outside protected regions. id=[BlockData:,44c79c5f84a327d3]

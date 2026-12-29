@@ -408,6 +408,7 @@ PLAIN: dict[str, str] = {
     "ProgramFiles": _PATH + ": Windows' Program Files, `test:host-msi`'s fallback for ProgramW6432 (si#547)",
     "SIMPLON_CARRIER_SSH_KEY": "the RETIRED name, which held a key's PATH (si#819); read only to say so",
     "SIMPLON_MAX_PARALLEL": "a number",
+    "DELIVERY_FIRN_DEPENDENCIES": _SWITCH,
     "SIMPLON_NO_TUI": _SWITCH,
     "SIMPLON_PLUGIN_STEP": _SWITCH,
     "SIMPLON_SETUP_FAILED": _PATH,
@@ -732,6 +733,8 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.tasks.firnaggregate", "build"): _RECORD,
     # si#1328: a diagram cut out of the product's own .puml or .adoc file
     ("simplon.tasks.plantuml", "stage"): _GENERATED,
+    # si#1440: the names of the documents, for the script in the container; `attributes` are what a manifest shows anyone
+    ("simplon.tasks.asciidoc", "check"): _RECORD,
     ("simplon.tasks.manifestmodel", "_write"): _GENERATED,
     # si#1219: the kernel's own M2 and template, and the product's manifest as a model
     ("simplon.manifest.modelfiles", "stage"): _GENERATED,

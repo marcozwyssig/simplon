@@ -1,0 +1,89 @@
+// Pipes and filters, a pattern of the runtime, which arc42 has no word for (si#1418). Nothing here is simplon's: arc42.firn beside
+// it says what simplon's filters and pipes are.
+package simplon.arc42.patterns
+import cleon.architecturemethods.arc42.metamodel.spec.*
+import cleon.architecturemethods.arc42.metamodel.spec._06_runtime_view.*
+import cleon.architecturemethods.arc42.metamodel.spec._09_concepts.software.architecture_and_design_patterns.architecture_pattern.*
+import firn.core.selector.element.*
+
+// Pipes and filters, a pattern of the runtime. A filter takes from pipes and gives to pipes and knows no other filter:
+// Filter -> Filter is listed nowhere, so a filter that calls another one is red.
+PipesAndFilters typeOf ArchitecturePattern {
+  componentTemplates Filter typeOf ComponentTemplate {
+    descriptions = "One step at work in a run. Without an input it is a source, without an output a sink."
+    componentType = simplon.arc42.patterns.Filter
+    mayDependOn = PipesAndFilters.Pipe
+    multiplicity = multiplicity.atLeastOne
+  }
+  componentTemplates Pipe typeOf ComponentTemplate {
+    descriptions = "What one filter gives and others take."
+    componentType = simplon.arc42.patterns.Pipe
+    multiplicity = multiplicity.atLeastOne
+  }
+}
+
+// One class for every filter: what it does is said by what it runs. General here; a consumer narrows the reference once.
+Filter typeOf Class extends Decorator {
+  property runs typeOf Association extends Decorator.target {
+    range = Resource
+    subjectCardinality = 1..1
+    objectCardinality = 0..1
+  }
+  aspect typeOf TextSelectorAspectImplementation {
+    implements = NameAspect
+    selector = "${self.runs.simpleName()}"
+  }
+  allowRoot = false
+}
+
+// One class for every pipe: its type is that of what it carries. A consumer narrows the reference once.
+Pipe typeOf Class extends Decorator {
+  property carries typeOf Association extends Decorator.target {
+    range = Resource
+    subjectCardinality = 1..1
+    objectCardinality = 0..1
+  }
+  aspect typeOf TextSelectorAspectImplementation {
+    implements = NameAspect
+    selector = "${self.carries.simpleName()}"
+  }
+  allowRoot = false
+}
+
+// Chapter 6 of a system that runs as a pattern. arc42 lets chapter 9 take one pattern (1..1), for the building blocks;
+// the runtime's is named here.
+PatternRuntimeView typeOf Class extends RuntimeView {
+  property runtimePattern typeOf Association {
+    range = ArchitecturePattern
+    subjectCardinality = 1..1
+    objectCardinality = 0..N
+  }
+  modifier = InheritanceModifier.Abstract
+}
+
+// The runtime view of a system of pipes and filters. A product's view extends it and says with a selector each which of its
+// things are at work; `firn decorate` then writes the filters and pipes, and `firn decorate --check` holds them complete.
+PipesAndFiltersView typeOf Class extends PatternRuntimeView {
+  property filters typeOf Composition {
+    range = Filter
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+  property pipes typeOf Composition {
+    range = Pipe
+    subjectCardinality = 0..N
+    objectCardinality = 0..1
+  }
+  modifier = InheritanceModifier.Abstract
+}
+
+// A software document whose runtime view follows a pattern: arc42's own document leaves the property abstract.
+PatternRuntimeDocument typeOf Class extends NamedSoftwareArc42Document {
+  allowRoot = true
+  property _06_runtime_view typeOf Aggregation extends arc42Document._06_runtime_view {
+    name = "06_runtime_view"
+    subjectCardinality = 0..1
+    objectCardinality = 0..1
+    range = PatternRuntimeView
+  }
+}

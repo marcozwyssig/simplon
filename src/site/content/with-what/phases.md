@@ -264,6 +264,54 @@ ci:
 - No diagram found is red, and so is a run that did not account for every diagram.
 - It cannot find what PlantUML does not call an error: an edge to an alias nobody defined draws a new element.
 
+`test:asciidoc` (si#1440) converts every AsciiDoc document and names each message of Asciidoctor's with file and line. By
+itself Asciidoctor drops a broken table cell or a missing include, prints a line and ends with 0. It is red for a broken
+table, a missing include, a dead link, a diagram that does not render or whose program is missing, and for no document
+found. No product gets the command by itself; one that wants it names it:
+
+```yaml
+ci:
+  test:
+    commands:
+      asciidoc:
+        task: test:asciidoc
+        with:
+          image: asciidoctor/docker-asciidoctor:1.108.1
+          documents: ["docs/**/*.adoc"]
+```
+
+```firn
+ci test {
+  run asciidoc {
+    task = simplon.catalogue.test_asciidoc
+    with image { text = "asciidoctor/docker-asciidoctor:1.108.1" }
+    with documents { texts = "docs/**/*.adoc" }
+  }
+}
+```
+
+- `documents` are files or patterns below the product root, `**/*.adoc` when left out. Patterns do not look into hidden
+  directories and the output root. An entry without a file is red.
+- A file that another one of them includes whole is checked as its part, not a second time by itself. If the other one
+  takes only a piece of it (`tag=`, `lines=`), or shows it in a listing or in a table cell without the style `a`, it is checked by itself too. A piece that cannot
+  stand alone, because it links to its surroundings, say, is then red: name the documents in `documents` and leave it out.
+- `documents` and `attributes` are lists of texts; anything else is refused. `attributes` are what `-a` is to Asciidoctor:
+  `["partsdir=../parts", "draft"]` in YAML, `with attributes { texts = "partsdir=../parts", "draft" }` in firn. The task sets
+  `imagesoutdir` and `diagram-cachedir` itself. What stands in a branch an `ifdef` switches off is not checked; a command
+  for each set of attributes checks both sides.
+- `level` is the severity from which a message is red. The default is `info`, because a dead link is no more than that to
+  Asciidoctor. Messages below the level are printed all the same.
+- `diagrams: false` leaves the diagrams alone. Otherwise the image must hold asciidoctor-diagram and the programs the
+  documents use.
+- The container has no network, sees the product read-only and gets none of the environment the launcher passes on. A
+  diagram whose target is an absolute path in the product is red. A document that includes a file
+  outside the product root is red.
+- A message quotes no text of a document, only names: a path, an id or a title a link points to, an attribute, a style.
+  Where Asciidoctor goes on with the line itself, as at a malformed `ifdef`, the message is cut before it.
+  Of a diagram that does not render it says the place only; `test:plantuml` says what is wrong in it.
+- It cannot find what Asciidoctor accepts: stray `|` that fill a whole row are a valid table with other cells, and a
+  missing picture, a link into another document and an include of a URL give no message.
+
 **`test:model-verify` holds the committed firn output against its model** (si#1242). It runs `firn verify`, which
 writes nothing, and hands firn's exit code through. `test:generated` asks a neighbouring question by running each
 `generated:` entry's command. Only `test:model-verify` finds a firn output no entry names, a file no template

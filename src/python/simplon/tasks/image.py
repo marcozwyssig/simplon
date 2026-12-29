@@ -1897,13 +1897,19 @@ def _untested(name: str, refs: Sequence[str]) -> bool:
         "run `test image` with the same --tag, then release again")
 
 
+def _size(ref: str) -> int:
+    """The bytes of a local image, more than a push of it sends. Where the daemon does not say, those of a large one: the push says why."""
+    said = run(["docker", "image", "inspect", "--format", "{{.Size}}", ref], timeout=60.0, terminal=False)
+    return int(said.out) if said.ok and said.out.strip().isdigit() else 4_000_000_000
+
+
 def _push(cfg: Image, name: str, root: Path, ref: str, derived: Mapping[str, str]) -> int:
     """`release`'s push and its read-back, run inside whatever credential scope the caller opened."""
     if cfg.platforms:
         return _push_platforms(cfg, name, root, ref, derived)
 
     log.info(f"pushing {ref}")
-    rc = stream(["docker", "push", ref], cwd=str(root))
+    rc = stream(["docker", "push", ref], cwd=str(root), timeout=limits.upload(_size(ref)))
     if rc != 0:
         # The scope advice is a HINT, tied to a host and a condition, not a diagnosis appended to every
         # failure. A push fails on a full disk and a dead network too, and a message that says the same
@@ -2931,14 +2937,14 @@ _NOT_YET_THERE = re.compile(r"Error response from registry: (sha256:[0-9a-f]{64}
 _SETTLE_PAUSES = (5, 15, 30, 60, 120)
 
 
-def _copy_archive(argv: list[str], ref: str, manifests: int) -> tuple[int, str]:
+def _copy_archive(argv: list[str], ref: str, manifests: int, size: int) -> tuple[int, str]:
     """Run the `oras cp` in `argv`, repeating it only on `_NOT_YET_THERE` (si#1306); its rc, and what to add to the
     error when that answer was the last one.
 
     PROGRESS, NOT ONE COUNT. A copy skips what is there, so each one gets as far as the next new manifest, and every
     manifest can be hit: v0.75.1 needed four copies, for its two attestation manifests and the index. So each DIGEST has
     `_SETTLE_PAUSES` of its own, and a digest that stays not found ends red however few others there were.
-    `manifests`, what the archive holds, bounds the whole."""
+    `manifests`, what the archive holds, bounds the whole, and `size` in bytes the time of each copy (si#1446)."""
     tries: dict[str, int] = {}
     most = manifests * len(_SETTLE_PAUSES) + 1
     for attempt in range(1, most + 1):
@@ -2949,7 +2955,7 @@ def _copy_archive(argv: list[str], ref: str, manifests: int) -> tuple[int, str]:
             if line.startswith("Error"):
                 errors.append(line.strip())
 
-        rc = run_stream(argv, shown)
+        rc = run_stream(argv, shown, timeout=limits.upload(size))
         lagging = _NOT_YET_THERE.fullmatch(errors[0]) if rc != 0 and len(errors) == 1 else None
         if lagging is None:
             return rc, ""
@@ -2970,7 +2976,7 @@ def _push_archive(cfg: Image, ref: str, tar: Path, index: str) -> int:
     log.info(f"pushing {ref} from {tar}, {index}")
     # Each platform's manifest, buildx's attestation manifest beside it, and the index.
     rc, unsettled = _copy_archive(["oras", "cp", "--to-distribution-spec", "v1.1-referrers-api", "--from-oci-layout",
-                                   f"{tar}@{index}", ref], ref, 2 * len(cfg.platforms) + 1)
+                                   f"{tar}@{index}", ref], ref, 2 * len(cfg.platforms) + 1, tar.stat().st_size)
     if rc != 0:
         advice = unsettled or (
             "\nif the registry refused it rather than the network, the usual cause on GHCR is a token without the "

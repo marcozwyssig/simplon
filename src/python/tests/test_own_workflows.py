@@ -270,14 +270,17 @@ def test_the_derived_pipeline_over_this_manifest_is_the_unattended_build_and_tes
 
     si#1272 added `build m2-library`, run bare on 2026-12-23: exits 0 and writes only under the ignored `build/`. Its
     neighbours `build maven-pack` and `test maven-m2` refuse without a release tag, so ci.yml leaves both out.
+
+    si#1418 added `build architecture` and `test architecture`, firn's `gen` and `verify` over the project in `src/`. Run on
+    2026-12-29 in cleon-firn v0.6.0 over the committed tree: both exit 0 and leave it clean. `build architecture-decorate` writes the model like an editor would, so ci.yml leaves it out.
     """
     derived = workflowgen.derive(_loaded(), ["build", "test"], where="measurement")
 
     assert [step.command for step in derived.steps] == [
         "build wheel", "build reference", "build acceptance", "build site", "build image",
-        "build homebrew-formula", "build model", "build m2-library", "build maven-pack", "test suite", "test typecheck-python",
+        "build homebrew-formula", "build model", "build architecture", "build architecture-decorate", "build m2-library", "build maven-pack", "test suite", "test typecheck-python",
         "test release-notes",
-        "test report", "test model-verify", "test generated", "test image", "test wheel", "test maven-m2", "test homebrew-formula",
+        "test report", "test model-verify", "test architecture", "test generated", "test image", "test wheel", "test maven-m2", "test homebrew-formula",
         "test model", "test manifest-model"]
 
 
@@ -289,9 +292,9 @@ def test_ci_runs_every_unattended_leaf_but_the_stated_ones():
     with manifest order, and the job `ci` now runs every unattended leaf of `ci build` and `ci test`.
 
     The differences left are choices, and each is stated where it is made.
-    `build model` stays out for the next test's reason, which the derivation decides (si#886), and both homebrew
+    `build model` and `build architecture` stay out for the next test's reason (si#886), and both homebrew
     leaves say `ci: { skip: }`, for the reason of test_ci_leaves_the_homebrew_leaves_out. So do the two that stage and
-    check the metamodel for Maven (si#1272), which refuse without a release tag.
+    check the metamodel for Maven (si#1272), which refuse without a release tag, and `build architecture-decorate`, which writes the model.
     """
     derived = [step.command for step in workflowgen.derive(_loaded(), ["build", "test"],
                                                            where="measurement").steps]
@@ -299,8 +302,8 @@ def test_ci_runs_every_unattended_leaf_but_the_stated_ones():
     ran = {step.command for job in _ci_workflow().jobs if job.name in (cipipeline.KEY, cipipeline.REPORT_JOB)
            for step in job.steps if step.command.split(" ", 1)[0] in cipipeline.CI_PHASES}
 
-    assert ran == set(derived) - {"build model", "build homebrew-formula", "test homebrew-formula",
-                                   "build maven-pack", "test maven-m2"}
+    assert ran == set(derived) - {"build model", "build architecture", "build architecture-decorate", "build homebrew-formula",
+                                   "test homebrew-formula", "build maven-pack", "test maven-m2"}
 
 
 def test_ci_does_not_regenerate_before_the_staleness_gate():

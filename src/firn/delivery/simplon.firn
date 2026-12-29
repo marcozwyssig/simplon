@@ -24,15 +24,15 @@ simplon typeOf Product {
     // with the kernel it ships - the same rule that makes it build and test itself here.
     //
     // `output` is PINNED (#2, task 3): the Hugo project exists, so where the page belongs is no longer
-    // an open question a caller answers on the command line. Pinned with `with:`, the parameter leaves
+    // an open question a caller answers on the command line. Pinned by the artifact (si#1418), the parameter leaves
     // the command line entirely -- `./simplon.sh build reference` takes no arguments -- which is what
     // makes the aggregate below possible at all, since a planned step is spawned without arguments. The
     // path points INTO src/site/content/, because Hugo only renders what is under its content directory;
     // generated page is gitignored there, since only the sources belong in the repo.
     run reference typeOf TaskCommand {
       task = docs_reference
-      with output typeOf Value {
-        text = "src/site/content/with-what/commands.md"
+      output page typeOf Binding {
+        artifact = command-reference
       }
       with title typeOf Value {
         text = "Command reference"
@@ -49,8 +49,8 @@ simplon typeOf Product {
     // same for `site: source:` until si#344 B1, when the site moved and the manifest named its path.)
     run acceptance typeOf TaskCommand {
       task = docs_acceptance
-      with output typeOf Value {
-        text = "src/site/content/with-what/acceptance.md"
+      output page typeOf Binding {
+        artifact = acceptance-page
       }
       with title typeOf Value {
         text = "Acceptance scenarios"
@@ -58,6 +58,9 @@ simplon typeOf Product {
     }
     run site typeOf TaskCommand {
       task = docs_site
+      input pages typeOf Binding {
+        artifact = command-reference, acceptance-page
+      }
     }
     // The kernel's own container image (si#200). simplon has carried `build:image` and `release:image`
     // in the catalogue since #31 and had never placed either for itself - the same gap si#8 found in
@@ -212,7 +215,7 @@ simplon typeOf Product {
     run model typeOf TaskCommand {
       help = """Generate the catalogue and its code from simplon's firn model
 
-Writes the catalogue (kinds, groups, tasks), the artifact schema, one class per catalogue task, the kinds page and the architecture data and page. Model first: change the .firn model or template, run this, then write the code and manifest that read the new generated names - every command, this one too, loads the manifest first."""
+Writes the catalogue (kinds, groups, tasks), the artifact schema, one class per catalogue task and the kinds page. Model first: change the .firn model or template, run this, then write the code and manifest that read the new generated names - every command, this one too, loads the manifest first."""
       task = build_model
       with image typeOf Value {
         text = "ghcr.io/marcozwyssig/firn:v0.30.0"
@@ -221,8 +224,49 @@ Writes the catalogue (kinds, groups, tasks), the artifact schema, one class per 
         text = "none"
       }
     }
+    // simplon's own architecture (si#1418), the firn project src/firn.toml. In cleon-firn's image, because the model builds on
+    // the arc42 metamodel in it. That image is private: ghcr.io has to let this repository read it. Nothing generated here
+    // reaches the wheel or a product (src/python/tests/test_wheel.py).
+    run architecture typeOf TaskCommand {
+      help = """Generate the architecture's data and page from simplon's arc42 model
+
+The model is src/firn/architecture. Its image is private: without access to it, this command, `test architecture`, `test generated` and `test all`, which runs both, end red for that reason. Everything else works, `test suite`, `test typecheck-python` and `test model-verify` among it, and a maintainer runs the rest."""
+      task = build_model
+      with image typeOf Value {
+        text = "ghcr.io/marcozwyssig/cleon-firn:v0.6.0"
+      }
+      with cwd typeOf Value {
+        text = "src"
+      }
+      with network typeOf Value {
+        text = "none"
+      }
+    }
     // No `ci: { skip: }`: this leaf is the `by:` of `generated:` entries, and the derived CI leaves such a
     // producer out wherever `test generated` runs in the same job (si#886), which si#863 had to say here.
+    // Writes the filters and pipes of the architecture's runtime view after a command here got a port or lost one. Until then
+    // `test architecture` is red with firn's words, which do not name this command. The image's firn, which holds every function the arc42 model calls.
+    run architecture-decorate typeOf TaskCommand {
+      help = """Bring the runtime view of simplon's arc42 model in step with its commands
+
+Run it when `test architecture` misses a filter or a pipe, then `build architecture`. Its image is private: without access to it a maintainer runs this."""
+      task = build_model_decorate
+      ci typeOf CiVariant {
+        skip = "writes the model, which a person commits; `test architecture` is red where it is missing"
+      }
+      with image typeOf Value {
+        text = "ghcr.io/marcozwyssig/cleon-firn:v0.6.0"
+      }
+      with cwd typeOf Value {
+        text = "src"
+      }
+      with network typeOf Value {
+        text = "none"
+      }
+      with binary typeOf Value {
+        text = ""
+      }
+    }
     // The metamodel as a firn library jar (si#1272), and that jar staged as `info.zwyssig.simplon:simplon-m2`. The
     // root's build.gradle publishes the jar as it is, and is red when its version is not the one being staged.
     // `release all` runs both with the release's tag; without one the first writes the installed version.
@@ -342,6 +386,25 @@ Writes the catalogue (kinds, groups, tasks), the artifact schema, one class per 
         text = "none"
       }
       // This project generates, so a run that compared nothing is red (si#1375).
+      with expect_output typeOf Value {
+        flag = true
+      }
+    }
+    // The same for the architecture's own project (si#1418).
+    run architecture typeOf TaskCommand {
+      help = """Hold the architecture's data and page to simplon's arc42 model
+
+The model is src/firn/architecture. Its image is private: without access to it this command ends red for that reason, and a maintainer runs it."""
+      task = test_model_verify
+      with image typeOf Value {
+        text = "ghcr.io/marcozwyssig/cleon-firn:v0.6.0"
+      }
+      with cwd typeOf Value {
+        text = "src"
+      }
+      with network typeOf Value {
+        text = "none"
+      }
       with expect_output typeOf Value {
         flag = true
       }
@@ -503,9 +566,9 @@ Writes the catalogue (kinds, groups, tasks), the artifact schema, one class per 
     plan all typeOf AggregateCommand {
       help = """Run every test
 
-The pytest suite, the type gate, the firn outputs against their model, the staleness gate, the manifest's own model, then the release-notes guard."""
+The pytest suite, the type gate, the firn outputs against their models, the staleness gate, the manifest's own model, then the release-notes guard. `test architecture` and `test generated` need a private image; without access to it, run the others one by one."""
       // `model-verify` before `generated` (si#1242): that one regenerates, and what it repaired is no longer drift.
-      depends_on = test.suite, typecheck-python, model-verify, generated, manifest-model, release-notes
+      depends_on = test.suite, typecheck-python, model-verify, architecture, generated, manifest-model, release-notes
     }
     // `firn validate` over simplon's own pipeline model (si#371, si#410), through the kernel's own `test:model`
     // since si#568: firn's rc passes through unchanged and is named. Started in the root, where firn.toml is.
@@ -813,6 +876,13 @@ Run it logged in to gh as the owner of the repositories. The table is written to
   }
   // The Homebrew formula's chain (si#537): the directory the wheel is built into, the formula rendered from
   // it, and the verdict record about the formula that the tap commit consumes.
+  // The two pages `build site` takes (si#1418), written into the site's sources and ignored by git.
+  artifacts command-reference typeOf File {
+    path = "src/site/content/with-what/commands.md"
+  }
+  artifacts acceptance-page typeOf File {
+    path = "src/site/content/with-what/acceptance.md"
+  }
   artifacts dist typeOf Directory {
     path = "dist"
   }
@@ -936,15 +1006,15 @@ Run it logged in to gh as the owner of the repositories. The table is written to
       by = "build model"
     }
     // The architecture's data (si#390 part 1), generated WHOLE by firn into the tests: it has no protected
-    // region, so a hand edit is lost on the next `build model` and is red here first.
+    // region, so a hand edit is lost on the next `build architecture` and is red here first.
     entry architecture-data typeOf GeneratedEntry {
       path = "src/python/tests/generated/architecture.py"
-      by = "build model"
+      by = "build architecture"
     }
-    // The architecture page (si#390 part 1), generated by firn beside the kinds page.
+    // The architecture page (si#390 part 1), generated by firn from the arc42 model (si#1418).
     entry architecture-page typeOf GeneratedEntry {
-      path = "src/site/content/with-what/architecture.md"
-      by = "build model"
+      path = "src/site/content/with-what/architecture/index.md"
+      by = "build architecture"
     }
   }
   // The gh extensions `support install` installs after gh itself (si#630): stacked PRs need gh-stack.
