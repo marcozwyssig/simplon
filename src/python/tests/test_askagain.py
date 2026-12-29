@@ -11,6 +11,7 @@ import http.server
 import json
 import threading
 import types
+import urllib.request
 
 import pytest
 
@@ -285,3 +286,35 @@ def test_an_address_open_vsx_may_not_have_is_not_asked_again(server, registry, a
     # assert
     assert found.state is openvsx.State.UNKNOWN and "needs https" in found.reason
     assert len(server.asked) == asked and server.slept == []
+
+
+@pytest.mark.parametrize("status, asked", [(403, 1), (407, 1), (503, 4)])
+def test_a_proxy_that_refuses_has_answered(server, monkeypatch, status, asked):
+    """si#1441: `http.client` raises a proxy's answer as an `OSError`, which was taken for no answer."""
+    # arrange: a real proxy, which answers the CONNECT itself
+    seen = []
+
+    class Proxy(http.server.BaseHTTPRequestHandler):
+        def do_CONNECT(self):  # noqa: N802
+            seen.append(self.path)
+            self.send_error(status)
+
+        def log_message(self, *_):
+            pass
+
+    proxy = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+    threading.Thread(target=proxy.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+    monkeypatch.setenv("https_proxy", f"http://127.0.0.1:{proxy.server_port}")
+    monkeypatch.setenv("no_proxy", "")
+    monkeypatch.setattr(urllib.request, "_opener", None)        # the one an earlier test left holds that test's proxies
+
+    # act
+    try:
+        with pytest.raises(pypi.PyPIError, match=f"Tunnel connection failed: {status}"):
+            pypi.files("demo", "1.0", index="https://pypi.example.invalid")
+    finally:
+        proxy.shutdown()
+        proxy.server_close()
+
+    # assert
+    assert len(seen) == asked and len(server.slept) == asked - 1
