@@ -29,25 +29,47 @@ Never an argument, never a file.
 
 NO SILENT RETRIES. PyGithub retries a 5xx by default; here `retry=None`, so one question is one request
 and an answer that did not come says so at once rather than after a minute of backoff.
+
+AN UPLOAD HAS A CONNECTION OF ITS OWN (si#1441). Measured on PyGithub 2.10.0, and the same in the source of 2.11.0: the `timeout` of
+the client holds for the API's host alone. For any other host, and GitHub's uploads go to `uploads.github.com`, PyGithub opens a
+connection without a time limit, so a server that fell silent there held a release job for four hours. And where the limit does hold,
+it is one for each wait: an answer that trickles never meets it. So `upload` hands PyGithub the connection, with a limit
+for each wait and one for the whole (`_End`).
 """
 from __future__ import annotations
 
+import json
+import math
 import os
 import re
+import socket
+import threading
+import time
 from pathlib import Path
-from typing import Literal, NamedTuple
-from urllib.parse import quote
+from typing import Any, Literal, NamedTuple
+from urllib.parse import quote, urlsplit
 
 import requests
 from github import Auth, Github, GithubException, UnknownObjectException
 from github.GitRelease import GitRelease
 from github.GitReleaseAsset import GitReleaseAsset
 from github.Repository import Repository
+from github.Requester import HTTPRequestsConnectionClass, HTTPSRequestsConnectionClass
 
-from simplon.adapters import githubpackages
+from simplon.adapters import askagain, githubpackages
+from simplon.adapters.fetch import human_bytes
+from simplon.kernel import log
 
 #: How long one call may take. The calls are small; a hung connection must not hold the runner.
 TIMEOUT_S = 30
+
+#: What an upload is granted for each wait on top of `TIMEOUT_S` (si#685): GitHub answers when it has the whole file, and the last bytes
+#: are in the socket's buffer long before. An assumed floor, not a measured rate of GitHub's.
+UPLOAD_BYTES_PER_S = 256 * 1024
+
+#: The slowest line an upload as a whole is given time for (si#1441), in bytes per second, on top of `TIMEOUT_S`: half a megabit, as for
+#: a NuGet push. Chosen: the real uploads took about a minute each, at sizes up to 54 MB, which gets 14 minutes.
+SLOWEST = 64 * 1024
 
 #: Pages of 100 read looking for a release by tag. A DRAFT is not reachable through the tag lookup (it
 #: answers published releases only), so the list is read; ten pages is a thousand releases, and a
@@ -228,14 +250,160 @@ def secret_names(repo: Repository) -> set[str]:
         raise Unanswered(f"could not list the Actions secrets of {repo.full_name}: {unreachable}") from None
 
 
+class _End:
+    """The end of one request as a whole. The limit `requests` takes is one for each wait, so an answer of one byte every few seconds never
+    meets it, in the headers either, where nobody but the socket can be asked. So at the end the socket is shut down, and whoever
+    waits on it gets an error."""
+
+    def __init__(self, seconds: float) -> None:
+        self.over = False
+        self._watched: list[socket.socket] = []
+        self._lock = threading.Lock()
+        self._timer = threading.Timer(seconds, self._now)
+        self._timer.daemon = True
+
+    def __enter__(self) -> "_End":
+        self._timer.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._timer.cancel()
+        with self._lock:
+            for watched in self._watched:
+                watched.close()
+            self._watched.clear()
+
+    def watch(self, sock: socket.socket) -> None:
+        """Hold a second handle on the connection: TLS takes the first one over, and a shutdown reaches both."""
+        with self._lock:
+            if self.over:
+                raise TimeoutError("the time for the whole request is over")
+            self._watched.append(sock.dup())
+
+    def _now(self) -> None:
+        with self._lock:
+            self.over = True
+            for watched in self._watched:
+                try:
+                    watched.shutdown(socket.SHUT_RDWR)
+                except OSError:     # closed by the other side already
+                    pass
+
+
+class _Watched(requests.adapters.HTTPAdapter):
+    """Connections that end with `end`, through a proxy too."""
+
+    def __init__(self, end: _End) -> None:
+        super().__init__()
+        self._end = end
+
+    def get_connection_with_tls_context(self, *args: Any, **kwargs: Any) -> Any:
+        pool, end = super().get_connection_with_tls_context(*args, **kwargs), self._end
+        known: Any = pool.ConnectionCls
+
+        class Connection(known):
+            def _new_conn(self) -> socket.socket:
+                sock: socket.socket = super()._new_conn()
+                end.watch(sock)
+                return sock
+
+        pool.ConnectionCls = Connection
+        return pool
+
+
+def upload_limit(size: int) -> float:
+    """The seconds the upload of `size` bytes may take as a whole."""
+    return TIMEOUT_S + size / SLOWEST
+
+
+def _upload_connection(release: GitRelease, size: int, end: _End) -> "HTTPRequestsConnectionClass | HTTPSRequestsConnectionClass":
+    """The connection to the release's upload host. The token goes with it, so the host is the API's or one beside it (`api.github.com`,
+    `uploads.github.com`), which PyGithub asks for a connection it opens itself."""
+    api, to = urlsplit(release.requester.base_url), urlsplit(release.upload_url)
+    host, own = to.hostname or "", api.hostname or ""
+    if not (host == own or host.endswith("." + own.removeprefix("api."))) or (to.scheme != "https" and to.scheme != api.scheme):
+        raise Unanswered(f"release {release.id} names {to.scheme}://{to.netloc} for uploads, which is not of {api.netloc}, so neither the token nor "
+                         f"the file is sent there")
+    kind = HTTPSRequestsConnectionClass if to.scheme == "https" else HTTPRequestsConnectionClass
+    connection = kind(host, to.port, timeout=math.ceil(TIMEOUT_S + size / UPLOAD_BYTES_PER_S),
+                      verify=release.requester.kwargs["verify"])
+    connection.session.mount(f"{to.scheme}://", _Watched(end))
+    return connection
+
+
 def upload(release: GitRelease, path: Path, name: str) -> GitReleaseAsset:
     """Upload the file at `path` to `release` as the asset `name`, content type `application/octet-stream`
-    (si#553). A taken name is GitHub's own HTTP 422 `already_exists`, a GithubException the caller sees as
-    it is; only a transport failure is Unanswered."""
+    (si#553), once and within `upload_limit`. A taken name is GitHub's own HTTP 422 `already_exists`, a GithubException the
+    caller sees as it is; only a transport failure is Unanswered. `attach` is what a task calls."""
+    size = path.stat().st_size
+    with _End(upload_limit(size)) as end:
+        connection = _upload_connection(release, size, end)
+        try:
+            status, headers, output = release.requester.requestBlob(
+                "POST", release.upload_url.split("{?")[0], parameters={"label": "", "name": name},
+                headers={"Content-Type": "application/octet-stream"}, input=str(path), cnx=connection)
+        except (requests.exceptions.RequestException, OSError) as lost:
+            why = f"not finished within {upload_limit(size):.0f} s" if end.over else str(lost)
+            raise Unanswered(f"could not upload {name} to release {release.id}: {why}") from None
+        finally:
+            connection.close()
     try:
-        return release.upload_asset(str(path), name=name, content_type="application/octet-stream")
-    except requests.exceptions.RequestException as unreachable:
-        raise Unanswered(f"could not upload {name} to release {release.id}: {unreachable}") from None
+        said_ = json.loads(output)
+    except ValueError:
+        said_ = None
+    answer: dict[str, Any] = said_ if isinstance(said_, dict) else {"message": output[:200]}
+    if status >= 400:
+        raise release.requester.createException(status, headers, answer)
+    if status != 201 or said_ is not answer:
+        raise Unanswered(f"could not upload {name} to release {release.id}: the answer is HTTP {status} and names no asset")
+    return GitReleaseAsset(release.requester, headers, answer, completed=True)
+
+
+def _taken(refused: GithubException) -> bool:
+    """Whether GitHub refused the upload because the release holds an asset of that name."""
+    errors = refused.data.get("errors") if isinstance(refused.data, dict) else None
+    return refused.status == 422 and any(isinstance(each, dict) and each.get("code") == "already_exists" for each in errors or [])
+
+
+def attach(release: GitRelease, path: Path, name: str, sha256: str) -> GitReleaseAsset:
+    """`upload`, with a line before and after it, and once more when it got no answer (si#1441).
+
+    WHAT THE RELEASE HOLDS DECIDES, because no answer does not say that nothing was stored: a complete asset with the file's
+    sha256 is done; a half one (GitHub leaves an empty asset with the state `starter`) or a foreign one is deleted, and the file sent again.
+    The same for a 429, 502, 503 or 504 and for a name that is taken. Any other refusal is the GithubException it is, at once."""
+    size = path.stat().st_size
+    what = f"{name} ({human_bytes(size)})"
+    for last in (False, True):
+        log.info(f"uploading {what}, which may take {upload_limit(size):.0f} s")
+        began = time.monotonic()
+        failure: "Unanswered | GithubException"
+        try:
+            made = upload(release, path, name)
+            log.ok(f"uploaded {what} in {time.monotonic() - began:.0f} s")
+            return made
+        except Unanswered as lost:
+            failure, why = lost, str(lost)
+        except GithubException as refused:
+            if refused.status not in askagain.AGAIN and not _taken(refused):
+                raise
+            failure, why = refused, f"GitHub answered the upload of {name} with {said(refused)}"
+        log.warn(f"{why}, after {time.monotonic() - began:.0f} s; looking at what the release holds")
+        time.sleep(askagain.PAUSES[0])      # what arrived may still be on its way into the release
+        try:
+            there = next((each for each in assets(release) if each.name == name), None)
+        except Unanswered as unread:
+            raise Unanswered(f"{why}; and then {unread}") from None
+        whole = there is not None and there.state == "uploaded"
+        if there is not None and whole and there.size == size and there.digest == f"sha256:{sha256}":
+            log.ok(f"{what} is on the release complete, with this file's sha256")
+            return there
+        if last:
+            raise failure
+        if there is not None:
+            log.warn(f"deleting the {'other' if whole else 'unfinished'} {name} on the release ({human_bytes(there.size)})")
+            delete(there)
+        log.warn(f"sending {name} once more")
+    raise AssertionError("the second try returns or raises")
 
 
 def delete(asset: GitReleaseAsset) -> None:

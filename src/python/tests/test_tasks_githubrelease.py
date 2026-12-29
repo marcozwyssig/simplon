@@ -5,11 +5,13 @@ import hashlib
 import json
 import os
 import subprocess
+import threading
 from pathlib import Path
 
 import pytest
 
 import githubstandin
+from simplon.adapters import askagain
 from simplon.manifest import bound, context, results
 from simplon.tasks import gitops, githubrelease
 
@@ -980,3 +982,22 @@ def test_attach_dry_run_is_red_where_the_real_run_is(built, api, capsys):
     _draft(api, draft=False)
     assert _attach_dry() == 1
     assert _changed(api) == []
+
+
+def test_attach_ends_when_an_uploads_answer_trickles_and_names_the_file(built, api, monkeypatch, capsys):
+    """si#1441: a release job stood for four hours in this, and its log did not name the file."""
+    # arrange
+    monkeypatch.setattr(githubrelease.github, "TIMEOUT_S", 1)
+    monkeypatch.setattr(askagain, "PAUSES", (0.0,))
+    _draft(api)
+    api["uploads"] = ["head", "head"]
+    done = []
+
+    # act: in a thread, because without the limit it never ends
+    working = threading.Thread(target=lambda: done.append(_attach("v1.2.3")), daemon=True)
+    working.start()
+    working.join(12)
+
+    # assert
+    said = _said(capsys)
+    assert done == [1] and f"uploading {LINUX_NAME} (" in said and f"could not upload {LINUX_NAME}" in said

@@ -6,11 +6,12 @@ assumed, not measured). `test_asset_e2e.py` is the opt-in measurement against a 
 """
 import hashlib
 import subprocess
+import threading
 
 import pytest
 
 import githubstandin
-from simplon.adapters import githubpackages
+from simplon.adapters import askagain, githubpackages
 from simplon.kernel import run
 from simplon.manifest import context
 from simplon.tasks import asset, gitops
@@ -129,7 +130,7 @@ def test_each_upload_is_named_before_it_starts(api, capsys):
     asset.publish(name="bundle", tag="v1.0.0")
 
     said = _said(capsys)
-    assert f"uploading demo_linux.zip ({len(ZIP)} bytes)" in said
+    assert f"uploading demo_linux.zip ({len(ZIP)} B)" in said
     assert "uploading demo_linux.zip.sha256" in said
 
 
@@ -156,7 +157,8 @@ def test_an_upload_gets_more_time_than_a_question_scaled_to_its_size(api, monkey
     off after its same-named predecessor was already deleted. Scaled down here: one second for a question, an
     answer that takes 1.5 s, and a granted rate small enough that 13 bytes buy more than that."""
     monkeypatch.setattr(asset.github, "TIMEOUT_S", 1)
-    monkeypatch.setattr(asset, "UPLOAD_BYTES_PER_S", 10)
+    monkeypatch.setattr(asset.github, "UPLOAD_BYTES_PER_S", 10)
+    monkeypatch.setattr(asset.github, "SLOWEST", 5)
     api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True))
     api["upload_delay"] = 1.5
 
@@ -493,3 +495,23 @@ def test_another_repository_is_not_handed_a_commit_of_this_one(api, monkeypatch,
     assert asset.publish(name="bundle", tag="1") == 0, _said(capsys)
 
     assert "target_commitish" not in _created(api)
+
+
+def test_publish_ends_when_an_uploads_answer_trickles_and_names_the_file(product, api, monkeypatch, capsys):
+    """si#1441: a release job stood for four hours in this, and its log did not name the file."""
+    # arrange
+    monkeypatch.setattr(asset.github, "TIMEOUT_S", 1)
+    monkeypatch.setattr(askagain, "PAUSES", (0.0,))
+    api["releases"].append(githubstandin.release(7, "v1.0.0", draft=True))
+    first = "demo_linux.zip"
+    api["uploads"] = ["head", "head"]
+    done = []
+
+    # act: in a thread, because without the limit it never ends
+    working = threading.Thread(target=lambda: done.append(asset.publish(name="bundle", tag="v1.0.0")), daemon=True)
+    working.start()
+    working.join(12)
+
+    # assert
+    said = _said(capsys)
+    assert done == [1] and f"uploading {first} (" in said and f"could not upload {first}" in said

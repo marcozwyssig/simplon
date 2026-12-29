@@ -296,7 +296,7 @@ def _attached(release: GitRelease, tag: str, plan: list[_Upload], owner: str, re
                 doing, touched = f"to delete the earlier {name}", True
                 github.delete(existing.pop(name))
             doing, touched = f"the upload of {name}", True
-            made = github.upload(release, path, name)
+            made = github.attach(release, path, name, digest)
             on_draft.append(name)
             api_urls[name] = made.url
             if made.digest != "sha256:" + digest:

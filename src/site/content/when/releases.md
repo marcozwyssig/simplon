@@ -23,6 +23,23 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.99.0
+
+This is M5.1.
+
+**What a product has to do:** nothing.
+
+**What a product can use now:**
+
+- **An upload to a GitHub release ends, and says which file it is** (si#1441). `release:github-attach` and `release:asset` write a line before and after each
+  file, with its name, size and seconds. Each upload has a limit as a whole: 30 seconds and what the file takes at 64 KB/s, so 14 minutes for 54 MB. After it, or
+  after a lost connection, simplon looks at what the release holds: a complete file with the right sha256 is done, a half or foreign one is
+  deleted and sent once more. A refusal (401, 403, 404) ends it at once. Until now GitHub's upload host had no time limit at all, and one release job stood for four hours
+  without a word.
+
+**Also in this release:** the kernel pins its own 0.98.0 image (#1445), and a proxy that refuses is no longer asked four times, by a download (si#1444) or when
+PyPI or Open VSX is read (si#1441).
+
 ## 0.98.0
 
 This is M4.7.

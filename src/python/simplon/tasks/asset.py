@@ -7,8 +7,8 @@ private repository can offer both, a public one has to decide what its licence l
 
 ONE WAY TO TALK TO A RELEASE (si#685). This used to run `gh release create` (with no time limit) and `gh
 release upload --clobber`, with gh's own token store, beside the release coordinates' PyGithub adapter. Now it
-goes through `adapters.github` like them: one token reader (`githubpackages.token()`), one timeout
-(`github.TIMEOUT_S`), and the three answers - found, absent, `Unanswered` - kept apart. `gh` is no longer
+goes through `adapters.github` like them: one token reader (`githubpackages.token()`), its time limits
+(`github.TIMEOUT_S`, `github.upload_limit`), and the three answers - found, absent, `Unanswered` - kept apart. `gh` is no longer
 needed to attach a file.
 
 THE MECHANICS gh gave are kept, written against the adapter:
@@ -49,7 +49,6 @@ from typing import Any
 import requests
 from github import GithubException
 from github.GitRelease import GitRelease
-from github.Requester import Requester
 from github.Repository import Repository
 
 from simplon.adapters import checksum, github, githubpackages
@@ -67,13 +66,6 @@ COORDINATE = "release:asset"
 COMMIT_ENV = "DELIVERY_RELEASE_COMMIT"
 
 _HOST_WORDS = ("{os}", "{arch}", "{exe}")
-
-#: The rate an upload is granted on top of `github.TIMEOUT_S`, so its time limit grows with the file. The limit is
-#: requests' read timeout: measured (si#685, a local server reading 1 MB slowly against a 2 s limit), it is not a
-#: bound on the whole transfer but starts once the last bytes are in the socket's buffer, and an answer slower
-#: than that is a ReadTimeout. With the 30 s every question gets, a large binary whose answer is slow would be cut
-#: off AFTER its same-named predecessor was deleted. 256 KiB/s is an assumed floor, not a measured GitHub rate.
-UPLOAD_BYTES_PER_S = 256 * 1024
 
 
 @dataclass(frozen=True)
@@ -270,18 +262,6 @@ def _the_draft(found: list[GitRelease], tag: str) -> GitRelease | None:
     return drafts[0]
 
 
-def _patient(release: GitRelease, size: int) -> GitRelease:
-    """`release` on a client whose time limit is `github.TIMEOUT_S` plus `size` at `UPLOAD_BYTES_PER_S`: the same
-    token, host and no-retry setting, only a longer wait. PyGithub has no per-call timeout; a requester is built
-    from the release's own `kwargs`, so nothing else about the client differs."""
-    limit = github.TIMEOUT_S + size / UPLOAD_BYTES_PER_S
-    requester = Requester(**{**release.requester.kwargs, "timeout": limit})
-    # Only what an upload reads. Not `raw_data`: a listed release is not complete, and reading it would ask GitHub
-    # for the whole release once more.
-    return GitRelease(requester, {}, {"id": release.id, "url": release.url, "upload_url": release.upload_url},
-                      completed=True)
-
-
 def _attached(release: GitRelease, tag: str, plan: list[_File]) -> int:
     """Upload each file and its sidecar (replacing one of the same name), then read every one back.
 
@@ -300,13 +280,12 @@ def _attached(release: GitRelease, tag: str, plan: list[_File]) -> int:
     doing = "to list the assets of the release"
     try:
         existing = {a.name: a for a in github.assets(release)}
-        for asset, path, _, size in wanted:
+        for asset, path, digest, _ in wanted:
             if asset in existing:
                 doing = f"to delete the earlier {asset}"
                 github.delete(existing.pop(asset))
             doing = f"the upload of {asset}"
-            log.info(f"uploading {asset} ({size} bytes) to the release {tag}")
-            github.upload(_patient(release, size), path, asset)
+            github.attach(release, path, asset, digest)
         doing = "to list the assets of the release for the read-back"
         held = {a.name: a for a in github.assets(release)}
         wrong: list[str] = []
