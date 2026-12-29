@@ -24,7 +24,7 @@ _NOT_NAME = re.compile(r"[^A-Za-z0-9_]")
 
 
 class Task:
-    """A task: an instance of `simplon.pipeline.Task` in the model, a class here."""
+    """A task: an instance of `simplon.pipeline.CommandBase` in the model, a class here."""
 
     KEY: ClassVar[str]
     #: The parameters the body cannot run without (si#887): `TaskParam.required` in the model, written onto a

@@ -5,19 +5,19 @@ package demo
 // and consumes. A release aggregate composes its bundle. `test_firn_pipeline_e2e.py` asks every
 // SelectorRelation of simplon.pipeline for its value over this file.
 
-BuildImage typeOf simplon.pipeline.Task {
+BuildImage typeOf simplon.pipeline.CommandBase {
   key = "build-image"
   body = "simplon.tasks.image:build"
 }
-TestImage typeOf simplon.pipeline.Task {
+TestImage typeOf simplon.pipeline.CommandBase {
   key = "test-image"
   body = "simplon.tasks.image:test"
 }
-PublishImage typeOf simplon.pipeline.Task {
+PublishImage typeOf simplon.pipeline.CommandBase {
   key = "publish-image"
   body = "simplon.tasks.image:publish"
 }
-SaveImage typeOf simplon.pipeline.Task {
+SaveImage typeOf simplon.pipeline.CommandBase {
   key = "save-image"
   body = "simplon.tasks.image:save"
 }

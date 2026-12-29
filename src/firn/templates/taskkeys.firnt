@@ -22,6 +22,6 @@ template TaskKeys {
     |INHERITED = (<<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CatalogueTask"].property:Attribute[.name != "key"][.name != "details"][.name != "reads_history"] sep ", ">>"${p.name}"<<end>>)
     |
     |#: What a TASK may declare.
-    |TASK_KEYS = ("impl", <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CatalogueTask"].property[.name != "key"][.name != "permission"][.name != "details"][.name != "reads_history"] sep ", ">>"${p.name}"<<end>>, <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.Task"].property:Composition sep ", ">>"${p.name}"<<end>>)
+    |TASK_KEYS = ("impl", <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CatalogueTask"].property[.name != "key"][.name != "permission"][.name != "details"][.name != "reads_history"] sep ", ">>"${p.name}"<<end>>, <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CommandBase"].property:Composition sep ", ">>"${p.name}"<<end>>)
   }
 }

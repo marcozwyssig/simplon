@@ -71,7 +71,7 @@ def test_a_catalogue_task_without_a_key_is_refused_by_firn(demo):
     # arrange: si#400 part 4, decision 4 - the coordinate is required, and firn says so, not the kernel.
     # Of a CATALOGUE task since si#1219: a product's task is named by its resource, and its key is optional
     path = demo / "model" / "demo" / "demo.firn"
-    text = path.read_text().replace("SaveImage typeOf simplon.pipeline.Task {",
+    text = path.read_text().replace("SaveImage typeOf simplon.pipeline.CommandBase {",
                                     'SaveImage typeOf simplon.pipeline.CatalogueTask {\n  help = "Save it"', 1)
     without = text.replace('  key = "save-image"\n', "", 1)
     assert without != text

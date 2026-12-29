@@ -97,7 +97,7 @@ class ParamPresentation(NamedTuple):
 
 @dataclass(frozen=True)
 class Command:
-    """A command of a manifest: `simplon.pipeline.Command`. What every kind has.
+    """A command of a manifest: `simplon.pipeline.TaskBase`. What every kind has.
 
     `unattended` (si#267): can this command run with nobody watching? `None` is the third state and means
     NOBODY HAS SAID - which is not the same as "no". A derivation that read an unset flag as false would

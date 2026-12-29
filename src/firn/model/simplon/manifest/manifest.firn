@@ -46,7 +46,7 @@ Product typeOf firn.core.Class extends simplon.pipeline.Keyed {
   // writes them: references to commands of the tree, as an aggregate's `depends_on` is. Structure too, excluded
   // beside `default` by the coverage test: it stands under `ci:`, and the kernel reads no top-level `prepare`.
   property prepare typeOf firn.core.Association {
-    range = simplon.pipeline.Command
+    range = simplon.pipeline.TaskBase
     subjectCardinality = 0..N
     objectCardinality = 0..N
   }

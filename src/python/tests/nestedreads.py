@@ -512,7 +512,7 @@ def _walk() -> tuple[NestedRead, ...]:
 
 M2 = Path(__file__).resolve().parents[2] / "firn" / "model" / "simplon"
 PRODUCT = "simplon.manifest.Product"
-COMMAND_BASE = "simplon.pipeline.Command"
+COMMAND_BASE = "simplon.pipeline.TaskBase"
 ARTIFACT = "simplon.pipeline.ArtifactEntry"
 #: Beside the groups an area holds, the Product's own structure stands under it (`cd: environments:`).
 AREAS = ("ci", "cd", "support")

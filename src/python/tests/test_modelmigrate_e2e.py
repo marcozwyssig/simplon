@@ -289,7 +289,7 @@ def test_a_port_takes_the_kind_it_accepts_and_every_kind_below_it(tmp_path):
     ('dockerfile = "Dockerfile"', 'build_args = "a"', "E009", "build_args"),                 # a text for a mapping
     ("notes typeOf simplon.vocabulary.File {}", "notes {}", "E202", "product.demo.demo.notes"),       # no kind
     ("vocabulary.File {}", "vocabulary.Fil {}", "E200", "simplon.vocabulary.Fil"),           # a kind there is none of
-    ("accepts = simplon.vocabulary.Image", "accepts = simplon.pipeline.Task", "E003", "ArtifactKind"),
+    ("accepts = simplon.vocabulary.Image", "accepts = simplon.pipeline.CommandBase", "E003", "ArtifactKind"),
     ("artifact = product.demo.demo.formula", "artifact = product.demo.demo.app", "E025",
      "port 'file' of 'product.demo.demo.build.pack' takes the kind File, and 'app' is of the kind Image"),
     ("build_image\n      output image { artifact = product.demo.demo.app }",
