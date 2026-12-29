@@ -1,8 +1,8 @@
 """The keys a manifest says its commands with stand in one module, `simplon.manifest.yamlwords` (si#1422).
 
 They are about to change places, and a reader left on the old word would not fail: `data.get("tasks")` on a document
-that says something else under that key answers a mapping, or None, and both read as "nothing there". So no module
-writes one of the words itself unless it is named here with what it means there instead.
+that says something else under that key answers a mapping, or None, and both read as "nothing there". So no place
+in the kernel writes one of the words itself unless it is named here with what it means there instead.
 
 The names of the classes changed with the words, and the second half holds that none of the old ones is left."""
 from __future__ import annotations
@@ -10,6 +10,8 @@ from __future__ import annotations
 import ast
 import re
 from pathlib import Path
+
+import pytest
 
 import simplon
 from simplon.manifest import yamlwords
@@ -19,65 +21,90 @@ import sitepages
 KERNEL = Path(simplon.__file__).resolve().parent
 WORDS = {yamlwords.BODIES, yamlwords.MEMBERS, yamlwords.RUNS}
 
-#: The modules that write one of the words, and why it is not the key of a manifest there.
+#: The places that write one of the words themselves, and why it is not the key of a manifest there: the module and the
+#: expression, as `_places` spells it. Not the module alone: the modules that read a manifest are most of these, and a
+#: new reader beside an excused word is what this test is for.
 NOT_THE_KEY = {
-    "cli/library.py": "the word a person types for a command group",
-    "cli/surface.py": "the package `simplon.tasks`",
-    "manifest/deliverymodel.py": "the shape of a field in the firn model, and the prefix of a generated name",
-    "manifest/load.py": "an attribute of the loaded catalogue",
-    "manifest/modelschema.py": "generated: the firn model's own names beside the keys the writer prints",
-    "manifest/treeform.py": "the field of the resolved spec the loader validates, which no manifest writes",
-    "tasks/cliref.py": "an attribute of a click group, and of the loaded catalogue",
-    "tasks/hostnative.py": "a field of the report a host run writes",
-    "tasks/m2library.py": "the package `simplon.tasks` as a directory",
-    "tasks/maven.py": "a scope the maven parser refuses",
-    "tasks/migrate.py": "the forms before si#1422, which do not change any more",
-    "tasks/profiles.py": "a key of the profile table, which `support toolchain` turns into the manifest's",
-    "tasks/toolchain.py": "the profile table's key, read to write the manifest's",
+    ("cli/library.py", "words[0] in ('estate', 'build', 'test', 'release', 'support', 'tasks')"):
+        "the word a person types for a command group",
+    ("cli/surface.py", "frozenset({'tasks'})"): "the package `simplon.tasks`",
+    ("manifest/deliverymodel.py", "self.refs(yamlwords.BODIES, 'task')"): "the prefix of a generated name",
+    ("manifest/load.py", "getattr(catalogue, 'commands', {})"): "an attribute of the loaded catalogue",
+    ("manifest/treeform.py", "{'task': ref}"):
+        "the field of the resolved spec the loader validates, which no manifest writes",
+    ("tasks/cliref.py", "getattr(cat, 'commands', {})"): "an attribute of the loaded catalogue",
+    ("tasks/cliref.py", "getattr(cmd, 'commands', {})"): "an attribute of a click group",
+    ("tasks/cliref.py", "getattr(root, 'commands', {})"): "an attribute of a click group",
+    ("tasks/hostnative.py", "{'task': TEST}"): "a field of the report a host run writes",
+    ("tasks/m2library.py", "(root / 'src' / 'python' / 'simplon' / 'tasks' / 'm2library.py').resolve()"):
+        "the package `simplon.tasks` as a directory",
+    ("tasks/maven.py", "WITHDRAWN = ('task',)"): "a scope the maven parser refuses",
+    ("tasks/profiles.py", "{'task': '...'}"):
+        "a key of the profile table, which `support toolchain` turns into the manifest's",
+    ("tasks/toolchain.py", "body.get('task', 'toolchain:run')"): "the profile table's key, read to write the manifest's",
+    ("tasks/toolchain.py", "k != 'task'"): "the profile table's key, left out of what is copied",
 }
 
+#: Whole files, and there are three: the module the words stand in, the forms before si#1422, which do not change any
+#: more, and what firn writes from the model, whose names stand beside the keys the template prints.
+WHOLE = ("manifest/yamlwords.py", "tasks/migrate.py", "manifest/modelschema.py")
 
-def _writers(root: Path) -> dict[str, list[int]]:
-    """Each module below `root` that writes one of the words as a string of its own, and the lines."""
-    found: dict[str, list[int]] = {}
-    for path in sorted(root.rglob("*.py")):
-        lines = sorted({node.lineno for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-                        if isinstance(node, ast.Constant) and node.value in WORDS})
-        if lines:
-            found[path.relative_to(root).as_posix()] = lines
+
+def _places(tree: ast.AST) -> set[str]:
+    """Each place of `tree` that writes one of the words as a string of its own: the call, comparison, subscript or
+    mapping entry around it, else the statement. The text of a mapping's value is left out."""
+    parent = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    found = set()
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Constant) and node.value in WORDS):
+            continue
+        at: ast.AST = node
+        while not isinstance(at, (ast.Call, ast.Compare, ast.Subscript, ast.stmt)):
+            up = parent[at]
+            if isinstance(up, ast.Dict) and at in up.keys:
+                value = up.values[up.keys.index(at)]
+                shown = "'...'" if isinstance(value, ast.Constant) and isinstance(value.value, str) else ast.unparse(value)
+                found.add(f"{{{ast.unparse(at)}: {shown}}}")
+                break
+            at = up
+        else:
+            found.add(ast.unparse(at))
     return found
 
 
-def test_no_module_writes_a_manifest_word_itself():
-    found = _writers(KERNEL)
-    assert found.pop("manifest/yamlwords.py")
-    strays = {module: lines for module, lines in found.items() if module not in NOT_THE_KEY}
-    assert not strays, f"take the key from simplon.manifest.yamlwords, or name what the word means there: {strays}"
-    assert not set(NOT_THE_KEY) - set(found), f"writes none of the words any more: {set(NOT_THE_KEY) - set(found)}"
+def _written(root: Path) -> set[tuple[str, str]]:
+    return {(name, place) for path in sorted(root.rglob("*.py")) if (name := path.relative_to(root).as_posix()) not in WHOLE
+            for place in _places(ast.parse(path.read_text(encoding="utf-8")))}
 
 
-def test_no_module_named_here_asks_a_mapping_for_one_of_the_words():
-    """The excused modules too: `x.get("tasks")`, `x["tasks"]` and `"tasks" in x` read a document, whatever else the
-    module means by the word. `migrate` reads the old forms and `toolchain` the profile table."""
-    asks: list[str] = []
-    for module in _writers(KERNEL):
-        if module in ("tasks/migrate.py", "tasks/toolchain.py"):
-            continue
-        for node in ast.walk(ast.parse((KERNEL / module).read_text(encoding="utf-8"))):
-            asked: list[ast.expr] = []
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("get", "pop"):
-                asked = node.args[:1]
-            elif isinstance(node, ast.Subscript):
-                asked = [node.slice]
-            elif isinstance(node, ast.Compare) and any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops):
-                asked = [node.left]
-            asks += [f"{module}:{each.lineno}" for each in asked if isinstance(each, ast.Constant) and each.value in WORDS]
-    assert not asks
+def test_no_place_writes_a_manifest_word_itself():
+    found = _written(KERNEL)
+    strays = sorted(found - set(NOT_THE_KEY))
+    assert not strays, f"take the key from simplon.manifest.yamlwords, or say what the word means there: {strays}"
+    assert not set(NOT_THE_KEY) - found, f"not written any more: {sorted(set(NOT_THE_KEY) - found)}"
+    assert all(_places(ast.parse((KERNEL / name).read_text(encoding="utf-8"))) for name in WHOLE)
 
 
-def test_the_walk_sees_a_reader_that_writes_the_word_itself(tmp_path):
-    (tmp_path / "reader.py").write_text('def bodies(data):\n    return data.get("tasks")\n')
-    assert _writers(tmp_path) == {"reader.py": [2]}
+#: Ways to read or write the key that a list of modules let through, each in a module that was on it.
+READERS = [
+    'def f(data):\n    return data.get("tasks")\n',
+    'def f(data):\n    return [v for k, v in data.items() if k == "tasks"]\n',
+    'def f(data):\n    return {"task"} & set(data)\n',
+    'def f(data):\n    for key in ("commands", "groups"):\n        yield data[key]\n',
+    'def f(data):\n    return data.setdefault("tasks", {})\n',
+    'def f(data):\n    return {"commands": data}\n',
+    'def f(data):\n    match data:\n        case {"tasks": found}:\n            return found\n',
+    'KEY = "tasks"\n',
+]
+
+
+@pytest.mark.parametrize("source", READERS)
+@pytest.mark.parametrize("module", ["manifest/load.py", "manifest/treeform.py", "manifest/launcherenv.py",
+                                    "tasks/toolchain.py"])
+def test_a_reader_that_writes_the_word_itself_is_found_in_an_excused_module_too(tmp_path, module, source):
+    (tmp_path / module).parent.mkdir(parents=True)
+    (tmp_path / module).write_text((KERNEL / module).read_text(encoding="utf-8") + "\n\n" + source, encoding="utf-8")
+    assert len(_written(tmp_path) - set(NOT_THE_KEY)) == 1
 
 
 #: The class names si#1422 took away. `Task` and `Command` are not among them: both are still there and mean the other

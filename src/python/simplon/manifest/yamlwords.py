@@ -2,10 +2,19 @@
 
 `catalogue.yaml` and every product manifest write a body once, and a group of the command tree holds what runs it. The
 constants are named for what a key DOES, because the words themselves are about to change places (si#1422): `tasks` and
-`commands` swap, and `task` becomes `command`. Every reader and writer of a raw document takes them from here;
-`src/python/tests/test_manifest_words.py` names the modules that write one of the words themselves, each with its reason.
+`commands` swap, and `task` becomes `command`. Every line of Python that reads or writes a key of a raw
+document takes it from here; `src/python/tests/test_manifest_words.py` names each place that writes one of the words
+itself, with the reason.
 
-`simplon manifest migrate` keeps its own copies: it reads forms that no longer change. It imports nothing.
+These spell the keys and do not take them from here, so a change of the words has to visit them:
+  - `templates/delivery/manifest.firnt`, generated from `src/firn/templates/writer.firnt`: what a firn model is
+    written as. Its `yamlKey` maps the model's names to these words.
+  - `manifest/modelschema.py`, generated from the same model: the names of its properties.
+  - the starter manifest in `manifest/starter.py`, a text with the keys inside it.
+  - `tasks/migrate.py`, which reads forms that no longer change.
+And the messages: they print the keys inside a sentence, where no test looks for them.
+
+This module imports nothing.
 """
 from __future__ import annotations
 
