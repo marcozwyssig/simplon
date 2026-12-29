@@ -519,10 +519,10 @@ def _outdated(cfg: Image, root: Path) -> list[str]:
     lines = []
     for name, path in cfg.files:
         makers = [manifest.tasks[group][command] for group, command in ports.producers(manifest, name)]
-        if any(isinstance(spec, Task) and spec.command == firnaggregate.TASK for spec in makers):
+        if any(isinstance(spec, Task) and spec.command == firnaggregate.COMMAND for spec in makers):
             why = firnaggregate.stale(name, root)
             if why:
-                lines.append(f"contexts: {name} - {path}: {why}; {run_first(name, firnaggregate.TASK)}")
+                lines.append(f"contexts: {name} - {path}: {why}; {run_first(name, firnaggregate.COMMAND)}")
     return lines
 
 

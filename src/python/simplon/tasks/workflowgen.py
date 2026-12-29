@@ -1808,7 +1808,7 @@ def _app_token(step: Step, leaves: "Sequence[tuple[str, Task]]", index: int,
 #: si#509: what the release job's archive is called as a run artifact; ci.yml's own archive uses the same.
 RELEASE_ARCHIVE = "allure-report"
 #: The task whose leaf renders it.
-REPORT_TASK = "test:report"
+REPORT_COMMAND = "test:report"
 
 RELEASE_ARCHIVE_NOTE = """si#509 (si#248): the test results of THIS run, the one that gated the release, archived
 whether it went green or red. Kernel-owned: every derived release job ends with these steps."""
@@ -1829,11 +1829,11 @@ def _release_archive(manifest: Manifest, reports: "str | None" = None) -> "tuple
     process last registered.
     """
     leaves = [(group, name) for group, members in manifest.tasks.items()
-              for name, spec in members.items() if isinstance(spec, Task) and spec.command == REPORT_TASK]
+              for name, spec in members.items() if isinstance(spec, Task) and spec.command == REPORT_COMMAND]
     if not leaves:
         return (), textwrap.fill(
-            f"si#509: no command instantiates `{REPORT_TASK}`, so this job archives no test results. Place it "
-            f"(`report: {{ {yamlwords.RUNS}: \"{REPORT_TASK}\" }}` under `test`) and the job archives them.", width=95)
+            f"si#509: no command instantiates `{REPORT_COMMAND}`, so this job archives no test results. Place it "
+            f"(`report: {{ {yamlwords.RUNS}: \"{REPORT_COMMAND}\" }}` under `test`) and the job archives them.", width=95)
     if reports is None:
         reports = report_dir(context.current().manifest_data())
     group, name = leaves[0]
@@ -2450,7 +2450,7 @@ def _docker_step(job: Job, manifest: Manifest, specs: Iterable[object] | None = 
 
 
 #: si#873: the coordinate `support sources` instantiates; found by impl, as `_placed` says.
-SOURCES_TASK = "support:sources"
+SOURCES_COMMAND = "support:sources"
 
 SOURCES_NOTE = """si#873: the product declares `sources:`, so the job checks those submodules out at their pins
 right after the checkout, before anything else runs. A token reaches git through this step's env only."""
@@ -2469,7 +2469,7 @@ def _sources_step(manifest: Manifest, declared: "Sequence[sources.Source]") -> "
     names each source's secret, so the token is in this step's environment and in no other step's."""
     if not declared:
         return None, ""
-    placed = _placed(manifest, work.class_ref(SOURCES_TASK))
+    placed = _placed(manifest, work.class_ref(SOURCES_COMMAND))
     if not placed:
         return None, SOURCES_UNPLACED
     env = {source.secret: f"${{{{ secrets.{source.secret} }}}}" for source in declared if source.secret}
@@ -3380,13 +3380,13 @@ GENERATED_PREFIX = "# GENERATED from "
 #: `toolchains:` (si#858) until si#1003; now only where `ci: prepare:` names it (`cipipeline._install`). It stays in
 #: `KERNEL_SUPPORT`: a generated file's install step was the kernel's, so regenerating without it loses nothing
 #: the product wrote.
-INSTALL_TASK = "support:install"
+INSTALL_COMMAND = "support:install"
 
 #: si#996: the support coordinates the derived job writes ITSELF, around the leaves: the install, the disk and
 #: docker preflights, the disk cleanup and the sources checkout. A file that ran one of these lost nothing the
 #: product wrote when the derived file does not, so `lost_support` never names one.
-KERNEL_SUPPORT = (INSTALL_TASK, runners.PREFLIGHT[0], runners.CLEANUP[0], runners.DOCKER_PREFLIGHT[0],
-                  SOURCES_TASK)
+KERNEL_SUPPORT = (INSTALL_COMMAND, runners.PREFLIGHT[0], runners.CLEANUP[0], runners.DOCKER_PREFLIGHT[0],
+                  SOURCES_COMMAND)
 
 
 class Lost(NamedTuple):

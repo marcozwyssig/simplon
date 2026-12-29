@@ -1136,14 +1136,14 @@ class Provider:
         return f"{self._shim} {env} {command}"
 
 
-def bound_command(task: str, env: str) -> str:
+def bound_command(command: str, env: str) -> str:
     """The command line that reaches `task` for `env` in this product, or "" when no command binds it."""
     from simplon.manifest import context
     from simplon.model.work import Task
 
     for group, members in context.current().manifest().tasks.items():
         for name, spec in members.items():
-            if isinstance(spec, Task) and spec.command == task:
+            if isinstance(spec, Task) and spec.command == command:
                 provider = Provider(context.ENVIRONMENT_ENV, shim=context.launcher(context.current().name))
                 return provider.command_hint(env, f"{group.replace('.', ' ')} {name}")
     return ""

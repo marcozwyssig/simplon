@@ -13,7 +13,7 @@ root, correct only while vendored and silently wrong once installed. Nobody had 
 nobody had ever run the kernel the way a consumer does. A tool never used in its own house rots unseen.
 
 Deliberately small. It is a dict of coordinates with two lookups and four rejections, not a second
-manifest loader: the value shape is `_CommandSpecModel`, the very model the manifest already validates a
+manifest loader: the value shape is `_TaskSpecModel`, the very model the manifest already validates a
 command declaration with, so a coordinate cannot come to mean something a manifest entry could not.
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ from typing import NamedTuple
 
 from simplon.model import work
 from simplon.manifest import yamlkeys, yamlwords
-from simplon.manifest.load import _CommandSpecModel
+from simplon.manifest.load import _TaskSpecModel
 
 # The catalogue file belongs to the kernel, so it travels INSIDE the package. This used to read
 # parents[5] -- a reach five levels up to the repo root, correct only as long as the code was
@@ -120,8 +120,8 @@ def loads(text: str) -> Catalogue:
     if not isinstance(data, dict):
         raise ValueError(f"a catalogue is a mapping with '{yamlwords.BODIES}', 'taxonomy' and 'groups', not a "
                          f"{type(data).__name__}")
-    tasks = data.get(yamlwords.BODIES) or {}
-    if not isinstance(tasks, dict):
+    commands = data.get(yamlwords.BODIES) or {}
+    if not isinstance(commands, dict):
         raise ValueError(f"catalogue '{yamlwords.BODIES}' must be a mapping of '<namespace>:<name>' to a declaration")
     taxonomy = data.get("taxonomy") or {}
     if not isinstance(taxonomy, dict):
@@ -131,7 +131,7 @@ def loads(text: str) -> Catalogue:
         raise ValueError("catalogue 'groups' must be a mapping of group name to its declaration")
     kinds = _kinds(data)
     out: dict[str, dict] = {}
-    for coordinate, spec in tasks.items():
+    for coordinate, spec in commands.items():
         # A bare `commit:` has no coordinate space, so two namespaces could not both offer one and a
         # product could not say which it meant.
         if ":" not in str(coordinate) or str(coordinate).count(":") != 1:
@@ -144,7 +144,7 @@ def loads(text: str) -> Catalogue:
         # built from text keeps the `impl:` it writes: test catalogues name bodies no model generates.
         derived = dict(spec or {})
         derived.setdefault("impl", work.class_ref(str(coordinate)))
-        model = _CommandSpecModel.model_validate(derived)
+        model = _TaskSpecModel.model_validate(derived)
         if not model.impl:
             raise ValueError(f"catalogue task '{coordinate}' declares no impl")
         out[str(coordinate)] = derived

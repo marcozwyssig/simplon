@@ -210,7 +210,7 @@ def _quoted_under(rule):
 
 @pytest.mark.parametrize("rule, functions", [
     (6, ((PORTS, "_check_release"),)),
-    (8, ((PORTS, "_check_bundles"), (PORTS, "_check_plan_order"), (MANIFEST_PY, "_command"),
+    (8, ((PORTS, "_check_bundles"), (PORTS, "_check_plan_order"), (MANIFEST_PY, "_task"),
          (TREEFORM, "_refuse_a_folded_release"))),
 ], ids=["6", "8"])
 def test_every_refusal_the_manifest_page_quotes_is_the_real_message(rule, functions):

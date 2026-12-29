@@ -9,7 +9,7 @@ does, and on the same rules, so `test_firn_manifest_coverage` can hold every rea
 THE POPULATION IS THE CENSUS'S. The document is born at the census's two seams - `manifest.load(text)` and
 `manifest_data()` - and the census's helpers parse every kernel module, resolve every call and read every key
 constant. One seam is added, and it is the census's own convention: a function whose FIRST parameter is the
-pydantic command spec (`spec: "_CommandSpecModel"`) rules on one command ("`spec` first: the refusal census
+pydantic command spec (`spec: "_TaskSpecModel"`) rules on one command ("`spec` first: the refusal census
 records a rule's first argument as the population it rules on"), so its parameter stands at `<command>`, and the
 command's keys are the model's fields.
 
@@ -45,7 +45,7 @@ from typing import NamedTuple
 import test_refusal_census as census
 
 #: The command spec seam (see the module docstring).
-SPEC_MODEL = "_CommandSpecModel"
+SPEC_MODEL = "_TaskSpecModel"
 COMMAND = "<command>"
 #: Every element of a mapping or a list, whatever its key: `cd: environments: <name>:`.
 ANY = "*"

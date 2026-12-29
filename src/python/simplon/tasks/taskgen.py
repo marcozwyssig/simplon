@@ -420,7 +420,7 @@ def render(manifest: Manifest, *, source: str, product: str,
                         uses_derived = True
                         keep = f"{keep} + _deploy.variables_kept({spec.command!r})"
                     # si#873: what the `sources:` section derives is kept by `support sources` alone.
-                    if spec.command == declared_sources.TASK:
+                    if spec.command == declared_sources.COMMAND:
                         uses_sources = True
                         keep = f"{keep} + _sources.variables_kept({spec.command!r})"
                     wrapped = f"_launcherenv.confined({keep}, lambda: {wrapped})"
@@ -585,12 +585,12 @@ def _confined_plan(manifest: Manifest, name: str, group: str, call: str) -> tupl
     (si#873). With whether the module needs `_deploy` and `_sources` for it."""
     tree = manifest.plan_tree_for(name, group=group)
     keep = repr(launcherenv.of_plan(tree))
-    derived = tuple(t for t in launcherenv.tasks_of_plan(tree) if t in deploy.READS)
+    derived = tuple(t for t in launcherenv.commands_of_plan(tree) if t in deploy.READS)
     if derived:
         keep = f"{keep} + _deploy.variables_kept({', '.join(map(repr, derived))})"
-    sourced = declared_sources.TASK in launcherenv.tasks_of_plan(tree)
+    sourced = declared_sources.COMMAND in launcherenv.commands_of_plan(tree)
     if sourced:
-        keep = f"{keep} + _sources.variables_kept({declared_sources.TASK!r})"
+        keep = f"{keep} + _sources.variables_kept({declared_sources.COMMAND!r})"
     return f"_launcherenv.confined({keep}, lambda: {call})", bool(derived), sourced
 
 

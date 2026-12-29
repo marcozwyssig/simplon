@@ -195,9 +195,9 @@ CommandBase typeOf firn.core.Class extends simplon.pipeline.Keyed {
 // absent - and absent is refused at load, so it is 1..1 here); the other three are written only where they are
 // true or set. `params` is the task's `params:`, one CommandParam per parameter presented.
 //
-// THE ORDER OF THESE PROPERTIES IS READ (si#561): src/firn/templates/taskkeys.firnt writes the loader's
-// `TASK_KEYS` and `INHERITED` (simplon/manifest/taskkeys.py) from them, in this order. Every attribute here is
-// one a command inherits from its task; `params` is merged instead. `TASK_KEYS` is `impl` (a product task's
+// THE ORDER OF THESE PROPERTIES IS READ (si#561): src/firn/templates/commandkeys.firnt writes the loader's
+// `COMMAND_KEYS` and `INHERITED` (simplon/manifest/commandkeys.py) from them, in this order. Every attribute here is
+// one a command inherits from its task; `params` is merged instead. `COMMAND_KEYS` is `impl` (a product task's
 // spelling of `body`), these, then CommandBase's compositions, `input` and `output`.
 Command typeOf firn.core.Class extends simplon.pipeline.CommandBase {
   allowRoot = true
@@ -429,7 +429,7 @@ PlacedTask typeOf firn.core.Class extends firn.core.NamedResource {
 }
 
 // A task of the tree (si#400 4d). THE PROPERTIES ARE THE MANIFEST'S KEYS (si#1021): every key the loader reads on
-// a task (`_CommandSpecModel`) is a property of this class or of one of its kinds, spelt as the manifest writes
+// a task (`_TaskSpecModel`) is a property of this class or of one of its kinds, spelt as the manifest writes
 // it, and src/python/tests/test_firn_manifest_coverage.py is red on a key with none. `help`, `hidden`, `unattended` and
 // `ci` are every kind's; a key only one kind may carry is that kind's.
 TaskBase typeOf firn.core.Class extends simplon.pipeline.Keyed {

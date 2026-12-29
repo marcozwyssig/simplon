@@ -671,31 +671,31 @@ def test_a_product_command_with_explicit_override_replaces_the_placed_task_silen
     assert spec.help == "Provision Colima and containerlab."
 
 
-TASK_KEYS_OK = {"impl": "a:b", "help": "h.", "passthrough_args": True, "params": {"x": {"help": "y"}}}
+COMMAND_KEYS_OK = {"impl": "a:b", "help": "h.", "passthrough_args": True, "params": {"x": {"help": "y"}}}
 
 
 def test_a_task_declaring_every_allowed_key_is_accepted():
     # arrange / act / assert: no exception
-    treeform.check_task("lab-image", TASK_KEYS_OK)
+    treeform.check_command("lab-image", COMMAND_KEYS_OK)
 
 
 def test_a_task_without_an_impl_is_rejected_by_name():
     # arrange: today this dies as a bare KeyError deep inside resolve()
     with pytest.raises(ValueError, match="declares no `impl:`"):
-        treeform.check_task("lab-image", {"help": "h."})
+        treeform.check_command("lab-image", {"help": "h."})
 
 
 def test_a_task_declaring_a_command_only_key_is_rejected():
-    # arrange: `hidden` is a real _CommandSpecModel key and reads as plausible on a template, which is
+    # arrange: `hidden` is a real _TaskSpecModel key and reads as plausible on a template, which is
     # exactly why silently dropping it is worse than refusing it
     with pytest.raises(ValueError, match="belongs on a command"):
-        treeform.check_task("lab-image", {"impl": "a:b", "help": "h.", "hidden": True})
+        treeform.check_command("lab-image", {"impl": "a:b", "help": "h.", "hidden": True})
 
 
 def test_a_task_declaring_an_unknown_key_is_rejected():
     # arrange
     with pytest.raises(ValueError, match="unknown key"):
-        treeform.check_task("lab-image", {"impl": "a:b", "help": "h.", "helo": "typo"})
+        treeform.check_command("lab-image", {"impl": "a:b", "help": "h.", "helo": "typo"})
 
 
 def test_a_node_carrying_node_keys_is_not_the_flat_form():
@@ -931,7 +931,7 @@ def test_a_task_that_places_its_own_command_is_told_to_delete_the_group_key():
 
     A `commands:` entry with `group:` already HAS its body under `commands:`, so "declare the body once under
     `commands:` and point a command at it" describes work that is done. What makes it flat is the `group:`
-    key, and `old_form_tasks` keeps flagging the manifest until it goes.
+    key, and `old_form_commands` keeps flagging the manifest until it goes.
     """
     # arrange / act
     with pytest.raises(ValueError) as exc:
@@ -1046,7 +1046,7 @@ def test_an_unattended_that_is_not_written_true_or_false_is_refused(value):
 
 
 def test_a_task_misspelling_the_flag_is_refused_rather_than_silently_ignored():
-    """`check_task`'s existing rule, now guarding this key too: a declaration that renders nowhere is
+    """`check_command`'s existing rule, now guarding this key too: a declaration that renders nowhere is
     worse than one that fails, and `unattend: true` would otherwise leave the command in the third state
     while its author believed they had answered."""
     with pytest.raises(ValueError) as exc:

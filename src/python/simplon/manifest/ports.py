@@ -33,12 +33,12 @@ SIDE = {"output": "produces", "input": "consumes"}
 INDEX_ARCHIVE = ("build:image", "release:image")
 
 
-def of(ref: str, product_tasks: Mapping[str, object]) -> tuple[Port, ...]:
-    """The ports of the task a command's `task:` names: the model's for a coordinate, the task's own
-    `input:`/`output:` for a product task."""
+def of(ref: str, product_commands: Mapping[str, object]) -> tuple[Port, ...]:
+    """The ports of the command a command's `task:` names: the model's for a coordinate, the command's own
+    `input:`/`output:` for a product command."""
     if ":" in ref:
         return PORTS.get(ref, ())
-    spec = product_tasks.get(ref)
+    spec = product_commands.get(ref)
     return declared(ref, spec) if isinstance(spec, Mapping) else ()
 
 
@@ -106,8 +106,8 @@ def _is_file(body: object) -> bool:
 _PORT_KEYS = ("accepts", "param")
 
 
-def declared(task: str, spec: Mapping[str, object]) -> tuple[Port, ...]:
-    """A product task's own `input:` and `output:` (si#344 C.2) as Ports, inputs first. The shape only:
+def declared(command: str, spec: Mapping[str, object]) -> tuple[Port, ...]:
+    """A product command's own `input:` and `output:` (si#344 C.2) as Ports, inputs first. The shape only:
     which kinds exist is the catalogue's, and `check` holds `accepts:` to it."""
     out: list[Port] = []
     seen: dict[str, str] = {}
@@ -117,28 +117,28 @@ def declared(task: str, spec: Mapping[str, object]) -> tuple[Port, ...]:
             continue
         if not isinstance(raw, Mapping):
             raise ValueError(
-                f"task '{task}' declares `{direction}:` as {type(raw).__name__}, not a mapping of port name to "
+                f"task '{command}' declares `{direction}:` as {type(raw).__name__}, not a mapping of port name to "
                 f"port: `{direction}: {{ <port>: {{ accepts: <kind>, param: <parameter> }} }}`")
         for key, body in raw.items():
             name = str(key)
             if not isinstance(body, Mapping):
                 raise ValueError(
-                    f"task '{task}' port '{name}' is not a mapping: it takes `accepts:` and optionally `param:`")
+                    f"task '{command}' port '{name}' is not a mapping: it takes `accepts:` and optionally `param:`")
             unknown = sorted(str(k) for k in body if k not in _PORT_KEYS)
             if unknown:
                 raise ValueError(
-                    f"task '{task}' port '{name}' declares unknown key `{unknown[0]}:` - a port takes "
+                    f"task '{command}' port '{name}' declares unknown key `{unknown[0]}:` - a port takes "
                     f"{', '.join(_PORT_KEYS)}")
             accepts, param = body.get("accepts"), body.get("param", "")
             if not isinstance(accepts, str) or not accepts.strip():
                 raise ValueError(
-                    f"task '{task}' port '{name}' declares no `accepts:` - name the kind of artifact it takes")
+                    f"task '{command}' port '{name}' declares no `accepts:` - name the kind of artifact it takes")
             if not isinstance(param, str):
                 raise ValueError(
-                    f"task '{task}' port '{name}': `param:` is the name of a body parameter, written as text")
+                    f"task '{command}' port '{name}': `param:` is the name of a body parameter, written as text")
             if name in seen:
                 raise ValueError(
-                    f"task '{task}' declares port '{name}' as an {seen[name]} and an {direction}: a port name "
+                    f"task '{command}' declares port '{name}' as an {seen[name]} and an {direction}: a port name "
                     f"says which port a command binds, so it names one")
             seen[name] = direction
             out.append(Port(name, direction, accepts.strip(), param.strip(), ()))
@@ -185,7 +185,7 @@ def _artifacts(where: str, key: str, port: Port, value: object) -> tuple[str, ..
 
 
 def check(manifest: "Manifest", declared: Mapping[str, "artifactsection.Declared"],
-          kinds: Mapping[str, str], release_commands: Mapping[str, str] | None = None) -> None:
+          kinds: Mapping[str, str], release_tasks: Mapping[str, str] | None = None) -> None:
     """Load rules 1, 2, 3 and 5 (spec C.5, si#344 C.2) over the loaded manifest, all four diagnosis; then
     the test-result rules (si#344 C.3, `_check_results`)."""
     producers: dict[str, list[str]] = {}
@@ -238,7 +238,7 @@ def check(manifest: "Manifest", declared: Mapping[str, "artifactsection.Declared
     _check_bundles(manifest, declared, kinds)
     _check_advisory_consumed(manifest)
     _check_plan_order(manifest)
-    _check_release_first(manifest, release_commands or {})
+    _check_release_first(manifest, release_tasks or {})
     about = _check_results(manifest, declared, kinds)
     _check_release(manifest, declared, kinds, about)
 
@@ -413,7 +413,7 @@ def _check_plan_order(manifest: "Manifest") -> None:
                             f"`with:` to copy from this checkout's build")
 
 
-def _first_leaf_task(manifest: "Manifest", group: str, name: str) -> str | None:
+def _first_leaf_command(manifest: "Manifest", group: str, name: str) -> str | None:
     """The task of the first leaf `name`'s plan runs (depth-first, as `plan_for` orders it), or None for an
     empty plan or a leaf that is no task command. The generator lifts the first leaf of `_leaves`, which reads
     the same `plan_for` and only drops an entry that is no task command - one this rule has already refused,
@@ -423,9 +423,9 @@ def _first_leaf_task(manifest: "Manifest", group: str, name: str) -> str | None:
     return first.command if isinstance(first, Task) else None
 
 
-def _check_release_first(manifest: "Manifest", release_commands: Mapping[str, str]) -> None:
+def _check_release_first(manifest: "Manifest", release_tasks: Mapping[str, str]) -> None:
     """A dispatch release is checked before anything is cut (si#487, si#463 D3): every release aggregate (a
-    ReleaseTask, `release_commands` maps its words to its bundle) starts its plan with `release:check`.
+    ReleaseTask, `release_tasks` maps its words to its bundle) starts its plan with `release:check`.
 
     An EXPRESSION rule, of merged reach: it binds simplon's own release as it binds a product's. It forbids
     a dispatch release with no check, or with the check after a member that could already have acted on a
@@ -433,10 +433,10 @@ def _check_release_first(manifest: "Manifest", release_commands: Mapping[str, st
     one rather than the aggregate a `workflows: <name>: release:` named (that key is retired). Measured
     2026-11-25 over the reachable manifests: simplon's and firn's declare a ReleaseTask, and both start
     with the check."""
-    for words, bundle in release_commands.items():
+    for words, bundle in release_tasks.items():
         tokens = words.split()
         group, name = ".".join(tokens[:-1]), tokens[-1]
-        first = _first_leaf_task(manifest, group, name)
+        first = _first_leaf_command(manifest, group, name)
         if first != "release:check":
             plan = manifest.plan_for(name, group=group)
             raise ValueError(
@@ -683,12 +683,12 @@ def _check_release(manifest: "Manifest", declared: Mapping[str, "artifactsection
             # day. Narrowed to those ports (Marco, 2026-12-07): on any other one no body reads the bytes, so
             # the rule would demand evidence nobody compares. An EXPRESSION rule; over every reachable manifest
             # it refused none.
-            task = getattr(spec, "command", "")
+            command = getattr(spec, "command", "")
             ports = [port.name for port in getattr(spec, "ports", ()) or ()
                      if port.direction == "input" and port.accepts == "test-result"
-                     and (task, port.name) in artifactschema.COMPARES_EVIDENCE]
+                     and (command, port.name) in artifactschema.COMPARES_EVIDENCE]
             if ports and not evidence:
                 raise ValueError(
-                    f"command '{where}' runs `{task}`, which publishes only what a test ran, "
+                    f"command '{where}' runs `{command}`, which publishes only what a test ran, "
                     f"and binds no test result to its `{ports[0]}` port - bind the result of the test that ran "
                     f"what it publishes with `consumes: {{ {ports[0]}: <result> }}`")

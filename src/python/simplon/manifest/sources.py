@@ -24,7 +24,7 @@ from simplon.kernel import secrets
 _KEYS = ("submodule", "secret")
 
 #: The coordinate whose command reads the names `variable_roles` derives.
-TASK = "support:sources"
+COMMAND = "support:sources"
 _VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 

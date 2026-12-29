@@ -550,9 +550,9 @@ manifest_code typeOf ComponentCode {
   module m_manifest_treeform typeOf Module {
     path = "manifest.treeform"
   }
-  // si#561: TASK_KEYS and INHERITED, generated from the M2 for treeform.
-  module m_manifest_taskkeys typeOf Module {
-    path = "manifest.taskkeys"
+  // si#561: COMMAND_KEYS and INHERITED, generated from the M2 for treeform.
+  module m_manifest_commandkeys typeOf Module {
+    path = "manifest.commandkeys"
   }
   module m_manifest_yamlkeys typeOf Module {
     path = "manifest.yamlkeys"

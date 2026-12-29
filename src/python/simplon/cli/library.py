@@ -89,7 +89,7 @@ def example(data: dict, described: Mapping[str, str], roles: Mapping[str, str]) 
     matrix = environments.parse_data(data).environments.values()
     may = {name for env in matrix for name in env.optional}
     required = {name for env in matrix for name in library.needed(data, env, deploying=True)}
-    required |= {name for name in launcherenv.declared(data, derive=lambda task: ()) if name not in may}
+    required |= {name for name in launcherenv.declared(data, derive=lambda command: ()) if name not in may}
     lines = ["# Fill in every value and put this into estate.yaml, below its `library:` line.", "estates:",
              "  home:                    # the name after --estate", "    values:"]
     for name, role in roles.items():
@@ -104,7 +104,7 @@ def example(data: dict, described: Mapping[str, str], roles: Mapping[str, str]) 
     return "\n".join(lines) + "\n"
 
 
-def _commands(manifest: Manifest, argv: list[str]) -> list[Task]:
+def _tasks(manifest: Manifest, argv: list[str]) -> list[Task]:
     """Every command the line will run, one of several with all of its parts; none for a group alone or a word nothing
     owns."""
     taxonomy, words = manifest.taxonomy(), [word for word in argv if not word.startswith("-")]
@@ -129,7 +129,7 @@ def _commands(manifest: Manifest, argv: list[str]) -> list[Task]:
 def give_values(ctx: context.ProductContext, held: Mapping[str, library.Estate], everywhere: Mapping[str, str],
                 environment: str, argv: list[str]) -> None:
     """Put the values of the estate this run names into its environment, or refuse before anything starts."""
-    specs = _commands(ctx.manifest(), argv)
+    specs = _tasks(ctx.manifest(), argv)
     if not specs:
         return      # nothing to run: Typer answers with the help or its own error
     shim = context.launcher(ctx.name)
@@ -211,7 +211,7 @@ def main() -> None:
     # The launcher forwards what the library's note lists, so the check that a product's launcher is up to date has
     # nothing to compare: the names are the ones of this very library.
     os.environ[launcherenv.EXPORTED] = " ".join(launcherenv.declared(
-        document, str(ctx.manifest_path), derive=lambda task: deploy.variables_read(document, task), product=ctx.name))
+        document, str(ctx.manifest_path), derive=lambda command: deploy.variables_read(document, command), product=ctx.name))
     os.environ[launcherenv.FORWARDED_EXPORTED] = " ".join(launcherenv.FORWARDED)
     provider = environments.Provider(launchers.env_var_name(ctx.name), shim=shim,
                                      valid_backends=environments.declared_backends(document))

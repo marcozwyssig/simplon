@@ -35,7 +35,7 @@ gradle and `npm install` as well (firn's security review, firn#1056). Now:
   dispatch wrappers - `cli._bound`, the generated module, a gate's call - set them around the body with
   `within`; outside a command nothing is passed. An aggregate passes nothing of its own: each member keeps
   its own list, so one member's secret never reaches a sibling. An `env:` written on an aggregate would
-  reach nothing, so the loader refuses it and points at the members (`load._command`).
+  reach nothing, so the loader refuses it and points at the members (`load._task`).
 
 `launcher: env: pass:` is retired, not kept as a second form (#33): a manifest that still writes it is
 refused by name with the way out. None of the eight reachable manifests wrote it (measured 2026-11-11).
@@ -273,22 +273,22 @@ def catalogue_tokens() -> Mapping[str, object]:
 
 
 def _token(spec: Mapping[str, object], data: Mapping[str, object]) -> object:
-    """A command's `token:` off the raw document (si#1184): its own where it writes one, else its task's - a
+    """A command's `token:` off the raw document (si#1184): its own where it writes one, else its command's - a
     coordinate's from the catalogue, a bare name's from this manifest's `tasks:` - as the loader inherits it
-    (`taskkeys.INHERITED`). None where neither says."""
+    (`commandkeys.INHERITED`). None where neither says."""
     if "token" in spec:
         return spec.get("token")
-    task = spec.get(yamlwords.RUNS)
-    if not isinstance(task, str):
+    command = spec.get(yamlwords.RUNS)
+    if not isinstance(command, str):
         return None
-    if ":" in task:
-        return catalogue_tokens().get(task)
+    if ":" in command:
+        return catalogue_tokens().get(command)
     own = data.get(yamlwords.BODIES)
-    declaration = own.get(task) if isinstance(own, Mapping) else None
+    declaration = own.get(command) if isinstance(own, Mapping) else None
     return declaration.get("token") if isinstance(declaration, Mapping) else None
 
 
-def _commands(data: Mapping[str, object], source: str,
+def _tasks(data: Mapping[str, object], source: str,
               derive: Callable[[str], tuple[str, ...]]) -> Iterator[tuple[tuple[str, ...], tuple[str, ...]]]:
     """Each task command's own `env: pass:` and what the kernel derives for it, in document order: what `derive`
     answers for its task, and the App token for a `token: app` command (si#1184).
@@ -315,7 +315,7 @@ def left_out(data: Mapping[str, object], source: str = "manifest", *,
     """The derived names `declared` leaves off the launcher's list because no launcher can forward them, in
     the order written, each once (si#824) - for the renderer to name, each with `cannot_carry`."""
     out: list[str] = []
-    for _, derived in _commands(data, source, derive):
+    for _, derived in _tasks(data, source, derive):
         out += [name for name in derived if not forwardable(name) and name not in out]
     out += [name for name in sources.variable_roles(data) if not forwardable(name) and name not in out]
     return tuple(out)
@@ -331,7 +331,7 @@ def declared(data: Mapping[str, object], source: str = "manifest", *,
     (`simplon init --launchers-only`) and the container-route check, which runs before the CLI is
     assembled. An aggregate's list is not in it: an aggregate runs no `toolchain:run` line (si#492).
 
-    `derive(task)` is the names a kernel task reads that this same document already declares elsewhere -
+    `derive(command)` is the names a kernel task reads that this same document already declares elsewhere -
     `tasks.deploy.variables_read` over it, for `deploy:up`, `deploy:down` (si#810) and `deploy:carrier`
     (si#812). It is handed in because the readers live above this layer, and it is REQUIRED so that
     neither caller can render or check a list without it: the launcher and the stale check disagreeing
@@ -346,8 +346,8 @@ def declared(data: Mapping[str, object], source: str = "manifest", *,
     that reads it runs (si#824).
     """
     out: list[str] = []
-    for passed_by_command, derived in _commands(data, source, derive):
-        for passed in (*passed_by_command, *filter(forwardable, derived)):
+    for passed_by_task, derived in _tasks(data, source, derive):
+        for passed in (*passed_by_task, *filter(forwardable, derived)):
             if passed not in out:
                 out.append(passed)
     # si#873: `support sources` is placed by the catalogue, so no command of this document carries its names;
@@ -416,14 +416,14 @@ def of_plan(tree: object) -> tuple[str, ...]:
     return tuple(out)
 
 
-def tasks_of_plan(tree: object) -> tuple[str, ...]:
-    """The task every planned leaf is bound to, in plan order, each once - what an aggregate's derived names
+def commands_of_plan(tree: object) -> tuple[str, ...]:
+    """The command every planned leaf is bound to, in plan order, each once - what an aggregate's derived names
     (si#810) are asked for, beside its leaves' own lists (`of_plan`)."""
     out: list[str] = []
     for leaf in tree.leaves():      # type: ignore[attr-defined]
-        task = getattr(leaf.spec, "command", "")
-        if task and task not in out:
-            out.append(task)
+        command = getattr(leaf.spec, "command", "")
+        if command and command not in out:
+            out.append(command)
     return tuple(out)
 
 

@@ -137,7 +137,7 @@ def native_job(platform: str, beside: str = ARTIFACTS_JOB) -> str:
 COMMIT_JOB = "commit"
 COMMIT_FROM_JOB = "from_job"
 
-#: si#1064: the phase of `ci:` whose publishing commands a release promotes, as the loader reads it (`load._command`).
+#: si#1064: the phase of `ci:` whose publishing commands a release promotes, as the loader reads it (`load._task`).
 RELEASE_PHASE = "release"
 
 #: si#916: the parameter a promotion job's rehearsal step sets, where the task's body takes it.
@@ -259,7 +259,7 @@ TAG_TOKEN_ENV = release_task.TAG_TOKEN_ENV
 #: The commit step's parameter that says the job decides it (`RELEASE_APP` is in the job).
 TAG_TOKEN_PARAM = "tag_token"
 #: The task whose push the App token carries.
-TAG_TASK = "release:tag"
+TAG_COMMAND = "release:tag"
 #: si#1170 decision 8 (Marco, 2026-12-13): kernel steps of every derived release job that cuts a tag, nothing
 #: declared - `RELEASE_APP` asks whether this repository holds the App's two secrets, `RELEASE_APP_TOKEN` mints the
 #: token right before `release tag` when it does.
@@ -428,7 +428,7 @@ def _with_newest(condition: str, newest: str) -> str:
     return f"${{{{ {inner} && {newest} }}}}" if inner else f"${{{{ {newest} }}}}"
 
 
-def _task_of(step: workflowschema.Step) -> str:
+def _command_of_step(step: workflowschema.Step) -> str:
     """The catalogue task `step` runs, "" for a kernel step or a command that is no task."""
     return (step.task.command or "") if isinstance(step.task, Task) else ""
 
@@ -443,7 +443,7 @@ def _hands_newest(step: workflowschema.Step) -> bool:
 
 
 def _moves_latest(step: workflowschema.Step) -> bool:
-    return _task_of(step) in MOVES_LATEST
+    return _command_of_step(step) in MOVES_LATEST
 
 
 def _asked_again(job: workflowschema.Job) -> workflowschema.Job:
@@ -478,10 +478,10 @@ def _newest_handed(release: workflowschema.Job, later: Sequence[workflowschema.J
 
     def handed(step: workflowschema.Step, value: str, where: str) -> workflowschema.Step:
         if _moves_latest(step):
-            movers.append(f"'{step.command_words}' in `{where}` is skipped ({MOVES_LATEST[_task_of(step)]})")
+            movers.append(f"'{step.command_words}' in `{where}` is skipped ({MOVES_LATEST[_command_of_step(step)]})")
             return replace(step, condition=_with_newest(step.condition, NEWEST_IN_STEP))
         if _hands_newest(step):
-            movers.append(f"'{step.command_words}' in `{where}` {HANDS_NEWEST[_task_of(step)]}")
+            movers.append(f"'{step.command_words}' in `{where}` {HANDS_NEWEST[_command_of_step(step)]}")
             return replace(step, env=(*step.env, workflowschema.RunnerEnv(env_name=NEWEST_ENV, env_value=value)))
         return step
 
@@ -491,7 +491,7 @@ def _newest_handed(release: workflowschema.Job, later: Sequence[workflowschema.J
         moving = [step for step in job.step if _moves_latest(step)]
         if job.key in (DOCS_JOB, REFRESH_JOB) or moving:
             why = "the website" if job.key in (DOCS_JOB, REFRESH_JOB) else ", ".join(
-                dict.fromkeys(MOVES_LATEST[_task_of(step)] for step in moving))
+                dict.fromkeys(MOVES_LATEST[_command_of_step(step)] for step in moving))
             movers.append(f"`{job.key}`" + (f" and `{PAGES_JOB}` are" if job.key == DOCS_JOB else " is")
                           + f" skipped ({why})")
             job = job if job.key == REFRESH_JOB else _asked_again(job)
@@ -967,7 +967,7 @@ def runner_of(ci: CiRelease) -> tuple[runners.Runner, tuple[str, ...]] | None:
 
 
 #: si#862: every ReleaseTask as `(<command words>, spec)`, in manifest order; the loader's walk, shared.
-release_commands = manifest_load.release_commands
+release_tasks = manifest_load.release_tasks
 
 
 def _the_release(manifest: Manifest) -> tuple[str, ReleaseTask]:
@@ -976,7 +976,7 @@ def _the_release(manifest: Manifest) -> tuple[str, ReleaseTask]:
     Two are refused, an EXPRESSION rule (si#862, decision 3 of its plan): each would derive release.yml, a file has
     one owner, and a second dispatch file would need a name the kernel would have to invent. Measured before it
     shipped: no reachable manifest declares two. Reopens when one does."""
-    found = release_commands(manifest)
+    found = release_tasks(manifest)
     if len(found) > 1:
         raise ValueError(
             f"the manifest declares more than one release aggregate ({', '.join(repr(w) for w, _ in found)}), and "
@@ -1097,7 +1097,7 @@ def refuse_an_empty_entry(entry: workflowgen.Workflow) -> None:
 def refuse_ci_where_declined(manifest: Manifest, entry: workflowgen.Workflow) -> None:
     """si#862: with `workflows: release: { exception: }` and no jobs (si#864) the kernel derives no release.yml, so a ReleaseTask's
     `ci:` key would shape nothing. A DIAGNOSIS, as `cipipeline._refuse_variants_nobody_derives` is for a CI leaf."""
-    for words, spec in release_commands(manifest):
+    for words, spec in release_tasks(manifest):
         written = [key for key, value in (("runner", spec.ci.runner), ("emulates", spec.ci.emulates),
                                           ("native", spec.ci.native),
                                           ("timeout_minutes", spec.ci.timeout_minutes),
@@ -1364,7 +1364,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     # si#1170: the commit is fixed and checked out before the launcher is provisioned, so nothing in the job runs on
     # another commit than the release's.
     # si#1170 decision 8: the App token, minted right before every `release tag` when the secrets are there.
-    tags = [at for at, step in enumerate(steps) if isinstance(step.task, Task) and step.task.command == TAG_TASK]
+    tags = [at for at, step in enumerate(steps) if isinstance(step.task, Task) and step.task.command == TAG_COMMAND]
     for at in reversed(tags):
         cut = steps[at]
         steps[at] = replace(cut, env=(*cut.env, workflowschema.RunnerEnv(
@@ -1385,7 +1385,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         (workflowschema.StepParam(param_name=NOTES_PARAM, param_value=notes),) if notes else ())))
     # si#789: the archive follows the tests the PLAN runs. A product that places `test:report` but whose
     # aggregate runs no test has nothing in this job to report on, and the step would archive an empty report.
-    if any(leaf.command == workflowgen.REPORT_TASK for _, leaf in leaves):
+    if any(leaf.command == workflowgen.REPORT_COMMAND for _, leaf in leaves):
         steps.append(workflowschema.Step(kernel_step=REPORT))
     # si#719: the workflow-level block is the default of every job without its own (`contents: read` when the
     # product declares none); the job's own block replaces it, so a scope the product declared there is carried
@@ -1421,7 +1421,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         # Every host job, not only those whose output the release consumes (the hand-off adds those): a smoke-only
         # host job that failed, or never got a machine, must stop the release, or a smoke nobody ran reads green.
         job = replace(job, needs=(*early, *job.needs))
-        if any(leaf.command == workflowgen.REPORT_TASK for _, leaf in leaves):
+        if any(leaf.command == workflowgen.REPORT_COMMAND for _, leaf in leaves):
             job = replace(job, env=(*job.env, *_levels_elsewhere(manifest, data, early, [line for line, _ in leaves])))
         if compared:
             # si#1261: after the host jobs and needed by nothing, so it never holds the release.
@@ -1710,7 +1710,7 @@ def _release_steps(manifest: Manifest, data: Mapping[str, object]) -> tuple[work
     jobs declared under `workflows: release:`, each promotion (si#916), and the `website: by:` of the derived `docs`
     job; () where no
     release.yml is derived (no ReleaseTask, or a release declined by `exception:`)."""
-    found = release_commands(manifest)
+    found = release_tasks(manifest)
     if not found:
         return ()
     entry = next((w for w in workflowgen.parse(data) if w.key == workflowgen.RELEASE_KEY), None)
@@ -2237,7 +2237,7 @@ def left_to_a_person(manifest: Manifest, data: Mapping[str, object]) -> tuple[ci
 def _derived_release(manifest: Manifest, data: Mapping[str, object]
                      ) -> tuple[tuple[str, ReleaseTask], workflowgen.Workflow | None] | None:
     """The ReleaseTask and the declared `workflows: release:` entry, or None where no release.yml is derived."""
-    found = release_commands(manifest)
+    found = release_tasks(manifest)
     if not found:
         return None
     entry = next((w for w in workflowgen.parse(data) if w.key == workflowgen.RELEASE_KEY), None)
@@ -2491,7 +2491,7 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
     an upload whose `wheel` port binds no artifact with a path. The way out is said for each: the declared job is
     the product's to rename; a derived one's name is not. A leaf that has not ruled on `unattended:` is refused by
     `workflowgen.require_unattended`; a leaf with an input port it leaves unbound by `_refuse_unbound_input`."""
-    found = release_commands(manifest)
+    found = release_tasks(manifest)
     leaves = cipipeline.order(_promotions(manifest, found[0], entry))
     if not leaves:
         return ()
@@ -3482,7 +3482,7 @@ def _not_refreshed_step(unmoved: str, *, docs: bool = False, condition: str = ""
 def _docs_note(job: workflowschema.Job) -> str:
     """The docs job's note: the command its one command step runs (`website: by:`) and what it waits for."""
     command = next(step for step in job.step if step.task is not None)
-    including = [need.key for need in job.needs[1:] if any(_task_of(step) == INCLUDE_PUBLISHER for step in need.step)
+    including = [need.key for need in job.needs[1:] if any(_command_of_step(step) == INCLUDE_PUBLISHER for step in need.step)
                  ] + list(job.needs_declared)
     jobs = ", ".join(f"`{need.key}`" for need in job.needs[1:] if need.key not in including)
     # si#995: pages.yml's docs job needs nothing; release.yml's needs `release` at least.

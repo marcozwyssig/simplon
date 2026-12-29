@@ -1,7 +1,7 @@
 template WorkflowSchema {
 
   // src/python/simplon/model/workflowschema.py (si#857, the si#788 spec section 4): one frozen dataclass per class of
-  // simplon.workflow, a field per property read reflectively off the metamodel (as taskkeys.firnt reads
+  // simplon.workflow, a field per property read reflectively off the metamodel (as commandkeys.firnt reads
   // Command), and the runner kinds as data. A WHOLE module with no protected region. The `file` block
   // stands outside every `for`, so a selector that answers nothing leaves a module without classes rather than
   // no module, and src/python/tests/test_generated_workflowschema.py refuses that module.

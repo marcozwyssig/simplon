@@ -337,21 +337,21 @@ def _bound(fn: Callable[..., object], spec: Task,
     return callback
 
 
-def _derived(*tasks: str) -> tuple[str, ...]:
+def _derived(*commands: str) -> tuple[str, ...]:
     """The names the kernel derives for `tasks` from the running product's manifest (si#810): what a command
     bound to `deploy:up` keeps of the launcher's list although it declares no `env: pass:`. Imported when a
     command runs rather than at the top, so assembling the CLI does not load the deploy module's adapters."""
     from simplon.tasks import deploy, sources
 
     # si#873: and what the `sources:` section derives for `support:sources`, which the catalogue places.
-    return (*deploy.variables_kept(*tasks), *sources.variables_kept(*tasks))
+    return (*deploy.variables_kept(*commands), *sources.variables_kept(*commands))
 
 
 def _plan_keep(mf: manifest.Manifest, name: str, group: str) -> tuple[str, ...]:
     """What an aggregate keeps (si#757): every planned leaf's `env: pass:` and what the kernel derives for
     every planned leaf's task (si#810)."""
     tree = mf.plan_tree_for(name, group=group)
-    return (*launcherenv.of_plan(tree), *_derived(*launcherenv.tasks_of_plan(tree)))
+    return (*launcherenv.of_plan(tree), *_derived(*launcherenv.commands_of_plan(tree)))
 
 
 def _command_callback(mf: manifest.Manifest, group: str, name: str, spec: TaskBase,
@@ -1080,7 +1080,7 @@ def main(*, app: typer.Typer, context: ProductContext,
         data = context.manifest_data()
         stale = launcherenv.stale_launcher(
             launcherenv.declared(data, str(context.manifest_path),
-                                 derive=lambda task: deploy.variables_read(data, task), product=context.name),
+                                 derive=lambda command: deploy.variables_read(data, command), product=context.name),
             os.environ, launcher(context.name))
         if stale:
             log.die(stale)

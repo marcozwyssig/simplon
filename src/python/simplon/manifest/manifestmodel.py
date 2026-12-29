@@ -162,7 +162,7 @@ class _Export:
         self.root = f"product.{mangle(product)}.{mangle(product)}"
         self.names = _Names(f"product '{product}'")
         self.paths: dict[str, str] = {}   # dotted group path -> firn path below the Product
-        self.tasks: dict[str, tuple[str, str, tuple]] = {}   # task -> (firn name, impl, ports), first use first
+        self.commands: dict[str, tuple[str, str, tuple]] = {}   # command -> (firn name, impl, ports), first use first
 
     def area(self, group: str) -> str:
         area = self.manifest.area_of(group)
@@ -179,14 +179,14 @@ class _Export:
             firn = f"{at}.{owner(part)}"
             self.paths[path] = firn
             inner = _Names(f"group '{path}'")
-            for command in self.manifest.groups.get(path, ()):
-                inner(command)
+            for name in self.manifest.groups.get(path, ()):
+                inner(name)
             self.name_groups(children, f"{path}.", inner, firn)
 
     def group(self, part: str, children: dict, path: str, head: str) -> list[str]:
         body = [f"key = {_q(part)}", f"area = simplon.pipeline.Area.{self.area(path)}"]
-        for command in self.manifest.groups.get(path, ()):
-            body += self.command(path, command)
+        for name in self.manifest.groups.get(path, ()):
+            body += self.task(path, name)
         for sub, grandchildren in children.items():
             body += self.group(sub, grandchildren, f"{path}.{sub}",
                                f"group {self.paths[f'{path}.{sub}'].rsplit('.', 1)[1]}")
@@ -204,7 +204,7 @@ class _Export:
             out.append(f"depends_on = {self.paths[owner]}.{mangle(member)}")
         return out
 
-    def command(self, group: str, name: str) -> list[str]:
+    def task(self, group: str, name: str) -> list[str]:
         spec = self.manifest.spec_for(group, name)
         body = [f"key = {_q(name)}"]
         if isinstance(spec, AggregateTask):
@@ -226,9 +226,9 @@ class _Export:
                 # referenced and never re-declared (si#344 C.2)
                 body.append(f"command = simplon.catalogue.{mangle(spec.command)}")
             else:
-                if spec.command not in self.tasks:
-                    self.tasks[spec.command] = (self.names(spec.command, "t_"), spec.impl, spec.ports)
-                body.append(f"command = {self.root}.{self.tasks[spec.command][0]}")
+                if spec.command not in self.commands:
+                    self.commands[spec.command] = (self.names(spec.command, "t_"), spec.impl, spec.ports)
+                body.append(f"command = {self.root}.{self.commands[spec.command][0]}")
             for key, side in (("produces", spec.produces), ("consumes", spec.consumes)):
                 body += [f"{key} = {self.root}.a_{mangle(artifact)}" for names in side.values() for artifact in names]
             body += self.depends_on(group, name, spec.depends_on)    # si#1126: a leaf that plans
@@ -244,10 +244,10 @@ class _Export:
             by_area[area] += self.group(part, children, part, f"{area} {self.paths[part].rsplit('.', 1)[1]}")
         return [line for area in _AREAS for line in by_area[area]]
 
-    def task_lines(self) -> list[str]:
+    def command_lines(self) -> list[str]:
         lines: list[str] = []
-        for task, (name, impl, ports) in self.tasks.items():
-            body = [f"key = {_q(task)}", f"body = {_q(impl)}"]
+        for command, (name, impl, ports) in self.commands.items():
+            body = [f"key = {_q(command)}", f"body = {_q(impl)}"]
             for port in ports:
                 fields = [f"accepts = {KINDS[port.accepts]}"]
                 if port.param:
@@ -369,7 +369,7 @@ def export(manifest: Manifest, document: Mapping[str, object], product: str,
     run = _Export(manifest, product, document)
     body = [f"key = {_q(product)}"]
     body += run.groups()   # first: names the tasks the commands run
-    body += run.task_lines()
+    body += run.command_lines()
     body += run.environments(document)
     body += run.prepare()
     body += run.main_queue()

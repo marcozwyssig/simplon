@@ -613,7 +613,7 @@ def _launcher_names(name: str, target: Path, reader: Callable[..., tuple[str, ..
         return ()
     from simplon.tasks import deploy     # si#810/si#812: what the deploy tasks read, derived from the manifest
 
-    return reader(data, str(path), derive=lambda task: deploy.variables_read(data, task), product=name)
+    return reader(data, str(path), derive=lambda command: deploy.variables_read(data, command), product=name)
 
 
 def launcher_estates_var(name: str, target: Path, *, who: str = INIT_ROUTE) -> str:

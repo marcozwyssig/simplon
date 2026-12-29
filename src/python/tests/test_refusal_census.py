@@ -1265,13 +1265,13 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("treeform", "merge", "names a group the platform's tree does not declare"): EXPRESSION,
     ("treeform", "merge", "shape_is_the_platforms"): EXPRESSION,
     ("treeform", "merge", "declares no commands"): DIAGNOSIS,
-    ("treeform", "_merge_commands", "is declared as one kind of task and refined as another"): EXPRESSION,
-    ("treeform", "_merge_commands", "redeclares `{yamlwords.RUNS}:`"): EXPRESSION,
-    ("treeform", "_check_command_is_mapping", "is not a mapping"): DIAGNOSIS,
-    ("treeform", "check_task", "is not a mapping"): DIAGNOSIS,
-    ("treeform", "check_task", "declares no `impl:`"): DIAGNOSIS,
-    ("treeform", "check_task", "which belongs on a command rather than on the task"): DIAGNOSIS,
-    ("treeform", "check_task", "declares unknown key"): DIAGNOSIS,
+    ("treeform", "_merge_tasks", "is declared as one kind of task and refined as another"): EXPRESSION,
+    ("treeform", "_merge_tasks", "redeclares `{yamlwords.RUNS}:`"): EXPRESSION,
+    ("treeform", "_check_task_is_mapping", "is not a mapping"): DIAGNOSIS,
+    ("treeform", "check_command", "is not a mapping"): DIAGNOSIS,
+    ("treeform", "check_command", "declares no `impl:`"): DIAGNOSIS,
+    ("treeform", "check_command", "which belongs on a command rather than on the task"): DIAGNOSIS,
+    ("treeform", "check_command", "declares unknown key"): DIAGNOSIS,
     # si#33: the flat form wrote a body straight onto a command, and it loaded.
     ("treeform", "_resolve_one", "declares `impl:`"): EXPRESSION,
     ("treeform", "_resolve_one", "declares neither `{yamlwords.RUNS}:` nor `depends_on:`"): DIAGNOSIS,
@@ -1310,10 +1310,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("ports", "_check_advisory_consumed", "is `advisory`: a derived job does not depend on its verdict"): EXPRESSION,
     # Review of si#1248: the same rule, reached through the job: every later leaf waits for a deploy, so an advisory
     # deploy is a deciding leaf depending on an advisory one. EXPRESSION, as the rule it belongs to.
-    ("load", "_command", "is a deploy, and every later leaf of its job waits for it"): EXPRESSION,
+    ("load", "_task", "is a deploy, and every later leaf of its job waits for it"): EXPRESSION,
     # si#1248 point 5 (Marco, 2026-12-18): EXPRESSION, the same family - a tolerated publish would have rendered and
     # run, and a release whose publish failed would end green; a release whose publish is tolerated is no release.
-    ("load", "_command", "publishes, and `advisory` would tolerate its red"): EXPRESSION,
+    ("load", "_task", "publishes, and `advisory` would tolerate its red"): EXPRESSION,
     ("ports", "bindings", "binds a port to an artifact"): DIAGNOSIS,
     ("ports", "bindings", "has no"): DIAGNOSIS,
     ("ports", "_artifacts", "hands ONE artifact's name"): DIAGNOSIS,
@@ -1369,12 +1369,12 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # that refuse do so for other reasons and name none of these tasks. It refuses none.
     ("ports", "_check_release", "and binds no test result to its"): EXPRESSION,
     # si#344 C.3 rule 8: a release is one aggregate naming one bundle, and its tag follows every publish.
-    ("load", "_command", "only an aggregate under `ci: release:` does"): EXPRESSION,
-    ("load", "_command", "a release aggregate names exactly"): EXPRESSION,
+    ("load", "_task", "only an aggregate under `ci: release:` does"): EXPRESSION,
+    ("load", "_task", "a release aggregate names exactly"): EXPRESSION,
     # si#492, decided by Marco 2026-11-11. DIAGNOSIS: an aggregate runs no `toolchain:run` line, so an `env:`
     # on it would pass its names to nothing - green at load, unset at the member that needed them. The way
     # out is the member's own `env:`, which the refused manifest could have said and did not.
-    ("load", "_command", "declares `env:`, and an aggregate runs no"): DIAGNOSIS,
+    ("load", "_task", "declares `env:`, and an aggregate runs no"): DIAGNOSIS,
     ("ports", "_check_bundles", "declare it with `kind: release`"): DIAGNOSIS,
     ("ports", "_check_bundles", "the bundle is a `kind: release`"): DIAGNOSIS,
     ("ports", "_check_bundles", "a tag cut before"): DIAGNOSIS,
@@ -1458,7 +1458,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # call this census already makes for `hidden` on a group-default namesake and for a `nexus:` block
     # declaring no repositories. It is deliberately NARROWER than `check_every_task_is_used`, which si#53
     # struck: a declared task whose name no command has taken is an offer and still loads.
-    ("treeform", "check_no_shadowed_task_declaration",
+    ("treeform", "check_no_shadowed_command_declaration",
      "is declared under `{yamlwords.BODIES}:` and instantiated by no task"): DIAGNOSIS,
     ("treeform", "check_coordinate_placement", "is one of the platform's own group names"): EXPRESSION,
     # si#1194 (Marco 2026-12-15): the same rule, widened by one namespace. `runner:` names no top-level group, so
@@ -2145,7 +2145,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#900 review: a firn command's `with: cwd:` that is neither a string nor null (null is the mount itself,
     # as `toolchain._cwd` reads it) names no folder for the workspace (nor for `toolchain:run`); decided on the
     # manifest alone, so it is checked where the pin is read, not past a tool.
-    ("firnrelease", "firn_commands", "which is not a folder name"): DIAGNOSIS,
+    ("firnrelease", "firn_tasks", "which is not a folder name"): DIAGNOSIS,
 
     # --- si#1010: where a task module is generated (`taskgen.render`, Marco 2026-12-09) ---------------------
     # Every one is a diagnosis: the module it refuses would not parse, would not import, would dispatch the
@@ -2562,7 +2562,7 @@ REACH: dict[tuple[str, str, str], str] = {
     # si#1058: MERGED - `_ci_skip` is handed every placed command's spec, the catalogue's too, which is why the rule
     # sits there and not in `_ci_gate` (handed only the product's aggregates).
     ("load", "_ci_skip", "with no `label:`: only opening and"): REACH_MERGED,
-    # si#858: MERGED - the kernel's own catalogue places its commands through the same `_command`.
+    # si#858: MERGED - the kernel's own catalogue places its commands through the same `_task`.
     ("load", "_ci_skip", "`ci: skip:` says why"): REACH_MERGED,
     ("load", "_ci_skip", "An opt-out without a reason is one nobody can read back"): REACH_MERGED,
     ("load", "_ci_skip", "without `skip:`. A leaf that runs on the tag alone"): REACH_MERGED,
@@ -2578,14 +2578,14 @@ REACH: dict[tuple[str, str, str], str] = {
     ("ports", "_check_release", "and no test produces a result about it"): REACH_MERGED,
     ("ports", "_check_release", "so no release goes past a test that ran"): REACH_MERGED,
     ("ports", "_check_release", "and binds no test result to its"): REACH_MERGED,
-    ("load", "_command", "only an aggregate under `ci: release:` does"): REACH_MERGED,
-    ("load", "_command", "a release aggregate names exactly"): REACH_MERGED,
+    ("load", "_task", "only an aggregate under `ci: release:` does"): REACH_MERGED,
+    ("load", "_task", "a release aggregate names exactly"): REACH_MERGED,
     # si#1248: MERGED - `_check_advisory_consumed` and `_validate_taxonomy` are handed the merged tree, the catalogue's
     # placements included.
     ("ports", "_check_advisory_consumed", "is `advisory`: a derived job does not depend on its verdict"): REACH_MERGED,
     ("load", "_validate_taxonomy", "advisory and before_all together"): REACH_MERGED,
-    ("load", "_command", "is a deploy, and every later leaf of its job waits for it"): REACH_MERGED,
-    ("load", "_command", "publishes, and `advisory` would tolerate its red"): REACH_MERGED,
+    ("load", "_task", "is a deploy, and every later leaf of its job waits for it"): REACH_MERGED,
+    ("load", "_task", "publishes, and `advisory` would tolerate its red"): REACH_MERGED,
     ("ports", "_check_bundles", "leaves `stop_on_failure` false"): REACH_MERGED,
     ("ports", "_check_bundles", "the aggregate makes its bundle"): REACH_MERGED,
     ("ports", "_check_release_first", "a dispatch release is checked before anything is cut"): REACH_MERGED,
@@ -2668,8 +2668,8 @@ REACH: dict[tuple[str, str, str], str] = {
     ("clitaxonomy", "merge_trees", "declared in BOTH the catalogue and the product manifest"): REACH_SEAM,
     ("treeform", "merge", "names a group the platform's tree does not declare"): REACH_SEAM,
     ("treeform", "merge", "shape_is_the_platforms"): REACH_SEAM,
-    ("treeform", "_merge_commands", "is declared as one kind of task and refined as another"): REACH_MERGED,
-    ("treeform", "_merge_commands", "redeclares `{yamlwords.RUNS}:`"): REACH_MERGED,
+    ("treeform", "_merge_tasks", "is declared as one kind of task and refined as another"): REACH_MERGED,
+    ("treeform", "_merge_tasks", "redeclares `{yamlwords.RUNS}:`"): REACH_MERGED,
     ("treeform", "_resolve_one", "declares `impl:`"): REACH_MERGED,
     ("treeform", "_resolve_one", "binds a port and also pins"): REACH_MERGED,
     ("treeform", "_resolve_one", "takes that port from `deploy: source:`"): REACH_MERGED,

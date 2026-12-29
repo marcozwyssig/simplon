@@ -21,7 +21,7 @@ turned up five more families across four pages, none of them read by anything:
     none;
   * the five refusals the loader raises for a task, counted in `task-and-command.md`'s own heading, in
     its closing callout, and in `how/_index.md`'s card;
-  * the four keys a task may declare, counted in the same chapter's prose while the loader's `TASK_KEYS`
+  * the four keys a task may declare, counted in the same chapter's prose while the loader's `COMMAND_KEYS`
     sits one import away.
 
 Every one of them is CORRECT today. That is the point rather than an anticlimax: si#66's three were the
@@ -317,15 +317,15 @@ def test_every_page_that_counts_the_loader_refusals_counts_the_section():
 
 def test_the_chapter_counts_the_task_keys_the_loader_accepts():
     """The smallest of the unwatched counts and the one with the shortest way to its source: the chapter
-    says a task key outside "the four" is rejected, and the four are `treeform.TASK_KEYS`, one import
+    says a task key outside "the four" is rejected, and the four are `treeform.COMMAND_KEYS`, one import
     away. Add a fifth key tomorrow and the sentence is wrong with nothing to say so."""
     # arrange
-    word = number_word(len(treeform.TASK_KEYS))
+    word = number_word(len(treeform.COMMAND_KEYS))
 
     # act / assert
     assert f"Anything outside the {word} is rejected" in _text(TASK_AND_COMMAND), (
         f"the chapter must say 'Anything outside the {word} is rejected' - a task takes "
-        f"{', '.join(treeform.TASK_KEYS)}")
+        f"{', '.join(treeform.COMMAND_KEYS)}")
 
     # assert: and the loader really declares a set to count
-    assert len(treeform.TASK_KEYS) > 1
+    assert len(treeform.COMMAND_KEYS) > 1

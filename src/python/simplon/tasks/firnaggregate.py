@@ -51,7 +51,7 @@ ARGUMENTS = f"{AGGREGATE}/build/firn/lsp.args"
 #: What the binary was built from, beside it (si#1128): its own sha256 and one digest per file of each project folder.
 SOURCES = f"{AGGREGATE}/build/firn/firn.sources.json"
 #: The task that builds it, and the firn release the aggregate behaviour needs (firn#1460, D4).
-TASK = "build:editor-binary"
+COMMAND = "build:editor-binary"
 SINCE = (0, 21, 0)
 #: si#1262: the firn release whose `firn projects run --only <project>` builds the named project alone and its
 #: dependencies only as jars (firn#1598). `build` passes `--only editor`; an older firn answers it with
@@ -138,16 +138,16 @@ def refusal(root: Path, found: list[Member], folders: list[str], workspace: bool
 
 
 #: The task that writes the aggregate's files, and what is said when no command places it (si#1061).
-WRITE_TASK = "support:firn-editor"
-NO_WRITER = (f"no command places {WRITE_TASK}: add one with `support toolchain firn <version>`, or the line "
-             f"`editor: {{ {yamlwords.RUNS}: \"{WRITE_TASK}\" }}` under `support: groups: firn: {yamlwords.MEMBERS}:`, and run it")
+WRITE_COMMAND = "support:firn-editor"
+NO_WRITER = (f"no command places {WRITE_COMMAND}: add one with `support toolchain firn <version>`, or the line "
+             f"`editor: {{ {yamlwords.RUNS}: \"{WRITE_COMMAND}\" }}` under `support: groups: firn: {yamlwords.MEMBERS}:`, and run it")
 
 #: What the workspace gate says when no command places `build:editor-binary` (D2).
-NO_BUILDER = (f"no command places {TASK}: add one with `support toolchain firn-binary`, or a command with "
-              f"`{yamlwords.RUNS}: {TASK}` and `with: image: {BUILDER_REPOSITORY}:<tag>`")
+NO_BUILDER = (f"no command places {COMMAND}: add one with `support toolchain firn-binary`, or a command with "
+              f"`{yamlwords.RUNS}: {COMMAND}` and `with: image: {BUILDER_REPOSITORY}:<tag>`")
 
 
-def placed(data: Mapping[str, object], task: str = TASK) -> list[tuple[str, str]]:
+def placed(data: Mapping[str, object], task: str = COMMAND) -> list[tuple[str, str]]:
     """`(where, image)` for each command of a raw manifest document that runs `task`, `where`
     as a person types it. An image that is not a string is handed on as "", which `pin_refusal` cannot read."""
     _, flat = treeform.lower(treeform.tree_from_areas(dict(data), {}))
@@ -167,7 +167,7 @@ def placed(data: Mapping[str, object], task: str = TASK) -> list[tuple[str, str]
 def write_hint(data: Mapping[str, object]) -> str:
     """How this product writes the aggregate's files: its own command, or, since the catalogue places none
     (si#1061), how to place one."""
-    found = [where for where, _ in placed(data, WRITE_TASK)]
+    found = [where for where, _ in placed(data, WRITE_COMMAND)]
     return f"run {' or '.join(f'`{where}`' for where in found)}" if found else NO_WRITER
 
 
@@ -215,7 +215,7 @@ def drift_note(data: Mapping[str, object], where: str) -> str:
     entries = generated.entries_if_any(dict(data), where)
     if any(e.path.rstrip("/") == AGGREGATE or e.path.startswith(f"{AGGREGATE}/") for e in entries):
         return ""
-    found = placed(data, WRITE_TASK)
+    found = placed(data, WRITE_COMMAND)
     if not found:
         return f"no `{generated.SECTION}:` entry names {AGGREGATE}/, so its drift is caught nowhere; {NO_WRITER}"
     where = found[0][0]
@@ -545,7 +545,7 @@ def stale(artifact: str, root: Path) -> str:
 
 def _bound(file: str) -> dict[str, dict[str, str]]:
     """What the binary bound as the artifact `file` is about to be built from; ValueError when the entry is another path."""
-    entry, root = imagefile.file_entry(context.current().manifest_data(), file, TASK)
+    entry, root = imagefile.file_entry(context.current().manifest_data(), file, COMMAND)
     if posixpath.normpath(str(entry.path)) != BINARY:
         raise ValueError(f"the artifact '{file}' has `path: {entry.path}`, and this command writes its binary at "
                          f"`path: {BINARY}`: give the entry that path")
@@ -574,7 +574,7 @@ def build(ctx: typer.Context, image: str = "", network: str | None = None, jobs:
     `file` is the file artifact the binary is (si#1128, bound with `produces:`). Then `SOURCES` says what it was built
     from, read before the build, so an edit made while it runs makes the binary stale and not current.
     """
-    where = ctx.command_path or TASK
+    where = ctx.command_path or COMMAND
     root = context.current().root
     if not (root / AGGREGATE / "firn.toml").is_file():
         log.error(f"{where}: there is no {AGGREGATE}/firn.toml, so there is no aggregate to build; to "

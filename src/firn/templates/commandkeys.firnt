@@ -1,18 +1,18 @@
-template TaskKeys {
+template CommandKeys {
 
   // The loader's two lists of a task's keys (si#561, the ticket's item 3), generated WHOLE from the properties
   // of simplon.pipeline.Command and CommandBase, in their declared order. They were a third hand list of what
   // the M2 and the catalogue already say. treeform.py imports them and keeps the why beside its use.
   //
   // INHERITED: every attribute Command declares, which a command takes from its task where it says
-  // nothing itself. TASK_KEYS: `impl` (a product task names its body so in the manifest; the model's `body`),
+  // nothing itself. COMMAND_KEYS: `impl` (a product task names its body so in the manifest; the model's `body`),
   // then every property Command declares (`params` the composition among them), then CommandBase's
   // compositions, the ports. `key` is the coordinate, never a key inside a task's mapping. `permission` (si#916)
   // is the catalogue's alone: the token scopes a derived promotion job carries are the kernel's to grant, so a
   // product task does not declare them (`artifactschema.PERMISSIONS` holds them). Nor is `details` (si#1188) a key:
   // the catalogue writes it into `help` as a second paragraph, and a product writes its own `help` that way too. Nor is
   // `reads_history` (si#1436, `artifactschema.READS_HISTORY`): a product says it on the command, `ci: after_take_over:`.
-  file "manifest/taskkeys.py" language python {
+  file "manifest/commandkeys.py" language python {
     |"""GENERATED from simplon.pipeline (src/firn/model/simplon/pipeline/pipeline.firn) by `./simplon.sh build model`.
     |
     |The keys a task's mapping may carry, read off the M2's Command and CommandBase (si#561). Do not edit:
@@ -22,6 +22,6 @@ template TaskKeys {
     |INHERITED = (<<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.Command"].property:Attribute[.name != "key"][.name != "details"][.name != "reads_history"] sep ", ">>"${p.name}"<<end>>)
     |
     |#: What a TASK may declare.
-    |TASK_KEYS = ("impl", <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.Command"].property[.name != "key"][.name != "permission"][.name != "details"][.name != "reads_history"] sep ", ">>"${p.name}"<<end>>, <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CommandBase"].property:Composition sep ", ">>"${p.name}"<<end>>)
+    |COMMAND_KEYS = ("impl", <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.Command"].property[.name != "key"][.name != "permission"][.name != "details"][.name != "reads_history"] sep ", ">>"${p.name}"<<end>>, <<for p : `firn.core.Class`[.fullName() == "simplon.pipeline.CommandBase"].property:Composition sep ", ">>"${p.name}"<<end>>)
   }
 }

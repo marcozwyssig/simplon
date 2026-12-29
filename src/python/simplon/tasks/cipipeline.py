@@ -98,15 +98,15 @@ def skipped_because(ci: CiVariant) -> str:
     return f"{ci.skip}; {ON_TAG_ALONE}" if on_tag_alone(ci) else ci.skip
 
 #: The catalogue task that regenerates every `generated:` entry and compares it with the committed tree (si#746).
-STALENESS_TASK = "test:generated"
+STALENESS_COMMAND = "test:generated"
 
 #: The catalogue task that compares the committed firn output with its model (si#1242), and the one that rewrites it.
-VERIFY_TASK, GENERATE_TASK = "test:model-verify", "build:model"
+VERIFY_COMMAND, GENERATE_COMMAND = "test:model-verify", "build:model"
 #: The two that do so in every firn project, with the step `verify` and the step `gen` among their `steps:` (si#692).
-VERIFY_ALL_TASK, GENERATE_ALL_TASK = "test:model-projects", "build:model-projects"
+VERIFY_ALL_COMMAND, GENERATE_ALL_COMMAND = "test:model-projects", "build:model-projects"
 
 #: Why a `generated:` producer is not in a run that holds the staleness gate (si#886); `{gate}` is its words.
-REGENERATED = ("it is the `by:` of a `generated:` entry, which `{gate}` (`" + STALENESS_TASK + "`) regenerates and "
+REGENERATED = ("it is the `by:` of a `generated:` entry, which `{gate}` (`" + STALENESS_COMMAND + "`) regenerates and "
                "compares with the committed tree itself; run before it in the same job, it would leave that gate "
                "comparing the regenerated tree with itself (si#886)")
 
@@ -233,7 +233,7 @@ def _without_producers_of_compared(chosen: list[Leaf], data: Mapping[str, object
     `REGENERATED`'s "in the same job" holds for the main job and a gate's gated job. A producer with
     `ci: platforms:` would run in cell jobs of its own, where it could not touch the gate's tree, and is still
     left out: the rule matches on the `by:`, not on the job. Nothing reaches that case today."""
-    gate = next((leaf.words for leaf in chosen if leaf.spec.command == STALENESS_TASK), None)
+    gate = next((leaf.words for leaf in chosen if leaf.spec.command == STALENESS_COMMAND), None)
     if gate is None:
         return chosen, []
     producers = [shlex.split(entry.by) for entry in generated_of(data)]
@@ -256,21 +256,21 @@ def _verify_before_regenerating(leaves: Sequence[Leaf]) -> list[Leaf]:
     stands in front of it, nothing moves."""
     out = list(leaves)
     for leaf in leaves:
-        every = _steps_hold(leaf, VERIFY_ALL_TASK, "verify")
-        if leaf.spec.command != VERIFY_TASK and not every:
+        every = _steps_hold(leaf, VERIFY_ALL_COMMAND, "verify")
+        if leaf.spec.command != VERIFY_COMMAND and not every:
             continue
         at = out.index(leaf)
-        first = next((i for i, other in enumerate(out[:at]) if other.spec.command == STALENESS_TASK
-                      or _steps_hold(other, GENERATE_ALL_TASK, "gen")
-                      or (other.spec.command == GENERATE_TASK and (every or _firn_project(other) == _firn_project(leaf)))), at)
+        first = next((i for i, other in enumerate(out[:at]) if other.spec.command == STALENESS_COMMAND
+                      or _steps_hold(other, GENERATE_ALL_COMMAND, "gen")
+                      or (other.spec.command == GENERATE_COMMAND and (every or _firn_project(other) == _firn_project(leaf)))), at)
         out.insert(first, out.pop(at))
     return out
 
 
-def _steps_hold(leaf: Leaf, task: str, step: str) -> bool:
-    """Whether `leaf` runs `task` with `step` among its `steps:`."""
+def _steps_hold(leaf: Leaf, command: str, step: str) -> bool:
+    """Whether `leaf` runs `command` with `step` among its `steps:`."""
     steps = {**leaf.spec.with_, **leaf.spec.ci.params}.get("steps")
-    return leaf.spec.command == task and isinstance(steps, (list, tuple)) and step in steps
+    return leaf.spec.command == command and isinstance(steps, (list, tuple)) and step in steps
 
 
 def _firn_project(leaf: Leaf) -> str:
@@ -1252,12 +1252,12 @@ def _reports(data: Mapping[str, object]) -> str:
         return runreport.reports_of(data)  # si#1368: a product without `suites:` has a report too
     except ValueError as missing:
         raise ValueError(
-            f"derived CI: the report upload after `{workflowgen.REPORT_TASK}` archives `suites: reports:`, "
+            f"derived CI: the report upload after `{workflowgen.REPORT_COMMAND}` archives `suites: reports:`, "
             f"and it cannot be read: {missing}") from missing
 
 
 #: The task that writes the failure list (si#679) and, since si#1112, one check run per suite.
-FAILURES_TASK = "test:failures"
+FAILURES_COMMAND = "test:failures"
 
 
 def _evidence(data: Mapping[str, object], leaves: Sequence[Leaf]) -> tuple[str, ...]:
@@ -1277,7 +1277,7 @@ def _evidence(data: Mapping[str, object], leaves: Sequence[Leaf]) -> tuple[str, 
              *(f"{gate.results_from.rstrip('/')}/*.xml" for gate in cfg.gates if gate.results_from),
              *(f"{reports}/{verdict.GATE_RECORD.format(gate=gate.name)}"
                for gate in cfg.gates if gate.suite or gate.results_from)]
-    if any(leaf.spec.command == FAILURES_TASK for leaf in leaves):
+    if any(leaf.spec.command == FAILURES_COMMAND for leaf in leaves):
         paths.append(f"{reports}/{junitsummary.OUT}")
     if cfg.logs:
         paths.append(f"{cfg.logs.rstrip('/')}/")
@@ -1285,7 +1285,7 @@ def _evidence(data: Mapping[str, object], leaves: Sequence[Leaf]) -> tuple[str, 
 
 
 #: The task that runs every gate of `suites:` in one step.
-ACCEPT_TASK = "test:accept"
+ACCEPT_COMMAND = "test:accept"
 
 
 class Phase(NamedTuple):
@@ -1331,7 +1331,7 @@ def _phases(manifest: Manifest, data: Mapping[str, object], leaves: Sequence[Lea
             continue  # si#1324: it collects what the phases left, wherever it stands
         runs_gate = leaf.spec.command == testrun.GATE_COORDINATE
         named = leaf.spec.with_.get("name") or leaf.words.split()[-1]
-        found = (declared if leaf.spec.command == ACCEPT_TASK else
+        found = (declared if leaf.spec.command == ACCEPT_COMMAND else
                  tuple(gate for gate in declared if (gate.name == named if runs_gate else
                                                      leaf.words in (gate.command, f"test {gate.name}")))[:1])
         if found or (not leaf.spec.after_all and (leaf.words in tests or leaf.spec.command.startswith("test:"))):
@@ -1340,7 +1340,7 @@ def _phases(manifest: Manifest, data: Mapping[str, object], leaves: Sequence[Lea
     if len(gates_of) < 2:
         return {}
     out: dict[str, Phase] = {}
-    accepts = {leaf.words for leaf in leaves if leaf.spec.command == ACCEPT_TASK}
+    accepts = {leaf.words for leaf in leaves if leaf.spec.command == ACCEPT_COMMAND}
     for words, found in gates_of.items():
         if words in accepts or not found:
             out[words] = Phase((), why="it runs every gate in one step" if words in accepts else
@@ -1421,7 +1421,7 @@ def _phases_note(phases: Mapping[str, Phase], ends: bool) -> str:
     late: dict[tuple[str, str], list[str]] = {}  # by what is said of them, so one reason is one paragraph
     for words, phase in phases.items():
         why = phase.why or (f"another test member of this job may write {', '.join(f'`{p}`' for p in phase.shared)} too "
-                            f"(`{ACCEPT_TASK}`, or one whose gate has the same path under `suites:`)" if phase.shared else "")
+                            f"(`{ACCEPT_COMMAND}`, or one whose gate has the same path under `suites:`)" if phase.shared else "")
         if why:
             late.setdefault(("only part of the results" if phase.paths else "nothing", why), []).append(f"`{words}`")
     parts += [f"si#1279: right after its step, {what} is uploaded of {', '.join(members)}: {why}."
@@ -1862,7 +1862,7 @@ RESULTS_NOTE = ("si#1368: the results of the test levels of this job, for the on
 def _levels_of(manifest: Manifest, data: Mapping[str, object], words: Collection[str]) -> tuple[str, ...]:
     """The hand-ins the commands `words` leave (`runreport.entries`), `test:accept` standing for every gate."""
     cfg = runreport.suites_of(data)
-    everything = any(isinstance(spec, Task) and spec.command == ACCEPT_TASK and _words(group, name) in words
+    everything = any(isinstance(spec, Task) and spec.command == ACCEPT_COMMAND and _words(group, name) in words
                      for group, members in manifest.tasks.items() for name, spec in members.items())
     gates = {gate.name for gate in cfg.gates} if cfg and everything else set()
     return tuple(entry.slug for entry in runreport.entries(manifest, cfg)
@@ -1890,7 +1890,7 @@ def _one_report(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[w
     cell runs every test level: its `test:report` step is the run's one report already, and a further job would cost
     a repository with one machine another wait for it. Unchanged too where the product placed no `test:report`."""
     leaf = next((leaf for selection in selections for leaf in _lasts(selection)
-                 if leaf.spec.command == workflowgen.REPORT_TASK), None)
+                 if leaf.spec.command == workflowgen.REPORT_COMMAND), None)
     if leaf is None:
         return tuple(jobs), ()
     named = {id(each.spec): each.words for each in (*(one for selection in selections for one in selection.leaves),
@@ -1908,7 +1908,7 @@ def _one_report(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[w
     for job in jobs:
         steps = [step for step in job.step if step.kernel_step != REPORT_UPLOAD
                  and not (step.task is not None and isinstance(step.task, Task)
-                          and step.task.command == workflowgen.REPORT_TASK)]
+                          and step.task.command == workflowgen.REPORT_COMMAND)]
         # The main job hands on what it has whatever its levels are: a `merge:` directory may be another command's.
         if job in testing or job.matrix is None:
             end = len(steps) - (bool(steps) and steps[-1].kernel_step == DISK_CLEANUP)
@@ -2175,7 +2175,7 @@ def _job(manifest: Manifest, data: Mapping[str, object], key: str, selection: Se
     # si#1017: a `token: github` leaf's token and its `env: pass:` secrets, in its own step only (`_leaf_step`).
     steps += [_leaf_step(leaf, f"derived workflow '{path}'", timeout_minutes=leaf.spec.ci.timeout_minutes)
               for leaf in (*runs, *last)]
-    if any(leaf.spec.command == workflowgen.REPORT_TASK for leaf in last):
+    if any(leaf.spec.command == workflowgen.REPORT_COMMAND for leaf in last):
         _reports(data)  # refused here, at the decision, rather than when the step is written
         steps.append(workflowschema.Step(kernel_step=REPORT_UPLOAD))
     if DISK_CLEANUP in kernel:
@@ -2211,10 +2211,10 @@ def read_scopes(specs: Iterable[Task]) -> tuple[workflowschema.Permission, ...]:
 def unbound_required(leaf: Leaf, bound: Collection[str]) -> list[str]:
     """The parameters `leaf`'s task cannot run without (see `_refuse_unbound_required`) that `bound` does not
     name, in the task's order. Shared with `releasepipeline`, whose `artifacts` job binds a different set (si#789)."""
-    task = leaf.spec.command
-    # `class_ref(task)`, not `leaf.spec.impl`: a catalogue coordinate always maps to its generated class.
-    if ":" in task:
-        required = command_class(class_ref(task), task, where=leaf.words).REQUIRED
+    command = leaf.spec.command
+    # `class_ref(command)`, not `leaf.spec.impl`: a catalogue coordinate always maps to its generated class.
+    if ":" in command:
+        required = command_class(class_ref(command), command, where=leaf.words).REQUIRED
     else:
         required = tuple(param.name for param in signatures.bindable(body_of(leaf.spec, where=leaf.words))
                          if param.required)
@@ -2289,7 +2289,7 @@ def leaf_env(leaf: Task, words: str, where: str) -> tuple[workflowschema.RunnerE
     from simplon.tasks import junitsummary  # lazy, as in `_evidence`: it imports the GitHub client
     checked = ((workflowschema.RunnerEnv(env_name=junitsummary.CHECK_SHA_ENV,
                                          env_value=junitsummary.CHECK_SHA_EXPRESSION),)
-               if leaf.command == FAILURES_TASK else ())
+               if leaf.command == FAILURES_COMMAND else ())
     return token + planned + checked + tuple(workflowschema.RunnerEnv(env_name=name, env_value=value)
                          for name, value in passed_secrets(leaf, words, where).items())
 
@@ -3585,7 +3585,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         if orphan:
             cadence = chain.matrix.cadence if chain is not None else leaf.spec.ci.cadence
             last = [other for other in selection.leaves if other.spec.after_all and not _replaced(other)
-                    and not (reported and other.spec.command == workflowgen.REPORT_TASK)  # si#1368: the last job runs it
+                    and not (reported and other.spec.command == workflowgen.REPORT_COMMAND)  # si#1368: the last job runs it
                     and other.spec.ci.cadence in ("", cadence)]
             parts.append(_orphan_note(selection, cadence, last))
         note = "\n\n".join(part for part in parts if part)
@@ -3741,7 +3741,7 @@ def _with_release(manifest: Manifest, data: Mapping[str, object], declared: Sequ
     rollouts = [workflow for workflow in declared if workflow.generated and workflow.flow]
     # si#1286: or the release per platform, which owns release.yml the same way.
     cells = releasecells.declared(manifest)
-    if not releasepipeline.release_commands(manifest):
+    if not releasepipeline.release_tasks(manifest):
         if entry is not None and cells is None:
             releasepipeline.refuse_an_empty_entry(entry)
         if entry is not None and not entry.generated:

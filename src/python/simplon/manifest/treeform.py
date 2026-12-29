@@ -20,7 +20,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 
 from simplon.manifest import artifactsection, ports, yamlwords
-from simplon.manifest.taskkeys import INHERITED, TASK_KEYS
+from simplon.manifest.commandkeys import COMMAND_KEYS, INHERITED
 from simplon.model.artifactschema import BODIES as IMPLS
 
 # A group node's own keys. Everything else under a node would be ambiguous, which is why members live
@@ -330,7 +330,7 @@ def declared_paths(tree: dict) -> frozenset[str]:
     return frozenset(lower(tree)[1])
 
 
-def paths_with_commands(flat: dict) -> frozenset[str]:
+def paths_with_tasks(flat: dict) -> frozenset[str]:
     """Every path in a flat member map (`lower`'s second return value) whose own subtree - itself or any
     descendant path - carries at least one command.
 
@@ -359,12 +359,12 @@ def shape_is_the_platforms(path: Iterable[str], key: str) -> str:
 
 
 def merge(kernel: dict, product: dict, _path: tuple[str, ...] = (),
-         *, product_tasks: dict | None = None, catalogue_tasks: dict | None = None,
+         *, product_commands: dict | None = None, catalogue_commands: dict | None = None,
          locked: bool = True) -> dict:
     """The product's tree merged onto the kernel's.
 
-    `product_tasks`/`catalogue_tasks` are the RAW `commands:` maps (product's own, and the catalogue's),
-    threaded through for no reason but a better error message: `_merge_commands` needs them to name the
+    `product_commands`/`catalogue_commands` are the RAW `commands:` maps (product's own, and the catalogue's),
+    threaded through for no reason but a better error message: `_merge_tasks` needs them to name the
     two `impl:` a `command:` collision hides behind one command name, and this is the only path from
     `load()` down to it. Neither is otherwise this function's concern - it merges trees, not bodies.
 
@@ -428,12 +428,12 @@ def merge(kernel: dict, product: dict, _path: tuple[str, ...] = (),
         for key, value in node.items():
             if key == "groups":
                 merged["groups"] = merge(base.get("groups") or {}, value, path,
-                                         product_tasks=product_tasks, catalogue_tasks=catalogue_tasks,
+                                         product_commands=product_commands, catalogue_commands=catalogue_commands,
                                          locked=locked)
             elif key == yamlwords.MEMBERS:
-                merged[yamlwords.MEMBERS] = _merge_commands(base.get(yamlwords.MEMBERS) or {}, value, path,
-                                                            product_tasks=product_tasks or {},
-                                                            catalogue_tasks=catalogue_tasks or {})
+                merged[yamlwords.MEMBERS] = _merge_tasks(base.get(yamlwords.MEMBERS) or {}, value, path,
+                                                            product_commands=product_commands or {},
+                                                            catalogue_commands=catalogue_commands or {})
             elif own:
                 merged[key] = value
             else:
@@ -447,7 +447,7 @@ def merge(kernel: dict, product: dict, _path: tuple[str, ...] = (),
     return out
 
 
-def _impl_of(ref: str, product_tasks: dict, catalogue_tasks: dict) -> str:
+def _impl_of(ref: str, product_commands: dict, catalogue_commands: dict) -> str:
     """The `impl:` a task ref names, for a COLLISION MESSAGE a human must act on.
 
     A bare name like `install` tells nobody which of two bodies it is - `install` and `install` read
@@ -459,7 +459,7 @@ def _impl_of(ref: str, product_tasks: dict, catalogue_tasks: dict) -> str:
     validated that every ref exists - a typo'd ref belongs to that error, not to this message, so this
     never raises over one.
     """
-    source = catalogue_tasks if ":" in ref else product_tasks
+    source = catalogue_commands if ":" in ref else product_commands
     spec = (source or {}).get(ref) or {}
     # since si#400 4c a coordinate's impl names its generated class; the human recognises the body it wraps.
     # Imported here: `simplon manifest migrate` imports this module and must not load the manifest loader,
@@ -469,8 +469,8 @@ def _impl_of(ref: str, product_tasks: dict, catalogue_tasks: dict) -> str:
     return body_identity(str(spec.get("impl") or ref))
 
 
-def _merge_commands(base: dict, extra: dict, path: tuple[str, ...],
-                    *, product_tasks: dict, catalogue_tasks: dict) -> dict:
+def _merge_tasks(base: dict, extra: dict, path: tuple[str, ...],
+                    *, product_commands: dict, catalogue_commands: dict) -> dict:
     """A group's members, with the product's refinements folded in per KEY rather than per node.
 
     Per-key matters: netctl pins `tasks generate`'s target with a `with:` and expects to keep the
@@ -495,11 +495,11 @@ def _merge_commands(base: dict, extra: dict, path: tuple[str, ...],
     out: dict[str, dict] = {}
     for name, spec in (base or {}).items():
         name = str(name)
-        _check_command_is_mapping(spec, where, name)
+        _check_task_is_mapping(spec, where, name)
         out[name] = dict(spec or {})
     for name, spec in (extra or {}).items():
         name = str(name)
-        _check_command_is_mapping(spec, where, name)
+        _check_task_is_mapping(spec, where, name)
         spec = dict(spec or {})
         override = bool(spec.pop("override", False))
         inherited = out.get(name)
@@ -512,12 +512,12 @@ def _merge_commands(base: dict, extra: dict, path: tuple[str, ...],
                 f"task '{where} {name}' is declared as one kind of task and refined as another. A "
                 f"refinement may set help, params, hidden, with and {yamlwords.RUNS}; moving a task between "
                 f"command-backed and aggregate is a different task wearing the same name - give it one")
-        new_task = spec.get(yamlwords.RUNS)
-        if new_task is not None and inherited.get(yamlwords.RUNS) not in (None, new_task):
+        new_command = spec.get(yamlwords.RUNS)
+        if new_command is not None and inherited.get(yamlwords.RUNS) not in (None, new_command):
             if not override:
-                old_ref, new_ref = inherited[yamlwords.RUNS], new_task
-                old_impl = _impl_of(old_ref, product_tasks, catalogue_tasks)
-                new_impl = _impl_of(new_ref, product_tasks, catalogue_tasks)
+                old_ref, new_ref = inherited[yamlwords.RUNS], new_command
+                old_impl = _impl_of(old_ref, product_commands, catalogue_commands)
+                new_impl = _impl_of(new_ref, product_commands, catalogue_commands)
                 raise ValueError(
                     f"task '{where} {name}' redeclares `{yamlwords.RUNS}:` from '{old_ref}' to '{new_ref}' - two "
                     f"different bodies placed under one name: the platform's is `{old_impl}`, the "
@@ -536,7 +536,7 @@ def _merge_commands(base: dict, extra: dict, path: tuple[str, ...],
     return out
 
 
-def _check_command_is_mapping(spec, where: str, name: str) -> None:
+def _check_task_is_mapping(spec, where: str, name: str) -> None:
     """Reject a command entry that is not a mapping, before a blind `dict(spec)` turns it into an
     unreadable stdlib TypeError naming no path (`tasks: { push: "vcs:push" }` is the realistic typo -
     a `command:` string written where the whole mapping belongs)."""
@@ -557,16 +557,16 @@ def _check_command_is_mapping(spec, where: str, name: str) -> None:
 # runs on. A command may still override it, because a product can wrap a body in a way that changes the
 # answer, and the override is the instance's to make.
 #
-# What a TASK may declare. Everything else that `_CommandSpecModel` accepts belongs to the instance:
+# What a TASK may declare. Everything else that `_TaskSpecModel` accepts belongs to the instance:
 # a template that pinned a value, hid itself or planned other commands would not be a template.
 #
-# Both are GENERATED since si#561 (simplon/manifest/taskkeys.py), from the properties of the M2's
+# Both are GENERATED since si#561 (simplon/manifest/commandkeys.py), from the properties of the M2's
 # Command and CommandBase in their declared order: they were a third hand list of what the model says.
-COMMAND_ONLY_KEYS = ("hidden", "keep_awake", "stop_on_failure", "parallel", "depends_on", "passes", "with",
+TASK_ONLY_KEYS = ("hidden", "keep_awake", "stop_on_failure", "parallel", "depends_on", "passes", "with",
                      yamlwords.RUNS, "env")
 
 
-def check_task(name: str, spec: dict) -> None:
+def check_command(name: str, spec: dict) -> None:
     """Reject a task declaration that would be read only in part.
 
     Four keys are read; anything else was silently dropped before this check, including keys that read
@@ -582,18 +582,18 @@ def check_task(name: str, spec: dict) -> None:
             f"task '{name}' declares no `impl:`. A task is a template for a body, so it names one as "
             f"\"module:function\"; a command that plans other commands uses `depends_on:` instead")
     for key in spec:
-        if key in COMMAND_ONLY_KEYS:
+        if key in TASK_ONLY_KEYS:
             raise ValueError(
                 f"task '{name}' declares `{key}:`, which belongs on a command rather than on the task "
                 f"it instantiates. Move it to the command under `ci:`, `cd:` or `support:`")
-        if key not in TASK_KEYS:
+        if key not in COMMAND_KEYS:
             raise ValueError(
                 f"task '{name}' declares unknown key `{key}:`. A task takes "
-                f"{', '.join(TASK_KEYS)} - check the spelling")
+                f"{', '.join(COMMAND_KEYS)} - check the spelling")
     ports.declared(name, spec)
 
 
-def resolve(flat: dict, product_tasks: dict, catalogue_tasks: dict,
+def resolve(flat: dict, product_commands: dict, catalogue_commands: dict,
             section_bound: dict[str, str] | None = None,
             entry_bound: dict[str, tuple[str, ...]] | None = None,
             entry_paths: dict[str, str] | None = None) -> dict:
@@ -613,20 +613,20 @@ def resolve(flat: dict, product_tasks: dict, catalogue_tasks: dict,
         resolved: dict[str, dict] = {}
         for name, spec in (members or {}).items():
             resolved[str(name)] = _resolve_one(dict(spec or {}), f"{path} {name}",
-                                               product_tasks, catalogue_tasks, section_bound or {},
+                                               product_commands, catalogue_commands, section_bound or {},
                                                entry_bound or {}, entry_paths or {})
         out[str(path)] = resolved
     return out
 
 
-def _refuse_a_folded_release(where: str, ref: str, spec: dict, task_ports: tuple) -> None:
+def _refuse_a_folded_release(where: str, ref: str, spec: dict, command_ports: tuple) -> None:
     """si#1181: a leaf that plans (si#1126, `command:` beside `depends_on:`) binding `produces: release` that its task
     has no port for. Only a task without `command:` names the release bundle and derives release.yml, and a leaf
     that plans runs its own command last. Refused before `ports.bindings` says only that the task has no such port,
     which named no way out, so the two-word form is named here. A DIAGNOSIS: the manifest loads in no form."""
     produced = spec.get("produces")
     if not spec.get("depends_on") or not isinstance(produced, dict) or "release" not in produced \
-            or any(p.name == "release" and p.direction == "output" for p in task_ports):
+            or any(p.name == "release" and p.direction == "output" for p in command_ports):
         return
     raise ValueError(
         f"task '{where}' runs command '{ref}' and plans `depends_on:`, and binds `produces: release` - only a "
@@ -635,16 +635,16 @@ def _refuse_a_folded_release(where: str, ref: str, spec: dict, task_ports: tuple
         f"`{yamlwords.RUNS}:` off '{where}'")
 
 
-def _no_longer_placed(where: str, catalogue_tasks: dict) -> str:
+def _no_longer_placed(where: str, catalogue_commands: dict) -> str:
     """What an entry that refines a command of the kernel's has to hear when the kernel places none there (any more):
     si#1387 took `support git submodules` out of every product, and one had written `submodules: {}`."""
     name = where.rsplit(" ", 1)[-1]
-    offered = [f'`{yamlwords.RUNS}: "{ref}"`' for ref in sorted(catalogue_tasks or {}) if ref.partition(":")[2] == name]
+    offered = [f'`{yamlwords.RUNS}: "{ref}"`' for ref in sorted(catalogue_commands or {}) if ref.partition(":")[2] == name]
     return (". An entry without either refines a task the kernel places, and the kernel places no task of that "
             "name here: delete the entry" + (f", or place the command yourself with {' or '.join(offered)}" if offered else ""))
 
 
-def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: dict,
+def _resolve_one(spec: dict, where: str, product_commands: dict, catalogue_commands: dict,
                  section_bound: dict[str, str], entry_bound: dict[str, tuple[str, ...]],
                  entry_paths: dict[str, str]) -> dict:
     if "impl" in spec:
@@ -671,7 +671,7 @@ def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: d
             raise ValueError(
                 f"task '{where}' declares neither `{yamlwords.RUNS}:` nor `depends_on:`. A task either "
                 f"instantiates a command or is an aggregate that plans other tasks"
-                f"{_no_longer_placed(where, catalogue_tasks)}")
+                f"{_no_longer_placed(where, catalogue_commands)}")
         return spec
     # si#1126: `command:` beside `depends_on:` is a leaf that plans its dependencies before its own command.
 
@@ -682,7 +682,7 @@ def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: d
             f"pins parameter values by name - make it a mapping of parameter name to pinned value")
 
     ref = str(ref)
-    source, kind = (catalogue_tasks, "the platform catalogue") if ":" in ref else (product_tasks,
+    source, kind = (catalogue_commands, "the platform catalogue") if ":" in ref else (product_commands,
                                                                                   "this manifest")
     if ref not in (source or {}):
         offered = ", ".join(sorted(source or {})) or "(none)"
@@ -692,13 +692,13 @@ def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: d
             f"Available there: {offered}")
 
     template = dict((source or {})[ref])
-    check_task(ref, template)
-    task_ports = ports.of(ref, product_tasks)
-    _refuse_a_folded_release(where, ref, spec, task_ports)
-    bound = ports.bindings(where, ref, spec, task_ports)
+    check_command(ref, template)
+    command_ports = ports.of(ref, product_commands)
+    _refuse_a_folded_release(where, ref, spec, command_ports)
+    bound = ports.bindings(where, ref, spec, command_ports)
     # Rule 7 (spec C.5, si#344 C.2): a binding hands the artifact's name to its port's parameter, so `with:`
     # on that same parameter is a second source for one fact.
-    twice = sorted(p.param for p in task_ports
+    twice = sorted(p.param for p in command_ports
                    if p.param and p.name in bound[ports.SIDE[p.direction]] and p.param in (with_ or {}))
     if twice:
         raise ValueError(
@@ -706,7 +706,7 @@ def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: d
             f"hands the artifact's name to that parameter - drop it from `with:`")
     # `with: { name: X }` alone is read as the binding (decided 2026-10-14, si#344)
     # - stripped, as `produces:` and `consumes:` are, so both spellings of one binding read one name (si#420)
-    for p in task_ports:
+    for p in command_ports:
         side = bound[ports.SIDE[p.direction]]
         value = (with_ or {}).get(p.param)
         if p.param and p.name not in side and isinstance(value, str) and value.strip():
@@ -730,7 +730,7 @@ def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: d
                 f"command '{where}' binds `consumes: {port_name}`, and task '{ref}' takes that port from the "
                 f"`contexts:` of the artifact its '{via}' port binds, which already names the files - name "
                 f"them there, once")
-        via_port = next(p for p in task_ports if p.name == via)
+        via_port = next(p for p in command_ports if p.name == via)
         via_bound = bound[ports.SIDE[via_port.direction]].get(via)
         if via_bound and via_bound[0] in entry_bound:
             bound["consumes"][port_name] = entry_bound[via_bound[0]]
@@ -750,7 +750,7 @@ def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: d
         by_path = {path_param: entry_paths[artifact]} if artifact in entry_paths else {}
     by_binding: dict[str, str] = {}
     handed: dict[str, str] = {}   # param -> the port that handed it, for the message below
-    for p in task_ports:
+    for p in command_ports:
         if not p.param or p.name not in bound[ports.SIDE[p.direction]]:
             continue
         artifact = bound[ports.SIDE[p.direction]][p.name][0]
@@ -779,7 +779,7 @@ def _resolve_one(spec: dict, where: str, product_tasks: dict, catalogue_tasks: d
     # still gets that documentation - so a pinned key is dropped from the merged map rather than rejected.
     own = spec.get("params") or {}
     pinned_values = {**(with_ or {}), **by_binding, **by_path}
-    presented = [p for p in task_ports if p.param in by_binding and p.param in own
+    presented = [p for p in command_ports if p.param in by_binding and p.param in own
                  and p.name in bound[ports.SIDE[p.direction]] and p.param not in (with_ or {})]
     if presented:
         port = presented[0]
@@ -851,7 +851,7 @@ def _area_groups(data: dict) -> dict:
     return found
 
 
-def old_form_tasks(tasks: dict) -> dict:
+def old_form_commands(tasks: dict) -> dict:
     """The flat-form entries of a `commands:` block: one keyed by a catalogue COORDINATE (the old way of
     placing a platform task), or one carrying `group:` (the old way of saying where its command goes).
 
@@ -893,7 +893,7 @@ def check_no_old_form(data: dict) -> None:
     # (`check_no_pre_si344_form`), and its migration carries a flat node across unchanged - so the areas
     # are where a flat-form manifest is still found, one refusal after the cut's.
     groups = old_form_groups(_area_groups(data))
-    tasks = old_form_tasks(data.get(yamlwords.BODIES) or {})
+    tasks = old_form_commands(data.get(yamlwords.BODIES) or {})
     stale_import = bool(data.get("import"))
     if not groups and not tasks and not stale_import:
         return
@@ -1259,8 +1259,8 @@ def check_no_pre_si344_form(data: dict, manifest_path: str | None) -> None:
 # actually worth.
 
 
-def check_no_shadowed_task_declaration(flat: dict, product_tasks: dict,
-                                       catalogue_tasks: dict | None = None,
+def check_no_shadowed_command_declaration(flat: dict, product_commands: dict,
+                                       catalogue_commands: dict | None = None,
                                        areas: dict[str, str] | None = None) -> None:
     """Reject a declared task whose NAME a command has taken for a different body (si#81).
 
@@ -1286,12 +1286,12 @@ def check_no_shadowed_task_declaration(flat: dict, product_tasks: dict,
     It reads the MERGED tree, so the kernel's own manifest goes through this call with no exemption
     path - unlike its predecessor, whose docstring said "Scoped to the PRODUCT on purpose".
 
-    `catalogue_tasks` is here for the MESSAGE only: `commit` and `commit` read identically, and naming
+    `catalogue_commands` is here for the MESSAGE only: `commit` and `commit` read identically, and naming
     the two `module:function` bodies is what lets a human see which half is dead.
     """
     used = {str(spec.get(yamlwords.RUNS)) for members in (flat or {}).values()
             for spec in (members or {}).values() if isinstance(spec, dict) and spec.get(yamlwords.RUNS)}
-    for name in sorted(str(key) for key in (product_tasks or {})):
+    for name in sorted(str(key) for key in (product_commands or {})):
         if name in used:
             continue
         for path in sorted(flat or {}):
@@ -1299,8 +1299,8 @@ def check_no_shadowed_task_declaration(flat: dict, product_tasks: dict,
             if not isinstance(spec, dict) or str(spec.get(yamlwords.RUNS) or "") == name:
                 continue
             ref = spec.get(yamlwords.RUNS)
-            dead = _impl_of(name, product_tasks or {}, catalogue_tasks or {})
-            runs = (f"runs `{ref}` ({_impl_of(str(ref), product_tasks or {}, catalogue_tasks or {})})"
+            dead = _impl_of(name, product_commands or {}, catalogue_commands or {})
+            runs = (f"runs `{ref}` ({_impl_of(str(ref), product_commands or {}, catalogue_commands or {})})"
                     if ref is not None else
                     "is an aggregate that plans other tasks and runs no body of its own")
             raise ValueError(
@@ -1341,7 +1341,7 @@ def namespace_shelves(tree: dict) -> dict[str, str]:
     return {namespace: path for namespace, path in NAMESPACE_SHELVES.items() if path in declared}
 
 
-def placed_bodies(node: object, product_tasks: dict, catalogue_tasks: dict) -> "set[str]":
+def placed_bodies(node: object, product_commands: dict, catalogue_commands: dict) -> "set[str]":
     """The bodies the commands of a tree node and its subgroups run, as the node itself writes them."""
     if not isinstance(node, dict):
         return set()
@@ -1349,13 +1349,13 @@ def placed_bodies(node: object, product_tasks: dict, catalogue_tasks: dict) -> "
     commands, groups = node.get(yamlwords.MEMBERS), node.get("groups")
     for spec in (commands.values() if isinstance(commands, dict) else ()):
         if isinstance(spec, dict) and spec.get(yamlwords.RUNS) is not None:
-            found.add(_impl_of(str(spec[yamlwords.RUNS]), product_tasks, catalogue_tasks))
+            found.add(_impl_of(str(spec[yamlwords.RUNS]), product_commands, catalogue_commands))
     for child in (groups.values() if isinstance(groups, dict) else ()):
-        found |= placed_bodies(child, product_tasks, catalogue_tasks)
+        found |= placed_bodies(child, product_commands, catalogue_commands)
     return found
 
 
-def yield_shelves(kernel: dict, product: dict, *, product_tasks: dict, catalogue_tasks: dict) -> dict:
+def yield_shelves(kernel: dict, product: dict, *, product_commands: dict, catalogue_commands: dict) -> dict:
     """The kernel's tree without the shelf commands (`NAMESPACE_SHELVES`) the product placed under a name of its own.
 
     si#1437: the kernel places the in-job commands in every product, and products placed them before, under
@@ -1363,7 +1363,7 @@ def yield_shelves(kernel: dict, product: dict, *, product_tasks: dict, catalogue
     is how a derived workflow finds the command (`workflowgen._placed`). A command the product only refines (no `command:`)
     stays, or the refinement would have no body.
     """
-    placed = placed_bodies({"groups": product}, product_tasks, catalogue_tasks)
+    placed = placed_bodies({"groups": product}, product_commands, catalogue_commands)
     out = dict(kernel)
     for shelf in NAMESPACE_SHELVES.values():
         first, *rest = shelf.split(".")
@@ -1384,7 +1384,7 @@ def yield_shelves(kernel: dict, product: dict, *, product_tasks: dict, catalogue
             node[yamlwords.MEMBERS] = {
                 name: spec for name, spec in (node.get(yamlwords.MEMBERS) or {}).items()
                 if _refines(written.get(name), name in written)
-                or _impl_of(str(spec.get(yamlwords.RUNS)), product_tasks, catalogue_tasks) not in placed}
+                or _impl_of(str(spec.get(yamlwords.RUNS)), product_commands, catalogue_commands) not in placed}
             if not node[yamlwords.MEMBERS]:
                 del node[yamlwords.MEMBERS]
     return out

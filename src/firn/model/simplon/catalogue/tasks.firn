@@ -37,7 +37,7 @@
 //
 // Leaving the key out is a THIRD state and means nobody has said. It is not read as false - a derivation
 // that silently dropped an undeclared command would produce a pipeline missing a gate, green for the
-// wrong reason - so it is named and refused instead. `check_task` also rejects it as an unknown key on
+// wrong reason - so it is named and refused instead. `check_command` also rejects it as an unknown key on
 // any task that misspells it.
 package simplon.catalogue
 

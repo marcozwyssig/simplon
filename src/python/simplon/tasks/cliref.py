@@ -400,7 +400,7 @@ def _group_note(group: str, env_first: bool, product: str) -> str:
 
 
 def render(found: Sequence[Entry], *, product: str, title: str,
-           unplaced_tasks: Iterable[tuple[str, str]] = ()) -> str:
+           unplaced_commands: Iterable[tuple[str, str]] = ()) -> str:
     """The whole page, as Markdown with Hugo front matter.
 
     The front matter carries a `title` because without one Hugo names the page after its FILE, and a
@@ -468,7 +468,7 @@ def render(found: Sequence[Entry], *, product: str, title: str,
             out += ["", entry.help]
         out += _param_table(entry)
 
-    rows = list(unplaced_tasks)
+    rows = list(unplaced_commands)
     if rows:
         out += ["", UNPLACED_HEADING, "",
                 "These are coordinates the delivery kernel's catalogue offers that no command of this "
@@ -523,7 +523,7 @@ def reference(output: str, title: str = "") -> int:
                           group_blurb=_declared_blurb(mf)),
                   product=ctx.name,
                   title=title or f"{ctx.name} command reference",
-                  unplaced_tasks=unplaced(mf, catalogue_mod.load()))
+                  unplaced_commands=unplaced(mf, catalogue_mod.load()))
     path = ctx.root / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(page, encoding="utf-8")

@@ -32,7 +32,7 @@ from typing import NamedTuple
 
 from simplon.adapters.github import CI_EVENTS, CI_WORKFLOW
 from simplon.manifest import artifactsection, runners, signatures, sources
-from simplon.manifest.load import Manifest, release_commands
+from simplon.manifest.load import Manifest, release_tasks
 from simplon.model import work, workflowschema
 from simplon.model.work import AggregateTask, CiMatrix, Task
 from simplon.tasks import asset, cipipeline, releasepipeline, workflowgen
@@ -101,7 +101,7 @@ def declared(manifest: Manifest) -> tuple[Planned, tuple[Planned, ...]] | None:
     cells, later = _aggregates(manifest, "platforms"), _aggregates(manifest, "cells")
     if not cells and not later:
         return None
-    _refuse_a_second_release(cells, [words for words, _ in release_commands(manifest)])
+    _refuse_a_second_release(cells, [words for words, _ in release_tasks(manifest)])
     if not cells:
         raise ValueError(
             f"'{later[0].words}' declares `ci: cells:`, and no aggregate under `ci release` declares `ci: platforms:`, so "

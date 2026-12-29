@@ -588,7 +588,7 @@ def starter_env_pass(name: str) -> tuple[str, ...]:
     from simplon.tasks import deploy
 
     data = yaml.safe_load(manifest_yaml(name))
-    return launcherenv.declared(data, derive=lambda task: deploy.variables_read(data, task), product=name)
+    return launcherenv.declared(data, derive=lambda command: deploy.variables_read(data, command), product=name)
 
 
 def manifest_yaml(name: str) -> str:

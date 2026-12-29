@@ -159,7 +159,7 @@ def _entries(root, mf):
 
 def _page(root, mf, product="sample", unplaced=()):
     return cliref.render(_entries(root, mf), product=product, title=f"{product} commands",
-                         unplaced_tasks=unplaced)
+                         unplaced_commands=unplaced)
 
 
 def _visible_commands(root):

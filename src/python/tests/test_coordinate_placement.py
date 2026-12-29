@@ -365,8 +365,8 @@ def _placements(text: str) -> dict:
               for area, node in catalogue.groups.items() if node.get("transparent")}
     tree = treeform.tree_from_areas(data, phases)
     merged = treeform.merge(catalogue.groups, tree,
-                            product_tasks=dict(data.get("commands") or {}),
-                            catalogue_tasks=catalogue.commands, locked=True)
+                            product_commands=dict(data.get("commands") or {}),
+                            catalogue_commands=catalogue.commands, locked=True)
     return treeform.lower(treeform.elide_transparent(merged)[0])[1]
 
 

@@ -361,7 +361,7 @@ class _ParamPresentationModel(BaseModel):
         return value
 
 
-class _CommandSpecModel(BaseModel):
+class _TaskSpecModel(BaseModel):
     """Parse/validate view of one command declaration. Coerces the scalars exactly like the former loader
     and IGNORES unknown keys inside a spec. The non-empty-impl/help and 'module:function' rules live on the
     manifest model so their errors can name the owning group + command."""
@@ -388,9 +388,9 @@ class _CommandSpecModel(BaseModel):
     command: str = ""
     produces: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     consumes: dict[str, tuple[str, ...]] = Field(default_factory=dict)
-    # si#492: raw, validated in `_command` by `launcherenv.of_command`, where the command's path is known.
+    # si#492: raw, validated in `_task` by `launcherenv.of_command`, where the command's path is known.
     env: object = None
-    # si#858: raw, validated in `_command` (`_ci_skip`), where the command's path is known.
+    # si#858: raw, validated in `_task` (`_ci_skip`), where the command's path is known.
     ci: object = None
 
     @field_validator("impl", "help", mode="before")
@@ -522,7 +522,7 @@ class _ManifestModel(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    groups: dict[str, dict[str, _CommandSpecModel]] = {}
+    groups: dict[str, dict[str, _TaskSpecModel]] = {}
     generate: tuple[str, ...] = ()
 
     @model_validator(mode="before")
@@ -973,7 +973,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # si#874, si#1389: `merge:` and `handoffs:` take one value each, `auto` and `cache`; any other is refused here, before a workflow is derived from it.
     merge.declared(data)
     handoffs.declared(data)
-    # si#492: `launcher: env: pass:` is retired for a command's own `env: pass:` (checked in `_command`); a
+    # si#492: `launcher: env: pass:` is retired for a command's own `env: pass:` (checked in `_task`); a
     # leftover section is refused HERE, on either route, with the way out.
     launcherenv.check_retired(data, manifest_path or "the manifest")
     # The catalogue's own tree. `taxonomy:` is `groups:`'s predecessor (netctl#1444, superseded by
@@ -998,15 +998,15 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
         raise ValueError(
             f"`{yamlwords.BODIES}:` is not a mapping: found {type(tasks_block).__name__} instead. It maps each "
             f"command's bare name to its declaration - check the indentation under this key")
-    product_tasks = dict(tasks_block or {})
+    product_commands = dict(tasks_block or {})
     # The command tree (netctl#1469) is a FRONT END: merge the product's tree onto the platform's,
     # resolve each task's `command:`, and hand the rest of this function exactly the two structures it
     # already consumes - a taxonomy mapping and a flat group -> members mapping. Nothing below this seam
     # knows the difference, which is what made every migration step provable as a zero-diff on the
     # product's CLI-surface golden while both forms still existed.
     #
-    # `product_tasks`/`catalogue_tasks` are passed through for no reason but a collision message:
-    # `_merge_commands` needs both `impl:` to tell a human which two bodies a `command:` clash actually
+    # `product_commands`/`catalogue_commands` are passed through for no reason but a collision message:
+    # `_merge_tasks` needs both `impl:` to tell a human which two bodies a `command:` clash actually
     # names.
     #
     # `locked` is the group lock, and it belongs to the CATALOGUE's own tree: a catalogue that declares
@@ -1014,13 +1014,13 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # says nothing about groups at all - and an unconditional lock against an empty kernel tree would
     # reject every group any manifest could possibly declare, which is a rule about nothing enforced over
     # everything. The kernel's own catalogue declares all six, so every real product is locked.
-    catalogue_tasks = getattr(catalogue, "commands", {}) or {}
+    catalogue_commands = getattr(catalogue, "commands", {}) or {}
     asks_for_the_probe = (work.body_identity(runners.DOCKER_PREFLIGHT[1])
-                          in treeform.placed_bodies({"groups": tree}, product_tasks, catalogue_tasks))
-    kernel_tree = treeform.yield_shelves(kernel_tree, tree, product_tasks=product_tasks, catalogue_tasks=catalogue_tasks)
+                          in treeform.placed_bodies({"groups": tree}, product_commands, catalogue_commands))
+    kernel_tree = treeform.yield_shelves(kernel_tree, tree, product_commands=product_commands, catalogue_commands=catalogue_commands)
     merged = treeform.merge(kernel_tree, tree,
-                            product_tasks=product_tasks,
-                            catalogue_tasks=catalogue_tasks,
+                            product_commands=product_commands,
+                            catalogue_commands=catalogue_commands,
                             locked=bool(catalogue_groups))
     # The transparent level folded away (si#344): from here on `merged` holds `build`, `deploy`, ...
     # where the tree holds `ci.build`, `cd.deploy`, and every path below is the one the CLI has always
@@ -1030,10 +1030,10 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # `merged` deliberately keeps every group the CATALOGUE offers, touched or not (see `merge`'s own
     # docstring), because `lowered_taxonomy` is what the "which groups exist" check below reads. `flat`
     # is the OUTPUT surface instead: a path with no command ANYWHERE in its subtree
-    # (`paths_with_commands`) that this manifest's OWN tree never named (`declared_paths`) is a platform
+    # (`paths_with_tasks`) that this manifest's OWN tree never named (`declared_paths`) is a platform
     # group nobody took, dropped here rather than assembled as a sub-app with nothing in it. A bare
     # ancestor that holds no DIRECT command while a child does (`support` above `support.git`) is not
-    # this case - `paths_with_commands` looks at the whole subtree, not the one path, so the parent
+    # this case - `paths_with_tasks` looks at the whole subtree, not the one path, so the parent
     # survives for its child to hang from. The "declares no commands" load error in `merge` already
     # catches the other case (a path the manifest DOES name, left empty), so nothing empty and
     # self-declared ever reaches this filter.
@@ -1045,7 +1045,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
                        if (kernel_tree.get(name) or {}).get("transparent") else node)
                 for name, node in tree.items()}
     keep = (treeform.declared_paths(treeform.elide_transparent(own_tree)[0])
-            | treeform.paths_with_commands(flat))
+            | treeform.paths_with_tasks(flat))
     flat = {path: members for path, members in flat.items() if path in keep}
     # A declared task whose NAME a command has taken for a different body (si#81). This is what is left
     # of `check_every_task_is_used` after si#53 struck it: that rule refused every `tasks:` entry no
@@ -1054,7 +1054,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # move onto a catalogue coordinate leaves behind. Runs over the FILTERED merged tree, so a command
     # in a platform group nobody took cannot count as the one that took the name; and BEFORE `resolve`,
     # which consumes the `task:` this rule reads.
-    treeform.check_no_shadowed_task_declaration(flat, product_tasks,
+    treeform.check_no_shadowed_command_declaration(flat, product_commands,
                                                 getattr(catalogue, "commands", {}) or {}, areas=areas)
     # Placement or family (si#34): a coordinate whose namespace is one of the platform's own top-level
     # group names is a PLACEMENT (`build:image` is under `build`, always); any other namespace is a
@@ -1069,7 +1069,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     # si#1194: and `runner:` is bound to the nested shelf `support runner` the catalogue declares for it.
     treeform.check_coordinate_placement(flat, treeform.platform_groups(catalogue_groups), areas=areas,
                                         shelves=treeform.namespace_shelves(catalogue_groups))
-    resolved = treeform.resolve(flat, product_tasks, getattr(catalogue, "commands", {}) or {},
+    resolved = treeform.resolve(flat, product_commands, getattr(catalogue, "commands", {}) or {},
                                 ports.section_bound(data), ports.entry_bound(data),
                                 ports.entry_paths(data))
     data = {**data, "groups": resolved, yamlwords.BODIES: {}}
@@ -1113,11 +1113,11 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     building = artifactsection.build_secrets(data)
     baked = artifactsection.baked_images(data)
     included = artifactsection.included_from_github(data)
-    commands = {group: {name: _reads_its_build_secrets(_reads_its_includes(_reads_its_secret(_reads_its_mirror(
-                            _command(spec, group, name, taxonomy, areas, product_tasks), mirrored), named), included),
-                            building, baked)
-                        for name, spec in members.items()}
-                for group, members in model.groups.items()}
+    tasks = {group: {name: _reads_its_build_secrets(_reads_its_includes(_reads_its_secret(_reads_its_mirror(
+                         _task(spec, group, name, taxonomy, areas, product_commands), mirrored), named), included),
+                         building, baked)
+                     for name, spec in members.items()}
+             for group, members in model.groups.items()}
     for name in groups:
         if "." in name and taxonomy.resolve_path(name) is None:
             # Unreachable from a product since the tree form: `groups` is `lower`'s output over the same
@@ -1126,38 +1126,38 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
             raise ValueError(
                 f"groups entry '{name}' names a nested group the `taxonomy:` block does not declare - "
                 f"declare it there, or move its commands to a top-level group")
-    _check_also(commands)
+    _check_also(tasks)
     if validate_with:
-        _validate_param_bindings(commands)
-    loaded = Manifest(groups=groups, env_groups=env_groups, tasks=commands, tree=tree,
+        _validate_param_bindings(tasks)
+    loaded = Manifest(groups=groups, env_groups=env_groups, tasks=tasks, tree=tree,
                       generate=generate, areas=areas, sources=declared_sources,
-                      prepare=_ci_prepare(data.get("ci"), commands), main_queue=_ci_main_queue(data.get("ci")),
+                      prepare=_ci_prepare(data.get("ci"), tasks), main_queue=_ci_main_queue(data.get("ci")),
                       trigger=_ci_trigger(data.get("ci")), take_over=_ci_take_over(data.get("ci")),
                       asks_for_the_probe=asks_for_the_probe)
     ports.check(loaded, artifactsection.declared(data),
                 getattr(catalogue, "kinds", {}) or artifactsection.REFINES,
-                _release_commands(loaded))
+                _release_tasks(loaded))
     releases = data.get("releases")
     ports.check_notes_not_at_page(loaded, artifactsection.declared(data),
                                   releases.get("page") if isinstance(releases, Mapping) else None)
     return loaded
 
 
-def release_commands(manifest: Manifest) -> tuple[tuple[str, ReleaseTask], ...]:
+def release_tasks(manifest: Manifest) -> tuple[tuple[str, ReleaseTask], ...]:
     """si#862: every ReleaseTask of the manifest, as `(<command words>, spec)`, in manifest order. The one walk
-    the load (`_release_commands`) and the release derivation (`releasepipeline`) both read."""
+    the load (`_release_tasks`) and the release derivation (`releasepipeline`) both read."""
     return tuple((f"{group.replace('.', ' ')} {name}", spec) for group, members in manifest.tasks.items()
                  for name, spec in members.items() if isinstance(spec, ReleaseTask))
 
 
-def _release_commands(manifest: Manifest) -> dict[str, str]:
+def _release_tasks(manifest: Manifest) -> dict[str, str]:
     """Each release aggregate (a ReleaseTask) as its command words -> the bundle it `produces:` (si#487, si#862).
 
     Every one, not only one a workflow names: since si#862 a ReleaseTask derives release.yml by itself."""
-    return {words: spec.release for words, spec in release_commands(manifest)}
+    return {words: spec.release for words, spec in release_tasks(manifest)}
 
 
-def _ci_skip(spec: "_CommandSpecModel", where: str, ci_leaf: bool, release: bool = False,
+def _ci_skip(spec: "_TaskSpecModel", where: str, ci_leaf: bool, release: bool = False,
              publishing: bool = False, promoting: bool = False, *, aggregate: bool | None = None) -> str:
     """The reason a command opts out of the derived CI (si#858), "" when it does not.
 
@@ -1379,7 +1379,7 @@ def on_tag_alone(ci: CiVariant) -> bool:
     return bool(ci.skip) and ci.cadence == ON_TAG
 
 
-def _ci_variant(spec: "_CommandSpecModel", where: str) -> CiVariant:
+def _ci_variant(spec: "_TaskSpecModel", where: str) -> CiVariant:
     """How a derived CI runs this leaf (si#860), from the `ci:` keys `_ci_skip` has already let stand.
 
     Each value's shape is a diagnosis, in its own reader below. The two refusals here are EXPRESSION rules
@@ -1432,7 +1432,7 @@ def _ci_variant(spec: "_CommandSpecModel", where: str) -> CiVariant:
                      after_take_over=_ci_after_take_over(raw.get("after_take_over"), where))
 
 
-def _ci_release(spec: "_CommandSpecModel", where: str) -> CiRelease:
+def _ci_release(spec: "_TaskSpecModel", where: str) -> CiRelease:
     """si#862: the machine, emulation and time limit of the job a derived release runs in, and (si#1084) the time
     limit of the `artifacts` job it derives after it, from the `ci:` keys `_ci_skip` has let stand on a release
     aggregate. Each value is read by the reader a leaf's or a workflow's
@@ -1472,7 +1472,7 @@ def _ci_runner(raw: Mapping[str, object], where: str) -> CiRunner | None:
     return CiRunner(kind=runner.kind, labels=labels)
 
 
-def _ci_gate(spec: "_CommandSpecModel", where: str) -> CiGate | None:
+def _ci_gate(spec: "_TaskSpecModel", where: str) -> CiGate | None:
     """si#861: how a derived CI gates this aggregate's members, from the `ci: { gate: }` `_ci_skip` has let
     stand on an aggregate. None when the aggregate writes no `gate:`.
 
@@ -1554,7 +1554,7 @@ MATRIX_AXES = ("platforms", "python", "routes")
 _AXES_SAID = ", ".join(f"`{axis}:`" for axis in MATRIX_AXES)
 
 
-def _ci_matrix(spec: "_CommandSpecModel", where: str) -> CiMatrix | None:
+def _ci_matrix(spec: "_TaskSpecModel", where: str) -> CiMatrix | None:
     """The `ci:` of an aggregate under `ci build` or `ci test` (si#1021): its gate (`_ci_gate`, si#861) or the cells
     a derived CI runs its members in, as the steps of one matrix job (si#993), from the matrix axis (`MATRIX_AXES`)
     `_ci_skip` has let stand, with `cadence:`, `timeout_minutes:` and `env:` beside either, the literals of the one
@@ -1694,8 +1694,8 @@ def _ci_after_take_over(value: object, where: str) -> bool | None:
         f"another run")
 
 
-def _ci_prepare(section: object, commands: Mapping[str, Mapping[str, TaskBase]]) -> tuple[str, ...]:
-    """si#992: `ci: prepare:`, the commands every derived job runs before its leaves, as their command words.
+def _ci_prepare(section: object, tasks: Mapping[str, Mapping[str, TaskBase]]) -> tuple[str, ...]:
+    """si#992: `ci: prepare:`, the tasks every derived job runs before its leaves, as their command words.
 
     Each entry is resolved against the MERGED tree, so a command the catalogue places (`support install`) is as
     nameable as one the product wrote. Both refusals are DIAGNOSES: a value that is not a non-empty list of words
@@ -1709,7 +1709,7 @@ def _ci_prepare(section: object, commands: Mapping[str, Mapping[str, TaskBase]])
         raise ValueError(
             f"`ci: prepare: {json.dumps(value, default=str)}` - `ci: prepare:` is a non-empty list of commands, "
             f"each as you type it after the launcher, e.g. `prepare: [support install]`")
-    known = {f"{group.replace('.', ' ')} {name}" for group, members in commands.items() for name in members}
+    known = {f"{group.replace('.', ' ')} {name}" for group, members in tasks.items() for name in members}
     words = tuple(" ".join(entry.split()) for entry in value)
     for entry in words:
         if entry not in known:
@@ -1902,8 +1902,8 @@ def _reads_its_includes(task: TaskBase, included: bool) -> TaskBase:
     return task
 
 
-def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: CommandTaxonomy,
-             areas: dict[str, str], product_tasks: dict) -> TaskBase:
+def _task(spec: "_TaskSpecModel", group: str, name: str, taxonomy: CommandTaxonomy,
+             areas: dict[str, str], product_commands: dict) -> TaskBase:
     """The object of the class a validated spec's kind names (si#400 4d), carrying only that kind's fields:
     an aggregate that names its release bundle is a `ReleaseTask`, any other one an `AggregateTask`;
     a task command in an env-first group is a `Deploy`, any other one a `Task`. Only a TASK command
@@ -1977,7 +1977,7 @@ def _command(spec: "_CommandSpecModel", group: str, name: str, taxonomy: Command
                 parallel=spec.parallel, keep_awake=spec.keep_awake,
                 publishes=bool(spec.publishes), publishes_said=spec.publishes is not None, after_all=spec.after_all, before_all=spec.before_all, advisory=spec.advisory, token=spec.token, env_pass=env_pass,
                 ci=ci, command=spec.command, produces=spec.produces, consumes=spec.consumes,
-                ports=ports.of(spec.command, product_tasks) if spec.command else (),
+                ports=ports.of(spec.command, product_commands) if spec.command else (),
                 params={pname: ParamPresentation(help=p.help, short=p.short, argument=p.argument,
                                                  metavar=p.metavar, short_first=p.short_first)
                         for pname, p in spec.params.items()})
@@ -2100,11 +2100,11 @@ def _enforce_the_catalogue_owns_the_groups(members: dict[str, tuple[str, ...]],
               f"`groups:` - once, for everybody")
 
 
-def _check_also(commands: dict[str, dict[str, TaskBase]]) -> None:
+def _check_also(tasks: dict[str, dict[str, TaskBase]]) -> None:
     """Refuse a `with: also:` that is no list of tags (si#1163). A DIAGNOSIS: `also: latest` is a string, and the
     publish would go through it letter by letter and set the tags l, a, t, e and s, green. An empty list names no
     further tag, which is what it says."""
-    for group, members in commands.items():
+    for group, members in tasks.items():
         for name, spec in members.items():
             if not isinstance(spec, Task) or spec.command not in TAKES_ALSO or "also" not in (spec.with_ or {}):
                 continue
@@ -2115,7 +2115,7 @@ def _check_also(commands: dict[str, dict[str, TaskBase]]) -> None:
                     f"of tags, each a non-empty string - write `with: {{ also: [latest] }}`")
 
 
-def _validate_param_bindings(commands: dict[str, dict[str, TaskBase]]) -> None:
+def _validate_param_bindings(tasks: dict[str, dict[str, TaskBase]]) -> None:
     """Reject a `with:` or `params:` key that is not a parameter of the command's impl.
 
     This is the check that makes both blocks worth having: without it a typo is a silently ignored
@@ -2128,7 +2128,7 @@ def _validate_param_bindings(commands: dict[str, dict[str, TaskBase]]) -> None:
     """
     from simplon.manifest import signatures      # lazy: taskgen/signatures must not be a load-time dependency
 
-    for group, members in commands.items():
+    for group, members in tasks.items():
         for name, spec in members.items():
             # si#863: a leaf's `ci: params:` names parameters too, and a typo there would fail a derived step.
             if not isinstance(spec, Task) or not (spec.with_ or spec.params or spec.ci.params):

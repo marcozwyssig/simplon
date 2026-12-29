@@ -51,7 +51,7 @@ SECTION = "artifacts"
 ENTRY = artifactschema.DirectoryEntry
 #: The kernel's tasks a library carries. The rest of `deploy:` starts from a checkout: a carrier's installation, a
 #: compose stack, dev servers.
-TASKS = ("deploy:up", "deploy:down", "deploy:stop", "deploy:start", "deploy:version", "deploy:run",
+COMMANDS = ("deploy:up", "deploy:down", "deploy:stop", "deploy:start", "deploy:version", "deploy:run",
          "monitor:status", "monitor:collect-logs")
 AREAS = ("deploy", "monitor")
 
@@ -210,7 +210,7 @@ def _cut(data: Mapping[str, Any], named: list[str], commands: list[str]) -> tupl
     kept = {name: _environment(name, matrix[name] or {}) for name in named}
     area = data.get("cd") or {}
     default = str(area.get("default") or "")
-    wanted, tasks = set(commands), data.get(yamlwords.BODIES) or {}
+    wanted, bodies = set(commands), data.get(yamlwords.BODIES) or {}
     held: set[tuple[str, ...]] = set()
     modules: list[str] = []
     carried: dict[str, Any] = {}
@@ -218,20 +218,20 @@ def _cut(data: Mapping[str, Any], named: list[str], commands: list[str]) -> tupl
     _, flat = treeform.lower(treeform.tree_from_areas(dict(data), {}))
     for group, members in flat.items():
         way = tuple(part for part in group.split(".") if part != "cd")
-        for command, spec in (members or {}).items():
-            words = " ".join((*way, command))
+        for name, spec in (members or {}).items():
+            words = " ".join((*way, name))
             if way[0] not in AREAS or not isinstance(spec, Mapping):
                 continue
-            task = str(spec.get(yamlwords.RUNS) or "")
+            command = str(spec.get(yamlwords.RUNS) or "")
             if words in wanted:
                 wanted.discard(words)
-                if isinstance(tasks.get(task), Mapping):
-                    carried[task] = tasks[task]
-                    modules.append(str(tasks[task].get("impl") or "").partition(":")[0])
-            elif task not in TASKS:
+                if isinstance(bodies.get(command), Mapping):
+                    carried[command] = bodies[command]
+                    modules.append(str(bodies[command].get("impl") or "").partition(":")[0])
+            elif command not in COMMANDS:
                 continue
-            deploys = deploys or task == "deploy:up"
-            held.add((*way, command))
+            deploys = deploys or command == "deploy:up"
+            held.add((*way, name))
     if wanted:
         raise context.TaskRefused(
             f"`commands:` names {', '.join(sorted(wanted))}, which is no command under `cd: deploy:` or "
@@ -339,7 +339,7 @@ def _composes(packed: Mapping[str, Any]) -> list[str]:
 
 def _roles(packed: Mapping[str, Any], hidden: list[str]) -> dict[str, str]:
     """Every name the library reads with its role; `hidden` says which ones of the packed commands are secret."""
-    passed = launcherenv.declared(packed, derive=lambda task: ())
+    passed = launcherenv.declared(packed, derive=lambda command: ())
     kernels = lib.roles(packed)
     wrong = sorted(name for name in hidden if name not in passed or name in kernels)
     if wrong:
@@ -357,7 +357,7 @@ def _described(packed: Mapping[str, Any], sentences: list[str], known: Mapping[s
         raise context.TaskRefused(f"`describe:` has {', '.join(strangers)}, and nothing that is packed reads it")
     declared = {name for env in environments.parse_data(packed).environments.values()
                 for name in (*env.required, *env.optional)}
-    declared |= set(launcherenv.declared(packed, derive=lambda task: ()))
+    declared |= set(launcherenv.declared(packed, derive=lambda command: ()))
     bare = sorted(name for name in declared if not given.get(name))
     if bare:
         raise context.TaskRefused(
