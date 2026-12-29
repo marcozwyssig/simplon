@@ -86,8 +86,8 @@ from simplon.manifest import artifactsection, context, outputs
 from simplon.manifest.context import TaskRefused
 from simplon.manifest import results as results_mod
 from simplon.model import artifactschema
-from simplon.adapters import askagain, docker, githubpackages
-from simplon.kernel import log, secrets
+from simplon.adapters import askagain, docker, githubpackages, wholelimit
+from simplon.kernel import limits, log, secrets
 from simplon.kernel.run import stream
 from simplon.tasks import buildcopy
 # The container line is imported and not copied, deliberately: `docker_argv` was a copy until si#670 and differed
@@ -124,6 +124,14 @@ UNKNOWN = "unknown"
 
 #: How long the read-back waits on one HTTP request. A verification that hangs is a release that hangs.
 TIMEOUT = 30.0
+
+#: The seconds one reading of the registry has until its answer begins, and what is added to the time of the answer's own bytes
+#: (si#1446). `limits.upload`'s own start.
+READ_START = 120.0
+
+#: The size a reading is given time for where the answer names none, in bytes: about an hour. Chosen: several times the largest file known
+#: to be released with this kernel (54 MB), at the slowest line. The registries name the size, so it is the exception.
+UNNAMED = 250_000_000
 
 #: How long `upload` waits before each further attempt at a file whose PUT got no answer (si#1355), in seconds: as
 #: many attempts more as there are entries. firn's release lost one connection in 215 files.
@@ -420,16 +428,27 @@ def _get(url: str, token: str) -> askagain.Answer:
     THE TOKEN GOES TO THE REGISTRY AND NO FURTHER (si#1284). GitHub answers a stored file with a 302 to a signed URL
     on another host (measured 2026-12-22, `github-registry-files.githubusercontent.com`), and urllib repeats an
     ordinary header there. That URL needs no token (measured), so the header is an unredirected one.
+
+    IT ENDS AS A WHOLE (si#1446), `READ_START` seconds for the answer to begin and then the time its size gets: against a registry
+    whose answer trickles, a read-back held an upload that had a limit itself.
     """
     request = urllib.request.Request(url, method="GET")
     request.add_unredirected_header("Authorization", f"Bearer {token}")
-    try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as answer:
-            return askagain.Answer(int(answer.status), answer.read())
-    except urllib.error.HTTPError as refused:
-        return askagain.Answer(int(refused.code), retry_after=askagain.retry_after(refused.headers))
-    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
-        return askagain.Answer(0)
+    began = time.monotonic()
+    with wholelimit.End(READ_START) as end:
+        try:
+            with wholelimit.opener(end).open(request, timeout=TIMEOUT) as answer:
+                named = answer.headers.get("Content-Length") or ""
+                end.allow(limits.upload(int(named) if named.isdecimal() else UNNAMED, READ_START))
+                got = askagain.Answer(int(answer.status), answer.read())
+            if not end.over:        # without a named length the end of the connection looks like the end of the file
+                return got
+        except urllib.error.HTTPError as refused:
+            return askagain.Answer(int(refused.code), retry_after=askagain.retry_after(refused.headers))
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as lost:
+            if not end.over:
+                return askagain.unanswered(lost) or askagain.Answer(0, said=f"no answer: {getattr(lost, 'reason', lost)}", stands=True)
+    return askagain.Answer(0, said=f"no whole answer: not finished within {time.monotonic() - began:.0f} s")
 
 
 def published(registry: str, group: str, module: str, token: str) -> list[str]:
@@ -497,17 +516,18 @@ def unstaged(staging: Path, group: str, modules: Sequence[str], version: str,
 
 
 def _put(url: str, data: bytes, token: str) -> int:
-    """The HTTP status of one PUT, or 0 when it could not be made - `_get`'s three-way shape."""
+    """The HTTP status of one PUT, or 0 when it could not be made or did not end within its size's limit (si#1446)."""
     request = urllib.request.Request(url, data=data, method="PUT")
     request.add_header("Authorization", f"Bearer {token}")
     request.add_header("Content-Type", "application/octet-stream")
-    try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as answer:
-            return int(answer.status)
-    except urllib.error.HTTPError as refused:
-        return int(refused.code)
-    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
-        return 0
+    with wholelimit.End(limits.upload(len(data), TIMEOUT)) as end:
+        try:
+            with wholelimit.opener(end).open(request, timeout=TIMEOUT) as answer:
+                return 0 if end.over else int(answer.status)
+        except urllib.error.HTTPError as refused:
+            return int(refused.code)
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
+            return 0
 
 
 def upload(registry: str, bodies: Sequence[tuple[str, bytes]], token: str) -> tuple[int, str]:

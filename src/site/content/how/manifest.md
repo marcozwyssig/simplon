@@ -1734,6 +1734,8 @@ ci:
         produces: { release-assets: firn-assets }
 ```
 
+- **Each upload has a line before and after it, a limit and one more try** (si#1441), here and in `release:asset`: 30 seconds and what the file takes at
+  64 KB/s. What the release holds then decides: a complete file with the right sha256 is done, and a half or foreign one is deleted and sent again.
 - **`asset_name` is required only by `release:github-attach`.** `build:fetch`, `build:image-file` and
   `test:file` ignore it, so an existing entry is unchanged. A file bound to `attach` without one is
   refused, because the path's basename carries no tag.

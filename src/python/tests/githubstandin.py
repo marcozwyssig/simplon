@@ -62,6 +62,11 @@ A create of a PUBLISHED release for a tag a published release already carries is
 `state["rival"]`, when True, makes "another matrix cell" create the published release for the tag just
 before the next create is handled, so that create loses the race.
 `state["upload_delay"]` is how many seconds an upload waits, after its body arrived, before it answers (si#685).
+`state["uploads"]` is what the server does with each upload in turn, then as always (si#1441): "head" and "body" trickle an
+answer that never ends, "silent" gives none, "stop" stops reading the file, "cut" closes in the middle of it, "late" stores the
+file and gives no answer, "half" answers 502 and leaves the empty asset with the state `starter` that GitHub's documentation names,
+"after" gives no answer and stores the file only when the next upload has begun, a number is that status, and a url a 301 to it.
+`state["uploads_at"]` is the base of `upload_url` where it is another host than the API's, as on github.com.
 `state["fail"]` forces a status for a `(method, path prefix)`; `state["keep_draft"]` makes a PATCH answer
 200 while leaving `draft` as it was (a proxy, a race); `state["force_public"]` makes a PATCH answer with the release public whatever was asked;
 `state["secrets"]` lists the names of the repository's Actions secrets (si#1251; never values);
@@ -90,7 +95,8 @@ def state(**overrides: Any) -> dict:
                              "auth": [], "keep_draft": False,
                              "files": {}, "branches": {"main"}, "commits": {}, "race": None,
                              "corrupt_readback": False, "fail_readback": None, "large": set(), "assets": [], "asset_bytes": {}, "asset_digest": "real",
-                             "check_runs": [], "pulls": [], "dispatched": [], "packages": {}, "rival": False, "upload_delay": 0.0}
+                             "check_runs": [], "pulls": [], "dispatched": [], "packages": {}, "rival": False, "upload_delay": 0.0,
+                             "uploads": [], "uploads_at": "", "pending": None}
     fresh.update(overrides)
     return fresh
 
@@ -122,7 +128,7 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
             self.wfile.write(raw)
 
         def _base(self) -> str:
-            return f"http://127.0.0.1:{self.server.server_address[1]}"
+            return f"http://{self.headers['Host']}"
 
         def _dressed(self, rel: dict) -> dict:
             base = self._base()
@@ -130,7 +136,7 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
             # the release's own url, which is a request the real API never needs
             return {"prerelease": False, **rel, "url": f"{base}/repos/{REPO}/releases/{rel['id']}",
                     # A draft's page is not under its tag, as on GitHub: `releases/tag/untagged-<hash>`.
-                    "upload_url": f"{base}/uploads/repos/{REPO}/releases/{rel['id']}/assets{{?name,label}}",
+                    "upload_url": f"{shared['uploads_at'] or base}/uploads/repos/{REPO}/releases/{rel['id']}/assets{{?name,label}}",
                     "html_url": f"https://github.example/{REPO}/releases/tag/"
                                 + (f"untagged-{rel['id']}" if rel["draft"] else rel["tag_name"])}
 
@@ -138,6 +144,12 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
             split = urlsplit(self.path)
             path = split.path
             length = int(self.headers.get("Content-Length") or 0)
+            does = shared["uploads"].pop(0) if path.startswith("/uploads/") and shared["uploads"] else ""
+            if does in ("stop", "cut"):
+                shared["requests"].append((method, path, self.rfile.read(length // 2)))
+                shared["auth"].append(self.headers.get("Authorization"))
+                self._no_answer(does)
+                return
             raw = self.rfile.read(length) if length else b""
             uploading = method == "POST" and split.path.startswith(f"/uploads/repos/{REPO}/releases/")
             body = raw if uploading else (json.loads(raw or b"null") if length else None)
@@ -148,7 +160,28 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
                     self._send(status, {"message": f"forced {status}"})
                     return
             if uploading:
-                self._upload(split.path, parse_qs(split.query), raw)
+                if shared["pending"] is not None:
+                    self._store(*shared["pending"])
+                    shared["pending"] = None
+                target = (int(path.split("/")[-2]), parse_qs(split.query).get("name", [""])[0], raw)
+                if isinstance(does, str) and does.startswith("http"):
+                    self.send_response(301)
+                    self.send_header("Location", does)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                elif isinstance(does, int):
+                    self._send(does, {"message": f"scripted {does}"})
+                elif does == "half":
+                    self._store(target[0], target[1], b"", state="starter")
+                    self._send(502, {"message": "Bad Gateway"})
+                elif does:
+                    if does == "late":
+                        self._store(*target)
+                    if does == "after":
+                        shared["pending"] = target
+                    self._no_answer(does)
+                else:
+                    self._upload(split.path, parse_qs(split.query), raw)
                 return
             if method == "GET" and path.startswith("/users/") and "/packages/container/" in path:
                 owner, _, name = path[len("/users/"):].partition("/packages/container/")
@@ -340,6 +373,38 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
             made["url"] = f"{self._base()}/repos/{REPO}/releases/assets/{stored['id']}"
             return made
 
+        def _no_answer(self, does: str) -> None:
+            """Until the client goes: nothing, or an answer that trickles. "cut" goes first."""
+            self.close_connection = True
+            began = time.monotonic()
+            try:
+                if does in ("head", "body"):
+                    self.wfile.write(b"HTTP/1.1 201 Created\r\n" + (b"Content-Length: 9999\r\n\r\n" if does == "body" else b"X-More: "))
+                    while time.monotonic() - began < 30:
+                        self.wfile.write(b" ")
+                        time.sleep(0.1)
+                elif does == "stop":
+                    while time.monotonic() - began < 30 and shared.get("held", True):
+                        time.sleep(0.1)
+                elif does != "cut":
+                    self.connection.settimeout(30)
+                    self.connection.recv(1)
+            except OSError:
+                pass
+
+        def _store(self, rid: int, name: str, content: bytes, state: str = "uploaded") -> dict:
+            aid = max([a["id"] for a in shared["assets"]], default=100) + 1
+            made: dict[str, Any] = {"id": aid, "release_id": rid, "name": name, "size": len(content),
+                                    "state": state, "content_type": self.headers.get("Content-Type", ""),
+                                    "browser_download_url": f"https://github.example/{REPO}/releases/download/x/{name}"}
+            if shared["asset_digest"] == "real" and state == "uploaded":
+                made["digest"] = "sha256:" + hashlib.sha256(content).hexdigest()
+            elif shared["asset_digest"] == "wrong":
+                made["digest"] = "sha256:" + hashlib.sha256(content + b"other").hexdigest()
+            shared["assets"].append(made)
+            shared["asset_bytes"][aid] = content
+            return made
+
         def _upload(self, path: str, query: dict, content: bytes) -> None:
             if shared["upload_delay"]:
                 time.sleep(shared["upload_delay"])   # GitHub taking its time to answer after the body arrived
@@ -352,17 +417,7 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
                 self._send(422, {"message": "Validation Failed", "errors": [
                     {"resource": "ReleaseAsset", "code": "already_exists", "field": "name"}]})
                 return
-            aid = max([a["id"] for a in shared["assets"]], default=100) + 1
-            made: dict[str, Any] = {"id": aid, "release_id": rid, "name": name, "size": len(content),
-                                    "state": "uploaded", "content_type": self.headers.get("Content-Type", ""),
-                                    "browser_download_url": f"https://github.example/{REPO}/releases/download/x/{name}"}
-            if shared["asset_digest"] == "real":
-                made["digest"] = "sha256:" + hashlib.sha256(content).hexdigest()
-            elif shared["asset_digest"] == "wrong":
-                made["digest"] = "sha256:" + hashlib.sha256(content + b"other").hexdigest()
-            shared["assets"].append(made)
-            shared["asset_bytes"][aid] = content
-            self._send(201, self._asset(made))
+            self._send(201, self._asset(self._store(rid, name, content)))
 
         def _files_at(self, ref: str) -> dict[str, bytes] | None:
             if ref in shared["branches"]:

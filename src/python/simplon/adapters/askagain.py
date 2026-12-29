@@ -13,6 +13,7 @@ ONLY FOR READING. An upload without an answer may have arrived, which is a quest
 from __future__ import annotations
 
 import http.client
+import re
 import time
 import urllib.error
 from collections.abc import Callable
@@ -47,6 +48,8 @@ class Answer(NamedTuple):
     said: str = ""
     #: The time was not lost, because what arrived is kept and the next attempt goes on from there.
     kept: bool = False
+    #: Without a status, and asking again changes nothing: a proxy's refusal, which is not the server's 403 (si#1446).
+    stands: bool = False
 
 
 class Asked(NamedTuple):
@@ -61,6 +64,20 @@ def retry_after(headers: "Message | None") -> float:
     """The seconds a `Retry-After` names. 0 for none, and for one that is a date, which `PAUSES` answers well enough."""
     named = (headers.get("Retry-After") or "").strip() if headers is not None else ""
     return float(named) if named.isdecimal() else 0.0
+
+
+def unanswered(failure: BaseException, kept: bool = False) -> "Answer | None":
+    """What an error of urllib's is to `Patience.ask`, or None for one that asking again does not change."""
+    if isinstance(failure, urllib.error.HTTPError):
+        return Answer(failure.code, retry_after=retry_after(failure.headers)) if failure.code in AGAIN else None
+    reason = failure.reason if isinstance(failure, urllib.error.URLError) else failure
+    # A str is urllib's own word on the url ("no host given"). A certificate that is not trusted is a ValueError, too.
+    if isinstance(reason, (str, ValueError, http.client.InvalidURL)):
+        return None
+    refused = re.match(r"Tunnel connection failed: (\d+)", str(reason))    # a proxy's answer, which http.client raises as an OSError
+    if refused:
+        return Answer(int(refused[1])) if int(refused[1]) in AGAIN else None
+    return Answer(0, kept=kept)
 
 
 class Patience:
@@ -80,7 +97,7 @@ class Patience:
             got = question()
             said = got.said or (f"HTTP {got.status}" if got.status else "no answer")
             self.tried = ""
-            if got.status and got.status not in AGAIN:
+            if got.stands or got.status and got.status not in AGAIN:
                 break
             if not got.kept:
                 self._lost += time.monotonic() - asked_at
@@ -103,12 +120,9 @@ class Patience:
             try:
                 ended.append(question())
                 return Answer(200)
-            except urllib.error.HTTPError as refused:
-                failed.append(refused)
-                return Answer(refused.code, retry_after=retry_after(refused.headers))
-            except (http.client.HTTPException, OSError) as lost:        # URLError and a time limit are OSError
+            except (http.client.HTTPException, OSError) as lost:        # URLError, HTTPError and a time limit are OSError
                 failed.append(lost)
-                return Answer(0)
+                return unanswered(lost) or Answer(200)      # one that stands, raised below
 
         self.ask(what, once)
         if failed:

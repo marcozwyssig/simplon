@@ -11,6 +11,7 @@ import http.server
 import json
 import threading
 import types
+import urllib.request
 
 import pytest
 
@@ -285,3 +286,63 @@ def test_an_address_open_vsx_may_not_have_is_not_asked_again(server, registry, a
     # assert
     assert found.state is openvsx.State.UNKNOWN and "needs https" in found.reason
     assert len(server.asked) == asked and server.slept == []
+
+
+@pytest.fixture
+def proxy(monkeypatch):
+    """A real proxy that answers every CONNECT with `status`, and `seen`, what it was asked for."""
+    state = types.SimpleNamespace(status=407, seen=[])
+
+    class Proxy(http.server.BaseHTTPRequestHandler):
+        def do_CONNECT(self):  # noqa: N802
+            state.seen.append(self.path)
+            self.send_error(state.status)
+
+        def log_message(self, *_):
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+    threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+    monkeypatch.setenv("https_proxy", f"http://127.0.0.1:{httpd.server_port}")
+    monkeypatch.setenv("no_proxy", "")
+    monkeypatch.setattr(urllib.request, "_opener", None)        # the one an earlier test left holds that test's proxies
+    yield state
+    httpd.shutdown()
+    httpd.server_close()
+
+
+@pytest.mark.parametrize("status, asked", [(403, 1), (407, 1), (503, 4)])
+def test_a_proxy_that_refuses_has_answered(server, proxy, status, asked):
+    """si#1441: `http.client` raises a proxy's answer as an `OSError`, which was taken for no answer."""
+    # arrange
+    proxy.status = status
+
+    # act
+    with pytest.raises(pypi.PyPIError, match=f"Tunnel connection failed: {status}"):
+        pypi.files("demo", "1.0", index="https://pypi.example.invalid")
+
+    # assert
+    assert len(proxy.seen) == asked and len(server.slept) == asked - 1
+
+
+@pytest.mark.parametrize("status", [403, 407])
+def test_a_proxys_refusal_of_a_maven_registry_is_said_once_and_is_not_the_registrys(server, proxy, monkeypatch, status):
+    """si#1446. A registry's own 403 means "this token may not read", after which a release goes on: a proxy's must not."""
+    # arrange
+    proxy.status = status
+    monkeypatch.setattr(maven, "repository_url", lambda registry, checked=False: "https://maven.example.invalid/o/r")
+
+    # act
+    there = maven.held("r", FILES, "t")
+
+    # assert
+    assert len(proxy.seen) == 1 and server.slept == [] and not there.may_not_read
+    assert f"Tunnel connection failed: {status}" in there.unread
+
+
+def test_a_proxys_refusal_of_a_nuget_feed_is_no_answer_with_its_reason(server, proxy):
+    # act
+    state, said = nuget.on_feed("nuget.pkg.github.com/o", nuget.Package("p.nupkg", b"", {}, "P", (), False, ""), "1.0", "t", askagain.Patience())
+
+    # assert
+    assert state == nuget.UNKNOWN and "Tunnel connection failed: 407" in said and len(proxy.seen) == 1

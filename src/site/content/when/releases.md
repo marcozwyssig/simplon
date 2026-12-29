@@ -23,6 +23,28 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.99.0
+
+This is M5.1.
+
+**What a product has to do:** nothing.
+
+**What a product can use now:**
+
+- **An upload to a GitHub release ends, and says which file it is** (si#1441). `release:github-attach` and `release:asset` write a line before and after each
+  file, with its name, size and seconds. Each upload has a limit as a whole: 30 seconds and what the file takes at 64 KB/s, so 14 minutes for 54 MB. After it, or
+  after a lost connection, simplon looks at what the release holds: a complete file with the right sha256 is done, a half or foreign one is
+  deleted and sent once more. One that GitHub names no sha256 for is looked at again, and then the step is red with nothing deleted. A refusal (401, 403, 404) ends it at once. Until now GitHub's upload host had no time limit at all, and one release job stood for four hours
+  without a word.
+- **The other uploads end too, but for one** (si#1446): Maven, NuGet, Open VSX, `oras push`, the copy of an image archive and `docker push`. Each has a limit as a whole that grows with the
+  size, two minutes and the bytes at 64 KB/s (Maven 30 seconds a file, and the bytes): 500 MB get over two hours. The one exception is an image for several platforms, which `docker buildx bake` builds and pushes in one
+  command: it has no limit yet (si#1448). Past its limit a step is red and names what was on its way. Only Maven
+  sends a file again by itself, as before, and only after asking whether it is there; elsewhere run the step again. Nothing is overwritten that was not before. Reading a file back
+  from Maven or NuGet ends as well, two minutes and the time of the size the registry names.
+
+**Also in this release:** the kernel pins its own 0.98.0 image (#1445), and a proxy that refuses is no longer asked four times, by a download (si#1444) or when
+PyPI or Open VSX (si#1441), Maven or NuGet (si#1446) is read.
+
 ## 0.98.0
 
 This is M4.7.

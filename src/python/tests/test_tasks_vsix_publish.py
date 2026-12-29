@@ -558,3 +558,18 @@ def test_a_clean_checkout_whose_eol_attributes_rewrite_an_npm_input_is_refused_b
     assert "src/ext/package-lock.json's committed bytes differ from the working file" in said
     assert "eol or filter attributes rewrite npm's inputs is not supported for publishing" in said
     assert lines == []
+
+
+def test_only_the_publish_has_a_limit_and_it_grows_with_the_package(product, monkeypatch):
+    # arrange
+    seen: dict = {}
+    _recorder(monkeypatch, product.root)
+    known = vsix.docker.run_container
+    monkeypatch.setattr(vsix.docker, "run_container", lambda line, name, **kw: (
+        seen.update({"publish" if "publish" in line else "ci": kw.get("timeout")}), known(line, name, **kw))[1])
+
+    # act
+    _publish()
+
+    # assert
+    assert seen["ci"] is None and seen["publish"] > 120

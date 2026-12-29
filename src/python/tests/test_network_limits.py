@@ -15,15 +15,17 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from urllib.parse import urlsplit
 
 import pytest
 
+import selfsigned
 from conftest import ROOT
 from simplon.adapters import githubpackages
 from simplon.kernel import limits
 from simplon.kernel import run as run_module
-from simplon.tasks import gitops
+from simplon.tasks import gitops, maven, nuget
 
 
 def test_a_timed_out_run_names_the_tool_the_operation_and_the_limit():
@@ -209,6 +211,8 @@ EXEMPT = {
         "interactive: gh opens a browser and waits for a person's one-time code",
     ("adapters/modelstart.py", "docker pull --quiet"):
         "limits.FIRN_PULL: one known image of 41 MB, pulled before a command a person waits for (si#1333)",
+    ("adapters/githubpackages.py", "oras push"):
+        "limits.upload: an upload's limit is its size's (si#1446)",
 }
 
 
@@ -337,3 +341,154 @@ def test_init_submodules_against_a_silent_remote_times_out(tmp_path, monkeypatch
     assert got == [1]
     assert seen[-1].timed_out
     assert "`git submodule update` gave no answer within 1 s" in seen[-1].err
+
+
+# --- an upload by a tool (si#1446) --------------------------------------------------------------------------
+
+#: Says a word every 0.05 s and never ends, as a tool whose registry trickles; so does what it started.
+_TRICKLES = "(while :; do echo child; sleep 0.05; done) & while :; do echo on; sleep 0.05; done"
+
+
+def _gone(group: int) -> bool:
+    """Whether the process group ends within 5 s: a killed one stays listed until init has collected it."""
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
+        try:
+            os.killpg(group, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_an_uploads_limit_grows_with_its_size():
+    assert limits.upload(0) == 120 and limits.upload(500_000_000) - limits.upload(0) == pytest.approx(500_000_000 / limits.SLOWEST_UPLOAD)
+    assert limits.upload(500_000_000) > 2 * 3600
+
+
+@pytest.mark.parametrize("start", [
+    lambda argv: run_module.stream(argv, timeout=1.0),
+    lambda argv: run_module.run_stream(argv, lambda line: None, timeout=1.0),
+], ids=["stream", "run_stream"])
+def test_a_streamed_command_past_its_limit_is_stopped_with_its_whole_group(start, monkeypatch, capfd, tmp_path):
+    # arrange: no terminal, as in CI, so the child has a group of its own
+    monkeypatch.setattr(run_module, "_own_group", lambda terminal: True)
+    mark = tmp_path / "pids"
+    ended: list = []
+
+    # act: in a thread, because without the limit it never ends
+    working = threading.Thread(target=lambda: ended.append(start(["sh", "-c", f"echo $$ > {mark}; {_TRICKLES}"])), daemon=True)
+    working.start()
+    working.join(12)
+
+    # assert: the group is gone, the one started in the background too
+    assert ended and ended[0] != 0
+    assert _gone(int(mark.read_text()))
+    assert "within 1 s and was stopped" in capfd.readouterr().err
+
+
+def test_an_oras_push_gets_the_limit_of_its_size_and_a_stopped_one_says_what_to_do(monkeypatch, tmp_path):
+    # arrange
+    (tmp_path / "f").write_bytes(bytes(1_000_000))
+    given: list = []
+    monkeypatch.setattr(githubpackages, "require_oras", lambda: None)
+    ended = [run_module.Result(rc=-9, out="", err="", timed_out=True)] * 2
+    monkeypatch.setattr(run_module, "run", lambda argv, **kwargs: given.append((kwargs["timeout"], kwargs["capture"])) or ended.pop())
+
+    # act
+    for push in (lambda: githubpackages.push("r/o:1", str(tmp_path / "f"), "t"), lambda: githubpackages.push_files("r/o:1", tmp_path, "t")):
+        with pytest.raises(githubpackages.PackageError, match="oras push r/o:1 was stopped.*Run it again") as stopped:
+            push()
+        assert "write:packages" not in str(stopped.value)
+
+    # assert
+    assert given == [(limits.upload(1_000_000), False)] * 2
+
+
+def test_an_oras_push_that_a_signal_ended_before_its_limit_is_a_failure_and_not_a_stop(monkeypatch, tmp_path):
+    # arrange: the kernel's out-of-memory kill, for one
+    (tmp_path / "f").write_bytes(b"f")
+    monkeypatch.setattr(githubpackages, "require_oras", lambda: None)
+    monkeypatch.setattr(run_module, "run", lambda argv, **kwargs: run_module.Result(rc=-9, out="", err=""))
+
+    # act, assert
+    with pytest.raises(githubpackages.PackageError, match=r"oras push r/o:1 failed \(rc=-9\)"):
+        githubpackages.push("r/o:1", str(tmp_path / "f"), "t")
+
+
+def test_a_command_that_ended_in_time_is_not_stopped_because_its_reader_is_slow(capfd):
+    # arrange: ends within the limit with 40 lines, one read each, which take longer to show than the limit and the grace after it
+    seen: list = []
+
+    def slow(line: str) -> None:
+        time.sleep(0.2)
+        seen.append(line)
+
+    # act
+    rc = run_module.run_stream(["sh", "-c", "for n in $(seq 40); do echo $n; sleep 0.01; done"], slow, timeout=1.0)
+
+    # assert: all of it is shown, and nothing says it was stopped
+    said = "".join(capfd.readouterr())
+    assert rc == 0 and seen == [str(n) for n in range(1, 41)] and "stopped" not in said and "had ended" not in said
+
+
+def test_what_a_command_left_running_on_its_output_ends_at_the_limit_and_the_command_keeps_its_own_word(monkeypatch, capfd, tmp_path):
+    # arrange: the command ends at once with 0, and what it started holds the output
+    monkeypatch.setattr(run_module, "_own_group", lambda terminal: True)
+    monkeypatch.setattr(run_module, "_UNWIND_GRACE", 0.5)
+    mark = tmp_path / "pid"
+    began = time.monotonic()
+
+    # act
+    rc = run_module.run_stream(["sh", "-c", f"echo $$ > {mark}; sleep 30 & exit 0"], lambda line: None, timeout=1.0)
+
+    # assert
+    said = " ".join("".join(capfd.readouterr()).split())
+    assert rc == 0 and time.monotonic() - began < 6 and _gone(int(mark.read_text()))
+    assert "`sh` had ended, and something it started still held its output after 1 s" in said and "was stopped" not in said
+
+
+@pytest.mark.parametrize("ends, rc", [("exit 0", 0), ("exit 3", 3)])
+def test_a_command_that_ended_as_its_limit_ran_out_keeps_its_own_word(monkeypatch, capfd, ends, rc):
+    # arrange: the wait gives up in the moment the command ends
+    def late(proc, input_text, timeout):
+        proc.wait()
+        raise subprocess.TimeoutExpired(proc.args, timeout)
+    monkeypatch.setattr(run_module, "_communicate", late)
+
+    # act, assert
+    assert run_module.stream(["sh", "-c", ends], timeout=1.0) == rc
+    assert "stopped" not in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("start", [
+    lambda argv: run_module.stream(argv, timeout=0.5),
+    lambda argv: run_module.run_stream(argv, lambda line: None, timeout=0.5),
+], ids=["stream", "run_stream"])
+def test_a_command_that_was_stopped_never_returns_0(start, monkeypatch, capfd):
+    # arrange: it ends with 0 between the look and the kill
+    monkeypatch.setattr(run_module, "_kill", lambda proc, group, job: proc.wait())
+
+    # act, assert
+    assert start(["sh", "-c", "sleep 1.5"]) != 0
+    assert "was stopped" in capfd.readouterr().err
+
+
+# --- the connections the kernel opens itself check the certificate (si#1446) ----------------------------------
+
+
+@pytest.mark.parametrize("send", [
+    lambda url: maven._put(url, b"jar", "t"),
+    lambda url: nuget._put_package(url, b"package", "u", "t")[0],
+], ids=["maven", "nuget"])
+def test_a_registry_with_a_certificate_nobody_vouches_for_gets_nothing(tmp_path, monkeypatch, send):
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    with selfsigned.serve(tmp_path, 201, b"") as (port, certificate, seen):
+        # act
+        refused = send(f"https://localhost:{port}/x")
+        untrusted = list(seen)
+        monkeypatch.setenv("SSL_CERT_FILE", certificate)
+        taken = send(f"https://localhost:{port}/x")
+
+    # assert: the same server gets it once its certificate is trusted, so it was the check
+    assert (refused, untrusted) == (0, []) and taken == 201 and len(seen) == 1

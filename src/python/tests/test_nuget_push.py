@@ -78,6 +78,15 @@ class _Feed(BaseHTTPRequestHandler):
             return state["over"].wait(30)
         if state["does"] == "silent":
             return state["over"].wait(30)
+        if state["does"] in ("head", "body"):      # takes the package, and its answer trickles for ever
+            state["held"] = self._package(self._body())
+            self.wfile.write(b"HTTP/1.1 201 Created\r\n" + (b"X-More: " if state["does"] == "head" else b"Content-Length: 9999\r\n\r\n"))
+            try:
+                while not state["over"].wait(0.05):
+                    self.wfile.write(b" ")
+            except OSError:
+                pass
+            return None
         if state["does"] == "close":
             self.close_connection = True
             return self.connection.shutdown(socket.SHUT_RDWR)
@@ -126,7 +135,7 @@ def feed(tmp_path, monkeypatch):
     class Plain(nuget._Upload):
         def connect(self):
             assert (self.host, self.port) == ("nuget.pkg.github.com", 443)
-            self.sock = socket.create_connection(("127.0.0.1", port), self.timeout)
+            self.sock = self._create_connection(("127.0.0.1", port), self.timeout)
             self.reached = True
     monkeypatch.setattr(nuget, "_Upload", Plain)
     monkeypatch.setattr(maven, "_get", lambda url, token: GET(url.replace(HOST, f"http://127.0.0.1:{port}"), token))
@@ -288,6 +297,26 @@ def test_an_upload_past_its_limit_ends_though_the_feed_still_reads(feed, capsys,
 
     assert _push() == 1
     assert "the upload was not finished within 0 s" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("does", ["head", "body"])
+def test_an_answer_that_trickles_ends_red_and_a_run_again_finds_the_package(feed, capsys, monkeypatch, does):
+    """si#1446: every wait is short, so only a limit for the whole meets it."""
+    # arrange
+    monkeypatch.setattr(nuget, "push_limit", lambda size: 1.0)
+    feed["does"] = does
+    done = []
+
+    # act: in a thread, because without the limit it never ends
+    working = threading.Thread(target=lambda: done.append(_push()), daemon=True)
+    working.start()
+    working.join(10)
+
+    # assert: nothing is sent again by itself
+    assert done == [1] and len(feed["puts"]) == 1
+    err = capsys.readouterr().err
+    assert RELATIVE in err and "the upload was not finished within 1 s" in err
+    assert _push() == 0 and len(feed["puts"]) == 1
 
 
 def test_the_limit_grows_with_the_package():

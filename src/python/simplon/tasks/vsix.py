@@ -30,7 +30,7 @@ from typing import Any
 from xml.etree import ElementTree
 
 from simplon.adapters import askagain, checksum, docker, openvsx
-from simplon.kernel import log, secrets
+from simplon.kernel import limits, log, secrets
 from simplon.manifest import artifactsection, context, outputs, vsixregistry
 from simplon.manifest import results as results_mod
 from simplon.manifest.layout import validate_relative_dir
@@ -260,8 +260,8 @@ def node_line(spec: artifactschema.VsixEntry, argv: list[str], where: str, passe
 
 
 def run_node(spec: artifactschema.VsixEntry, argv: list[str], where: str, passes: tuple[str, ...] = (),
-             home: Path | None = None, tree: buildcopy.Tree | None = None) -> int:
-    """Run `argv` in the entry's node container and return its exit code.
+             home: Path | None = None, tree: buildcopy.Tree | None = None, timeout: float | None = None) -> int:
+    """Run `argv` in the entry's node container and return its exit code. Past `timeout` the container is removed, and that is said.
 
     `home` is a directory under the product root the caller made for this line (the publish's fresh one);
     without it the line gets the shared `<output>/home`. The home is created and the tree's ownership checked
@@ -281,7 +281,7 @@ def run_node(spec: artifactschema.VsixEntry, argv: list[str], where: str, passes
     if fault:
         raise ValueError(fault)
     line = node_line(spec, argv, where, passes, name, home=inside, root=tree.root() if tree else None)
-    return docker.run_container(line, name).rc
+    return docker.run_container(line, name, timeout=timeout).rc
 
 
 def pack_argv(version: str, out: str, readme: str) -> list[str]:
@@ -738,7 +738,7 @@ def publish(name: str = "", tag: str = "", dry_run: bool = False) -> int:
         log.info(f"publishing {label} ({digest}) from {reference} to {server}")
         with _token_as_ovsx_pat(registry.token):
             rc = run_node(spec, publish_argv(f"{WORKDIR}/{reference}", "" if registry == OPEN_VSX else url),
-                          PUBLISH_COORDINATE, passes=(TOKEN_VAR,), home=home)
+                          PUBLISH_COORDINATE, passes=(TOKEN_VAR,), home=home, timeout=limits.upload(vsix.stat().st_size))
     except ValueError as refused:
         log.error(f"{refused}; nothing was published")
         return 1
