@@ -231,7 +231,7 @@ Short enough to state, and the half you most need, because everything else is yo
 `kernel.runhost` · `kernel.secrets` · `kernel.steplog` · `test_impls` · `ui.clipboard`
 
 `model.work` and `model.artifactschema` are on the library list (si#473). Every command class firn
-generates — the kernel's, and a product's own from the same template — imports `simplon.model.work.Command`,
+generates (the kernel's, and a product's own from the same template) imports `simplon.model.work.Command`,
 and every class with ports `simplon.model.artifactschema.Port`, so a product's generated code bakes both
 paths in, and both are library now. `artifactschema` is still generated and rewritten whole: its names
 are promised, its text is not. The base class stood in `model.task` until 0.100.0, and
