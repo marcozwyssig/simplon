@@ -35,6 +35,7 @@ sends half of it, then closes. What every resume test finally asserts is the fil
 import datetime
 import errno
 import fcntl
+import itertools
 import os
 import pty
 import re
@@ -1594,3 +1595,63 @@ def test_a_repeat_sends_the_token_to_the_first_host_only(flaky, base, tmp_path, 
 
     # assert
     assert [token for _, token in FLAKED] == [None, None]
+
+
+@pytest.mark.parametrize("status, asked", [(403, 1), (407, 1), (503, 4)])
+def test_a_proxy_that_refuses_has_answered(flaky, tmp_path, monkeypatch, status, asked):
+    # arrange: a real proxy, which answers the CONNECT itself
+    _, slept = flaky
+    seen = []
+
+    class Proxy(BaseHTTPRequestHandler):
+        def do_CONNECT(self):  # noqa: N802
+            seen.append(self.path)
+            self.send_error(status)
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("https_proxy", f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setenv("no_proxy", "")
+
+    # act
+    try:
+        with pytest.raises(fetch.DownloadError, match=f"Tunnel connection failed: {status}"):
+            fetch.download("https://example.invalid/f.bin", tmp_path / "f.bin")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    # assert
+    assert len(seen) == asked and len(slept) == asked - 1
+
+
+def test_a_url_without_a_host_is_not_asked_for_again(flaky, tmp_path):
+    # arrange
+    _, slept = flaky
+
+    # act
+    with pytest.raises(fetch.DownloadError, match="no host given"):
+        fetch.download("https:///f.bin", tmp_path / "f.bin")
+
+    # assert
+    assert slept == []
+
+
+@pytest.mark.parametrize("does", ["drop", "half"])
+def test_the_time_of_an_attempt_that_kept_nothing_is_lost(flaky, tmp_path, monkeypatch, does):
+    # arrange: every look at the clock is a second later, and there is room for the first pause and not for the attempt before it
+    url, slept = flaky
+    FLAKY[:] = [does, 200]
+    clock = itertools.count()
+    monkeypatch.setattr(fetch.askagain, "time", types.SimpleNamespace(sleep=slept.append, monotonic=lambda: float(next(clock))))
+    monkeypatch.setattr(fetch.askagain, "MOST", 5.5)
+
+    # act
+    with pytest.raises(fetch.DownloadError):
+        fetch.download(url, tmp_path / "f.bin")
+
+    # assert
+    assert len(FLAKED) == 1 and slept == []

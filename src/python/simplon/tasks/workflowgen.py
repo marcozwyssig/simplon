@@ -2170,9 +2170,9 @@ restored from the run's cache first, keyed by the sha256 and a short hash of the
 entry must match to be used, so a key that hits is an entry the kernel takes. An entry is
 taken only when it holds exactly the expected files (si#1389); otherwise a warning says so and the file is downloaded.
 A hit is still no verdict: `build:fetch`'s body copies
-the file out and checks its sha256 on the copy before anything uses it, and a cold cache still downloads. Not
-retried: Marco chose the cache over a retry policy (si#1265); a stall on a cold cache is red with the url, the one
-attempt and the time it took."""
+the file out and checks its sha256 on the copy before anything uses it, and a cold cache still downloads. A
+source that gives no answer is asked again up to three times (si#1444); a download that fails is red with the url, how often
+it was asked and the time it took."""
 DIST_CACHE_SAVE_NOTE = """si#1265: the download cache directory saved under its key when the restore above
 missed, whatever the job's verdict: `build:fetch` writes an entry there only after the sha256 matched, so a
 download a later step failed after is still kept. Nothing to save (the fetch failed, or never ran) saves nothing. What

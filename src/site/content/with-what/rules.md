@@ -156,8 +156,8 @@ token is ever sent to.
 
 si#1299 added four diagnoses and two expression rules around a `kind: file` entry's `mirrors:`. The diagnoses: an empty
 list, a mirror written twice, a mirror that is not https and so could never be fetched, and a malformed url, `url:`
-included. The expression rules: `url:` written again as a mirror, which might deliver on the second try and is
-the retry decided against (si#1265); and beside `version_from:` a mirror without `{version}`, which works until the
+included. The expression rules: `url:` written again as a mirror, which would be a retry, and
+the last source is already asked again (si#1444); and beside `version_from:` a mirror without `{version}`, which works until the
 version moves and then delivers the old archive as the new version (the si#493 defect). Both bind the kernel's own
 manifest with the product's.
 

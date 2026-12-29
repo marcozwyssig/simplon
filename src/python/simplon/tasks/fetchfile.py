@@ -213,7 +213,7 @@ def _mirrors(section: Mapping[str, object], name: str, url: str, where: str) -> 
         raise ValueError(f"{where}: `mirrors:` names {', '.join(repeated)} more than once - write each mirror once")
     if url in mirrors:
         raise ValueError(f"{where}: `mirrors:` names the entry's own `url:` again ({url}), which would be a retry, and "
-                         f"a download is not retried (si#1265) - name another source, or delete it")
+                         f"the last source is already asked again (si#1444) - name another source, or delete it")
     # `fetch.download` refuses it anyway, but only on the day `url` is gone, which is when the mirror is needed.
     cleartext = [each for each in mirrors if urlsplit(each).scheme.lower() not in transfer.ALLOWED_SCHEMES]
     if cleartext:

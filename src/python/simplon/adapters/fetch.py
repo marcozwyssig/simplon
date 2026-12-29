@@ -685,8 +685,12 @@ def _unanswered(failure: BaseException, kept: bool) -> "askagain.Answer | None":
         return (askagain.Answer(failure.code, retry_after=askagain.retry_after(failure.headers))
                 if failure.code in askagain.AGAIN else None)
     reason = failure.reason if isinstance(failure, urllib.error.URLError) else failure
-    if isinstance(reason, (ValueError, http.client.InvalidURL)):    # a certificate that is not trusted is a ValueError, too
+    # A str is urllib's own word on the url ("no host given"). A certificate that is not trusted is a ValueError, too.
+    if isinstance(reason, (str, ValueError, http.client.InvalidURL)):
         return None
+    refused = re.match(r"Tunnel connection failed: (\d+)", str(reason))    # a proxy's answer, which http.client raises as an OSError
+    if refused:
+        return askagain.Answer(int(refused[1])) if int(refused[1]) in askagain.AGAIN else None
     return askagain.Answer(0, kept=kept)
 
 
