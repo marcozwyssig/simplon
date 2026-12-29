@@ -385,6 +385,9 @@ class _Recorder(http.server.BaseHTTPRequestHandler):
     stored: dict = {}
     #: How many PUTs from now on are stored and answered with a header that never ends.
     trickles = 0
+    #: How a GET's answer trickles: "head", "body" or not at all; with "body" the length it names, if any.
+    get_trickles = ""
+    names = ""
 
     def do_PUT(self):  # noqa: N802 - the stdlib's spelling
         me = type(self)
@@ -418,7 +421,20 @@ class _Recorder(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802 - the stdlib's spelling
         there = type(self).stored.get(self.path)
+        if type(self).get_trickles:
+            self.close_connection = True
+            began = time.monotonic()
+            try:
+                self.wfile.write(b"HTTP/1.1 200 OK\r\n" + (b"X-More: " if type(self).get_trickles == "head" else (f"Content-Length: {type(self).names}\r\n\r\n" if type(self).names else "\r\n").encode()))
+                while time.monotonic() - began < 30:
+                    self.wfile.write(b" ")
+                    time.sleep(0.05)
+            except OSError:
+                pass
+            return
         self.send_response(404 if there is None else 200)
+        if type(self).names:
+            self.send_header("Content-Length", type(self).names)
         self.end_headers()
         self.wfile.write(there or b"")
 
@@ -431,6 +447,7 @@ def _registry(monkeypatch):
     """A local HTTP server standing in for the registry; `repository_url` is pointed at it."""
     _Recorder.puts, _Recorder.status, _Recorder.stored = [], 201, {}
     _Recorder.silent, _Recorder.stores_silent, _Recorder.garbled, _Recorder.trickles = 0, False, False, 0
+    _Recorder.get_trickles, _Recorder.names = "", ""
     monkeypatch.setattr(maven, "PAUSES", (0.0, 0.0, 0.0))
     server = http.server.HTTPServer(("127.0.0.1", 0), _Recorder)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -470,6 +487,43 @@ def test_an_answer_that_trickles_ends_within_the_files_limit_and_what_is_there_i
     # assert: read back and found, so not sent again
     assert done == [(0, "")] and len(_registry.puts) == 1
     assert "no answer to the upload of g/h/core/1.0/core-1.0.jar" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("trickles, names", [("head", ""), ("body", ""), ("body", "1000")])
+def test_a_reading_that_trickles_ends_as_a_whole_and_is_no_answer(_registry, monkeypatch, trickles, names):
+    """Every wait is short, so only a limit for the whole meets it; without a named length the end of the connection
+    looks like the end of the file, and half a file is never what the registry holds."""
+    # arrange
+    monkeypatch.setattr(maven.limits, "SLOWEST_UPLOAD", 1000)
+    monkeypatch.setattr(maven, "READ_START", 0.5)
+    monkeypatch.setattr(maven, "UNNAMED", 1000)
+    _registry.get_trickles, _registry.names = trickles, names
+    got: list = []
+
+    # act: in a thread, because without the limit it lasts as long as the server likes
+    working = threading.Thread(target=lambda: got.append(maven._get(f"{maven.repository_url('maven.pkg.github.com/o/r')}/x", "t")), daemon=True)
+    working.start()
+    working.join(8)
+
+    # assert
+    assert [(each.status, each.body, each.stands) for each in got] == [(0, b"", False)] and "not finished within" in got[0].said
+
+
+@pytest.mark.parametrize("names, size", [("3", 3), ("", maven.UNNAMED)])
+def test_a_reading_gets_the_time_of_the_size_the_registry_names(_registry, monkeypatch, names, size):
+    # arrange: a big file on a slow line arrives long after the time for the answer's first line
+    monkeypatch.setattr(maven, "READ_START", 0.5)
+    given: list = []
+    known = maven.wholelimit.End.allow
+    monkeypatch.setattr(maven.wholelimit.End, "allow", lambda self, seconds: (given.append(seconds), known(self, seconds))[1])
+    _registry.stored["/o/r/x"] = b"jar"
+    _registry.names = names
+
+    # act
+    got = maven._get(f"{maven.repository_url('maven.pkg.github.com/o/r')}/x", "t")
+
+    # assert: without a name it is the time of a big file
+    assert got.body == b"jar" and given == [maven.limits.upload(size, 0.5)] and maven.limits.upload(maven.UNNAMED) > 3600
 
 
 def test_upload_stops_at_the_first_refused_file_and_names_it(tmp_path, _registry):
@@ -1667,14 +1721,9 @@ def test_the_metadata_the_registry_rewrites_is_not_compared(monkeypatch):
     assert done == maven.Held([], ["g/h/core/1.0/core-1.0.jar"], [], "")
 
 
-def test_an_answer_cut_short_is_no_answer(monkeypatch):
-    # arrange: the headers arrived and the body did not
-    class _Cut:
-        status = 200
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-        def read(self): raise http.client.IncompleteRead(b"half")
-    monkeypatch.setattr(maven.urllib.request, "urlopen", lambda *a, **k: _Cut())
+def test_an_answer_cut_short_is_no_answer(_registry):
+    # arrange: the headers arrived and half of the body
+    _registry.stored["/o/r/x"], _registry.names = b"half", "8"
 
     # act / assert
-    assert maven._get("https://maven.pkg.github.com/o/r/x", "t") == maven.askagain.Answer(0)
+    assert maven._get(f"{maven.repository_url('maven.pkg.github.com/o/r')}/x", "t") == maven.askagain.Answer(0)

@@ -305,12 +305,12 @@ def push_files(reference_: str, directory: Path, artifact_type: str) -> None:
 
 def _oras_push(argv: list[str], reference_: str, cwd: str, size: int) -> None:
     """`oras push` within the limit `size` bytes get (si#1446), once: a run again skips what the registry holds by then."""
-    rc = run.stream(["oras", "push", *argv], cwd=cwd, timeout=limits.upload(size))
-    if rc < 0:      # ended by a signal, `run`'s own at the limit among them, so no refusal of the registry's
-        raise PackageError(f"oras push {reference_} was stopped before it ended (rc={rc}), so whether it arrived is not known. Run it again: "
+    pushed = run.run(["oras", "push", *argv], capture=False, cwd=cwd, timeout=limits.upload(size), terminal=False)
+    if pushed.timed_out:
+        raise PackageError(f"oras push {reference_} was stopped at its time limit, so whether it arrived is not known. Run it again: "
                            f"what the registry holds by then is skipped")
-    if rc != 0:
-        raise PackageError(f"oras push {reference_} failed (rc={rc})\n" + scope_advice())
+    if pushed.rc != 0:
+        raise PackageError(f"oras push {reference_} failed (rc={pushed.rc})\n" + scope_advice())
 
 
 def pull(reference_: str, destination: str) -> None:

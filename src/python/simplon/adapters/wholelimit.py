@@ -36,6 +36,15 @@ class End:
                 watched.close()
             self._watched.clear()
 
+    def allow(self, seconds: float) -> None:
+        """`seconds` from now on instead of what is left: once the size of an answer is known, its time is."""
+        with self._lock:
+            self._timer.cancel()
+            self._timer = threading.Timer(seconds, self._now)
+            self._timer.daemon = True
+            if not self.over:
+                self._timer.start()
+
     def watch(self, sock: socket.socket) -> None:
         """Hold a second handle on the connection: TLS takes the first one over, and a shutdown reaches both."""
         with self._lock:

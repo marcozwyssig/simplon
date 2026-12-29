@@ -605,9 +605,13 @@ def run(argv: list[str], *, check: bool = False, capture: bool = True,
             _say_left_running(argv, held, job)
         except subprocess.TimeoutExpired:
             stops.waiting = False
-            timed_out = True
-            _kill(proc, group, job)             # what `subprocess.run` does with its own timeout
-            out, err, held = _drain_killed(proc)
+            # Without captured output there is nothing left to wait for once the child has ended (si#1446).
+            timed_out = capture or proc.poll() is None
+            if timed_out:
+                _kill(proc, group, job)         # what `subprocess.run` does with its own timeout
+                out, err, held = _drain_killed(proc)
+            else:
+                out = err = ""
         except BaseException:
             stops.waiting = False
             _kill(proc, group, job)
@@ -739,7 +743,8 @@ def stream(argv: list[str], *, cwd: str | None = None, timeout: float | None = N
     (`simplon.manifest.context.current().root`) to reproduce what a Makefile recipe did from the top of the tree.
     Past `timeout` the command is stopped, which is said, and its rc is not 0 (si#1446).
     """
-    return run(argv, capture=False, cwd=cwd, timeout=timeout).rc
+    ended = run(argv, capture=False, cwd=cwd, timeout=timeout)
+    return ended.rc or int(ended.timed_out)     # it can end with 0 between the look and the kill
 
 
 def chain(*commands: list[str], cwd: str | None = None) -> int:
@@ -822,7 +827,9 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
       as `run` does. The loop does not end with the child, because that process may still be writing its last lines.
     - The grace is looked at between calls of `on_line`, so an `on_line` that never returns holds the stop up.
 
-    PAST `timeout` THE CHILD IS KILLED AS `run` DOES IT (si#1446), and that is said; the rc is the killed child's.
+    PAST `timeout` THE CHILD IS KILLED AS `run` DOES IT (si#1446), and that is said; the rc is then never 0. A child that has ended by
+    then keeps its own rc: lines `on_line` has not taken yet are still handed over, and what the child started and left on the output
+    gets `_UNWIND_GRACE` more, is killed where it is in the child's group, and is named.
     """
     secrets.check_argv(argv)      # si#833: a secret crosses by name, never on a command line
     group = _own_group(terminal)
@@ -872,23 +879,31 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
     # used to hide. `errors="replace"` keeps the old contract - output is shown, never raised on.
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     pending = ""
-    abandoned = killed = held = False
+    abandoned = killed = held = overdue = False
     until: float | None = None          # once a stop was handed on: when the child's grace, then the drain, is over
     end = None if timeout is None else time.monotonic() + timeout
 
     def given_up() -> bool:
-        """After a stop: kills the child when its grace is over, and is true once the drain after that is over too. After the
-        limit the same without a grace."""
-        nonlocal until, killed
+        """After a stop: kills the child when its grace is over, and is true once the drain after that is over too. At the
+        limit a running child is killed at once, and one that has ended leaves only what still holds its output."""
+        nonlocal until, killed, overdue
         now = time.monotonic()
-        if end is not None and now >= end and until is None and not stops.received:
-            log.error(f"`{shown(argv)}` was not finished within {timeout:g} s and was stopped")
-            _kill(proc, group, job)
-            killed, until = True, now + _UNWIND_GRACE
-            return False
-        if until is None and not stops.received:
-            return False
-        if until is None:
+        if not stops.received:
+            if end is None or now < end:
+                return False
+            if until is None:
+                until = now + _UNWIND_GRACE
+                if proc.poll() is None:
+                    log.error(f"`{shown(argv)}` was not finished within {timeout:g} s and was stopped")
+                    _kill(proc, group, job)
+                    killed = overdue = True
+                return False
+            if now < until or not thread.is_alive():       # all is read, and only `on_line` is behind
+                return False
+            if not killed:
+                log.warn(f"`{shown(argv)}` had ended, and something it started still held its output after {timeout:g} s, "
+                         f"so that was not waited for any longer")
+        elif until is None:
             until = now + _STOP_GRACE
             _say_stopping(argv)
         if now < until:
@@ -951,11 +966,11 @@ def run_stream(argv: list[str], on_line: Callable[[str], None],
         stops.restore()
         if thread.ident is not None:           # None when it could not be started, which is what is being raised
             thread.join(0 if held else _UNWIND_GRACE)
-        if abandoned or killed or stops.received:
+        if abandoned or overdue or stops.received:
             _say_left_running(argv, thread.is_alive(), job)     # still reading: something holds the pipe
         if not (_CLOSE_WAITS_FOR_A_READER and thread.is_alive()):
             pipe.close()
         if job is not None:
             job.close()
         stops.deliver()                        # here, so that an `on_line` that failed meanwhile does not swallow it
-    return proc.returncode
+    return proc.returncode or int(overdue)     # it can end with 0 between the look and the kill

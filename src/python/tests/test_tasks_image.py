@@ -5107,6 +5107,18 @@ def test_a_tag_the_build_wrote_stands_before_the_derived_version_and_is_red_rath
     assert image.resolve_tag(data, "typed", "v0.1.0-3-gabc") == "typed"
 
 
+@pytest.mark.parametrize("answer", [Result(rc=1, out="", err="no such image"), Result(rc=0, out="<no value>\n", err="")])
+def test_a_push_of_an_image_whose_size_the_daemon_does_not_say_gets_the_time_of_a_large_one(monkeypatch, answer):
+    """si#1446: 0 bytes would give a real push two minutes."""
+    given: list = []
+    monkeypatch.setattr(image, "run", lambda argv, **kwargs: answer)
+    monkeypatch.setattr(image, "stream", lambda argv, **kwargs: given.append(kwargs["timeout"]) or 1)
+
+    image._push(SimpleNamespace(platforms=(), registry="r"), "demo", Path("."), "r/demo:1", {})
+
+    assert given == [image.limits.upload(4_000_000_000)]
+
+
 def test_a_docker_push_and_a_copy_of_an_archive_have_the_limit_of_their_size(monkeypatch):
     """si#1446: neither had one, and a registry whose answer trickles holds them for as long as it likes."""
     # arrange

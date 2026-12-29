@@ -15,7 +15,8 @@ a measured run that needs more is the reason to change them.
 
 AN UPLOAD'S LIMIT IS ITS SIZE'S (si#1446): `upload`, for `oras push`, `oras cp`, `docker push` and `ovsx publish`. They had none, because
 somebody is watching a transfer; in a release nobody is, and measured, a registry whose answer trickles held `oras push` and
-`ovsx publish` for as long as it liked.
+`ovsx publish` for as long as it liked. ONE HAS NONE STILL: `docker buildx bake` of an image for several platforms (si#1448), which
+builds and pushes in one command, so its size is not known before.
 """
 from __future__ import annotations
 
