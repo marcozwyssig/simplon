@@ -1175,7 +1175,7 @@ def test_a_declared_release_job_named_artifacts_is_refused(product):
     # no leaf produces what the release step consumes at all: the load's own rule 2, naming the release step
     ("ship: { command: ship, consumes: { evidence: app-checked } }",
      "ship: { command: ship, consumes: { evidence: app-orphan } }",
-     "command 'support ship' consumes 'app-orphan', and no command produces it"),
+     "task 'support ship' consumes 'app-orphan', and no task produces it"),
 ], ids=["only-producer-not-unattended", "no-producer"])
 def test_a_release_consumed_artifact_nothing_on_the_tag_produces_is_refused_naming_it(old, new, said):
     """si#789 (4a's silent drop): an artifact a release step consumes that no CI candidate and no release step

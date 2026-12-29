@@ -1,5 +1,5 @@
 """simplon - a delivery orchestrator for any software component that follows a CI/CD flow: it
-assembles a component's CLI from one manifest and runs the steps, as a framework of tasks that a
+assembles a component's CLI from one manifest and runs the steps, as a framework of commands that a
 component adopts and extends. It grew up inside netctl, which is still its largest consumer; who else
 installs it is measured and written down in `simplon.cli.surface`.
 

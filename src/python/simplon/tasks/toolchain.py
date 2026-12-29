@@ -445,7 +445,7 @@ def _uv_environment(where: str) -> str:
     a host dev server (`deploy:dev-servers`) uses that same directory. The image's interpreter is not the
     host's, so each uv found the other's environment "linked to non-existent Python interpreter",
     removed it and rebuilt it, on every run (biz-cockpit#393). Pointing the image's uv under the build
-    cache ends that for every product, in every container this task starts; where uv does not run, the
+    cache ends that for every product, in every container this command starts; where uv does not run, the
     variable is inert, and a manifest that sets its own still wins.
 
     WHY ONE PER COMMAND AND NOT ONE PER PRODUCT. Measured with uv 0.13.13: an absolute value is taken as
@@ -555,7 +555,7 @@ def prepare_caches(cfg: Toolchain, product: str, instance: str, where: str,
 
 def prepare_cache_dirs(caches: Sequence[Cache | CacheDir], product: str, instance: str, where: str,
                        cache_root: Path | None = None) -> tuple[dict[str, Path], str]:
-    """`prepare_caches` over a list of caches rather than a Toolchain, for a task that runs a container
+    """`prepare_caches` over a list of caches rather than a Toolchain, for a command that runs a container
     without one: `test:image` (si#866)."""
     base = cache_root or cachedir.root()
     checked: dict[str, Path] = {}
@@ -572,7 +572,7 @@ def prepare_cache_dirs(caches: Sequence[Cache | CacheDir], product: str, instanc
 def cache_argv(caches: Sequence[Cache | CacheDir], product: str, instance: str,
                cache_dirs: Mapping[str, Path] | None = None) -> list[str]:
     """The `-v` arguments for `caches`. PURE. See `docker_argv` for the naming and `cache_dirs`; shared
-    with `test:image` (si#866), so one key names one volume and one directory whichever task mounts it."""
+    with `test:image` (si#866), so one key names one volume and one directory whichever command mounts it."""
     volumes: list[str] = []
     for cache in caches:
         if isinstance(cache, CacheDir):
@@ -693,7 +693,7 @@ def prepare_mounts(cfg: Toolchain, root: Path, where: str) -> str:
 
 def _manifest_path() -> Path:
     """The product's own manifest. A function rather than a constant, so a test can point it at a
-    tmp_path - the same seam `context.current()` gives every other task."""
+    tmp_path - the same seam `context.current()` gives every other command."""
     return context.current().manifest_path
 
 
@@ -758,9 +758,9 @@ def scaffold(language: str, version: str = "") -> int:
         if name in _declared_commands(text, phase):
             kept.append(label)
             continue
-        # A body that names its own catalogue task (si#522) is placed as that task; every other one is a
+        # A body that names its own catalogue command (si#522) is placed as that command; every other one is a
         # `toolchain:run`.
-        # `image: None` is a task that takes no image (si#1061).
+        # `image: None` is a command that takes no image (si#1061).
         pins = {k: v for k, v in {"image": prof.image, **body}.items() if k != yamlwords.RUNS and v is not None}
         by_phase.setdefault(phase, {})[name] = {yamlwords.RUNS: body.get(yamlwords.RUNS, "toolchain:run"),
                                                 **({"with": pins} if pins else {})}

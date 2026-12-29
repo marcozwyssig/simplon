@@ -131,7 +131,7 @@ def variable_roles(document: Mapping[str, object]) -> dict[str, str]:
     """si#1122 (Marco, 2026-12-13): the names `release:open-vsx` reads out of its environment that the manifest
     already declares - each vsix entry's `url_from:` (plain: a URL) and `token_from:` (secret) - each with its role.
     Derived onto the launcher's list and the publish command's keep-list the way si#810 derives `deploy:up`'s
-    (`simplon.tasks.deploy.variable_roles`), so a product does not repeat them under `env: pass:`. Per task, not
+    (`simplon.tasks.deploy.variable_roles`), so a product does not repeat them under `env: pass:`. Per command, not
     per command: every vsix entry that names a server counts, as every Portainer environment counts for a deploy.
     An entry without `open_vsx:` derives nothing: OVSX_PAT stays the command's `env: pass:`, as before."""
     roles: dict[str, str] = {}

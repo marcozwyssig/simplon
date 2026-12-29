@@ -51,7 +51,7 @@ Simplon typeOf NamedSoftwareArc42Document {
       }
       components adapters typeOf ComponentByTemplate {
         componentTemplate = Microkernel.Adapter
-        descriptions = "The tools and platforms a task drives: docker, oras, a registry, a lab, a proxy."
+        descriptions = "The tools and platforms a command drives: docker, oras, a registry, a lab, a proxy."
         depends typeOf AbstractComponentDependency {
           cmp = kernel
         }
@@ -64,7 +64,7 @@ Simplon typeOf NamedSoftwareArc42Document {
       }
       components tasks typeOf ComponentByTemplate {
         componentTemplate = Microkernel.PlugIn
-        descriptions = "The catalogue's task bodies, and the generators they call."
+        descriptions = "The catalogue's command bodies, and the generators they call."
         depends typeOf AbstractComponentDependency {
           cmp = kernel
         }

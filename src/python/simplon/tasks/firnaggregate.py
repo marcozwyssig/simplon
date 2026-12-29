@@ -50,7 +50,7 @@ BINARY = f"{AGGREGATE}/build/firn/firn"
 ARGUMENTS = f"{AGGREGATE}/build/firn/lsp.args"
 #: What the binary was built from, beside it (si#1128): its own sha256 and one digest per file of each project folder.
 SOURCES = f"{AGGREGATE}/build/firn/firn.sources.json"
-#: The task that builds it, and the firn release the aggregate behaviour needs (firn#1460, D4).
+#: The command that builds it, and the firn release the aggregate behaviour needs (firn#1460, D4).
 COMMAND = "build:editor-binary"
 SINCE = (0, 21, 0)
 #: si#1262: the firn release whose `firn projects run --only <project>` builds the named project alone and its
@@ -137,7 +137,7 @@ def refusal(root: Path, found: list[Member], folders: list[str], workspace: bool
     return ""
 
 
-#: The task that writes the aggregate's files, and what is said when no command places it (si#1061).
+#: The command that writes the aggregate's files, and what is said when no task places it (si#1061).
 WRITE_COMMAND = "support:firn-editor"
 NO_WRITER = (f"no command places {WRITE_COMMAND}: add one with `support toolchain firn <version>`, or the line "
              f"`editor: {{ {yamlwords.RUNS}: \"{WRITE_COMMAND}\" }}` under `support: groups: firn: {yamlwords.MEMBERS}:`, and run it")

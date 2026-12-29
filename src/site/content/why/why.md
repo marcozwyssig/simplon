@@ -46,7 +46,7 @@ seen that product before.
 ## Agnostic
 
 The vocabulary names no technology. pytest, Hugo, Docker, Gradle, .NET, clang, Allure, mypy, a package
-registry: every one of them sits behind a **task**, named by a coordinate, and the kernel knows nothing
+registry: every one of them sits behind a **command**, named by a coordinate, and the kernel knows nothing
 about the product it serves.
 
 ```yaml
@@ -59,7 +59,7 @@ Swapping the tool behind `build:site` is a kernel change. It is not a change to 
 
 ## Evolve
 
-A task written once is available to every product that names its coordinate, and a product adds its own
+A command written once is available to every product that names its coordinate, and a product adds its own
 data sections freely. Measured over every manifest this kernel can reach - its own and six in other
 repositories - there are **seventy top-level keys, eleven of them read by a product's own body in
 another repository, and not one read by nobody**.

@@ -88,7 +88,7 @@ def test_a_task_without_ports_binds_nothing_and_says_which_ports_it_has():
                        '      wheel: { command: "build:nuget-config", produces: { nuget: kernel } }\n')
 
     # assert: rule 4, and the direction is part of the port's name
-    assert message == ("command 'build wheel' binds `produces: nuget`, and task 'build:nuget-config' has no "
+    assert message == ("task 'build wheel' binds `produces: nuget`, and command 'build:nuget-config' has no "
                        "output port 'nuget' - its output ports: none")
 
 
@@ -98,7 +98,7 @@ def test_a_port_name_the_task_does_not_have_is_refused_with_the_ones_it_has():
                        '      image: { command: "build:image", produces: { img: kernel } }\n')
 
     # assert
-    assert message == ("command 'build image' binds `produces: img`, and task 'build:image' has no output "
+    assert message == ("task 'build image' binds `produces: img`, and command 'build:image' has no output "
                        "port 'img' - its output ports: archive, image")
 
 
@@ -108,7 +108,7 @@ def test_a_binding_that_is_not_a_mapping_is_refused():
                        '      image: { command: "build:image", produces: [kernel] }\n')
 
     # assert
-    assert message.startswith("command 'build image' declares `produces:` as list, not a mapping. "
+    assert message.startswith("task 'build image' declares `produces:` as list, not a mapping. "
                               "`produces:` binds a port to an artifact")
 
 
@@ -119,7 +119,7 @@ def test_a_binding_to_something_that_is_not_an_artifact_name_is_refused(value):
                        f'      image: {{ command: "build:image", produces: {{ image: {value} }} }}\n')
 
     # assert
-    assert "command 'build image' binds port 'image' to" in message
+    assert "task 'build image' binds port 'image' to" in message
     assert "names an artifact" in message
 
 
@@ -129,7 +129,7 @@ def test_a_list_on_a_port_that_hands_one_name_to_its_parameter_is_refused():
                        '      image: { command: "release:image", consumes: { image: [kernel, local] } }\n')
 
     # assert
-    assert message == ("command 'release image' binds port 'image' to a list, and that port hands ONE "
+    assert message == ("task 'release image' binds port 'image' to a list, and that port hands ONE "
                        "artifact's name to `name` - bind one artifact")
 
 
@@ -139,7 +139,7 @@ def test_a_binding_beside_with_on_the_parameter_it_binds_is_refused():
                        '      image: { command: "build:image", produces: { image: kernel }, with: { name: kernel } }\n')
 
     # assert
-    assert message == ("command 'build image' binds a port and also pins name with `with:`. The binding "
+    assert message == ("task 'build image' binds a port and also pins name with `with:`. The binding "
                        "hands the artifact's name to that parameter - drop it from `with:`")
 
 
@@ -188,7 +188,7 @@ def test_a_port_declaration_the_loader_cannot_read_is_refused(ports, fragment):
     message = _refusal("  build:\n    tasks:\n      pack: { command: pack }\n", tasks=tasks)
 
     # assert
-    assert message.startswith("task 'pack' ")
+    assert message.startswith("command 'pack' ")
     assert fragment in message
 
 
@@ -201,7 +201,7 @@ def test_an_artifact_no_entry_declares_is_refused():
                        '      image: { command: "build:image", produces: { image: ghost } }\n')
 
     # assert
-    assert message == ("command 'build image' binds 'ghost' to port 'image', and `artifacts:` declares no "
+    assert message == ("task 'build image' binds 'ghost' to port 'image', and `artifacts:` declares no "
                        "'ghost' - declare it there with its `kind:`")
 
 
@@ -211,7 +211,7 @@ def test_an_artifact_of_a_kind_the_port_does_not_accept_is_refused():
                        '      image: { command: "build:image", produces: { image: docs } }\n')
 
     # assert
-    assert message == ("command 'build image' binds 'docs', a `directory`, to port 'image', which accepts "
+    assert message == ("task 'build image' binds 'docs', a `directory`, to port 'image', which accepts "
                        "`image` and the kinds that refine it")
 
 
@@ -232,7 +232,7 @@ def test_a_product_port_accepting_a_kind_the_catalogue_lacks_is_refused():
     message = _refusal("  build:\n    tasks:\n      pack: { command: pack }\n", tasks=tasks)
 
     # assert
-    assert message.startswith("command 'build pack': port 'bundle' of task 'pack' accepts 'tarball', which is "
+    assert message.startswith("task 'build pack': port 'bundle' of command 'pack' accepts 'tarball', which is "
                               "no kind the catalogue declares - it declares: artifact")
 
 
@@ -242,8 +242,8 @@ def test_a_consumer_with_no_producer_and_no_registry_is_refused():
                        '      image: { command: "release:image", consumes: { image: local } }\n')
 
     # assert
-    assert message == ("command 'release image' consumes 'local', and no command produces it - produce it "
-                       "with a command, or give it a `registry:` it is fetched from")
+    assert message == ("task 'release image' consumes 'local', and no task produces it - produce it "
+                       "with a task, or give it a `registry:` it is fetched from")
 
 
 def test_a_consumer_of_an_artifact_with_a_registry_needs_no_producer():
@@ -294,12 +294,12 @@ def test_a_plan_that_consumes_before_it_produces_is_refused():
 
 
 def test_an_aggregate_that_consumes_is_refused_not_crashed():
-    # act: an aggregate runs no task, so it has no port to bind (final review, si#344 C.2)
+    # act: an aggregate runs no command, so it has no port to bind (final review, si#344 C.2)
     message = _refusal(BUILD + '      all: { help: "h", depends_on: [image], consumes: { image: local } }\n')
 
     # assert
-    assert message == ("command 'build all' declares `consumes:`, and an aggregate runs no task, so it has no "
-                       "port to bind - bind the port on the command that runs the task")
+    assert message == ("task 'build all' declares `consumes:`, and an aggregate runs no command, so it has no "
+                       "port to bind - bind the port on the task that runs the command")
 
 
 def test_an_aggregate_outside_ci_release_that_produces_is_refused_by_rule_8():
@@ -318,7 +318,7 @@ def test_a_params_entry_on_a_bound_parameter_names_the_binding_not_with():
                        ' params: { name: { help: "x" } } }\n')
 
     # assert
-    assert message == ("command 'build image' binds port 'image', which hands the artifact's name to `name`, "
+    assert message == ("task 'build image' binds port 'image', which hands the artifact's name to `name`, "
                        "and also declares `params:` for name. A bound parameter is off the command line, so "
                        "its presentation renders nowhere - drop the `params:` entry")
 
@@ -345,9 +345,9 @@ def test_two_ports_bound_to_different_artifacts_through_one_param_are_refused():
                        artifacts=ARTIFACTS + "  web: { kind: directory, path: build/web }\n")
 
     # assert
-    assert message == ("command 'build pack' binds port 'site' to 'docs' and port 'bundle' to 'web', and both "
+    assert message == ("task 'build pack' binds port 'site' to 'docs' and port 'bundle' to 'web', and both "
                        "hand their artifact's name to `name` - the body receives one name, so the other "
-                       "binding would be lost; bind them to one artifact, or give the task's ports their own "
+                       "binding would be lost; bind them to one artifact, or give the command's ports their own "
                        "`param:`")
 
 
@@ -438,7 +438,7 @@ def test_an_archive_beside_an_image_without_platforms_is_refused_at_load():
                        artifacts=ARCHIVE)
 
     # assert
-    assert message == ("command 'build image' binds 'local-oci' to port 'archive', and its image 'local' declares "
+    assert message == ("task 'build image' binds 'local-oci' to port 'archive', and its image 'local' declares "
                        "no `platforms:` - a single-platform build makes no index to archive, so `build:image` "
                        "refuses it at run time. Declare the platforms it is built for on `artifacts.local` "
                        "(`platforms: [linux/amd64]`), or drop the `archive:` binding")
@@ -455,7 +455,7 @@ def test_an_archive_read_beside_an_image_without_platforms_is_refused_at_load():
                                                  "  kernel: { kind: image, platforms: [linux/amd64],", 1))
 
     # assert
-    assert message.startswith("command 'release image' binds 'local-oci' to port 'archive', and its image 'local' "
+    assert message.startswith("task 'release image' binds 'local-oci' to port 'archive', and its image 'local' "
                               "declares no `platforms:`")
     assert "so `release:image` refuses it at run time" in message
 
@@ -483,9 +483,9 @@ def test_an_archive_on_a_build_pinned_to_one_platform_is_refused_at_load():
                        artifacts=TWO_PLATFORMS)
 
     # assert: the whole text, pinned against the real message
-    assert message == ("command 'build image' binds 'local-oci' to port 'archive', and its `with:` pins `platform: "
+    assert message == ("task 'build image' binds 'local-oci' to port 'archive', and its `with:` pins `platform: "
                        "linux/amd64` - a build of one platform writes no archive (it says so and exits 0), so the "
-                       "push that reads 'local-oci' would find nothing. Bind the archive on a command that builds "
+                       "push that reads 'local-oci' would find nothing. Bind the archive on a task that builds "
                        "every platform 'local' declares, and narrow ci.yml's build with `ci: { params: { platform: "
                        "linux/amd64 } }` instead of `with:`")
 
@@ -554,7 +554,7 @@ def test_release_notes_written_to_the_releases_page_are_refused_at_load(path):
                     artifacts=f"{_PAGE}artifacts:\n  notes: {{ kind: release-notes, path: '{path}' }}\n")
 
     # assert
-    assert said.startswith(f"command 'release notes' writes the release notes to 'notes', whose `path: {path}` "
+    assert said.startswith(f"task 'release notes' writes the release notes to 'notes', whose `path: {path}` "
                            f"is the page `releases: page:` names")
 
 

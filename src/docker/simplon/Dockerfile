@@ -13,7 +13,7 @@
 # (`simplon.docker.ensure_docker` with DELIVERY_DOCKER_BOOTSTRAP, `simplon.oras.ensure_oras`) and that a
 # baked copy would be the one nobody bumps. The numbers split the two:
 #
-#   * DOCKER. Every task this kernel runs is a `docker run`, so on the container route the CLI is not an
+#   * DOCKER. Every command this kernel runs is a `docker run`, so on the container route the CLI is not an
 #     optional tool but the route's premise. Fetched at runtime it costs 84 MB and 15.0 s on first use
 #     (measured on this box, download.docker.com static bundle) and needs egress from a container whose
 #     selling point is "a machine with bash and docker". It also changed VERDICTS: running simplon's own
@@ -93,7 +93,7 @@ LABEL org.opencontainers.image.title="simplon" \
       org.opencontainers.image.revision="$REVISION"
 
 # git at RUNTIME too, and for three kernel paths rather than for tidiness: the release-notes guard reads
-# the merge range, `release:tag` refuses a commit main does not carry, and this task's own provenance
+# the merge range, `release:tag` refuses a commit main does not carry, and this command's own provenance
 # runs `git describe` over the mounted product tree.
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends ca-certificates curl git \

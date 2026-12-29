@@ -7,7 +7,7 @@ THIS MODULE DECIDES what `.github/workflows/auto-merge.yml` listens to and what 
 The trigger workflows are the CI workflow and every gate's workflow, derived or declared. `workflow_run` names
 them by their `name:`, the script asks for their runs by file, so both are read off the workflows
 `support github workflows` writes (`ci`, `gate_workflows`); a hand-written one is read from its file under the
-product root (Marco, 2026-11-24) by `read_declined`, which the task body hands in. Cadence workflows are no triggers: a nightly run says nothing about a pull
+product root (Marco, 2026-11-24) by `read_declined`, which the command body hands in. Cadence workflows are no triggers: a nightly run says nothing about a pull
 request's commit. The policy's data (the job's condition, the token's scopes) is the firn instance's.
 """
 from __future__ import annotations
@@ -44,7 +44,7 @@ class Trigger(NamedTuple):
 
 
 #: Reads a hand-written trigger workflow's `name:` and `on:` (`read_declined` with the product root), handed in by
-#: the task body that holds the root.
+#: the command body that holds the root.
 Reader = Callable[[workflowgen.Workflow, str], Trigger]
 
 
@@ -61,7 +61,7 @@ def read_declined(workflow: workflowgen.Workflow, role: str, *, root: Path) -> T
     """A hand-written trigger workflow's `name:` and `on:`, read from its file under the product root.
 
     Each refusal is a DIAGNOSIS decided by a file on disk, not by the manifest, so the refusal census does not
-    count it (NOT COUNTED BY RULING, beside `workflowgen._refuse_foreign_files`): the task body hands this in, and
+    count it (NOT COUNTED BY RULING, beside `workflowgen._refuse_foreign_files`): the command body hands this in, and
     the census's walk from `cipipeline.workflows` does not reach it. No file: nothing to listen to. A file that
     resolves outside the root (a symlink; `_check_path` already refuses an absolute or `..` path): not the
     product's. No `name:`: GitHub falls back to the file's path, and whether `workflow_run.workflows` matches that

@@ -1,4 +1,4 @@
-"""The delivery kernel's task catalogue: the coordinate space between the platform and a *ctl product
+"""The delivery kernel's command catalogue: the coordinate space between the platform and a *ctl product
 (netctl#1437).
 
 Today a product's manifest points `impl:` at a kernel MODULE PATH, so moving a body inside the kernel
@@ -58,13 +58,13 @@ class Catalogue(NamedTuple):
         namespace = coordinate.split(":", 1)[0]
         offered = sorted(self.namespace(namespace)) if self._has(namespace) else []
         raise ValueError(
-            f"the catalogue offers no task '{coordinate}'" +
+            f"the catalogue offers no command '{coordinate}'" +
             (f" - namespace '{namespace}' offers: {', '.join(offered)}" if offered else ""))
 
     def namespace(self, name: str) -> dict[str, dict]:
-        """Every task in one namespace, keyed by its bare name. A namespace the catalogue does not have
+        """Every command in one namespace, keyed by its bare name. A namespace the catalogue does not have
         is a ValueError rather than an empty map: a namespace typo would otherwise offer nothing at all
-        and read, at the point of use, as if the platform simply had no such tasks."""
+        and read, at the point of use, as if the platform simply had no such commands."""
         if not self._has(name):
             raise ValueError(f"the catalogue has no namespace '{name}' "
                              f"- it offers: {', '.join(self.namespaces())}")
@@ -135,18 +135,18 @@ def loads(text: str) -> Catalogue:
         # A bare `commit:` has no coordinate space, so two namespaces could not both offer one and a
         # product could not say which it meant.
         if ":" not in str(coordinate) or str(coordinate).count(":") != 1:
-            raise ValueError(f"catalogue task '{coordinate}' is not a '<namespace>:<name>' coordinate")
+            raise ValueError(f"catalogue command '{coordinate}' is not a '<namespace>:<name>' coordinate")
         namespace, name = str(coordinate).split(":", 1)
         if not namespace or not name:
-            raise ValueError(f"catalogue task '{coordinate}' is not a '<namespace>:<name>' coordinate")
+            raise ValueError(f"catalogue command '{coordinate}' is not a '<namespace>:<name>' coordinate")
         # si#400 4c: a coordinate that writes no `impl:` names its generated class (simplon/tasks/<task>.py),
-        # which is every task of the shipped catalogue - `load()` refuses a written one there. A catalogue
+        # which is every command of the shipped catalogue - `load()` refuses a written one there. A catalogue
         # built from text keeps the `impl:` it writes: test catalogues name bodies no model generates.
         derived = dict(spec or {})
         derived.setdefault("impl", work.class_ref(str(coordinate)))
         model = _TaskSpecModel.model_validate(derived)
         if not model.impl:
-            raise ValueError(f"catalogue task '{coordinate}' declares no impl")
+            raise ValueError(f"catalogue command '{coordinate}' declares no impl")
         out[str(coordinate)] = derived
     return Catalogue(commands=out, taxonomy=taxonomy, groups=groups, kinds=kinds)
 
@@ -155,18 +155,18 @@ def load(path: Path | str = DEFAULT_PATH) -> Catalogue:
     """Read the catalogue from disk."""
     text = Path(path).read_text(encoding="utf-8")
     cat = loads(text)
-    # si#400 4c, here and not in loads() for the reason below: in a catalogue FILE each task's body lives in
+    # si#400 4c, here and not in loads() for the reason below: in a catalogue FILE each command's body lives in
     # its generated class, seeded by the model's `body`, and an `impl:` written beside it would be a second
     # source of that body - which one runs?
     data = yamlkeys.load(text)
     declared = (data.get(yamlwords.BODIES) if isinstance(data, dict) else None) or {}   # loads() refused any other shape
     written = sorted(c for c, spec in declared.items() if isinstance(spec, dict) and "impl" in spec)
     if written:
-        raise ValueError(f"catalogue {path}: `impl:` is written on {', '.join(written)}; a task's body lives in "
-                         f"its task class ({work.class_ref(written[0])}, ...), so delete the line")
-    # Here and not in loads(): the hazard is the shipped file (firn leaves it task-less with rc 0 when a
+        raise ValueError(f"catalogue {path}: `impl:` is written on {', '.join(written)}; a command's body lives in "
+                         f"its command class ({work.class_ref(written[0])}, ...), so delete the line")
+    # Here and not in loads(): the hazard is the shipped file (firn leaves it command-less with rc 0 when a
     # region marker goes missing); group-only stubs built through loads() are legitimate test catalogues.
     if not cat.commands:
-        raise ValueError(f"catalogue {path} declares no tasks - a catalogue that offers nothing is a broken "
+        raise ValueError(f"catalogue {path} declares no commands - a catalogue that offers nothing is a broken "
                          "file, not an empty platform")
     return cat

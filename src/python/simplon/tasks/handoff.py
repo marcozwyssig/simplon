@@ -101,12 +101,12 @@ def _verified(spec: "Task") -> set[str]:
 
 
 def _carrier(spec: "Task", artifact: str, path: str, job: str, maker: str, test: str, pinned: str = "") -> str:
-    """The way out a pathless artifact has when `spec`'s task reads a port that verifies against the evidence
+    """The way out a pathless artifact has when `spec`'s command reads a port that verifies against the evidence
     (si#997): the artifact on that port, written beside it by `maker`, the build of `artifact` the evidence's
     producer `test` saw - the last one in `job` before `test` ("" when `job` produces none of the evidence, which
     then comes from a registry: the last in the job, though any build would do). si#1004: the
     hand-off had read the first producer, then the last in the job; neither is the build that was tested. "" for a
-    task with no such port, where running producer and consumer in one job is the only way out. `pinned` is the
+    command with no such port, where running producer and consumer in one job is the only way out. `pinned` is the
     platform `maker`'s `with:` pins (si#1094, firn's `build builder`): such a build writes no archive, so the way
     out moves the pin to `ci: { params: }` first."""
     ports = [port for port in artifactschema.PORTS.get(spec.command, ())
@@ -215,7 +215,7 @@ def covers_what_runs(path: str) -> bool:
     path: every later launcher and git line of the job would run it. Compared without regard to case, because a macOS
     or Windows disk opens `.GIT` as `.git`.
 
-    NOT LOOKED AT: the launcher, its venv and the product's task modules. Where they lie is the product's layout, and
+    NOT LOOKED AT: the launcher, its venv and the product's command modules. Where they lie is the product's layout, and
     an artifact declared over them (`src`, say) is the product's own statement about its sources."""
     posix = PurePosixPath(posixpath.normpath(path).casefold())
     tools = PurePosixPath(BIN_DIR)

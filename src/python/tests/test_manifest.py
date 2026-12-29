@@ -416,7 +416,7 @@ def test_load_rejects_a_dependency_naming_an_unknown_command():
     text = _DEPS.replace('depends_on: ["install", "build"]', 'depends_on: ["nope", "build"]')
 
     # act / assert: the error names the owning command and the bad dependency
-    with pytest.raises(ValueError, match="command 'build.prep': dependency 'nope' is not a command"):
+    with pytest.raises(ValueError, match="task 'build.prep': dependency 'nope' is not a task"):
         manifest.load(text)
 
 
@@ -440,7 +440,7 @@ cd:
 """
 
     # act / assert
-    with pytest.raises(ValueError, match="command 'deploy.combo': dependency 'all' is ambiguous"):
+    with pytest.raises(ValueError, match="task 'deploy.combo': dependency 'all' is ambiguous"):
         manifest.load(text)
 
 
@@ -538,12 +538,12 @@ def test_plan_for_and_plan_tree_for_agree_over_qualified_and_bare_spellings_of_o
 
 def test_a_qualified_dependency_naming_no_command_is_refused_with_what_the_group_holds():
     # act / assert: a member the group does not hold
-    with pytest.raises(ValueError, match=r"command 'deploy.dev': dependency 'build nope' names no command - "
+    with pytest.raises(ValueError, match=r"task 'deploy.dev': dependency 'build nope' names no task - "
                                          r"group 'build' holds: compile, toolchain"):
         _firn('"build nope"')
     # act / assert: a group the manifest does not declare
-    with pytest.raises(ValueError, match=r"command 'deploy.dev': dependency 'nogroup toolchain' names no "
-                                         r"command - the manifest has no group 'nogroup'"):
+    with pytest.raises(ValueError, match=r"task 'deploy.dev': dependency 'nogroup toolchain' names no "
+                                         r"task - the manifest has no group 'nogroup'"):
         _firn('"nogroup toolchain"')
 
 
@@ -552,7 +552,7 @@ def test_a_bare_ambiguous_dependency_is_still_refused_and_names_the_qualified_sp
     with pytest.raises(ValueError) as refused:
         _firn("toolchain")
     said = str(refused.value)
-    assert "command 'deploy.dev': dependency 'toolchain' is ambiguous (owned by groups ['build', 'support'])" in said
+    assert "task 'deploy.dev': dependency 'toolchain' is ambiguous (owned by groups ['build', 'support'])" in said
     assert "'build toolchain'" in said and "'support toolchain'" in said
 
 
@@ -656,7 +656,7 @@ ci:
 """)
 
     # act / assert
-    with pytest.raises(ValueError, match="command 'code.fix': passthrough_args cannot combine with depends_on"):
+    with pytest.raises(ValueError, match="task 'code.fix': passthrough_args cannot combine with depends_on"):
         manifest.load(text)
 
 
@@ -698,7 +698,7 @@ ci:
 """
 
     # act / assert: a flag that does nothing where it is written fails loudly instead
-    with pytest.raises(ValueError, match="command 'build.jar': keep_awake applies to an aggregate's plan"):
+    with pytest.raises(ValueError, match="task 'build.jar': keep_awake applies to an aggregate's plan"):
         manifest.load(text)
 
 
@@ -720,7 +720,7 @@ ci:
     # act / assert: a flag that does nothing where it is written fails loudly instead, exactly as
     # keep_awake and hidden already do
     with pytest.raises(ValueError,
-                       match="command 'build.jar': stop_on_failure applies to an aggregate"):
+                       match="task 'build.jar': stop_on_failure applies to an aggregate"):
         manifest.load(text)
 
 
@@ -761,7 +761,7 @@ ci:
 """
 
     # act / assert
-    with pytest.raises(ValueError, match="command 'build.jar': parallel applies to an aggregate"):
+    with pytest.raises(ValueError, match="task 'build.jar': parallel applies to an aggregate"):
         manifest.load(text)
 
 
@@ -1095,7 +1095,7 @@ ci:
 """)
 
     # act / assert: a flag that does nothing where it is written fails loudly instead
-    with pytest.raises(ValueError, match="command 'build.build': hidden has no effect on a group-default "
+    with pytest.raises(ValueError, match="task 'build.build': hidden has no effect on a group-default "
                                           "namesake member"):
         manifest.load(text)
 
@@ -1159,7 +1159,7 @@ ci:
 """)
 
     # act / assert
-    with pytest.raises(ValueError, match="command 'code.fix': missing help"):
+    with pytest.raises(ValueError, match="task 'code.fix': missing help"):
         manifest.load(text)
 
 
@@ -1855,7 +1855,7 @@ ci:
 """
 
     # act / assert
-    with pytest.raises(ValueError, match="command 'build.jar': passes applies to an aggregate"):
+    with pytest.raises(ValueError, match="task 'build.jar': passes applies to an aggregate"):
         manifest.load(text)
 
 

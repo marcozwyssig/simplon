@@ -97,10 +97,10 @@ def skipped_because(ci: CiVariant) -> str:
     """Why every ci file leaves a `ci: { skip: }` leaf out: the reason as written, and where it runs instead."""
     return f"{ci.skip}; {ON_TAG_ALONE}" if on_tag_alone(ci) else ci.skip
 
-#: The catalogue task that regenerates every `generated:` entry and compares it with the committed tree (si#746).
+#: The catalogue command that regenerates every `generated:` entry and compares it with the committed tree (si#746).
 STALENESS_COMMAND = "test:generated"
 
-#: The catalogue task that compares the committed firn output with its model (si#1242), and the one that rewrites it.
+#: The catalogue command that compares the committed firn output with its model (si#1242), and the one that rewrites it.
 VERIFY_COMMAND, GENERATE_COMMAND = "test:model-verify", "build:model"
 #: The two that do so in every firn project, with the step `verify` and the step `gen` among their `steps:` (si#692).
 VERIFY_ALL_COMMAND, GENERATE_ALL_COMMAND = "test:model-projects", "build:model-projects"
@@ -227,7 +227,7 @@ def select(manifest: Manifest, *, artifacts: "Mapping[str, Declared]", data: Map
 def _without_producers_of_compared(chosen: list[Leaf], data: Mapping[str, object]
                                    ) -> tuple[list[Leaf], list[Skipped]]:
     """`chosen` less every `generated:` producer, and those producers as skipped, where a chosen leaf instantiates
-    `test:generated` (si#886). The leaf is matched by its task, not its word (biz-cockpit names it
+    `test:generated` (si#886). The leaf is matched by its command, not its word (biz-cockpit names it
     `check-contract`); a `by:` is matched on its leading words, so arguments after the command still name it.
 
     `REGENERATED`'s "in the same job" holds for the main job and a gate's gated job. A producer with
@@ -491,7 +491,7 @@ def _refuse_publishing_member(member: Leaf, words: str, path: str, prepare: str 
     """si#1167 (Marco, 2026-12-13, second clarification): the nightly runs the complete test and publishes nothing;
     only the release publishes. The file's own token writes nothing (`contents: read`, with `packages: read` where a
     pin is pulled), and its one job is no publish or promotion job. What a member could still write with is refused:
-    a task that `publishes:`, a task the catalogue gives a write scope (`artifactschema.PERMISSIONS`, which this
+    a command that `publishes:`, a command the catalogue gives a write scope (`artifactschema.PERMISSIONS`, which this
     file's token would not grant), and `token: app` bound to one repository, which mints `contents: write` from the
     App's secrets (an owner-wide App token is read-only and stays allowed).
 
@@ -749,9 +749,9 @@ def _refuse_publishing_in_cells(leaf: Leaf, axis: str, chain: str = "") -> None:
     with cells of its own. The job's token only reads (`read_scopes`) and its step is handed no version, so the push
     would be red on the runner, once per cell, and nothing said so before.
 
-    A DIAGNOSIS, so held to what cannot publish: a task the catalogue gives a write scope this token does not have, or
-    a publishing task whose one credential is the run's own token. One that passes a secret of its own (`env: pass:`)
-    may publish with it and is let stand. NOT SEEN: a product task that publishes without declaring `publishes:`."""
+    A DIAGNOSIS, so held to what cannot publish: a command the catalogue gives a write scope this token does not have, or
+    a publishing command whose one credential is the run's own token. One that passes a secret of its own (`env: pass:`)
+    may publish with it and is let stand. NOT SEEN: a product command that publishes without declaring `publishes:`."""
     spec = leaf.spec
     if not spec.publishes:
         return
@@ -906,7 +906,7 @@ def _cycle(leaves: Sequence[Leaf], before: Sequence[Mapping[int, str]], done: se
             + "; ".join(steps) + " - break the loop by splitting one of the artifacts")
 
 
-# --- the derived workflow (si#858 task 6) ------------------------------------------------------------------
+# --- the derived workflow (si#858 command 6) ------------------------------------------------------------------
 
 #: The `workflows:` key the derived workflow stands in for, the file it is written to, and its one job's id.
 KEY = "ci"
@@ -1165,7 +1165,7 @@ def _refuse_consumers_moved_first(first: Sequence[Leaf], selection: Selection) -
 
 
 def opens_pull_requests(spec: Task) -> bool:
-    """Whether the catalogue gives `spec`'s task what opening a pull request needs (si#1190): it then runs in a job of its
+    """Whether the catalogue gives `spec`'s command what opening a pull request needs (si#1190): it then runs in a job of its
     own, so that no other command of the run holds a token that writes to the repository."""
     return scopes_of(spec).get("pull-requests") == "write"
 
@@ -1256,7 +1256,7 @@ def _reports(data: Mapping[str, object]) -> str:
             f"and it cannot be read: {missing}") from missing
 
 
-#: The task that writes the failure list (si#679) and, since si#1112, one check run per suite.
+#: The command that writes the failure list (si#679) and, since si#1112, one check run per suite.
 FAILURES_COMMAND = "test:failures"
 
 
@@ -1284,7 +1284,7 @@ def _evidence(data: Mapping[str, object], leaves: Sequence[Leaf]) -> tuple[str, 
     return tuple(dict.fromkeys(paths))
 
 
-#: The task that runs every gate of `suites:` in one step.
+#: The command that runs every gate of `suites:` in one step.
 ACCEPT_COMMAND = "test:accept"
 
 
@@ -1480,7 +1480,7 @@ def derive_all(manifest: Manifest, data: Mapping[str, object]) -> tuple[Derivati
     return (derive(manifest, data), *_cadence_derivations(manifest, data))
 
 
-# --- a gate's own file (si#861 task 5) ---------------------------------------------------------------------
+# --- a gate's own file (si#861 command 5) ---------------------------------------------------------------------
 
 #: The job in front of the gated one, and the kernel step it is: the decide table of decision 7.
 DECIDE_JOB = "decide"
@@ -2180,7 +2180,7 @@ def _job(manifest: Manifest, data: Mapping[str, object], key: str, selection: Se
         steps.append(workflowschema.Step(kernel_step=REPORT_UPLOAD))
     if DISK_CLEANUP in kernel:
         steps.append(workflowschema.Step(kernel_step=DISK_CLEANUP))
-    # si#1112: the token scopes the catalogue gives the job's tasks (`artifactschema.PERMISSIONS`, si#916), on this
+    # si#1112: the token scopes the catalogue gives the job's commands (`artifactschema.PERMISSIONS`, si#916), on this
     # job alone - `test:failures`' `checks: write` reaches no other job of the file.
     held: dict[str, str] = {}
     for leaf in (*first, *runs, *last):
@@ -2203,15 +2203,15 @@ def scopes_of(spec: Task) -> Mapping[str, str]:
 def read_scopes(specs: Iterable[Task]) -> tuple[workflowschema.Permission, ...]:
     """si#1301: the scopes a matrix job or a release host job gets for the commands it runs: the union of
     `scopes_of` each, and of that only the reads, since such a job publishes
-    nothing. A task that needs a write (`test:failures`' `checks: write`, a release task's) gets none here."""
+    nothing. A command that needs a write (`test:failures`' `checks: write`, a release command's) gets none here."""
     scopes = {scope: access for spec in specs for scope, access in scopes_of(spec).items()
               if access == "read"}
     return tuple(workflowschema.Permission(scope=scope, access=access) for scope, access in scopes.items())
 
 
 def unbound_required(leaf: Leaf, bound: Collection[str]) -> list[str]:
-    """The parameters `leaf`'s task cannot run without (see `_refuse_unbound_required`) that `bound` does not
-    name, in the task's order. Shared with `releasepipeline`, whose `artifacts` job binds a different set (si#789)."""
+    """The parameters `leaf`'s command cannot run without (see `_refuse_unbound_required`) that `bound` does not
+    name, in the command's order. Shared with `releasepipeline`, whose `artifacts` job binds a different set (si#789)."""
     command = leaf.spec.command
     # `class_ref(command)`, not `leaf.spec.impl`: a catalogue coordinate always maps to its generated class.
     if ":" in command:
@@ -2231,7 +2231,7 @@ def _refuse_unbound_required(leaf: Leaf, *, gate: str = "") -> None:
 
     A catalogue coordinate is resolved to its generated class in the kernel: the model is where `required` is
     said, because a body's signature cannot say it (`test:unit`'s `paths` has an empty default the body
-    refuses). A product task has no model, so its body's signature says it (si#903): a bindable parameter
+    refuses). A product command has no model, so its body's signature says it (si#903): a bindable parameter
     without a default is one the CLI reads as a positional, and the derived step passes none. That imports the
     product's body at generation, the import `workflowgen._parameters` and `releasepipeline` already make: a
     body the generator cannot import is one the step could not run either.
@@ -2272,7 +2272,7 @@ def passed_secrets(leaf: Task, words: str, where: str) -> dict[str, str]:
                 f"{where}: '{words}' passes {name} in `env: pass:`, or fetches an entry "
                 f"whose `token_from:` names it, and a derived workflow fills such a name "
                 f"from the Actions secret of the same name - but GitHub refuses a secret named GITHUB_*, so "
-                f"there is nothing to set. The run's own GITHUB_TOKEN reaches a leaf whose task declares "
+                f"there is nothing to set. The run's own GITHUB_TOKEN reaches a leaf whose command declares "
                 f"`token: github`; take {name} out of `env: pass:`, or declare `token: github` for that")
         out[name] = _SECRET.format(name=name)
     return out
@@ -2284,7 +2284,7 @@ def leaf_env(leaf: Task, words: str, where: str) -> tuple[workflowschema.RunnerE
     ci.yml, a gate's file and a cadence file."""
     token = ((workflowschema.RunnerEnv(env_name=_GITHUB_TOKEN, env_value=_SECRET.format(name=_GITHUB_TOKEN)),)
              if leaf.token == "github" else ())
-    # si#1126: a derived job runs its leaves one by one, so a leaf that plans runs its task alone there.
+    # si#1126: a derived job runs its leaves one by one, so a leaf that plans runs its command alone there.
     planned = ((workflowschema.RunnerEnv(env_name=PLANNED, env_value=words),) if leaf.depends_on else ())
     # si#1112: `test:failures` writes its check runs on the commit it is handed, the pull request's head.
     from simplon.tasks import junitsummary  # lazy, as in `_evidence`: it imports the GitHub client
@@ -3545,7 +3545,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         gated["env"] = {**{env.env_name: env.env_value for env in job.env}, **handed}
     if job.permission:
         # si#1112: a job-level block replaces the workflow's, so it starts from the workflow's scopes (a `packages:
-        # read` si#1130 added included) and raises those its tasks need.
+        # read` si#1130 added included) and raises those its commands need.
         from simplon.tasks import releasepipeline  # it builds on this module; `_raised` is the one raising rule
         gated["permissions"] = releasepipeline._raised(
             dict(workflow_permissions or workflowgen._WORKFLOW_DEFAULT_PERMISSIONS),
@@ -3626,7 +3626,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         checkout_ref=job.checkout_ref), product)
 
 
-# --- the switch (si#858 task 7) ----------------------------------------------------------------------------
+# --- the switch (si#858 command 7) ----------------------------------------------------------------------------
 
 
 def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
@@ -3659,7 +3659,7 @@ def workflows(manifest: Manifest, data: Mapping[str, object], *, product: str,
 
     si#874: `merge: auto` adds the auto-merge workflow (`automerge.derive`), listening to the CI workflow and every
     gate's workflow as written here, derived or declared, a hand-written one read by `read`
-    (`automerge.read_declined` with the product root, handed in by the task body); `workflows: auto-merge:`
+    (`automerge.read_declined` with the product root, handed in by the command body); `workflows: auto-merge:`
     switches it off.
 
     si#1334: `start_image` is the image every launcher start of a product with a firn model runs

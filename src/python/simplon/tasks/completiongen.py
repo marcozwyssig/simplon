@@ -172,7 +172,7 @@ def tree(mf: Manifest, *, environments: Iterable[str] = ()) -> Tree:
             # exit needs nothing here: a nested group-default group is now refused at load, so the
             # `namesake` line above can only ever be answering about a TOP-LEVEL group.
             where = "" if flat else group
-            nodes.setdefault(where, []).append(_token(name, f"command '{group} {name}'"))
+            nodes.setdefault(where, []).append(_token(name, f"task '{group} {name}'"))
             if flat and tax.group_requires_env(group):
                 env_first.append(name)
 

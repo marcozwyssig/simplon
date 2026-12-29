@@ -84,11 +84,11 @@ TABLE: Mapping[str, Runner] = {
     for kind, data in workflowschema.RUNNER_KINDS.items()
 }
 
-#: The two commands a job on a persistent-disk machine is given, and the task each one is (si#327).
+#: The two tasks a job on a persistent-disk machine is given, and the command each one is (si#327).
 #:
 #: A COORDINATE AND AN IMPL, because the two answer different questions. The coordinate is what a product
 #: WRITES to place the command; the impl is what the placement RESOLVES to, and it is the only thing that
-#: identifies the task afterwards - a product may place `runner:disk-preflight` under any command name
+#: identifies the command afterwards - a product may place `runner:disk-preflight` under any task name
 #: it likes, and the generated step has to call the name that product chose. So the kernel looks the impl
 #: up in the product's command tree rather than assuming a spelling.
 #:

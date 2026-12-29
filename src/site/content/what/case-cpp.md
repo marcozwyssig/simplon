@@ -7,7 +7,7 @@ aliases:
 
 ## The commands, in order
 
-This chapter is the delivery loop on a C++ product whose manifest declares **no task body at all**.
+This chapter is the delivery loop on a C++ product whose manifest declares **no command body at all**.
 Here is what a person types, in order:
 
 ```text
@@ -39,7 +39,7 @@ it. The [Java chapter](../case-java/) walks the same loop with no Python in the 
 product still writes a build body of its own, a Python function ending in a `docker run`, because when it
 was written there was nothing else to write.
 
-This one is the same loop again with **no task body at all**. cppdemo's manifest has no `commands:` block:
+This one is the same loop again with **no command body of its own at all**. cppdemo's manifest has no `commands:` block:
 every command in it is an instance of a catalogue coordinate, and the four that build the product are the
 *same* coordinate, `toolchain:run`, differing only in the argv they hand a pinned `silkeh/clang:19`.
 
@@ -88,7 +88,7 @@ inventing.
 {{< callout type="info" >}}
 **run** - somebody executed it. The evidence names where and when.
 
-**derived** - read out of a manifest, a task body or the catalogue, and not executed for this page. It is
+**derived** - read out of a manifest, a command body or the catalogue, and not executed for this page. It is
 a statement about what is declared, not about what was observed.
 
 **does not exist yet** - the step is named because leaving it out would make the loop look complete.
@@ -169,7 +169,7 @@ product writes about compiling C++:
 Compiler and version are manifest data, so moving to clang 20 is a one-line diff in a file a reviewer
 reads, not an edit to a script. And the same coordinate is filed under a different group further down,
 which is what makes `toolchain:run` a *family* rather than a placement - the binary this product ships is
-run by the same task that compiled it:
+run by the same command that compiled it:
 
 ```yaml
       up:
@@ -310,7 +310,7 @@ Written as `silkeh/clang:latest` and run, that manifest line answers:
 
 `docker.pinned_image` is the gate the kernel puts its own images through - the Hugo image a `site:`
 section declares, the docToolchain tag `build:documents` reads. The difference from the Java chapter is
-where the product stands relative to it: javademo *chose* to call the gate from its own task body, and
+where the product stands relative to it: javademo *chose* to call the gate from its own command body, and
 cppdemo cannot avoid it, because the image reference is a manifest key the kernel reads. The rule reaches
 the declaration, so nobody has to remember to keep it.
 
@@ -584,7 +584,7 @@ cared would name a runtime image in the `deploy up` body, and the manifest is wh
 be visible.
 
 What does not exist is everything past that host. `deploy` is the rib the catalogue draws all but
-empty: the group name, the env-first gate, and two tasks that say which version goes out.
+empty: the group name, the env-first gate, and two commands that say which version goes out.
 [simplon#5](https://github.com/marcozwyssig/simplon/issues/5) is where that decision is open, and
 [the empty rib](../../with-what/phases/#the-empty-rib) is why leaving the rest of it empty is the
 expensive choice rather than the lazy one.

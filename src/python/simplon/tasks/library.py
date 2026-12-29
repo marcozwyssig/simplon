@@ -49,7 +49,7 @@ from simplon.tasks import artifact, image, kernelpins, librarycode
 
 SECTION = "artifacts"
 ENTRY = artifactschema.DirectoryEntry
-#: The kernel's tasks a library carries. The rest of `deploy:` starts from a checkout: a carrier's installation, a
+#: The kernel's commands a library carries. The rest of `deploy:` starts from a checkout: a carrier's installation, a
 #: compose stack, dev servers.
 COMMANDS = ("deploy:up", "deploy:down", "deploy:stop", "deploy:start", "deploy:version", "deploy:run",
          "monitor:status", "monitor:collect-logs")

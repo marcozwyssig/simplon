@@ -198,7 +198,7 @@ CRASH_RC = 1
 
 
 class TaskRefused(ValueError):
-    """A task body refused to run: the message is the whole diagnosis (si#544).
+    """A command body refused to run: the message is the whole diagnosis (si#544).
 
     Modelled on `ManifestRefused`, and a ValueError still for the same reason: every caller and test that
     catches a body's refusal keeps catching it. `simplon.cli.main` prints it as its message alone with rc 1.
@@ -1262,7 +1262,7 @@ def render_tree(root: Row, indent: str = "  ",
 def summary(help: str) -> str:
     """A help text's first paragraph, on one line: the line a listing or a step header shows (si#1188).
 
-    A catalogue task's `help` carries its details as a second paragraph, which only the command's own `--help`
+    A catalogue command's `help` carries its details as a second paragraph, which only the command's own `--help`
     prints; Typer's listing takes the first paragraph by itself, and everything else that shows one line of a
     command's help asks here, so the two cannot disagree on where the line ends.
     """
@@ -2363,7 +2363,7 @@ def run_phases(command: str, phases: Sequence[Phase]) -> int:
     has its own UI and this command is one row in it (`PLAN_DEPTH`; the step's stdout is a pipe as well). And stdin
     has to be the terminal, because a UI nobody can type `q` into never closes.
 
-    `command` is the task's coordinate (`deploy:carrier`); it heads the UI and, with the phase, names the log.
+    `command` is the command's coordinate (`deploy:carrier`); it heads the UI and, with the phase, names the log.
 
     WHAT A PHASE MAY NOT DO IS ASK: the UI holds the keys. Ask before the phases start. Two more limits hold while
     the UI draws, because the phases then run off the main thread: Python lets no signal handler be installed there,

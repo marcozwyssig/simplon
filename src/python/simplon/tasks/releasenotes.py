@@ -75,12 +75,12 @@ from simplon.tasks import gitops
 from simplon.tasks import release
 from simplon.tasks import surfacediff
 
-#: The manifest section this task reads. Three values, and a product that declares none of them does not
+#: The manifest section this command reads. Three values, and a product that declares none of them does not
 #: place the command - which is the right outcome, and why this coordinate is offered and not placed.
 SECTION = "releases"
 
 #: The section `release:notes` WRITES into: the artifact whose `path:` the notes go to, same section as every
-#: other publishing task reads (`tasks.nuget.SECTION`).
+#: other publishing command reads (`tasks.nuget.SECTION`).
 ARTIFACTS = "artifacts"
 ENTRY = artifactschema.Release_notesEntry
 
@@ -1060,7 +1060,7 @@ def _remove_stale(ctx: context.ProductContext, target: Path, path: str, spec: De
     keep = [ctx.manifest_path] + ([spec.page] if spec is not None else [])
     reason = ""
     if target.is_symlink():
-        reason = "it is a symbolic link, which this task never follows"
+        reason = "it is a symbolic link, which this command never follows"
     elif not where.is_relative_to(root) or ".git" in where.relative_to(root).parts:
         reason = f"it is {where}, outside the product root or under .git"
     elif any(other.exists() and os.path.samefile(target, other) for other in keep):

@@ -71,7 +71,7 @@ def test_consumes_on_deploy_up_is_refused_and_names_the_section():
 
     # assert: the same refusal as before the port existed, now saying where the binding is written
     assert str(caught.value) == (
-        "command 'deploy up' binds `consumes: source`, and task 'deploy:up' takes that port from "
+        "task 'deploy up' binds `consumes: source`, and command 'deploy:up' takes that port from "
         "`deploy: source:`, which already names what is deployed - name it there, once")
 
 
@@ -92,7 +92,7 @@ def test_a_source_artifacts_does_not_declare_is_refused_at_load():
 
     # assert
     assert str(caught.value) == (
-        "command 'deploy up' binds 'kernal' to port 'source', and `artifacts:` declares no 'kernal' - "
+        "task 'deploy up' binds 'kernal' to port 'source', and `artifacts:` declares no 'kernal' - "
         "declare it there with its `kind:`")
 
 

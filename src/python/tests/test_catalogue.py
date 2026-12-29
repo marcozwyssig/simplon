@@ -1073,7 +1073,7 @@ def test_a_catalogue_file_that_lost_its_tasks_is_refused(tmp_path):
     path.write_text("kinds:\n  artifact: {}\n", encoding="utf-8")
 
     # act / assert: before, this loaded as a catalogue offering nothing
-    with pytest.raises(ValueError, match="declares no tasks") as err:
+    with pytest.raises(ValueError, match="declares no commands") as err:
         catalogue.load(path)
     assert str(path) in str(err.value)
 

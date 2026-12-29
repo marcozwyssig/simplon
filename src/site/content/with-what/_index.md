@@ -16,8 +16,8 @@ what was intended.
 
 {{< cards >}}
   {{< card link="phases/" title="The five phases" subtitle="The corset: build, test, release, deploy, monitor - what flows between them, and what the catalogue offers each." >}}
-  {{< card link="coordinates/" title="Task coordinates" subtitle="Generated from the catalogue's model: every task the kernel offers, by namespace, and the command words of those it places." >}}
-  {{< card link="surface/" title="What you may import" subtitle="The kernel has two public surfaces - tasks by coordinate and modules by import. Which modules are promised, which are its own, and what happens when one moves." >}}
+  {{< card link="coordinates/" title="Command coordinates" subtitle="Generated from the catalogue's model: every command the kernel offers, by namespace, and the command words of those it places." >}}
+  {{< card link="surface/" title="What you may import" subtitle="The kernel has two public surfaces - commands by coordinate and modules by import. Which modules are promised, which are its own, and what happens when one moves." >}}
   {{< card link="test-levels/" title="Test levels" subtitle="The `suites:` section: gates in order, clear versus append, attaching a non-pytest runner, and the hook contract." >}}
   {{< card link="environments/" title="Environments" subtitle="Env-first groups, the environment matrix, and why `build` refuses a target." >}}
   {{< card link="layout/" title="Directory template" subtitle="Generated from the template's model: the technology names, what may stand at the root and for which tool, and the kernel's own places." >}}

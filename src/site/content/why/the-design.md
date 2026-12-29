@@ -10,7 +10,7 @@ the design is shaped this way before adopting it.
 > reusability.**
 
 That sentence is the design, and it is a blueprint rather than a figure of speech. Every noun in it
-names something you can point at: the process is a fixed set of groups, the technologies are what a task
+names something you can point at: the process is a fixed set of groups, the technologies are what a command
 body shells out to, the link is a resolution step in the loader with a name, and *structure* and
 *reusability* are each a short list of things the loader refuses to do. This chapter takes it apart noun
 by noun, and only then gets to the question a hand-written delivery script answers by default - why not
@@ -54,10 +54,10 @@ There is one tree, so there is no second way to bring a group into existence. Th
 vocabulary hold: `test` means *verify* in every product that uses the kernel, and `deploy prod up` reads
 the same to somebody who has never seen this particular product before.
 
-### The technologies are behind a task, never in the vocabulary
+### The technologies are behind a command, never in the vocabulary
 
 Nothing above mentions pytest, Hugo, Docker, Allure, mypy, git or a package registry. Those live one
-layer down, each behind a **task**: a body plus a coordinate that names it.
+layer down, each behind a **command**: a body plus a coordinate that names it.
 
 ```yaml
 build:site:
@@ -112,7 +112,7 @@ removes one way for a command line to lie about itself.
 - **The group's shape is the platform's.** A product may add commands and sub-groups to a group it
   inherits; it may not rewrite that group's `help:` or its `env_first:`. Turning `env_first` off quietly
   would ungate every command underneath it.
-- **A declaration that renders nowhere fails.** A task key nobody reads, a `with:` pinning a parameter
+- **A declaration that renders nowhere fails.** A command key nobody reads, a `with:` pinning a parameter
   the body does not take, a parameter both pinned and given a `params:` entry it can no longer show - all
   of them are errors rather than silent no-ops.
 
@@ -137,17 +137,17 @@ ci:
 Two commands, one body, and the difference between them is data. What a product supplies is exactly
 that: the pinned image tag, where its sources are, which suite level to run. The mechanism is the
 kernel's; the values are the product's; the manifest section where they meet is the seam that makes a
-catalogue task a promise to several products rather than a convenience for one.
+catalogue command a promise to several products rather than a convenience for one.
 
 The consequence that matters is the one you feel on a bad day: the fix to a body reaches every product
 on the next version bump, and **there is no second copy to forget.** The test for whether a body belongs
-in the kernel at all is written down in [Writing a task](../../how/tasks/) - can it be written
+in the kernel at all is written down in [Writing a command](../../how/tasks/) - can it be written
 without naming this product's directories, images or services?
 
 ## The same five verbs over very different work
 
 The vocabulary is fixed and the technologies are not. What makes that trade worth making is not visible
-from either half on its own - it becomes visible when you ask what *kind of work* the tasks are.
+from either half on its own - it becomes visible when you ask what *kind of work* the commands are.
 
 Delivering a component is not one activity. Version control, testing, documentation, packaging, the
 machine everything runs on: these are separate kinds of work, done with separate tools, frequently by
@@ -205,7 +205,7 @@ above.
 
 {{< callout type="info" >}}
 **A word this page does not use.** The goal this section comes from calls these *disciplines*. That
-word is already spoken for here: [Writing a task](../../how/tasks/) uses "discipline" for
+word is already spoken for here: [Writing a command](../../how/tasks/) uses "discipline" for
 self-restraint - *the discipline that keeps the catalogue honest* - and so does the kernel's own source,
 throughout. Two meanings of one word across one site is worse than a plainer word, so this page says
 **kinds of work**, and "discipline" keeps meaning rigour.
@@ -219,17 +219,17 @@ catalogue still carries little for is the provider half of running things, the p
 cloud account. Not because it is not real work, but because those tools belong
 to the shared environment
 rather than to the product, and who should own them is still open. `deploy` has since gained the two
-tasks that say WHICH version goes out, and `monitor` the two that read back what runs; neither is that half. See
+commands that say WHICH version goes out, and `monitor` the two that read back what runs; neither is that half. See
 [The five phases](../../with-what/phases/#the-empty-rib).
 
 ## Why the technology travels in a container
 
-A task body shells out to a tool, which raises the question the section above walked past: *where does
+A command body shells out to a tool, which raises the question the section above walked past: *where does
 the tool come from?* There are two answers, and the kernel does not give the same one everywhere.
 
 The first is to provision the machine - install Hugo, install docToolchain, write the versions down
 somewhere, and hope the next machine gets the same ones. The second is to **bring the tool with the
-task**: name an image, run the tool inside it, and let the build depend on that image instead of on
+command**: name an image, run the tool inside it, and let the build depend on that image instead of on
 whatever happens to be installed where it runs. The second is what the two documentation renders do,
 and it is what those two catalogue entries mean when they say *in Docker*:
 
@@ -284,8 +284,8 @@ A page that only listed the upside would be recommending something it had not us
   the uid that ends up owning the output, and both directions of getting that wrong have been measured
   here. The rule and both measurements are in [A container that writes into a mount runs as
   `--user`](../../with-what/rules/#a-container-that-writes-into-a-mount-runs-as---user).
-- **A container that is not there is not the same as one that failed - and which of the two a task
-  chooses is the task's decision, not the container's.** For `build:site`, no docker on the host is a
+- **A container that is not there is not the same as one that failed - and which of the two a command
+  chooses is the command's decision, not the container's.** For `build:site`, no docker on the host is a
   hint and a zero exit code, because the machine that runs the loop is not always the one that
   publishes the page; docker present and no site produced is red. `build:documents` decides the other
   way and dies on a missing docker, so the two renders quoted above are a pair in how they get their
@@ -330,7 +330,7 @@ option types, the defaults and the help are all built from it.
 stack to Portainer, or provisioning the host's tooling. It works. It is four hundred lines in one
 product's `scripts/` directory, and the next product that needs it either copies those four hundred lines
 or does without. Copies drift; the second copy is the one that never gets the fix. A capability that is a
-catalogue task has no second copy.
+catalogue command has no second copy.
 
 **Nowhere to put "and be careful about X".** The uid a container writes as, the difference between a tool
 that is missing and a tool that failed, the reason a step must use the interpreter that is running rather

@@ -1458,7 +1458,7 @@ def _parameters(manifest: Manifest, group: str, name: str,
         return ""
     spec = manifest.tasks.get(group, {}).get(name)
     declared = dict(getattr(spec, "params", {}) or {})
-    # The BODY's signature counts as well as the presentation (final review of si#490): a product task
+    # The BODY's signature counts as well as the presentation (final review of si#490): a product command
     # may take a parameter it never describes under `params:`, and the CLI hands it one all the same.
     signature = ({p.name: p for p in signatures.bindable(work.body_of(spec, where=where))}
                  if isinstance(spec, Task) else {})
@@ -1807,7 +1807,7 @@ def _app_token(step: Step, leaves: "Sequence[tuple[str, Task]]", index: int,
 
 #: si#509: what the release job's archive is called as a run artifact; ci.yml's own archive uses the same.
 RELEASE_ARCHIVE = "allure-report"
-#: The task whose leaf renders it.
+#: The command whose leaf renders it.
 REPORT_COMMAND = "test:report"
 
 RELEASE_ARCHIVE_NOTE = """si#509 (si#248): the test results of THIS run, the one that gated the release, archived
@@ -2069,9 +2069,9 @@ def require_unattended(spec: Task, command: str, where: str) -> None:
     """
     if spec.unattended is None:
         raise ValueError(
-            f"{where}: command '{command}' does not say whether it can run with nobody "
+            f"{where}: task '{command}' does not say whether it can run with nobody "
             f"watching, so this job cannot know whether to run it. Declare `unattended:` on it, "
-            f"or on the task it instantiates - a task in the platform catalogue declares it "
+            f"or on the command it instantiates - a command in the platform catalogue declares it "
             f"once for every product that imports the coordinate")
 
 
@@ -2800,7 +2800,7 @@ def _can_publish(job: Job, workflow_extras: "Mapping[str, object]", steps: "Sequ
                  leaves: "Sequence[Task]") -> bool:
     """Whether a token this job holds can publish or change the repository (si#1311), read off what is rendered: a
     write scope of the job's `permissions:` (the workflow's where it has none) outside `REPORTING_SCOPES`, a GitHub
-    App token, or a leaf whose task publishes, which holds a credential of its own (`release:open-vsx`). Permissions
+    App token, or a leaf whose command publishes, which holds a credential of its own (`release:open-vsx`). Permissions
     that say nothing readable count as able to: none at all is the repository's default, which may write, and an
     expression is GitHub's to evaluate. A secret a verbatim step passes is not read: nothing says what it may do."""
     scopes = job.extras.get("permissions", workflow_extras.get("permissions"))

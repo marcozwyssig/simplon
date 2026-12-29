@@ -326,12 +326,12 @@ Two kinds of section, and the split is the model:
   placeholders, to be replaced.
 - **`ci:`**, **`cd:`** and **`support:`** hold the **placements**: the integration phases, the delivery
   phases beside the environments they run in, and the host tooling beside the loop. The area never
-  appears on the command line - `myctl test check`, not `myctl ci test check`. A command is an *instance* of a task, so it names one with
-  `command:` and never writes an `impl:` of its own. That is what lets the same body sit at two commands
+  appears on the command line - `myctl test check`, not `myctl ci test check`. A task is an *instance* of a command, so it names one with
+  `command:` and never writes an `impl:` of its own. That is what lets the same body sit at two tasks
   with different pinned values - `test unit` and `test system` over one `test:gate` - without being
   copied.
 
-Six commands, and each is a live example of a different shape:
+Six tasks, and each is a live example of a different shape:
 
 - **`build`** is a single-member group whose member shares the group's name. Simplon collapses that to
   one flat top-level command, so you type `myctl build`, not `myctl build build`.
@@ -339,9 +339,9 @@ Six commands, and each is a live example of a different shape:
   outer token: `myctl dev deploy up`. They are env-first because they stand under `cd:`, which is the
   catalogue's statement, not a second list in your manifest.
 - **`tag`** and **`install`** name a **catalogue coordinate** - `command: "release:tag"`, with a colon. The
-  body lives in the kernel; the line only says where the command sits in your tree. A `command:` without a
-  colon names one of your own tasks above.
-- **`all`** names no task at all - only `depends_on: [build, up]`. That is an **aggregate**: the kernel
+  body lives in the kernel; the line only says where the task sits in your tree. A `command:` without a
+  colon names one of your own commands above.
+- **`all`** names no command at all - only `depends_on: [build, up]`. That is an **aggregate**: the kernel
   plans its dependencies and runs each as a step. It is a working example rather than a dead
   placeholder, which matters, because the aggregate is the shape people get wrong first.
 

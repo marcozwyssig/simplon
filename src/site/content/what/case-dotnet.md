@@ -32,9 +32,9 @@ were really run, and which did not.
 ## The product, and what it proves
 
 The [Java chapter](../case-java/) walks one delivery loop over a toolchain the kernel has never met, and
-its product pays for that with a task body: `impl: orchestrator.gradle:build`, a function that ends in a
+its product pays for that with a command body: `impl: orchestrator.gradle:build`, a function that ends in a
 `docker run`, written by hand because there was nothing else to write. This one walks the same loop with
-**no task body for the build at all**. `compile`, `unit` and `analyse` are `toolchain:run` tasks: a
+**no command body for the build at all**. `compile`, `unit` and `analyse` are `toolchain:run` tasks: a
 pinned `mcr.microsoft.com/dotnet/sdk:9.0`, one argv each, and the argv are the kernel's rather than the
 product's.
 
@@ -73,7 +73,7 @@ site is inventing.
 {{< callout type="info" >}}
 **run** - somebody executed it. The evidence names where and when.
 
-**derived** - read out of a manifest, a task body or the catalogue, and not executed for this page. It
+**derived** - read out of a manifest, a command body or the catalogue, and not executed for this page. It
 is a statement about what is declared, not about what was observed.
 
 **does not exist yet** - the step is named because leaving it out would make the loop look complete.
@@ -105,7 +105,7 @@ Every such row carries the ticket where the decision is still open.
 Of the 19 steps above, 10 are **run**, 5 are **derived** and 4 **does not exist yet**.
 
 The five *derived* rows are the same shape as in the Java chapter and it is worth saying once: each of
-those tasks reads a manifest section this product does not have, and row 11's is `suites:`. They are
+those commands reads a manifest section this product does not have, and row 11's is `suites:`. They are
 **offered and not placed** - the catalogue carries the body, and a product declares the command the day
 it has something for it to read.
 
@@ -336,7 +336,7 @@ verdict vocabulary (the five outcomes are [the Python chapter's table](../case-p
 `setup-failed` and no setup marker to reach it with, no Allure results, no merge, no archive. (Since si#1368 its run
 does end with [a test report](../../with-what/test-levels/#one-report-per-run); the verdict is still the number.)
 
-The Java product paid one task body and got all three -
+The Java product paid one command body and got all three -
 [an `impl:` gate is opaque, and says so](../../with-what/test-levels/#an-impl-gate-is-opaque-and-says-so)
 is where that trade is written down. **This product pays nothing and gets the same, by naming the
 command it already has** ([simplon#106](https://github.com/marcozwyssig/simplon/issues/106)). A gate
@@ -446,7 +446,7 @@ $ ./dotnetdemo.sh release tag v0.1.0
 
 What differs for a .NET product is what gets published, not how. A NuGet package, a self-contained
 publish directory and a container image are three different answers, and all three reach the registry
-through the kernel's existing tasks - which read manifest sections dotnetdemo does not declare. Rows 14
+through the kernel's existing commands - which read manifest sections dotnetdemo does not declare. Rows 14
 and 15 say *derived* for that reason and not because anything is missing.
 
 ## deploy
@@ -469,7 +469,7 @@ is the seam working in the direction people forget: nothing forces a product's o
 may say.
 
 What does not exist is everything past that host. `deploy` is the rib the catalogue draws all but
-empty: the group name, the env-first gate, and two tasks that say which version goes out.
+empty: the group name, the env-first gate, and two commands that say which version goes out.
 [simplon#5](https://github.com/marcozwyssig/simplon/issues/5) is where that decision is open, and
 [the empty rib](../../with-what/phases/#the-empty-rib) is why leaving the rest of it empty is the
 expensive choice rather than the lazy one.

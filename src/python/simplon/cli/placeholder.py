@@ -1,4 +1,4 @@
-"""The bodies a fresh scaffold's five example tasks name until the product replaces them (si#671).
+"""The bodies a fresh scaffold's five example commands name until the product replaces them (si#671).
 
 Each says that nothing was done and returns 1 (si#663): a placeholder that returned 0 made a fresh product's
 pipeline green over nothing. They were written into every product's own `cli.py`; a product without a package

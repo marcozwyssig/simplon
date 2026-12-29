@@ -107,7 +107,7 @@ def test_an_aggregate_consuming_is_still_refused():
     text = _all("notes, publish, tag", "consumes: { image: app }")
 
     # act / assert
-    with pytest.raises(ValueError, match="an aggregate runs no task"):
+    with pytest.raises(ValueError, match="an aggregate runs no command"):
         _load(text)
 
 
@@ -391,7 +391,7 @@ def test_a_bad_release_ci_value_gets_the_existing_readers_message(written, messa
 
 
 # --- si#1181: a release cannot be folded into the tag's own command word (si#1126) -------------------------
-# A leaf that plans runs its own task LAST, and only a task without `command:` names the release bundle. Both are
+# A leaf that plans runs its own command LAST, and only a task without `command:` names the release bundle. Both are
 # refused at load with the two-word form as the way out, where the fold used to load and fail at run time (the tag
 # after `release:github-publish`) or lose release.yml (the port refusal, or no ReleaseTask at all).
 
@@ -415,9 +415,9 @@ def test_a_leaf_that_plans_its_tag_after_a_github_publish_is_refused():
     with pytest.raises(ValueError) as refused:
         _load(_fold("check, notes, publish, gh-publish"))
     message = str(refused.value)
-    assert ("command 'release fold' plans 'fold' after 'gh-publish' - `release:github-publish` refuses a tag origin "
+    assert ("task 'release fold' plans 'fold' after 'gh-publish' - `release:github-publish` refuses a tag origin "
             "does not carry") in message
-    assert "a leaf that plans runs its own task last" in message
+    assert "a leaf that plans runs its own command last" in message
 
 
 def test_an_aggregate_without_a_bundle_planning_its_tag_after_a_github_publish_is_refused():

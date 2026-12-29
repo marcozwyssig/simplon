@@ -2,7 +2,7 @@
 host (si#530, Marco's decisions of 2026-12-19, firn#1620).
 
 ON THE WINDOWS HOST JOB, AFTER `build:msi`. `choco` is on the windows-2025 runner (Chocolatey 2.8), and the install
-test has to run on Windows anyway, so both tasks refuse a host whose platform is not the msi's.
+test has to run on Windows anyway, so both commands refuse a host whose platform is not the msi's.
 
 THE MSI IS INSIDE THE PACKAGE. `build:choco-pack` copies the installer `build:msi` wrote into the package's `tools/`,
 so nothing is downloaded at install and the checksum is inherent: the package is the bytes it installs. The kernel
@@ -68,13 +68,13 @@ from simplon.manifest import results as results_mod
 from simplon.model import artifactschema
 from simplon.tasks import hostnative, msi, nuget
 
-#: The manifest section both tasks read (`nuget.SECTION`, `msi.SECTION`).
+#: The manifest section both commands read (`nuget.SECTION`, `msi.SECTION`).
 SECTION = "artifacts"
 
 #: The kind `build:choco-pack` writes by `name` and `test:choco` reads by `file`: a plain `nuget` entry.
 ENTRY = artifactschema.NugetEntry
 
-#: The coordinates of the two tasks.
+#: The coordinates of the two commands.
 BUILD = "build:choco-pack"
 CHECK = "test:choco"
 
@@ -84,7 +84,7 @@ DEFAULT_TIMEOUT = 600
 #: Where the package's sources and the test's logs are written, under the output root, one directory per entry.
 WORK = "choco-work"
 
-#: The program both tasks run, and the package Chocolatey always lists as installed (itself).
+#: The program both commands run, and the package Chocolatey always lists as installed (itself).
 CHOCO = "choco"
 ITSELF = "chocolatey"
 

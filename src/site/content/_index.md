@@ -41,7 +41,7 @@ aliases:
     link="how/manifest/"
   >}}
   {{< hextra/feature-card
-    title="Tasks that travel"
+    title="Commands that travel"
     subtitle="The kernel carries the mechanism - render docs, run a suite, push a stack - and the product supplies the data. A capability written once is available to every product that imports its namespace."
     link="how/tasks/"
   >}}

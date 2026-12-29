@@ -20,7 +20,7 @@ directory listing is not an order, so an unsorted one would churn the diff on ev
 value would be gone within a week. The same reasoning makes the solution's GUIDs derived (`uuid5` over a
 fixed namespace and the project's path) rather than generated - see `project_guid`.
 
-WHY THE RENDERERS TOUCH NO FILESYSTEM. `read_tree` reads once, the renderers assemble text, and the task
+WHY THE RENDERERS TOUCH NO FILESYSTEM. `read_tree` reads once, the renderers assemble text, and the command
 writes it - the split `tasks/toolchain.py` and `tasks/image.py` already use. It is what lets every
 assertion about the output be a string comparison rather than a directory walk.
 """
@@ -636,7 +636,7 @@ CSHARP_PROJECT_TYPE = "{9A19103F-16F7-4668-BE54-9A1E7A4F7556}"
 #: into a manifest key.
 #:
 #: THE NUMBER IS THE ONE THE KERNEL'S OWN TOOLCHAIN SHIPS, and it is a measurement rather than a
-#: preference (si#102, task 5). The first cut said `net8.0`, a version this kernel names nowhere else:
+#: preference (si#102, command 5). The first cut said `net8.0`, a version this kernel names nowhere else:
 #: `profiles.PROFILES["dotnet"]` runs `mcr.microsoft.com/dotnet/sdk:{version}` and the .NET chapter
 #: pins 9.0. Driven end to end in that image, a `net8.0` project BUILDS - the SDK restores an 8.0
 #: targeting pack from NuGet and reports `Build succeeded` - and then does not run:
@@ -824,7 +824,7 @@ def _render_solution(targets: list[Target]) -> str:
 #: ruling on nothing else in there. The two alternatives were both rejected with a reason:
 #:
 #:   * REFUSING a top-level `build:` that is not the kernel's is what si#172 forbids by name. si#159
-#:     measured the shape: 11 of the 70 top-level keys across seven manifests are read by product task
+#:     measured the shape: 11 of the 70 top-level keys across seven manifests are read by product command
 #:     bodies in repositories this kernel cannot see, so a rule over the top level lands on names it
 #:     cannot watch being used, and this one would refuse two live products on its first run. si#53 and
 #:     si#85 reject that trade on principle.

@@ -11,7 +11,7 @@ is never refused for a key: the loader judges keys, and it reads the same ones a
 class of its resource (si#647), so it is the one value that must be known here.
 
 ORDER. The keys of a record (a command's `task:`, `with:`) are read by name, so they come in the M2's order. Names an
-author chose (commands, artifacts, tasks, `with:` keys) and lists keep the order written, and `Exported.ordered` names
+author chose (commands, artifacts, commands, `with:` keys) and lists keep the order written, and `Exported.ordered` names
 those mappings for the comparison.
 
 COMMENTS. Every comment line becomes a `//` line above the entry it stood above, or, for one behind a value, above that
@@ -414,7 +414,7 @@ class _Export:
         return block
 
     def command(self, key: str, spec: Mapping, path: Path) -> _Block:
-        """`run` a task, `plan` other commands, or `bundle` what a plan built into the release."""
+        """`run` a command, `plan` other tasks, or `bundle` what a plan built into the release."""
         prop, cls = "run", "simplon.pipeline.Task"
         if yamlwords.RUNS not in spec and "depends_on" in spec:
             prop, cls = (("bundle", "simplon.pipeline.ReleaseTask") if "produces" in spec

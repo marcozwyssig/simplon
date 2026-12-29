@@ -3,7 +3,7 @@
 A TAG CAN BE MOVED, A COMMIT AND A DIGEST CANNOT. So an action is named by its commit with the version beside it, and an image by
 its digest with the tag beside it. `BY_TAG` names the images that are not, each with its reason.
 
-NOTHING MOVES BY ITSELF. The task `support:pins` (`tasks.pinreport`) says what is newer and changes nothing; a person writes the new
+NOTHING MOVES BY ITSELF. The command `support:pins` (`tasks.pinreport`) says what is newer and changes nothing; a person writes the new
 line here. What an action's commit leads to is that action's: `actions/upload-pages-artifact` v3 starts upload-artifact by
 its tag v4, and `pypa/gh-action-pypi-publish` starts its image by a tag that is this commit.
 

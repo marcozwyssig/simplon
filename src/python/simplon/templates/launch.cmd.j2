@@ -146,7 +146,7 @@ rem path onto a POSIX one - so `simplon.adapters.hostpath` refuses it BY NAME an
 rem That is the third and largest of this file's undriven gaps, and it is stated rather than papered
 rem over: what Docker Desktop's daemon accepts as a `-v` source from inside a Linux container is a
 rem measurement, and there was no Windows to take it on. Until somebody does, the Windows container route
-rem reaches the CLI and refuses at the first task that mounts anything.
+rem reaches the CLI and refuses at the first command that mounts anything.
 rem
 rem THE SOCKET. On Windows the engine is a named pipe, but a LINUX container reaches it through the
 rem socket Docker Desktop keeps inside its own VM, which is why this is the same path the .sh mounts and

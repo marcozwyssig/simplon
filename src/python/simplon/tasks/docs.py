@@ -157,7 +157,7 @@ def _unusable(root: Path, written: tuple[Path, ...] = WRITTEN_PATHS) -> list[Pat
             # it, and its target is what the render writes into.
             if (path == top or not path.is_symlink()) and not os.access(path, os.W_OK):
                 blocked.append(path)
-    # The ownership half, from `simplon.adapters.docker` rather than restated: one question asked in two task
+    # The ownership half, from `simplon.adapters.docker` rather than restated: one question asked in two command
     # bodies is one that drifts in one of them. Order is preserved and duplicates dropped - a path can
     # fail both halves and is one finding either way.
     for path in docker.not_owned(root / rel for rel in written):

@@ -20,7 +20,7 @@ land beside the derived `release` job, with the workflow's `permissions:`, `env:
 `exception:` without jobs switches the derivation off (si#864). PyPI's Trusted Publishing is bound to the file name release.yml, which is
 why the added jobs land in this file and not in one of their own.
 
-THE PROMOTIONS (si#916, Marco 2026-12-08, option 1). A command of the release group whose task publishes, that the
+THE PROMOTIONS (si#916, Marco 2026-12-08, option 1). A task of the release group whose command publishes, that the
 aggregate does not plan and no declared job runs, gets a job of its own named after it (`promotions`): `needs:` from
 the artefact edges, `permissions:` from the catalogue (`artifactschema.PERMISSIONS`), a rehearsal with `--dry-run`
 where the body takes it. Its `env: pass:` secrets are checked in the `release` job, before the tag is cut. One that
@@ -140,11 +140,11 @@ COMMIT_FROM_JOB = "from_job"
 #: si#1064: the phase of `ci:` whose publishing commands a release promotes, as the loader reads it (`load._task`).
 RELEASE_PHASE = "release"
 
-#: si#916: the parameter a promotion job's rehearsal step sets, where the task's body takes it.
+#: si#916: the parameter a promotion job's rehearsal step sets, where the command's body takes it.
 DRY_RUN_PARAM = "dry_run"
 
 #: si#916 (Marco, 2026-12-08, decision 3): the parameters a promotion job binds per branch, a generalisation of
-#: `DRY_RUN_PARAM`: task -> parameter -> (the rehearsal's value, the real run's). Bound where the body takes the
+#: `DRY_RUN_PARAM`: command -> parameter -> (the rehearsal's value, the real run's). Bound where the body takes the
 #: parameter and `with:` does not pin it; the step then runs twice, once under each switch. The catalogue's
 #: interface stays as it is: `source` and `online` have no default there because the two runs are two checks.
 BRANCHED: Mapping[str, Mapping[str, tuple[str, str]]] = {
@@ -153,7 +153,7 @@ BRANCHED: Mapping[str, Mapping[str, tuple[str, str]]] = {
 }
 
 #: si#1183: the release job's own branching, narrower than `BRANCHED`: a leaf that reads what an EARLIER leaf of the
-#: plan publishes, and so reads nothing on a rehearsal, which skips the publish. task -> (parameter, the rehearsal's
+#: plan publishes, and so reads nothing on a rehearsal, which skips the publish. command -> (parameter, the rehearsal's
 #: value, the real run's). `build:image-file` handed the version reads the registry (`imagefile.SOURCE_REGISTRY`), and
 #: on a rehearsal the build this job made under the version (`imagefile.SOURCE_LOCAL`), the bytes the push would send.
 #: Bound where the body takes the parameter, `with:` pins neither it nor `tag`, and a `release:image` before it in the
@@ -161,7 +161,7 @@ BRANCHED: Mapping[str, Mapping[str, tuple[str, str]]] = {
 REHEARSED_FROM_THE_BUILD: Mapping[str, tuple[str, str, str]] = {
     "build:image-file": ("source", "local", "registry"),
 }
-#: The publishing task whose skip on a rehearsal `REHEARSED_FROM_THE_BUILD` answers, and the port both consume.
+#: The publishing command whose skip on a rehearsal `REHEARSED_FROM_THE_BUILD` answers, and the port both consume.
 PUBLISHER_AND_PORT = ("release:image", "image")
 
 #: si#916 (Marco, 2026-12-08, decision 1): a promotion whose upload is a kernel step after its body, on a real run
@@ -209,7 +209,7 @@ REFRESH_JOB = "refresh-pages"
 REFRESH_DISPATCH = "refresh-pages-dispatch"
 REFRESH_NOTHING = "refresh-pages-nothing"
 UNMOVED_PARAM = "unmoved"
-#: si#1223, si#1320: the task that pushes what `website: include:` fetches, and the port that names it.
+#: si#1223, si#1320: the command that pushes what `website: include:` fetches, and the port that names it.
 INCLUDE_PUBLISHER, INCLUDE_PORT = "release:artifact", "directory"
 
 #: F5 (si#992, Marco, 2026-12-08): one kernel step per command `ci: prepare:` names, in every derived job that runs
@@ -258,7 +258,7 @@ DEFAULT_BRANCH_ENV = "RELEASE_DEFAULT_BRANCH"
 TAG_TOKEN_ENV = release_task.TAG_TOKEN_ENV
 #: The commit step's parameter that says the job decides it (`RELEASE_APP` is in the job).
 TAG_TOKEN_PARAM = "tag_token"
-#: The task whose push the App token carries.
+#: The command whose push the App token carries.
 TAG_COMMAND = "release:tag"
 #: si#1170 decision 8 (Marco, 2026-12-13): kernel steps of every derived release job that cuts a tag, nothing
 #: declared - `RELEASE_APP` asks whether this repository holds the App's two secrets, `RELEASE_APP_TOKEN` mints the
@@ -323,12 +323,12 @@ NEWEST_IN_DOCS = f"needs.{DOCS_JOB}.outputs.{NEWEST_OUTPUT} == 'true'"
 #: The newest step's parameter: what it says is skipped, one line each. The step without it asks again.
 MOVERS_PARAM = "movers"
 NEWEST_ENV = release_task.NEWEST_ENV
-#: The tasks whose whole job, or step, moves a "latest" pointer and publishes nothing versioned: the tap's formula is
+#: The commands whose whole job, or step, moves a "latest" pointer and publishes nothing versioned: the tap's formula is
 #: the one `brew install` takes, and the pin pull request moves the product's pin. The website (`docs`, `pages`) is
 #: the third, decided where it is derived.
 MOVES_LATEST: Mapping[str, str] = {"release:homebrew-tap": "the Homebrew formula",
                                    "release:pin-pr": "the image pin"}
-#: The tasks that publish a versioned thing and, beside it, a pointer: they run on every release and are handed
+#: The commands that publish a versioned thing and, beside it, a pointer: they run on every release and are handed
 #: `NEWEST_ENV`. `release:image` and `release:artifact` (si#1163) set their `also:` tags (constant names, so each is a
 #: pointer every release moves) only when newest; `release:github-publish` marks the GitHub Release "Latest" only when
 #: newest.
@@ -429,12 +429,12 @@ def _with_newest(condition: str, newest: str) -> str:
 
 
 def _command_of_step(step: workflowschema.Step) -> str:
-    """The catalogue task `step` runs, "" for a kernel step or a command that is no task."""
+    """The catalogue command `step` runs, "" for a kernel step or for a line that is no task."""
     return (step.task.command or "") if isinstance(step.task, Task) else ""
 
 
 def _hands_newest(step: workflowschema.Step) -> bool:
-    """Whether `step` publishes a versioned thing beside a pointer (`HANDS_NEWEST`): a task that takes
+    """Whether `step` publishes a versioned thing beside a pointer (`HANDS_NEWEST`): a command that takes
     `also:` only with it."""
     task = step.task
     if not isinstance(task, Task) or task.command not in HANDS_NEWEST:
@@ -464,12 +464,12 @@ def _newest_handed(release: workflowschema.Job, later: Sequence[workflowschema.J
     """si#1193: `release` and the jobs after it with the decision handed on, and nothing changed where nothing moves a
     latest pointer (no step then, so a release with nothing to protect asks origin nothing more).
 
-    A later job that runs a `MOVES_LATEST` task, `docs` (whose `pages` needs it, and is skipped with it) and
+    A later job that runs a `MOVES_LATEST` command, `docs` (whose `pages` needs it, and is skipped with it) and
     `REFRESH_JOB` (si#1223), which starts pages.yml, get
     `if: needs.release.outputs.newest == 'true'` beside its own condition; such a step in `release` gets it in its own
     `if:`. A `HANDS_NEWEST` step gets `NEWEST_ENV` in its `env:`.
 
-    si#1322: a later job may run long after the decision ("Re-run failed jobs"), so it asks again: the task does where
+    si#1322: a later job may run long after the decision ("Re-run failed jobs"), so it asks again: the command does where
     it is handed "true" (`release.newest`), and a gated job in a step of its own (`_asked_again`). Two jobs do not.
     `REFRESH_JOB` moves no pointer: pages.yml builds the default branch with what the included tags name by then. And
     `pages` follows `docs`, so its own re-run alone keeps the answer `docs` got. Neither has a checkout, and in a
@@ -824,7 +824,7 @@ the tag, which is red when a platform is missing. On a private repository GitHub
 
 PROMOTION_NOTE = """si#916: `{words}` promotes what this run built, in a job of its own: a publishing command of the
 release group that `{release}` does not plan. It waits for {waits}, so its checkout is one no build ran in, what
-it publishes is handed over, and a rerun publishes the same bytes. Its token scopes are its task's (the
+it publishes is handed over, and a rerun publishes the same bytes. Its token scopes are its command's (the
 catalogue's) beside `contents: read`. {rehearsal} A real run requires the tag on origin at this commit. A red
 publish is rerun with "Re-run failed jobs", which reruns this job alone on what was handed over; a whole rerun
 would rebuild what it publishes."""
@@ -837,9 +837,9 @@ PROMOTION_REHEARSED ="A rehearsal runs it with `--dry-run` and no secret."
 #: si#916 (decision 2): added to `PROMOTION_NOTE` where producers run in the job before the promotion.
 PROMOTION_PLACED = """{producers} run{s} here first, before the promotion: {they} consume{s2} what a promotion of this
 run published, so {it_they} cannot run in `artifacts`, which comes before every promotion."""
-PROMOTION_SKIPPED = "A rehearsal skips it: its task takes no `dry_run`."
+PROMOTION_SKIPPED = "A rehearsal skips it: its command takes no `dry_run`."
 #: si#1251: the publishers whose `dry_run` asks GitHub or origin what the real run would meet, which a promotion
-#: rehearsal cannot: it runs with no token (si#916). A promotion job skips them on a rehearsal, as it skips a task
+#: rehearsal cannot: it runs with no token (si#916). A promotion job skips them on a rehearsal, as it skips a command
 #: with no `dry_run`, rather than run a rehearsal that can only be red; the CLI rehearses them with the caller's token.
 #: si#1239: `release:maven`'s asks GitHub Packages whether the version is already published; si#1315: `release:nuget`'s
 #: too.
@@ -847,12 +847,12 @@ REHEARSED_WITH_A_TOKEN: frozenset[str] = frozenset(
     {"release:tag", "release:github-draft", "release:github-attach", "release:github-publish", "release:maven",
      "release:nuget"})
 #: si#1284 (Marco, 2026-12-22): of those, the ones the `release` JOB rehearses on a dispatch dry run, beside the real
-#: step it skips. That job holds the run's token already, and the task's dry run only reads the registry with it. A
+#: step it skips. That job holds the run's token already, and the command's dry run only reads the registry with it. A
 #: promotion job still rehearses none of them (si#916). The other four ask about a tag and a draft the same
 #: dispatch does not make; whether the job should rehearse them too is not decided.
 REHEARSED_IN_THE_RELEASE_JOB: frozenset[str] = frozenset({"release:maven", "release:nuget"})
 #: si#1300 (Marco, 2026-12-22): the step after the rehearsed `test:homebrew-binary-formula` that names in the run's
-#: summary what the rehearsal did not check. A step and not the task's own line: on the container route the kernel
+#: summary what the rehearsal did not check. A step and not the command's own line: on the container route the kernel
 #: cannot write the summary file (`launcherenv.HELD_BACK`).
 FORMULA_NOT_CHECKED = "formula-not-checked"
 #: si#1286: on a dry run of a release per platform, before each publishing step whose entry says `tag_from:`: the tag can
@@ -876,7 +876,7 @@ FORMULA_NOT_CHECKED_SCRIPT = """said="\\`$WORDS\\` on a dry run did not check, b
 echo "$said"
 echo "- **not checked**: $said" >> "$GITHUB_STEP_SUMMARY"
 """
-PROMOTION_SKIPPED_TOKEN = ("A rehearsal skips it: its task's `dry_run` asks GitHub what a real run would meet, and a "
+PROMOTION_SKIPPED_TOKEN = ("A rehearsal skips it: its command's `dry_run` asks GitHub what a real run would meet, and a "
                            "promotion rehearsal holds no token (si#1251).")
 
 ON_ORIGIN_NOTE = """On a REAL run nothing is cut here: the tag must be the one the release job pushed,
@@ -1152,7 +1152,7 @@ def refuse_what_folds(manifest: Manifest, words: str, *, cells: str = "") -> Non
 def _instead_of_the_axis(member: str, words: str, axis: str, aggregate: bool, cells: bool) -> str:
     """The ways out of `refuse_what_folds`' axis. A leaf has no members to plan instead of it."""
     once = f"plan its members there instead if one run is meant" if aggregate else (
-        f"place its task as a command without `ci: {axis}:` if one run is meant")
+        f"place its command as a task without `ci: {axis}:` if one run is meant")
     many = ("or run it in the nightly, the complete test every release runs before it publishes" if axis != "platforms" else
             "or let the release's cells plan it (the aggregate with `ci: platforms:` under `ci release`)" if cells else
             "or give each platform an aggregate of its own with `ci: { cadence: <when>, runner: <kind> }`, which the "
@@ -1220,7 +1220,7 @@ def across_cells(hosts: Sequence[Hosted], artifacts: Mapping[str, artifactsectio
                  ) -> dict[str, tuple[Compared, ...]]:
     """si#1261 (Marco, 2026-12-19, Q2 = P1): the advisory `test:host-gradle` members of the host jobs that write a
     record, grouped by their `target:`, the groups of two or more: a case fails on one system only beside another
-    system that ran it. Derived, with no manifest key: the same test task run on two cells is the same suite. A
+    system that ran it. Derived, with no manifest key: the same test command run on two cells is the same suite. A
     member with no test result writes no record and is in no group; a group of one compares nothing and derives
     nothing."""
     groups: dict[str, list[Compared]] = {}
@@ -1241,7 +1241,7 @@ def _host_job(host: Hosted, commit: workflowschema.Job, where: str,
               compared: Sequence[tuple[str, Compared]] = ()) -> workflowschema.Job:
     """si#686: one host job: the launcher provisioned, the tag cut in its checkout and the version stamped as the
     release job does (firn#1133 item 4: otherwise `--version` names a describe), then the aggregate's leaves. On the
-    commit the `commit` job fixed; its token reads what the catalogue gives its tasks beside `contents: read`
+    commit the `commit` job fixed; its token reads what the catalogue gives its commands beside `contents: read`
     (`cipipeline.read_scopes`, si#1301) and writes nothing, since nothing here publishes. si#1261: each
     member in `compared` (target, record) hands its record on to `ACROSS_CELLS_JOB` right after it."""
     steps = [workflowschema.Step(kernel_step=PROVISION), workflowschema.Step(kernel_step=RELEASE_CUT),
@@ -1282,7 +1282,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
     `workflowgen.RELEASE_TIMEOUT_MINUTES` when unwritten.
 
     What a plan cannot say is added here:
-    - a leaf whose task `publishes:` is skipped on a dry run (si#490 decision 5), after a step that runs its
+    - a leaf whose command `publishes:` is skipped on a dry run (si#490 decision 5), after a step that runs its
       `--dry-run` there for `REHEARSED_IN_THE_RELEASE_JOB` (si#1284);
     - a `token: github` leaf, and only that one, gets the run's GITHUB_TOKEN (decision 4);
     - a leaf whose command declares `env: pass:` gets those names from the secrets of the same names, in its
@@ -1389,7 +1389,7 @@ def derive(manifest: Manifest, data: Mapping[str, object],
         steps.append(workflowschema.Step(kernel_step=REPORT))
     # si#719: the workflow-level block is the default of every job without its own (`contents: read` when the
     # product declares none); the job's own block replaces it, so a scope the product declared there is carried
-    # over. si#984: the scopes the release needs are those the catalogue gives the tasks it runs
+    # over. si#984: the scopes the release needs are those the catalogue gives the commands it runs
     # (`artifactschema.PERMISSIONS`), and each wins over a lower default, never over a higher one.
     declared = entry.extras.get("permissions") if entry is not None else None
     workflow_scopes = ({str(k): str(v) for k, v in declared.items()} if isinstance(declared, Mapping)
@@ -1563,7 +1563,7 @@ def _rollout_dispatch(entry: workflowgen.Workflow | None, release: workflowschem
 
 def _leaf_step(leaf: Task, line: str, where: str, *, versioned: bool = True) -> workflowschema.Step:
     """One release-workflow leaf as a model step, the same in `release` and `artifacts` (si#789):
-    - skipped on a dry run where its task `publishes:` (si#490 decision 5);
+    - skipped on a dry run where its command `publishes:` (si#490 decision 5);
     - the run's GITHUB_TOKEN for a `token: github` leaf, and only that one (decision 4);
     - its `env: pass:` names from the secrets of the same names, in its own `env:` (si#836, `cipipeline.passed_secrets`);
     - a passed `tag` taken unpinned bound to `"$RELEASE_VERSION"`, the CLI's own reading of `passes:` (si#433).
@@ -1882,7 +1882,7 @@ def _manual_note(left: Sequence[cipipeline.Leaf]) -> str:
                                                break_on_hyphens=False)) for leaf in left)
 
 
-#: The tasks an image with `platforms:` is built, tested and asked by, which take one of them in `platform`.
+#: The commands an image with `platforms:` is built, tested and asked by, which take one of them in `platform`.
 _PER_PLATFORM = ("build:image", "test:image", "test:image-provenance")
 #: What copies a file out of an image and what runs it: the file's `platform:` names their machine.
 _ON_FILES = ("build:image-file", "test:file")
@@ -1895,8 +1895,8 @@ def _on_machines(selected: Sequence[cipipeline.Leaf], native: Sequence[str],
     """si#1321: which of `selected` run on which machine: a platform of `native` -> its leaves, "" -> those of the job
     `beside`, each with the parameters that narrow it.
 
-    A task of `_PER_PLATFORM` about an image that declares the platform runs on both, each for its own; a leaf whose
-    `with: platform:` names it, whatever its task (a product's own test of an image is known by nothing else), and what
+    A command of `_PER_PLATFORM` about an image that declares the platform runs on both, each for its own; a leaf whose
+    `with: platform:` names it, whatever its command (a product's own test of an image is known by nothing else), and what
     copies or runs a file of that platform, on the native machine alone. `platform: native` is no pin here: each machine
     is one platform, and all of them have to be tested, by a product's own command too (one that makes a file runs once, as
     any toolchain does). What publishes stays, and all else does too; what a native job
@@ -2060,7 +2060,7 @@ def _refuse_what_cannot_move(manifest: Manifest, data: Mapping[str, object], pla
     - a moved copy out of the image that would read the published one (`REHEARSED_FROM_THE_BUILD`): nothing is published
       when it runs.
 
-    And one EXPRESSION rule: a moved leaf listed after a `release:image`, of a task whose body the kernel does not know
+    And one EXPRESSION rule: a moved leaf listed after a `release:image`, of a command whose body the kernel does not know
     to read this machine's build alone (`_PER_PLATFORM`, `_ON_FILES`). It would run before the push it was put behind,
     and be green about an image nobody published; one that asks nothing of the push would have worked."""
     if not natives:
@@ -2201,7 +2201,7 @@ def _artifacts_job(manifest: Manifest, spec: ReleaseTask, release: workflowschem
 
 
 def _refuse_unbound_on_tag(leaf: cipipeline.Leaf, step: workflowschema.Step, where: str) -> None:
-    """si#903 on the tag (si#789): a selected leaf whose task cannot run without a parameter that neither its
+    """si#903 on the tag (si#789): a selected leaf whose command cannot run without a parameter that neither its
     `with:` nor the step binds (the step binds only `tag`, from the version) is refused here. ci.yml would apply
     the leaf's `ci: params:`; the `artifacts` job does not (`_leaf_step`), so a parameter bound only there reaches
     ci.yml and not this step, which would be red on every release. A DIAGNOSIS."""
@@ -2216,7 +2216,7 @@ def _refuse_unbound_on_tag(leaf: cipipeline.Leaf, step: workflowschema.Step, whe
 
 def promotions(manifest: Manifest, data: Mapping[str, object]) -> tuple[cipipeline.Leaf, ...]:
     """si#916 (Marco, 2026-12-08, option 1): the commands release.yml promotes in a derived job each, in manifest
-    order. A member of the release aggregate's group whose task `publishes:` is one, unless the aggregate plans it
+    order. A member of the release aggregate's group whose command `publishes:` is one, unless the aggregate plans it
     (it runs in `release`), a job declared under `workflows: release:` runs it (the product still writes that
     job; it goes when the product deletes it), or it declares `unattended: false` (`left_to_a_person`). () where
     no release.yml is derived."""
@@ -2440,7 +2440,7 @@ def _placed(manifest: Manifest, release: tuple[str, ReleaseTask], entry: workflo
 def _branch_params(spec: Task, takes: set[str]
                    ) -> tuple[tuple[workflowschema.StepParam, ...], tuple[workflowschema.StepParam, ...]]:
     """si#916 (decision 3): the parameters a rehearsal and a real run bind for one leaf: `dry_run` on the rehearsal
-    alone, and each `BRANCHED` parameter of its task, where the body takes it and `with:` does not pin it."""
+    alone, and each `BRANCHED` parameter of its command, where the body takes it and `with:` does not pin it."""
     rehearsal: list[workflowschema.StepParam] = []
     real: list[workflowschema.StepParam] = []
     if DRY_RUN_PARAM in takes and DRY_RUN_PARAM not in spec.with_:
@@ -2478,12 +2478,12 @@ def _promotion_jobs(manifest: Manifest, data: Mapping[str, object], entry: workf
     It `needs:` the jobs that produce what its steps consume and the job does not make itself - `release` for what
     its plan (`planned`) makes, `artifacts` (`built`) for the producers on the tag, another promotion job, a
     declared job by name - and `release` where none of those is a derived job, because a promotion comes after the
-    tag. Its `permissions:` are `contents: read` and the scopes the catalogue gives its tasks
-    (`artifactschema.PERMISSIONS`); its `environment:` is `ENVIRONMENTS`' for its task. Its steps: the launcher
+    tag. Its `permissions:` are `contents: read` and the scopes the catalogue gives its commands
+    (`artifactschema.PERMISSIONS`); its `environment:` is `ENVIRONMENTS`' for its command. Its steps: the launcher
     provisioned with no token, the tag cut on a rehearsal and required on origin on a real run, the producers
     `placed` puts here, then the leaf, as `_leaf_step` makes it, skipped on a rehearsal - each with a rehearsal
     step before it where `_branch_params` binds anything (`--dry-run` and no token or secret for the leaf) - and
-    last the task's `UPLOADS` step, on a real run. The secrets check of its `env: pass:` (si#836) is the `release`
+    last the command's `UPLOADS` step, on a real run. The secrets check of its `env: pass:` (si#836) is the `release`
     job's, before the cut (`derive`).
 
     The refusals are DIAGNOSES: a job of that name already declared, or derived by the kernel itself (si#986:
@@ -2593,14 +2593,14 @@ def _refuse_a_library_before_its_image(leaves: Sequence[tuple[str, Task]], data:
 
 def _refuse_unbound_input(leaf: cipipeline.Leaf, where: str) -> None:
     """si#1164 (Marco, 2026-12-16, option D): a promotion job starts from a fresh checkout and downloads only what
-    its leaves bind with `consumes:`, so an input port its task declares and the command leaves unbound reads
-    what never reaches the job - green here, red at run time. A DIAGNOSIS: the task said it reads the artifact,
-    and the way out is the binding. The ports: every input port of a product task, and a catalogue task's input
+    its leaves bind with `consumes:`, so an input port its command declares and the task leaves unbound reads
+    what never reaches the job - green here, red at run time. A DIAGNOSIS: the command said it reads the artifact,
+    and the way out is the binding. The ports: every input port of a product command, and a catalogue command's input
     port with a `param:` (its body is handed the artifact's name) where the leaf binds no such port at all; a
     catalogue port without one (`evidence`, `published`) is optional by use and stays allowed. A second `param:`
     port beside a bound one is `release:image`'s `archive` alone: without it the push reads the image from a
     daemon, and the hand-off already refuses that crossing naming the pin or the missing binding
-    (`workflowgen`, si#1094), more exactly than this could. NOT DECIDED HERE: a product task that declares no input
+    (`workflowgen`, si#1094), more exactly than this could. NOT DECIDED HERE: a product command that declares no input
     port says nothing the kernel can read, so it still derives green (the known limit; it reopens with the first
     product-task promotion leaf in a reachable manifest)."""
     catalogue = ":" in leaf.spec.command
@@ -2610,7 +2610,7 @@ def _refuse_unbound_input(leaf: cipipeline.Leaf, where: str) -> None:
             continue
         raise ValueError(
             f"{where}: '{leaf.words}' publishes in a job of its own (si#916), which starts from a fresh checkout and "
-            f"receives only what its `consumes:` binds, and it leaves its task's input port '{port.name}' (a "
+            f"receives only what its `consumes:` binds, and it leaves its command's input port '{port.name}' (a "
             f"`{port.accepts}`) unbound - what the task reads there would never reach the job. Bind it with "
             f"`consumes: {{ {port.name}: <artifact> }}`, or plan '{leaf.words}' in the release aggregate")
 

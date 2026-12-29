@@ -249,7 +249,7 @@ def _report(when: str) -> None:
 
 # --- the two in-job halves, which are the library's and only placed here ---------------------------------
 # Thin on purpose. `simplon.adapters.diskguard` and `simplon.adapters.tempclean` decide and are tested where they
-# live; what belongs in a task body is which directories a job has.
+# live; what belongs in a command body is which directories a job has.
 
 
 def _temporary_directory() -> "Path | None":

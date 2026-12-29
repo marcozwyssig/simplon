@@ -7,7 +7,7 @@ none, and netctl carried its own guard test for the same question. The launchers
 template and the file can disagree, and one command has to serve the pre-commit hook and the CI step.
 
 THE ONE RENDERER OF THE LAUNCHERS LIVES HERE (moved down from `cli.bootstrap`, si#690, the si#392
-precedent): a task may not import the cli layer, and `simplon init` - scaffold and `--launchers-only` -
+precedent): a command may not import the cli layer, and `simplon init` - scaffold and `--launchers-only` -
 imports it from here. What `--check` compares is `launcher_bytes`, the bytes `write_launchers` writes,
 read off the same inputs: the block dir off the existing shell launcher's `LAUNCH_ORCH_DIR` line, the
 names the manifest passes through, the python root's shape. A refusal names the command that was typed
@@ -607,11 +607,11 @@ def launcher_left_out(name: str, target: Path, *, who: str = INIT_ROUTE) -> tupl
 def _launcher_names(name: str, target: Path, reader: Callable[..., tuple[str, ...]], *,
                     who: str) -> tuple[str, ...]:
     """`reader` (`launcherenv.declared` or `left_out`) over `<product>.yaml` at `target`, with the deploy
-    tasks' derivation; () when there is no manifest to read."""
+    commands' derivation; () when there is no manifest to read."""
     data, path = _document(name, target, who)
     if not isinstance(data, dict):
         return ()
-    from simplon.tasks import deploy     # si#810/si#812: what the deploy tasks read, derived from the manifest
+    from simplon.tasks import deploy     # si#810/si#812: what the deploy commands read, derived from the manifest
 
     return reader(data, str(path), derive=lambda command: deploy.variables_read(data, command), product=name)
 

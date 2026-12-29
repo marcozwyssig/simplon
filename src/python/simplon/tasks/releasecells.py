@@ -9,11 +9,11 @@ cells, and what its members consume of the named cells' files is handed to it (`
 
 WHAT STARTS IT. A dispatch with the platforms and a dry run. `cells` has no default (a macOS minute costs ten Linux
 ones, so which platforms run is said each time) and there is no `version`: nothing here checks, cuts or orders
-versions, so there is no release line and no "newest" either. The tag is the publishing task's: `tag_from:` on its
+versions, so there is no release line and no "newest" either. The tag is the publishing command's: `tag_from:` on its
 `artifacts:` or `assets:` entry reads what the build wrote (`artifactsection.read_tag`).
 
 A DRY RUN publishes nothing because every publishing step is skipped on it. Which one publishes the catalogue says of its
-tasks, and a product says of its own (`_refuse_an_unsaid_publish`).
+commands, and a product says of its own (`_refuse_an_unsaid_publish`).
 
 THE COMMIT is the run's own for every job, and the `plan` job is red unless ci.yml is green on it. Every platform of a
 version, over however many runs, is started from the commit the person picked.
@@ -52,7 +52,7 @@ _NAMES = f"needs.{PLAN_JOB}.outputs.{NAMES_OUTPUT}"
 #: One run at a time, whatever it selects, never cancelled in progress: two selections may share a cell, and both may
 #: write one release.
 _CONCURRENCY: Mapping[str, object] = {"group": "${{ github.workflow }}", "cancel-in-progress": False}
-#: The publishing tasks whose tag is their entry's alone. `release:image` has the derived VERSION behind it.
+#: The publishing commands whose tag is their entry's alone. `release:image` has the derived VERSION behind it.
 _ENTRY_TAGGED = ("release:artifact", "release:library", asset.COORDINATE)
 
 PLAN_NOTE = """si#1286: this release is per platform. The job decides which of its cells run - the ones the dispatch
@@ -141,8 +141,8 @@ def _refuse_a_second_release(cells: Sequence[Planned], commands: Sequence[str]) 
 
 def _refuse_a_member_that_cannot_run(planned: Planned) -> None:
     """A member whose step would be skipped or red on every run. DIAGNOSES: one that needs a person, which the release
-    would run past, and one whose task needs a value nothing hands it. In a release that is the version, for
-    `release:check`, `release:tag` and the `release:github-*` tasks: this one is started without a version."""
+    would run past, and one whose command needs a value nothing hands it. In a release that is the version, for
+    `release:check`, `release:tag` and the `release:github-*` commands: this one is started without a version."""
     for words, leaf in planned.leaves:
         if leaf.unattended is not True:
             said = "(nothing)" if leaf.unattended is None else str(leaf.unattended).lower()
@@ -162,7 +162,7 @@ def _refuse_a_member_that_cannot_run(planned: Planned) -> None:
 
 
 def _the_products_own(leaf: Task) -> bool:
-    """Whether what `leaf` runs is the product's: its own task, or its own line in a toolchain image."""
+    """Whether what `leaf` runs is the product's: its own command, or its own line in a toolchain image."""
     return ":" not in leaf.command or leaf.command == "toolchain:run"
 
 
@@ -203,7 +203,7 @@ def _refuse_a_tag_nobody_says(planned: Planned, data: Mapping[str, object]) -> N
 
 
 def _refuse_one_path_for_several(planned: Planned, release: Planned, data: Mapping[str, object]) -> None:
-    """si#1286: a kernel task that takes from several cells an artifact the cells make. It reads the artifact at its
+    """si#1286: a kernel command that takes from several cells an artifact the cells make. It reads the artifact at its
     `path:`, and there each cell's lies in a directory of its own. A DIAGNOSIS: it would find nothing. A product's own
     command knows where to look, and what a member before it makes again lies at the `path:`."""
     if len(planned.ci.cells) < 2:
@@ -350,9 +350,9 @@ def derive(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.Wo
     published), the cells behind them, the jobs after the cells, and the one that refreshes the website.
 
     A job's token starts from the entry's `permissions:` (else `contents: read`) and is raised to what the catalogue
-    gives its tasks, as the release job's is (si#984). The entry's writes reach only a job with a command of the product's
+    gives its commands, as the release job's is (si#984). The entry's writes reach only a job with a command of the product's
     own that may need one: it is handed the token or a secret, or it publishes, which with `id-token: write` takes no
-    `token:` (the runner hands that scope to every step). Elsewhere the catalogue knows each task's needs.
+    `token:` (the runner hands that scope to every step). Elsewhere the catalogue knows each command's needs.
     `plan` reads, whatever the entry says."""
     release, later = found
     for each in (release, *later):

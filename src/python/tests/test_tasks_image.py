@@ -4414,7 +4414,7 @@ def test_an_entry_of_another_kind_is_not_an_image(tmp_path):
 
     # assert
     assert str(caught.value) == (
-        "manifest: 'artifacts.site' is of kind 'directory', and this task reads a 'image' or a kind that "
+        "manifest: 'artifacts.site' is of kind 'directory', and this command reads a 'image' or a kind that "
         "refines it - name an entry of that kind, or change the entry's `kind:`")
 
 

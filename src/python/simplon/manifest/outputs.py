@@ -54,7 +54,7 @@ DEFAULT = "build"
 #: other side, so a fifth profile cannot arrive without a kind for what it produces.
 #:
 #: The four language kinds are stated here rather than imported from `tasks.profiles`, because this is a
-#: LIBRARY module and that is a task body: the dependency would run the wrong way, and the test that
+#: LIBRARY module and that is a command body: the dependency would run the wrong way, and the test that
 #: compares them is the honest way to keep one list from drifting from the other.
 KINDS = ("cpp", "dotnet", "java", "python", "docker", "docs", "logs", "site")
 
@@ -104,7 +104,7 @@ def for_kind(kind: str, project: str | None = None) -> Path:
     a tool that writes into its own tree keeps doing so), else `<output>/<kind>/<project>`. A project may be
     nested, `shop/orders` (si#1366).
 
-    An unknown kind is refused rather than taken: the argument comes from a kernel task body, so a typo
+    An unknown kind is refused rather than taken: the argument comes from a kernel command body, so a typo
     would otherwise write into `<output>/dokcer/` and report success - a build whose output nobody finds,
     which is the whole defect this module exists against.
     """

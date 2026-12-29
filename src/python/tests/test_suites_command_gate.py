@@ -335,7 +335,7 @@ def test_a_leaf_that_plans_cannot_back_a_gate(monkeypatch, tmp_path):
         testrun.assess_gate(gate, _cfg(), [], filtered=False)
 
     # assert
-    assert "plans compile before its own task" in str(refused.value)
+    assert "plans compile before its own command" in str(refused.value)
     assert test_impls.CALLS == []
 
 

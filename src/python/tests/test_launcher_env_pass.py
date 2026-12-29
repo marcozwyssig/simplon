@@ -388,9 +388,9 @@ def _doc(env="", aggregate_env=""):
 
 
 @pytest.mark.parametrize(("env", "said"), [
-    (", env: [VSCE_PAT]", "command 'build x': `env:` must be a mapping"),
-    (", env: { pas: [VSCE_PAT] }", "command 'build x': `env:` does not take pas"),
-    (", env: { pass: VSCE_PAT }", "command 'build x': `env: pass:` must be a list of variable names"),
+    (", env: [VSCE_PAT]", "task 'build x': `env:` must be a mapping"),
+    (", env: { pas: [VSCE_PAT] }", "task 'build x': `env:` does not take pas"),
+    (", env: { pass: VSCE_PAT }", "task 'build x': `env: pass:` must be a list of variable names"),
     (", env: { pass: [VSCE-PAT] }", "names 'VSCE-PAT', which is not an environment variable name"),
     (", env: { pass: [PYTHONPATH] }", "names PYTHONPATH, which the launcher sets"),
     (", env: { pass: [LAUNCH_ANYTHING] }", "names LAUNCH_ANYTHING, which the launcher sets"),

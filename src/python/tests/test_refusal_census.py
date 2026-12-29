@@ -1218,13 +1218,13 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("load", "_validate_taxonomy", "missing impl"): DIAGNOSIS,
     # An undocumented command is a working command. The kernel requires the sentence anyway.
     ("load", "_validate_taxonomy", "missing help"): EXPRESSION,
-    ("load", "_validate_taxonomy", "is not a command in the manifest"): DIAGNOSIS,
+    ("load", "_validate_taxonomy", "is not a task in the manifest"): DIAGNOSIS,
     # si#580: a bare name several groups own has no one reading - the kernel would have to guess which
     # command runs - so it stays diagnosis, and its message now names the qualified spellings out.
     ("load", "_validate_taxonomy", "is ambiguous (owned by groups"): DIAGNOSIS,
     # si#580: a qualified entry (`build toolchain`) whose group or member does not exist - a typo, which
     # names nothing that could run; the message lists what the group does hold.
-    ("load", "_validate_taxonomy", "names no command - "): DIAGNOSIS,
+    ("load", "_validate_taxonomy", "names no task - "): DIAGNOSIS,
     ("load", "walk", "dependency cycle: "): DIAGNOSIS,
     # netctl#1319. The manifest loads and runs; what is wrong is the abort scope, which is invisible.
     ("load", "_validate_taxonomy", "disagree on stop_on_f"): EXPRESSION,
@@ -1277,7 +1277,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("treeform", "_check_task_is_mapping", "is not a mapping"): DIAGNOSIS,
     ("treeform", "check_command", "is not a mapping"): DIAGNOSIS,
     ("treeform", "check_command", "declares no `impl:`"): DIAGNOSIS,
-    ("treeform", "check_command", "which belongs on a command rather than on the task"): DIAGNOSIS,
+    ("treeform", "check_command", "which belongs on a task rather than on the command"): DIAGNOSIS,
     ("treeform", "check_command", "declares unknown key"): DIAGNOSIS,
     # si#33: the flat form wrote a body straight onto a command, and it loaded.
     ("treeform", "_resolve_one", "declares `impl:`"): EXPRESSION,
@@ -1301,9 +1301,9 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # without a `path:` says nothing the body could write to.
     ("treeform", "_resolve_one", "The page goes to the `path:`"): EXPRESSION,
     ("treeform", "_resolve_one", "which names no `path:`"): DIAGNOSIS,
-    # si#344 C.2 final review: an aggregate runs no task, so a binding on it binds nothing (it crashed the loader
+    # si#344 C.2 final review: an aggregate runs no command, so a binding on it binds nothing (it crashed the loader
     # before); and a bound parameter's `params:` renders nowhere, the `with:` refusal above for a binding.
-    ("treeform", "_resolve_one", "an aggregate runs no task"): DIAGNOSIS,
+    ("treeform", "_resolve_one", "an aggregate runs no command"): DIAGNOSIS,
     ("treeform", "_resolve_one", "an aggregate's one output is"): DIAGNOSIS,
     ("treeform", "_resolve_one", "which hands the artifact's name to"): DIAGNOSIS,
     # si#420: two ports handing one `param:` two different artifacts - the body receives one name, and the other
@@ -1340,7 +1340,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("ports", "check", "no kind the catalogue declares"): DIAGNOSIS,
     ("ports", "check", "declare it there with its"): DIAGNOSIS,
     ("ports", "check", "and the kinds that refine it"): DIAGNOSIS,
-    ("ports", "check", "and no command produces it"): DIAGNOSIS,
+    ("ports", "check", "and no task produces it"): DIAGNOSIS,
     # si#1137: a `release:notes` command producing into the file `releases: page:` names. The task overwrites
     # its artifact, so the page's hand-written sections are replaced by one release's notes, every earlier
     # release loses its section, and `test:release-notes` refuses the page: no working product. Narrowed to
@@ -1365,7 +1365,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # si#344 C.3. A test result with no `path:` has nowhere to be written: diagnosis. One produced outside
     # `ci: test:` would have worked - it is an expression rule, and it rules on the merged tree.
     ("ports", "_check_results", "a test result is what the test writes"): DIAGNOSIS,
-    ("ports", "_check_results", "so only a command under `ci: test:` produces one"): EXPRESSION,
+    ("ports", "_check_results", "so only a task under `ci: test:` produces one"): EXPRESSION,
     ("ports", "_check_release", "and no test produces a result about it"): EXPRESSION,
     ("ports", "_check_release", "so no release goes past a test that ran"): EXPRESSION,
     # si#938 (Marco, 2026-12-07): rule 6 extended to a release command that binds nothing at all, when its
@@ -1474,7 +1474,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # is a placement that may no longer be said. Measured over the ten reachable manifests before it was
     # written: zero violations (only simplon, firn and cleon-firn place a `runner:` task, all under
     # `support runner` once they take the move). Reach MERGED: it is handed the merged tree with the rest.
-    ("treeform", "check_coordinate_placement", "task belongs under `"): EXPRESSION,
+    ("treeform", "check_coordinate_placement", "command belongs under `"): EXPRESSION,
     # si#344, the transparent level. All three are DIAGNOSIS: none forbids a shape that would have
     # produced a working product. Two names reaching one command-line path would be two groups the CLI
     # cannot tell apart; a command on a transparent node would have no path at all and, unrefused, would
@@ -1730,7 +1730,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("artifactsection", "entry", "is not a mapping - an artifact declares"): DIAGNOSIS,
     ("artifactsection", "entry", "names no kind this kernel knows"): DIAGNOSIS,
     ("artifactsection", "entry", "declares no `kind:`; the kinds are"): DIAGNOSIS,
-    ("artifactsection", "entry", "and this task reads a"): DIAGNOSIS,
+    ("artifactsection", "entry", "and this command reads a"): DIAGNOSIS,
     # What a reader NEEDS, from the model (`NEEDS`): a missing one is a command that cannot run as declared.
     # One site for all ten readers; it replaces `image._str`'s "is required" and the hand-written presence
     # loops of the four package readers (those were inline, outside the census, and are gone).
@@ -2175,7 +2175,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("taskgen", "receivers", "no leaf it plans takes it unpinned"): DIAGNOSIS,
     ("taskgen", "receivers", "a flag has none to hand"): DIAGNOSIS,
     ("taskgen", "receivers", "declares in a Typer default"): DIAGNOSIS,
-    ("taskgen", "planning_receivers", "which its own task does not take on its command line"): DIAGNOSIS,
+    ("taskgen", "planning_receivers", "which its own command does not take on its command line"): DIAGNOSIS,
     # si#1060: a subgroup command's hidden root shortcut carries its subgroup (`git-commit`), and one spelt like
     # a top-level group would put two registrations on one root word; Click keeps one and drops the other
     # without a word (measured: the group wins, so the shortcut runs the group's help instead of the command).
@@ -2581,7 +2581,7 @@ REACH: dict[tuple[str, str, str], str] = {
     # si#861: MERGED by the same path - `_ci_skip` is handed every placed command's spec, the catalogue's too.
     ("load", "_ci_skip", "`ci: gate:` sits on an aggregate"): REACH_MERGED,
     # si#344 C.3: `_check_results` is handed the merged Manifest, so it rules on the catalogue's placements too.
-    ("ports", "_check_results", "so only a command under `ci: test:` produces one"): REACH_MERGED,
+    ("ports", "_check_results", "so only a task under `ci: test:` produces one"): REACH_MERGED,
     ("ports", "_check_release", "and no test produces a result about it"): REACH_MERGED,
     ("ports", "_check_release", "so no release goes past a test that ran"): REACH_MERGED,
     ("ports", "_check_release", "and binds no test result to its"): REACH_MERGED,
@@ -2687,7 +2687,7 @@ REACH: dict[tuple[str, str, str], str] = {
     # a manifest says which words it is in; the kernel's catalogue is read by the kernel beside it and says nothing
     ("treeform", "check_words", "does not say `{key}: {version}`"): REACH_SEAM,
     ("treeform", "check_coordinate_placement", "is one of the platform's own group names"): REACH_MERGED,
-    ("treeform", "check_coordinate_placement", "task belongs under `"): REACH_MERGED,
+    ("treeform", "check_coordinate_placement", "command belongs under `"): REACH_MERGED,
     ("treeform", "refuse_area_shape", "declares `transparent:`"): REACH_SEAM,
     # Labelled SEAM, not MERGED, on a measurement: `load` does run this over the catalogue's own `ci`
     # groups, but those carry no command at all (every coordinate the catalogue places is under `support`),

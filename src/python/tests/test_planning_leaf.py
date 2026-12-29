@@ -207,7 +207,7 @@ def test_a_leaf_run_as_a_plans_step_runs_its_task_alone(tmp_path, mechanism):
     # assert: no dependency ran, the body did not inherit the mark, and the run says why it ran alone
     assert done.returncode == 0, done.stdout + done.stderr
     assert _lines(log) == ["cut v1.3.0 mark=-"]
-    assert "release tag: a step of a plan, so it runs its task alone" in done.stdout + done.stderr
+    assert "release tag: a step of a plan, so it runs its command alone" in done.stdout + done.stderr
 
 
 @pytest.mark.parametrize("stray", ["1", "0", "", "true"])

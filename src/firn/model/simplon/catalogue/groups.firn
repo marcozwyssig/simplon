@@ -1,9 +1,9 @@
 // simplon.catalogue's command tree (si#561): the source of catalogue.yaml's `groups:` section, which firn
 // generates from it (src/firn/templates/catalogue.firnt). The comments are the catalogue's own rationale,
 // moved here from the YAML's hand-written region; their "above", "below" and "this file" were written about
-// catalogue.yaml, which still has that shape: these groups first, then the tasks of tasks.firn.
+// catalogue.yaml, which still has that shape: these groups first, then the commands of tasks.firn.
 //
-// The delivery kernel's task catalogue (netctl#1437): the coordinate space between the platform and a
+// The delivery kernel's command catalogue (netctl#1437): the coordinate space between the platform and a
 // *ctl product. A product imports a NAMESPACE and refers to `<namespace>:<name>`, never to a module path,
 // so a body can move inside the kernel without breaking a product manifest.
 //
@@ -31,10 +31,10 @@
 //
 // This block also PLACES the general commands, which is what makes "the same groups holding the same
 // general tasks" true rather than a convention every product has to keep by hand. It places only what
-// needs no product data: the git verbs, the task verbs and the commands under `support` below. `support:nexus` reads a `nexus:`
+// needs no product data: the git verbs, the command verbs and the commands under `support` below. `support:nexus` reads a `nexus:`
 // section, `support:environments` an `environments:` one, and
 // `test:gate`/`test:accept` need a running lab - placed here, each would be a command that dies on its
-// first line in a product that has none of that. They stay tasks, and a product declares a command for
+// first line in a product that has none of that. They stay commands, and a product declares a task for
 // one the day it has the data.
 //
 // PLACEMENT OR FAMILY (si#34). The namespace half of a coordinate answers one of two questions, and which
@@ -46,7 +46,7 @@
 //   rejects `build:image` under `test`, naming both coordinates and the group that is allowed. It reads
 //   the MERGED tree, so the placements THIS file makes are held to the rule too.
 //
-//   `vcs:`, `toolchain:`, `tasks:` name none, and so they name a FAMILY - what the task IS, said without
+//   `vcs:`, `toolchain:`, `tasks:` name none, and so they name a FAMILY - what the command IS, said without
 //   saying when it runs. `toolchain:run` sits under `build` in one product and under `test` in
 //   another; `vcs:commit` belongs to no single phase at all, which is why the "every coordinate
 //   is a phase" alternative was rejected rather than adopted.
@@ -56,10 +56,10 @@
 // The rule is stated over every group because `support:install` would otherwise be the one placed coordinate
 // nothing governed - not because `support` has been promoted.
 //
-// So CHOOSING A NAMESPACE for a new task is choosing between those two, and it is not a matter of taste:
-// name a group only when the task belongs to that group in every product that will ever have it, and
+// So CHOOSING A NAMESPACE for a new command is choosing between those two, and it is not a matter of taste:
+// name a group only when the command belongs to that group in every product that will ever have it, and
 // name a family whenever the placement is the product's call. Getting it wrong is not silent - either the
-// loader refuses a placement that was in fact legitimate, or a task that really does belong to one group
+// loader refuses a placement that was in fact legitimate, or a command that really does belong to one group
 // is free to wander. Neither is a rename anyone wants to do twice.
 package simplon.catalogue
 
@@ -87,12 +87,12 @@ ci typeOf simplon.pipeline.CatalogueGroup {
   // pass it are below: they touch the machine or the repository, they read nothing from a manifest, and
   // a product that never runs them is no worse off for having them.
   //
-  // `release:tag` does not pass it, and it is the first task where the difference bit. It PUBLISHES: it
+  // `release:tag` does not pass it, and it is the first command where the difference bit. It PUBLISHES: it
   // cuts a tag and pushes it, so a misfire is public and cannot be taken back, and a product with no
   // tag-triggered workflow has nothing waiting for that tag. Offering it costs a product one manifest
   // line; placing it costs every product a command it never asked for, pointed at its own origin.
   //
-  // It remains a task, and simplon declares it in its own manifest - which is the shape every product
+  // It remains a command, and simplon declares it in its own manifest - which is the shape every product
   // that releases by tag should use.
   group release typeOf simplon.pipeline.CatalogueGroup {
     help = "Publish the artefacts"
@@ -150,7 +150,7 @@ support typeOf simplon.pipeline.CatalogueGroup {
   // benefited, and they cannot discover it by pressing TAB, because that is the thing that does not
   // work yet. That is the fourth quality goal, and it is exactly the shape of the defect si#58 was
   // raised for: the tool declining to say what it already knows.
-  // No `params:` here - the TASK below carries the presentation for `check`, and repeating it in
+  // No `params:` here - the COMMAND itself carries the presentation for `check`, and repeating it in
   // the placement would be a second source for one option's help text.
   task completion typeOf simplon.pipeline.PlacedTask {
     command = simplon.catalogue.support_completion
@@ -168,7 +168,7 @@ support typeOf simplon.pipeline.CatalogueGroup {
     help = "Set up Claude Code for this product"
     // PLACED since si#525, which made it useful in every product: without the `claude` toolchain it
     // says Claude support is off and exits 0, so a product with no Claude Code pays one help line.
-    // Before si#525 it read a `claude:` section every product had to write, and was a task only.
+    // Before si#525 it read a `claude:` section every product had to write, and was a command only.
     task plugins typeOf simplon.pipeline.PlacedTask {
       command = simplon.catalogue.support_claude_plugins
     }
@@ -183,7 +183,7 @@ support typeOf simplon.pipeline.CatalogueGroup {
   group firn typeOf simplon.pipeline.CatalogueGroup {
     help = "Work with firn tooling"
   }
-  // `support github` (si#867): the GitHub-facing helpers. `workflows` was a task every product had to place
+  // `support github` (si#867): the GitHub-facing helpers. `workflows` was a command every product had to place
   // itself until then; it is placed for every product now, because a product that has to name a command to
   // get its workflows is a product doing something (si#788 spec, section 9). Without a `workflows:` section
   // it still REFUSES, naming the section: "declares no workflows" and "its workflows are fine" are different
@@ -195,7 +195,7 @@ support typeOf simplon.pipeline.CatalogueGroup {
       command = simplon.catalogue.support_workflows
     }
   }
-  // `support runner` (si#1194, Marco 2026-12-14): the shelf for the `runner:*` tasks a CI host needs. Those that
+  // `support runner` (si#1194, Marco 2026-12-14): the shelf for the `runner:*` commands a CI host needs. Those that
   // grant sudo, restart the docker engine or register an emulator are NOT PLACED, and that is si#327's reasoning one
   // level up: no command that changes the host appears in a CLI that did not ask for it. A product that runs CI on
   // its own hosts places the members it needs here (`support runner disk-hygiene`).
@@ -206,7 +206,7 @@ support typeOf simplon.pipeline.CatalogueGroup {
   // or turns red. A product that placed one under a name of its own keeps that name
   // alone (`treeform.yield_shelves`), and the derived workflows call it by the words the product chose. Not `support ci`: `ci` is already the
   // transparent area over build, test and release. The one nested group a namespace is bound to: a `runner:`
-  // task placed outside it is refused (`treeform.NAMESPACE_SHELVES`, the PLACEMENT OR FAMILY rule above).
+  // command placed outside it is refused (`treeform.NAMESPACE_SHELVES`, the PLACEMENT OR FAMILY rule above).
   group runner typeOf simplon.pipeline.CatalogueGroup {
     help = "Set up and check a CI host"
     shelf = true
@@ -266,17 +266,17 @@ support typeOf simplon.pipeline.CatalogueGroup {
       command = simplon.catalogue.vcs_auth_scopes
     }
   }
-  // tasks: the task machinery itself, NESTED under support for the same reason `git` is - it is host
+  // tasks: the command machinery itself, NESTED under support for the same reason `git` is - it is host
   // tooling for whoever develops the product, not a stage of the CI/CD loop the phase groups
   // describe. A top-level `tasks` also claimed a very generic token beside `build`/`test`/`deploy`.
   //
-  // The TASK COORDINATES are untouched: `tasks:catalogue` and `tasks:generate` keep their namespace,
+  // The COMMAND COORDINATES are untouched: `tasks:catalogue` and `tasks:generate` keep their namespace,
   // so `cat.namespaces()` and every product's `with:` pin are unaffected. What moves is the GROUP
   // PATH - `<product> tasks generate` becomes `<product> support tasks generate`. The hidden flat
   // aliases carry the subgroup since si#1060 (`<product> tasks-generate`, `<product> tasks-catalogue`,
   // like the vcs verbs' `git-commit`): a bare `generate` was generic enough to collide with a product's.
   group tasks typeOf simplon.pipeline.CatalogueGroup {
-    help = "Regenerate the CLI module and list the tasks"
+    help = "Regenerate the CLI module and list the commands"
     task catalogue typeOf simplon.pipeline.PlacedTask {
       command = simplon.catalogue.tasks_catalogue
     }

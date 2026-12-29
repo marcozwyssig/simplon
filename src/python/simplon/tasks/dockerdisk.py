@@ -5,7 +5,7 @@ environment variables its people know (`enabled_env`, `min_free_env`), and the n
 comes from the manifest's own `nexus:` section, where there is one.
 
 BEST EFFORT, AND EVERY OUTCOME IS SAID. The command is a step in front of work, so a disk it could not measure or
-a prune docker refused is a warning and rc 0: the work may still succeed, and `runner:disk-preflight` is the task
+a prune docker refused is a warning and rc 0: the work may still succeed, and `runner:disk-preflight` is the command
 that says no. What it does not do is stay silent, which is what the engine's own `disk_guard` does for "no docker",
 "unreadable" and "enough" alike. Red is only a setting nobody can read, because a guard that guessed its own switch
 or bar would be off, or prune, without anybody having said so.

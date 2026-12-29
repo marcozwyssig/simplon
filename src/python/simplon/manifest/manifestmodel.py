@@ -12,10 +12,10 @@ One owner, one namespace. firn names a child by its owner and its own name, neve
 holds it: a group `build` under `ci` and a section `build` under `build` are one resource to firn
 (measured 2026-10-11: E001 "has 2 typeOf statements"), and cleon, swi, firn and biz-cockpit each carry
 such a pair. Groups keep their own names, because they are what a reader follows in `depends_on = ...`;
-every other child of the Product carries a prefix saying which section it came from, the way a task
+every other child of the Product carries a prefix saying which section it came from, the way a command
 already did (`t_`), so no two sections can meet by construction:
 
-    t_  a task (one per `task:` placed)   e_  an environment of the cd matrix
+    t_  a command (one per `task:` placed)   e_  an environment of the cd matrix
     a_  an `artifacts:` entry (since si#344 B2 an image is one, of `kind: image`)
     s_  a kernel section                  d_  a section only the product reads
 
@@ -110,7 +110,7 @@ class _Names:
         self.seen: dict[str, str] = {}
 
     def __call__(self, original: str, prefix: str = "") -> str:
-        # Every call names a NEW child (a task is named once per `task:`, each other child once), so any
+        # Every call names a NEW child (a command is named once per `task:`, each other child once), so any
         # repeat is two resources on one name - the same original included: a group `build` and a
         # section `build` passed a guard that only compared originals, and firn said E001.
         name = prefix + mangle(original)
@@ -199,7 +199,7 @@ class _Export:
             path = self.manifest.path_by_name(dep)
             if path is None:
                 raise ModelExportError(
-                    f"command '{group}.{name}': member '{dep}' is not one unambiguous command")
+                    f"task '{group}.{name}': member '{dep}' is not one unambiguous task")
             owner, _, member = path.rpartition(".")
             out.append(f"depends_on = {self.paths[owner]}.{mangle(member)}")
         return out
@@ -222,7 +222,7 @@ class _Export:
         else:
             assert isinstance(spec, Task), spec  # the loader builds no third kind
             if spec.command in BODIES:
-                # a catalogue task: since si#400 4a the model carries all of them, ported or not, so it is
+                # a catalogue command: since si#400 4a the model carries all of them, ported or not, so it is
                 # referenced and never re-declared (si#344 C.2)
                 body.append(f"command = simplon.catalogue.{mangle(spec.command)}")
             else:
@@ -368,7 +368,7 @@ def export(manifest: Manifest, document: Mapping[str, object], product: str,
     the product's own data - `KERNEL_SECTIONS` in every real call."""
     run = _Export(manifest, product, document)
     body = [f"key = {_q(product)}"]
-    body += run.groups()   # first: names the tasks the commands run
+    body += run.groups()   # first: names the commands the tasks run
     body += run.command_lines()
     body += run.environments(document)
     body += run.prepare()

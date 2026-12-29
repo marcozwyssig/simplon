@@ -1,28 +1,28 @@
-// simplon.catalogue (si#344 C.1, si#400 4a): every catalogue task, with its ports where it takes or gives an artifact.
+// simplon.catalogue (si#344 C.1, si#400 4a): every catalogue command, with its ports where it takes or gives an artifact.
 // Measured from the bodies on 2026-10-14 (src/markdown/superpowers/plans/2026-10-14-si344-c1-ports-on-catalogue-tasks.md):
 // all ten readers by name take `name`; the direction is what the body does with the entry. A port is named
 // after the kind it accepts, so a product can guess it; `toolchain:run`'s two are the spec's `source`/`out`.
-// si#344 C.3 (decided 2026-10-14): release:nuget and release:maven are split into a pack task (output) and a push task (input), so a test can sit between them.
-// `key` repeats catalogue.yaml's coordinate; `body` is the one place a task's body is named (since si#400 4c
+// si#344 C.3 (decided 2026-10-14): release:nuget and release:maven are split into a pack command (output) and a push command (input), so a test can sit between them.
+// `key` repeats catalogue.yaml's coordinate; `body` is the one place a command's body is named (since si#400 4c
 // the catalogue names none). src/python/tests/test_catalogue_ports.py holds the keys to the catalogue's coordinates
 // and each body to the wrapper its generated class imports.
-// si#400 4a: the catalogue's tasks that take or give no artifact have no port. They are here because the
-// generated task classes (plan 4b) and every command's `task` need all of them.
+// si#400 4a: the catalogue's commands that take or give no artifact have no port. They are here because the
+// generated command classes (plan 4b) and every task's `command` need all of them.
 //
 // si#561: this file is the source of catalogue.yaml's `tasks:` section, which firn generates from it
 // (src/firn/templates/catalogue.firnt) in the order written here. The comments are the catalogue's own
-// rationale, moved here from the YAML's hand-written region: where a task goes, why it is offered or placed.
+// rationale, moved here from the YAML's hand-written region: where a command goes, why it is offered or placed.
 // Their "above", "below" and "this file" were written about catalogue.yaml, which still has that shape: the
-// groups (groups.firn) first, then the tasks in this file's order.
+// groups (groups.firn) first, then the commands in this file's order.
 //
 // HELP WORDING (si#1188, Marco 2026-12-14). `help` is the one line a group lists, in every product that places the
-// task: at most about 60 characters, starting with a verb, no trailing period; no jargon, ticket reference,
+// command: at most about 60 characters, starting with a verb, no trailing period; no jargon, ticket reference,
 // rationale, CAPITALS or internal term (M2, verdict). Options belong in a parameter's `help`, and every other
 // detail in `details`, which catalogue.yaml writes as `help`'s second paragraph and only the command's own
 // `--help` prints. src/python/tests/test_catalogue_help_wording.py holds the first two rules over this file and
-// groups.firn; how/tasks.md says the same to whoever adds a task.
+// groups.firn; how/tasks.md says the same to whoever adds a command.
 //
-// `unattended:` (si#267) on every task below: can a pipeline run this with nobody at the keyboard?
+// `unattended:` (si#267) on every command below: can a pipeline run this with nobody at the keyboard?
 //
 // It is declared HERE, once, for every product that imports the coordinate, for the same reason the
 // coordinate space itself exists - `test:walk` asks a person to answer each scenario, and it asks that
@@ -38,7 +38,7 @@
 // Leaving the key out is a THIRD state and means nobody has said. It is not read as false - a derivation
 // that silently dropped an undeclared command would produce a pipeline missing a gate, green for the
 // wrong reason - so it is named and refused instead. `check_command` also rejects it as an unknown key on
-// any task that misspells it.
+// any command that misspells it.
 package simplon.catalogue
 
 // --- vcs: the version-control verbs -----------------------------------------------------------------
@@ -145,13 +145,13 @@ vcs_maven_pin typeOf simplon.pipeline.Command {
 }
 
 // --- runner: what a CI host needs (si#1194) ----------------------------------------------------------
-// The six tasks below were `support:ci-*` until si#1194 (Marco 2026-12-14) gave them their own namespace,
+// The six commands below were `support:ci-*` until si#1194 (Marco 2026-12-14) gave them their own namespace,
 // so that the coordinate and the command say the same thing: groups.firn declares `support runner`, places the two
 // in-job disk commands and the docker probe there (si#1437), and a product places the others its hosts need (`support runner arm64`).
 // `runner` names no TOP-LEVEL group, and it is still not a family: `treeform.NAMESPACE_SHELVES` binds it to the
 // nested group `support runner` (Marco 2026-12-15), and `treeform.check_coordinate_placement` refuses a `runner:`
-// task placed anywhere else. There is no alias: an old coordinate is refused as unknown.
-// `support:docker-preflight` (the editor's check) is no runner task and keeps its coordinate.
+// command placed anywhere else. There is no alias: an old coordinate is refused as unknown.
+// `support:docker-preflight` (the editor's check) is no runner command and keeps its coordinate.
 // --- runner: the privileges a CI host has to be given (si#92) ----------------------------------------
 // DECLARED, NOT PLACED, and that is the whole point of si#92's design note. `support:install` above is
 // placed because it is useful in EVERY product (si#58's bar); this one grants `NOPASSWD: ALL` and a
@@ -380,7 +380,7 @@ test_typecheck_python typeOf simplon.pipeline.Command {
 // Decided by Marco on 2026-11-25: pytest is installed only when the requirements did not bring it, and
 // the run says so, so a product's own pin wins; an empty collection (pytest exit 5) is red. OUT OF
 // SCOPE, and the trigger that reopens it: a uv project (biz-cockpit's backend) and a unittest suite
-// (firn) keep their product tasks until a second product of either shape asks.
+// (firn) keep their product commands until a second product of either shape asks.
 test_unit typeOf simplon.pipeline.Command {
   key = "test:unit"
   body = "simplon.tasks.unittests:run"
@@ -427,7 +427,7 @@ test_unit typeOf simplon.pipeline.Command {
 // is refused at load anyway.
 // THE STALENESS GATE (si#240). A generated artefact that is COMMITTED carries one fact twice - the
 // source it comes from and the bytes in the tree - and they drift silently. The question was invented
-// twice before this task existed (biz-cockpit's `verify_spec` over its OpenAPI contract, this
+// twice before this command existed (biz-cockpit's `verify_spec` over its OpenAPI contract, this
 // repository's `test_own_completion.py` over its shell completion) and it has drawn blood once: si#6ddecaf
 // left `main` red with an uncompletable command because a manifest change never reached the completion.
 //
@@ -474,7 +474,7 @@ test_stale_branch typeOf simplon.pipeline.Command {
 // comparison, no docker, no network; it replaces firn's Gradle `kernelPinsAgree`.
 //
 // DECLARED, NOT PLACED: of the reachable products only firn carries both pins, and a product with one
-// has nothing to compare - placed there the task is red by design, so a product opts in.
+// has nothing to compare - placed there the command is red by design, so a product opts in.
 test_kernel_pins typeOf simplon.pipeline.Command {
   key = "test:kernel-pins"
   body = "simplon.tasks.kernelpins:check"
@@ -489,7 +489,7 @@ test_kernel_pins typeOf simplon.pipeline.Command {
 // declared artefacts (an image's filesystem, a binary read as `strings` reads it, the release notes) are a
 // second step. Named `test:denylist`, the ticket's working name, decided by Marco on 2026-12-15.
 //
-// `with:` parameters rather than a manifest section, by si#1052's precedent: only this task reads them. A
+// `with:` parameters rather than a manifest section, by si#1052's precedent: only this command reads them. A
 // needle is a string or a list of pieces joined with nothing, so the manifest that configures the check does
 // not trip it. The verdict is an equality: above `ceiling` is red, BELOW it is red too ("lower the ceiling to
 // N"), and an unreadable tracked file or a failed listing is red, never 0.
@@ -554,7 +554,7 @@ test_failures typeOf simplon.pipeline.Command {
   }
   // si#1052: the skip reason that makes a test NOT STARTED, for a product whose suite already writes its own
   // (netctl's suite budget: `#1935: suite budget`). Pinned with `with:`; the kernel's `simplon: not started`
-  // when left out. A task parameter rather than a `suites:` key: only this task reads it.
+  // when left out. A command parameter rather than a `suites:` key: only this command reads it.
   params p_not_started typeOf simplon.pipeline.CommandParam {
     key = "not_started"
     help = "the skip reason that marks a test not started (default 'simplon: not started'); pin the product's own wording with `with:`"
@@ -766,7 +766,7 @@ test_model_verify typeOf simplon.pipeline.Command {
 }
 
 // si#692 (cleon-firn): the firn steps over every project of a repository. `firn projects run` orders, skips and reports;
-// a task per step would start one run each and lose the binary the step `binary` builds for the ones after it.
+// a command per step would start one run each and lose the binary the step `binary` builds for the ones after it.
 test_model_projects typeOf simplon.pipeline.Command {
   key = "test:model-projects"
   body = "simplon.tasks.firnprojects:check"
@@ -948,7 +948,7 @@ support_firn_editor typeOf simplon.pipeline.Command {
 // `support` and not beside `build:model`: a derived CI runs every command under `ci: build:`, and a job that formats
 // its own checkout would then pass `test:model-format` on a commit that is not formatted. DECLARED, NOT PLACED: the
 // firn image is the product's pin. firn formats the files of the path dependencies too, and its --check reports the
-// same ones, so both tasks take firn's scope as it is.
+// same ones, so both commands take firn's scope as it is.
 support_firn_fmt typeOf simplon.pipeline.Command {
   key = "support:firn-fmt"
   body = "simplon.tasks.firngen:format_write"
@@ -1141,9 +1141,9 @@ support_default_branch typeOf simplon.pipeline.Command {
 }
 
 // --- docs: the documentation render ------------------------------------------------------------------
-// Placed as a TASK, not as a command in the `build` group above: it needs the product's pinned image tag
-// and a `docToolchainConfig.groovy` in the checkout, so a command declared here would die on its first
-// line in a product that has neither. A product declares the command the day it has both.
+// Placed as a COMMAND, not as a task in the `build` group above: it needs the product's pinned image tag
+// and a `docToolchainConfig.groovy` in the checkout, so a task declared here would die on its first
+// line in a product that has neither. A product declares the task the day it has both.
 build_documents typeOf simplon.pipeline.Command {
   key = "build:documents"
   body = "simplon.tasks.docs:render"
@@ -1159,9 +1159,9 @@ build_documents typeOf simplon.pipeline.Command {
 // In Docker, like `render` and for the same reason (netctl#1280): bring the tool rather than provision
 // the development machine. It also collapses the tool question - a Hugo module theme needs Hugo
 // Extended, Go AND Git together, which is three installations locally and none in an image.
-// A TASK for the same reason as `render`: it needs a Hugo project in the checkout and a `site:` section
+// A COMMAND for the same reason as `render`: it needs a Hugo project in the checkout and a `site:` section
 // naming the pinned image, where the sources are, where the output goes, which theme and which base URL
-// - so a command placed here would die on its first line in a product that has neither. Those five are
+// - so a task placed here would die on its first line in a product that has neither. Those five are
 // the product's data, the container invocation is the mechanism, and that split is why this belongs to
 // the kernel at all.
 build_site typeOf simplon.pipeline.Command {
@@ -1273,13 +1273,13 @@ support_workflows_census typeOf simplon.pipeline.Command {
 }
 
 // --- build: what a product produces ------------------------------------------------------------------
-// The container image, and a TASK rather than a placed command for the same reason `release:artifact`
+// The container image, and a COMMAND rather than a placed task for the same reason `release:artifact`
 // is one: it needs an `artifacts:` entry of `kind: image` naming the registry, the repository, the
-// Dockerfile and the build context, so a command declared under `build:` above would die on its first
-// line in a product that ships no image. A product declares the command the day it has a Dockerfile,
+// Dockerfile and the build context, so a task declared under `build:` above would die on its first
+// line in a product that ships no image. A product declares the task the day it has a Dockerfile,
 // and pins WHICH image with `with: { name: ... }`.
 //
-// `build:image` and `release:image` are TWO tasks along the phase verbs, not one with a flag: build
+// `build:image` and `release:image` are TWO commands along the phase verbs, not one with a flag: build
 // produces, release publishes, and a product that builds an image only to run a smoke test against it
 // must not be one typo away from pushing it.
 // The THIRD verb over one image (si#301), and the one that was missing: build produces, release
@@ -1571,8 +1571,8 @@ test_file typeOf simplon.pipeline.Command {
 // the file's path and sha256, which `release:github-attach` compares before it uploads (si#553). The file's
 // `platform:` must be this host's; a smoke that did not run writes no record, so the attach refuses the file.
 // si#1249: `written:` and `expected:` compare the tree the run writes with a checked-in one, byte for byte; a
-// parameter and not a sibling task, so the tree compared is this run's (reopened when a product wants a tree
-// compared that no run of this task writes). si#1273: a green compare removes the written tree again, so no later
+// parameter and not a sibling command, so the tree compared is this run's (reopened when a product wants a tree
+// compared that no run of this command writes). si#1273: a green compare removes the written tree again, so no later
 // step picks up its output; a red one keeps it as the evidence. si#1292: `removes:` names what else the run leaves
 // (firn's .firn-cache), removed under the same guards; reopened when a product cannot name it.
 test_host_file typeOf simplon.pipeline.Command {
@@ -1789,7 +1789,7 @@ test_choco typeOf simplon.pipeline.Command {
 }
 
 // si#549: a VS Code extension is packaged in the pinned node image the entry names, so the file `test:vsix`
-// checks and `release:open-vsx` uploads is one a task wrote. It rebuilds every time: a producer on the tag
+// checks and `release:open-vsx` uploads is one a command wrote. It rebuilds every time: a producer on the tag
 // runs once (si#789), and a cache would be one more "nothing to do" that could pass for "packed".
 build_vsix_pack typeOf simplon.pipeline.Command {
   key = "build:vsix-pack"
@@ -2036,8 +2036,8 @@ build_conan_cache typeOf simplon.pipeline.Command {
 // A FILE FROM OUTSIDE, CHECKED BEFORE ANYTHING READS IT (si#343, asked by firn#547). A `kind: file` entry
 // names a URL, its sha256 and where the file lives under the product root; this leaves the verified file
 // there and nothing else. An image whose `contexts:` names the entry gets it as `--build-context`, so the
-// Dockerfile never downloads it and the build runs offline. Like `build:conan-cache` above it is a TASK,
-// not a placed command: a product with no download has nothing to name.
+// Dockerfile never downloads it and the build runs offline. Like `build:conan-cache` above it is a COMMAND,
+// not a placed task: a product with no download has nothing to name.
 build_fetch typeOf simplon.pipeline.Command {
   key = "build:fetch"
   body = "simplon.tasks.fetchfile:fetch"
@@ -2057,12 +2057,12 @@ build_fetch typeOf simplon.pipeline.Command {
 }
 
 // THE FIRST FILTER (si#447): source in, one `binary` out, compiled on the host the command runs on, because a
-// native compiler builds for its own host (GraalVM's native-image does not cross-compile). One task for every
+// native compiler builds for its own host (GraalVM's native-image does not cross-compile). One command for every
 // language; `tool:` names the toolchain that compiles, and `gradle` is the one the kernel runs so far. The
 // entry's `path:` is where the toolchain writes the binary: it is removed first, so the file there afterwards
 // is this run's, and it is checked to be an executable for the entry's `platform:`. A failed compile, a
 // compile that left no file, and a file for another platform are red.
-// si#686 + si#1233 (Marco 2026-12-16, firn#1133, #1134, #1136): the same task on a host with no docker
+// si#686 + si#1233 (Marco 2026-12-16, firn#1133, #1134, #1136): the same command on a host with no docker
 // (GitHub-hosted macOS and Windows, `runners.firn`), and `toolchains:` is optional. Absent, the host's toolchain
 // runs. Present, each entry is a `kind: file` with `url:` and `sha256:` (si#668), fetched through `build:fetch`'s
 // own body and cache, unpacked under the product's build directory, its `bin/` first on PATH (the one holding
@@ -2073,7 +2073,7 @@ build_fetch typeOf simplon.pipeline.Command {
 // needs a toolchain the kernel does not run.
 // si#1253 (firn#1133/#1134): `{tag}` in an `args:` item is replaced with `tag`, else with the checkout's derived
 // version, the resolution `test:host-file`'s `expect:` uses; with neither it is refused naming `--tag`. `release all`
-// and the host job hand `tag` on, as they do to every task that takes it.
+// and the host job hand `tag` on, as they do to every command that takes it.
 build_compile typeOf simplon.pipeline.Command {
   key = "build:compile"
   body = "simplon.tasks.hostnative:build"
@@ -2218,7 +2218,7 @@ build_choco_pack typeOf simplon.pipeline.Command {
 }
 
 // `firn gen` over a product's firn project (si#400 4b): firn's own answer, plus rc 1 on what firn only
-// warns about (W300/W301 - a kept file still defines its task class), 0644 on every file it wrote, and rc 1
+// warns about (W300/W301 - a kept file still defines its command class), 0644 on every file it wrote, and rc 1
 // on a reported file holding only firn's id line. The list is firn's report, never a hand-typed one.
 build_model typeOf simplon.pipeline.Command {
   key = "build:model"
@@ -2415,7 +2415,7 @@ build_model_projects typeOf simplon.pipeline.Command {
 
 // `firn decorate` (si#940, demand from cleon-firn): with the product's own firn only, because the stock firn
 // skips a pair whose selector needs a Java function it lacks, in silence (firn docs/03 section 5.4). firn exits
-// 0 for "nothing to decorate" and for "changed" alike, so the task reads `--format=json` and says which it
+// 0 for "nothing to decorate" and for "changed" alike, so the command reads `--format=json` and says which it
 // was, or that firn refused; firn's rc passes through (1 under --check when a file would change).
 build_model_decorate typeOf simplon.pipeline.Command {
   key = "build:model-decorate"
@@ -2462,9 +2462,9 @@ build_model_decorate typeOf simplon.pipeline.Command {
 }
 
 // --- release: what a product hands over --------------------------------------------------------------
-// A TASK, not a placed command: it needs an `artifacts:` section naming the registry, the package, the
-// directory and the media type, so a command declared here would die on its first line in a product
-// that publishes nothing. A product declares the command the day it has something to publish, and pins
+// A COMMAND, not a placed task: it needs an `artifacts:` section naming the registry, the package, the
+// directory and the media type, so a task declared here would die on its first line in a product
+// that publishes nothing. A product declares the task the day it has something to publish, and pins
 // WHICH artefact with `with: { name: ... }`.
 // THE DEPLOY FAMILY (si#235). The one group the catalogue contributed nothing to until now, and what
 // these two add is the half none of the products' own deploy commands did when si#235 counted them: say WHICH version is going
@@ -2472,11 +2472,11 @@ build_model_decorate typeOf simplon.pipeline.Command {
 // a server's `deploy` goes through the backend the product registered, which is `simplon.adapters.backend`'s
 // extension axis and names no product here.
 //
-// A TASK and not a placed command, for `release:artifact`'s reason: both need a `deploy:` section
-// naming what is deployed and whether this is a client or a server, so a command declared here would
+// A COMMAND and not a placed task, for `release:artifact`'s reason: both need a `deploy:` section
+// naming what is deployed and whether this is a client or a server, so a task declared here would
 // die on its first line in a product that deploys nothing.
-// A TASK and not a placed command, for the same reason `deploy:up` is one: it needs a `carriers:`
-// section and an environment that points at one, so a command declared here would die on its first
+// A COMMAND and not a placed task, for the same reason `deploy:up` is one: it needs a `carriers:`
+// section and an environment that points at one, so a task declared here would die on its first
 // line in every product that deploys nowhere.
 //
 // UNDER `deploy` AND NOT UNDER `support` (si#5, owner 2026-09-14). Setting a carrier up needs the
@@ -2610,10 +2610,10 @@ deploy_dev_servers typeOf simplon.pipeline.Command {
 }
 
 // si#1019: a compose stack a suite runs against (agile-cockpit's GitLab test lab), brought up before the suite
-// and taken down after it, as members of a gate aggregate. ONE TASK, TWO ACTIONS bound with `with:`: `up` runs
+// and taken down after it, as members of a gate aggregate. ONE COMMAND, TWO ACTIONS bound with `with:`: `up` runs
 // in order and every later member waits for it (a Deploy member prepares, si#861 decision 6); `down` is the
 // teardown and its COMMAND carries `after_all: true`, so a derived job runs it last and `if: always()`. Not on
-// the task: a pre-clean `down` before `up` runs in order. `down` names every container with its state and
+// the command: a pre-clean `down` before `up` runs in order. `down` names every container with its state and
 // prints the logs of the troubled ones (OOMKilled, exited non-zero, unhealthy) before `down -v` removes them;
 // a failed `up` prints the same. Under `deploy` because the coordinate rule places a `deploy:` namespace there.
 deploy_compose typeOf simplon.pipeline.Command {
@@ -2758,13 +2758,13 @@ release_asset typeOf simplon.pipeline.Command {
 }
 
 // si#127. The .NET half of the uniform build could compile a library and had no way to hand it over.
-// A TASK for the same reason `release:artifact` is one: it needs an `artifacts:` entry naming the
-// registry, the SDK image, the project and the tag, so a command declared here would die on its first
+// A COMMAND for the same reason `release:artifact` is one: it needs an `artifacts:` entry naming the
+// registry, the SDK image, the project and the tag, so a task declared here would die on its first
 // line in a product that publishes nothing.
 //
 // THE TOKEN NEVER REACHES A COMMAND LINE: a pack and a restore read it from an env file, and the kernel sends the
 // package itself (si#1340). See src/python/simplon/tasks/nuget.py for the measurements.
-// si#344 C.3: PACK AND PUSH ARE TWO TASKS, so the package exists between them and a test can consume it.
+// si#344 C.3: PACK AND PUSH ARE TWO COMMANDS, so the package exists between them and a test can consume it.
 // The release rule (spec C.3) asks for a test result about what a release publishes, and a package that
 // first existed inside its own push could not have one. `build:nuget-pack` writes it to the entry's
 // `path:`; `release:nuget` pushes exactly the package that path holds for the version.
@@ -2965,7 +2965,7 @@ release_conan typeOf simplon.pipeline.Command {
 }
 
 // The image's other half: log in, push, and READ BACK that the registry has the tag. That last step is
-// the reason this is a kernel task at all - a push nobody verifies is the same defect as a report
+// the reason this is a kernel command at all - a push nobody verifies is the same defect as a report
 // nobody reads, and this project has shipped it twice (see src/python/simplon/tasks/image.py).
 // si#329, a publish coordinate for Java. DECLARED, NOT PLACED, for `runner:privileges`' reason
 // one namespace along: a product without a jar would get a command that refuses on its first line. The
@@ -2984,7 +2984,7 @@ release_conan typeOf simplon.pipeline.Command {
 // reads") meeting a tool that really can exit 0 having done nothing. The verification has three
 // outcomes: a 401 means the token may not look, which is not the same as a missing jar.
 //
-// si#344 C.3: STAGE AND UPLOAD ARE TWO TASKS, for `release:nuget`'s reason. `build:maven-pack` runs
+// si#344 C.3: STAGE AND UPLOAD ARE TWO COMMANDS, for `release:nuget`'s reason. `build:maven-pack` runs
 // `gradle publish` into a FILE repository under the entry's `path:`, added by an init script the kernel
 // writes, so the product's build file is not touched; `release:maven` uploads exactly those files with
 // HTTP PUT and reads the POMs back. Measured against GitHub on 2026-10-15 (si#436): two versions of a
@@ -3707,7 +3707,7 @@ release_tag typeOf simplon.pipeline.Command {
   }
 }
 
-// The GITHUB RELEASE, one task per moment (si#486, part of si#463; the attach is si#553): asked before the
+// The GITHUB RELEASE, one command per moment (si#486, part of si#463; the attach is si#553): asked before the
 // build (is the tag's release still unpublished?), drafted before the build with the notes as its body,
 // the built files attached to the draft after the build, and published after the image. One coordinate
 // per moment rather than one with a `--step`, because the ports differ per moment - only the draft reads the notes,
@@ -3843,7 +3843,7 @@ release_github_publish typeOf simplon.pipeline.Command {
   }
 }
 
-// --- tasks: the task machinery, addressable ---------------------------------------------------------
+// --- tasks: the command machinery, addressable ---------------------------------------------------------
 // `generate` writes the product's committed CLI module; `catalogue` prints this file. Both are kernel
 // mechanisms: what is product-specific reaches them through simplon.manifest.context and a manifest-pinned
 // `with: { target: ... }`, never through an import.
@@ -3861,8 +3861,8 @@ tasks_generate typeOf simplon.pipeline.Command {
 tasks_catalogue typeOf simplon.pipeline.Command {
   key = "tasks:catalogue"
   body = "simplon.tasks.taskverbs:catalogue"
-  help = "List the tasks simplon offers"
-  details = "One line per task coordinate, marking the namespaces this product's commands reach."
+  help = "List the commands simplon offers"
+  details = "One line per command coordinate, marking the namespaces this product's tasks reach."
   unattended = true
 }
 

@@ -1422,5 +1422,5 @@ def test_a_plan_that_fetches_first_loads():
 
 def test_a_file_context_nobody_fetches_is_refused_at_load():
     # act / assert: the build would fail on a missing file; the loader says so first
-    with pytest.raises(ValueError, match="consumes 'gradle-dist', and no command produces it"):
+    with pytest.raises(ValueError, match="consumes 'gradle-dist', and no task produces it"):
         _load(IMAGE)

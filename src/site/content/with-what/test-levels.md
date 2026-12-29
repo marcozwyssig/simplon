@@ -38,8 +38,8 @@ Three questions this chapter answers, if one of them is yours:
 
 ---
 
-A gate is a command that instantiates a task - the [same model as everywhere
-else](../../how/task-and-command/) - and the task is `test:gate`. What makes the test half of the loop worth its
+A gate is a task that instantiates a command - the [same model as everywhere
+else](../../how/task-and-command/) - and the command is `test:gate`. What makes the test half of the loop worth its
 own chapter is that one body backs *every* level a product has, and the differences between the levels
 are data in a manifest section rather than code.
 
@@ -202,7 +202,7 @@ none, and names the container route in the same breath.
 
 An `impl:` gate is the case where it does not, and that is the seam a Gradle build, an npm suite, a
 browser journey runner or a homegrown harness comes in through. **You do not teach the kernel Gradle.**
-You write an ordinary task body that shells out to it and returns its exit code, and you declare a gate
+You write an ordinary command body that shells out to it and returns its exit code, and you declare a gate
 that names that body:
 
 ```python
@@ -397,7 +397,7 @@ gates:
 
 After the runner has run, the kernel merges that directory into this run's Allure results and renders it
 with everything else. Nothing about the merge is new - `simplon.tasks.allure.merge_results` has been
-technology-agnostic since it was written, and a product reached it by writing a task body in Python that
+technology-agnostic since it was written, and a product reached it by writing a command body in Python that
 called it. **That was the gap: the capability was real, undeclared, and reachable only by writing the
 Python the manifest exists to avoid.**
 
@@ -871,7 +871,7 @@ Each gate gets one of:
 - **NO VERDICT** - no report to read: the file is missing, unreadable, or holds no test case, whatever the
   cause (a cancelled run, a killed pytest, a preamble that stopped the suite). Or the report is there and the
   gate's own record beside it is not, or cannot be read.
-- **NOT READ** - the gate leaves nothing this task reads: an `impl:` or `command:` gate without
+- **NOT READ** - the gate leaves nothing this command reads: an `impl:` or `command:` gate without
   `results_from:`, or one whose results are in another format (a TRX). Not red, even when every gate is
   one: nothing is missing, and the overall line says NOT READ rather than PASSED.
 
@@ -893,7 +893,7 @@ the record is always this run's. `test:failures` reads the report and the record
 step is handed the commit to report on in `DELIVERY_CHECK_RUN_SHA` - a derived workflow's step is, with the
 pull request's head commit - the same reading also writes one completed check run per gate through
 GitHub's Checks API, named after the gate (`system`, `acceptance-dataplane`), with the run's own
-`GITHUB_TOKEN`: the catalogue gives the task `token: github` and `checks: write`, and the derived job that
+`GITHUB_TOKEN`: the catalogue gives the command `token: github` and `checks: write`, and the derived job that
 runs it, and no other, carries that scope. PASSED is `success`, FAILED `failure` with the gate's lines of
 the list, INCOMPLETE `failure` as well: tests were not started, and GitHub counts a `neutral` check as passing
 where the check is required. A gate with NO VERDICT or NOT READ gets no check run, and the log says
@@ -949,7 +949,7 @@ the old format wrote.
 ## What a gate assures that an aggregate does not
 
 You do not have to declare `suites:` at all. A product can put each runner behind its own command and tie
-them together with an [aggregate](../../how/task-and-command/#the-third-kind-of-command-an-aggregate):
+them together with an [aggregate](../../how/task-and-command/#the-third-kind-of-task-an-aggregate):
 
 ```yaml
 test:

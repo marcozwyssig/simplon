@@ -8,9 +8,9 @@ product's is DATA, and all of it arrives through the manifest's `artifacts:` sec
 
 WHY THE TAG MAY COME FROM EITHER SIDE. Most products know their tag as a constant ("latest", a release
 number in the manifest). cleon does not: its version is generated INTO a feature jar by the model and is
-only readable after a build, so a manifest key could not hold it. The task therefore takes `--tag`, and
+only readable after a build, so a manifest key could not hold it. The command therefore takes `--tag`, and
 falls back to the section's own `tag:`, or to `tag_from: { file:, key: }` (si#1286), the `KEY=value` line a build
-wrote it on. A task that only supported the manifest would have excluded the
+wrote it on. A command that only supported the manifest would have excluded the
 product that asked for this.
 
 A MOVING TAG BESIDE THE VERSION (si#1163). `with: { also: [latest] }` names further tags of the same bytes, by
@@ -19,7 +19,7 @@ back, and moved by the newest line only (si#1193). It is what lets a consumer wi
 `website: include:`, follow a product whose version is only known after its build.
 
 WHAT IT DOES NOT DO: decide the version, name the media type, or know what a p2 repository is. Those are
-the product's, and a kernel task guessing any of them would be simplon's layout imposed on everyone.
+the product's, and a kernel command guessing any of them would be simplon's layout imposed on everyone.
 """
 from __future__ import annotations
 
@@ -33,11 +33,11 @@ from simplon.adapters import githubpackages
 from simplon.kernel import log
 from simplon.tasks import image
 
-#: The manifest section this task reads: a mapping of NAME -> the four things publishing a directory
+#: The manifest section this command reads: a mapping of NAME -> the four things publishing a directory
 #: needs. A section rather than flat keys, because a product may publish several.
 SECTION = "artifacts"
 
-#: The kind this task reads, or one that refines it (`site`); si#344 B2. Its keys, their shapes and what
+#: The kind this command reads, or one that refines it (`site`); si#344 B2. Its keys, their shapes and what
 #: `release:artifact` needs are the generated schema's.
 ENTRY = artifactschema.DirectoryEntry
 
@@ -87,7 +87,7 @@ def publish(name: str = "", tag: str = "", also: list[str] | None = None) -> int
     directory = root / path
     if not directory.is_dir():
         raise ValueError(f"nothing to publish: {path} does not exist under the product root. "
-                         f"the artifact is built by the product, not by this task")
+                         f"the artifact is built by the product, not by this command")
     aliases = image.movable_aliases("release:artifact", name, resolved, also)
     if aliases is None or not image.aliases_hold("release:artifact", name, resolved, aliases):
         return 1

@@ -469,7 +469,7 @@ def test_a_tool_package_is_red_before_anything_runs_and_the_message_says_what_ca
 
     assert nuget.check("lib", results="lib-check") == 1
     said = capsys.readouterr().err
-    assert "a .NET tool" in said and "does not cover" in said and "a task of your own" in said
+    assert "a .NET tool" in said and "does not cover" in said and "a command of your own" in said
     assert steps["lines"] == []
     assert _record(product)["verdict"] == 1
 

@@ -44,7 +44,7 @@ Image typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifact {
     subjectCardinality = 0..1
   }
   // si#1286 (Marco, 2026-12-23): `{ file:, key: }`, where a build writes the tag it computed (`KEY=value` lines), read
-  // when the task runs. Beside no `tag:`; an explicit `--tag` wins over either.
+  // when the command runs. Beside no `tag:`; an explicit `--tag` wins over either.
   property tag_from typeOf firn.core.Composition {
     range = simplon.pipeline.Value
     subjectCardinality = 0..N
@@ -106,7 +106,7 @@ Directory typeOf simplon.pipeline.ArtifactKind extends simplon.vocabulary.Artifa
     subjectCardinality = 0..1
   }
   // si#1286 (Marco, 2026-12-23): `{ file:, key: }`, where a build writes the tag it computed (`KEY=value` lines), read
-  // when the task runs. Beside no `tag:`; an explicit `--tag` wins over either.
+  // when the command runs. Beside no `tag:`; an explicit `--tag` wins over either.
   property tag_from typeOf firn.core.Composition {
     range = simplon.pipeline.Value
     subjectCardinality = 0..N

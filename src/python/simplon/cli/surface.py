@@ -1,14 +1,14 @@
 """Which modules a product may import, and which are the kernel's own machinery (#37).
 
-THE PROBLEM THIS SOLVES. The kernel has two public surfaces, not one. The first is the task catalogue:
+THE PROBLEM THIS SOLVES. The kernel has two public surfaces, not one. The first is the command catalogue:
 a product writes `<namespace>:<name>` in its manifest and never names a module path - `catalogue.yaml`
 says so in its own head, which is what lets a body move inside the kernel without breaking anybody. The
 second surface is ordinary Python: a product imports `simplon.kernel.log`, `simplon.kernel.run`, `simplon.adapters.host` and
-calls them from its own task bodies. That surface is real - the products in `CONSUMERS` below use it, and
+calls them from its own command bodies. That surface is real - the products in `CONSUMERS` below use it, and
 so does this repository's own orchestrator - and until this module existed **nothing said which modules
 belonged to it**. Every module sat at the top
 level side by side - the ones a product may rely on, the ones the kernel merely happens to share
-between its own task bodies, and the ones that are pure internal machinery.
+between its own command bodies, and the ones that are pure internal machinery.
 
 That is not a tidiness complaint. Somebody extending the kernel has to know what they may import, and
 somebody changing the kernel has to know what they may break. Both questions had the same answer
@@ -28,10 +28,10 @@ which surface it is on.
 THE TWO RULES THAT FOLLOW. Both are placements, not refusals: nothing here rejects a manifest,
 nothing fails at load, and no PRODUCT may say less than it could before.
 
-  1. A module only the kernel's own task bodies use is not library, and it does not belong beside
+  1. A module only the kernel's own command bodies use is not library, and it does not belong beside
      `cli.py` and `context.py` where the kernel lives - it belongs under `simplon/tasks/`, with the
      bodies that use it. `allure` and `vcs` were on the wrong side of that line.
-  2. A promised module may not share a name with a task body. `simplon.images` against
+  2. A promised module may not share a name with a command body. `simplon.images` against
      `simplon.tasks.image` and `simplon.nexus` against `simplon.tasks.nexus` were one character of path
      apart, and the reader at the call site had nothing to go on. The library half is the half that
      gets renamed, because it is the half a product types.
@@ -42,12 +42,12 @@ and what ending it cost, is under `MOVED` below.
 
 Both rules are held by `tests/test_surface.py`, and that makes them SELF-BINDING in the sense
 `CLAUDE.md` uses (kind 2): a future kernel author may no longer place a module wherever they like, or
-name a library module after a task body. It costs a product nothing - no manifest, no command and no
+name a library module after a command body. It costs a product nothing - no manifest, no command and no
 import of theirs is affected - but calling it "no rule at all" would be two posts too generous.
 
-WHAT `simplon/tasks/` IS, STATED CAREFULLY, because the obvious phrasing is false. A task body is
+WHAT `simplon/tasks/` IS, STATED CAREFULLY, because the obvious phrasing is false. A command body is
 NORMALLY reached by coordinate: a product writes `<namespace>:<name>` and the kernel resolves the
-`impl:`. But "a product may not import a task body" is not true and never was - four of the five products
+`impl:`. But "a product may not import a command body" is not true and never was - four of the five products
 do it today, across sixteen import sites, and the kernel is the one that taught them:
 
   - a hand-written composition root imports a body to call or wrap it (`from simplon.tasks import
@@ -165,7 +165,7 @@ NOT_CONSUMERS = {
 #: `artifactsection` (si#344 B2) is promised for one question, `is_a(kind, wanted)`: a product that reads an
 #: `artifacts:` entry itself asks it rather than restating which kinds refine which. Its name is not
 #: `artifacts` on purpose - `test_no_module_is_promised_under_a_task_body_s_name` refuses a library module
-#: named like the task body `simplon.tasks.artifact`.
+#: named like the command body `simplon.tasks.artifact`.
 LIBRARY = frozenset({
     "adapters.backend", "adapters.cachedir", "adapters.checksum", "adapters.clablifecycle", "adapters.clabrender",
     "adapters.compose", "adapters.credentials", "adapters.devcontainer", "adapters.disk", "adapters.docker",
@@ -185,7 +185,7 @@ LIBRARY = frozenset({
     "manifest.results",
     # si#553: the same wrapper hands a body the names bound to a list port; a generated module imports it.
     "manifest.bound",
-    # si#473 (Marco, 2026-10-16): every task class firn generates - the kernel's and, from `tasks.firnt`,
+    # si#473 (Marco, 2026-10-16): every command class firn generates - the kernel's and, from `tasks.firnt`,
     # a product's - imports `model.work.Command`, and each class with ports `model.artifactschema.Port`, so a
     # product's generated code bakes both paths in and both are promised. `work` is also where a product's
     # own command class (spec step 5) comes from, and netctl's tests read a loaded manifest's tasks, which are its
@@ -207,7 +207,7 @@ LIBRARY = frozenset({
 #:
 #: They are declared apart from `LIBRARY` rather than folded into it because their rule differs. A
 #: LIBRARY module is promised whole. `simplon.orchestrator` is too. `simplon.tasks` is a directory of
-#: task BODIES, where the coordinate is the front door and a direct import is the deliberate exception
+#: command BODIES, where the coordinate is the front door and a direct import is the deliberate exception
 #: described in this module's head - and where the modules no coordinate names are innards.
 PACKAGES = frozenset({"tasks"})
 
@@ -217,7 +217,7 @@ PACKAGES = frozenset({"tasks"})
 #: (`[project.scripts]` in pyproject.toml), so `simplon.cli.bootstrap:main` IS a promised entry point. What
 #: is not promised is importing the module for its other functions, which is why it sits here.
 #: `product` (si#671) is the same shape: the entry point a launcher runs for a product with no package of its
-#: own, and `placeholder` the bodies a fresh scaffold's example tasks name. A product imports neither.
+#: own, and `placeholder` the bodies a fresh scaffold's example commands name. A product imports neither.
 #: `runners` is the newest, and it is INTERNAL on purpose although `workflowgen` beside it is LIBRARY
 #: (si#267). It is a TABLE of facts about kinds of CI machine, and a product reaches those facts by
 #: naming a kind in its manifest - never by importing the table. That is the whole point of carrying it
@@ -242,8 +242,8 @@ PACKAGES = frozenset({"tasks"})
 #: product reaches it by running those, not by importing it.
 #: `secrets` (si#833) is INTERNAL until a product asks for it: a product's credential reaches it through
 #: `adapters.credentials`, which is promised and reads its password half through it.
-#: `openvsx` (si#549) is `release:open-vsx`'s read-back; a product publishes through that task, not this module.
-#: `vsixregistry` (si#1122) reads a vsix entry's `open_vsx:` for the load and that task; a product writes the key.
+#: `openvsx` (si#549) is `release:open-vsx`'s read-back; a product publishes through that command, not this module.
+#: `vsixregistry` (si#1122) reads a vsix entry's `open_vsx:` for the load and that command; a product writes the key.
 INTERNAL = frozenset({
     "adapters.askagain", "adapters.brew", "adapters.carriernexus", "adapters.carrierproxy", "adapters.diskguard", "adapters.firnrelease", "adapters.gh", "adapters.github", "adapters.hostinstall", "adapters.library", "adapters.modelstart", "adapters.nexusapi", "adapters.nexusclient", "adapters.nodetool", "adapters.openvsx", "adapters.oras", "adapters.pins", "adapters.pypi", "adapters.repofile", "adapters.systempackages", "adapters.tempclean", "adapters.treearchive", "adapters.uvtool", "adapters.wholelimit", "cli.bootstrap", "cli.library", "cli.placeholder", "cli.product",
     "manifest.catalogue", "manifest.clitaxonomy", "manifest.deliverymodel", "manifest.handoffs", "manifest.launcherenv", "manifest.manifestmodel", "manifest.merge", "manifest.modelfiles", "manifest.modelschema", "manifest.modelwords", "manifest.ports", "manifest.runners", "manifest.sources", "manifest.starter", "manifest.vsixregistry", "model.automerge", "model.layouttemplate", "model.workflowschema",

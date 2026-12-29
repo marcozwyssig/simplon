@@ -93,7 +93,7 @@ Bearer token answers 302 and then the file, 404 where there is none, 401 without
 SAYS NOTHING ABOUT THE TOKEN: an invalid one got 404 too, for a package that is not there. So a search follows it,
 `query?q=&take=1`, which answered an invalid token with 401 and a valid one with 200, no match included. UNMEASURED: what
 it answers a valid token without `read:packages`. GitHub adds no signature.
-nuget.org adds a `.signature.p7s`; `_github_registry` lets this task push to GitHub Packages alone, so that entry
+nuget.org adds a `.signature.p7s`; `_github_registry` lets this command push to GitHub Packages alone, so that entry
 gets no exception here and counts like any other. Reopens when a foreign feed is allowed.
 """
 from __future__ import annotations
@@ -164,7 +164,7 @@ def _declared(document: Mapping[str, Any], name: str, coordinate: str) -> artifa
     """The `artifacts:` entry `name` names, or a refusal listing the ones that exist.
 
     The wording and the shape are `simplon.tasks.artifact`'s, deliberately: a product reading two
-    refusals from two publishing tasks should read the same sentence twice. Handed the DOCUMENT, so the
+    refusals from two publishing commands should read the same sentence twice. Handed the DOCUMENT, so the
     refusal census walks it and every front below (si#928).
     """
     if not name:
@@ -262,7 +262,7 @@ def config_text(source_name: str, url: str, user: str) -> str:
 def _source_name(spec: artifactschema.NugetEntry, name: str) -> str:
     """The name the config gives the feed, refused unless it can be an XML element.
 
-    Read here rather than in three task bodies, because a name the publish accepted and the config
+    Read here rather than in three command bodies, because a name the publish accepted and the config
     rejected would be a transport whose two ends do not meet - `--source github` against a file that
     never declared one.
     """
@@ -288,7 +288,7 @@ def _github_registry(spec: artifactschema.NugetEntry, name: str) -> str:
     if not githubpackages.is_github_packages(registry):
         raise ValueError(
             f"artifact '{name}' names registry '{registry}', which is not GitHub Packages "
-            f"({', '.join(sorted(githubpackages.GITHUB_PACKAGE_HOSTS))}). This task writes a credential "
+            f"({', '.join(sorted(githubpackages.GITHUB_PACKAGE_HOSTS))}). This command writes a credential "
             f"block referring to %{TOKEN_VAR}%, and pointing that at another host would tell every build "
             f"in the tree to send a GitHub token there")
     return registry
@@ -417,7 +417,7 @@ def packed(directory: Path, version: str) -> list[Path]:
 
 
 def _inside_the_output_root(root: Path, relative: str, name: str) -> Path:
-    """`root/relative`, refused unless it lies strictly inside the output root - this task deletes in it."""
+    """`root/relative`, refused unless it lies strictly inside the output root - this command deletes in it."""
     target = (root / relative).resolve()
     top = outputs.root().resolve()
     if target == top or not target.is_relative_to(top):
@@ -467,7 +467,7 @@ def pack(name: str = "", tag: str = "") -> int:
     root = context.current().root
     if not (root / project).is_file():
         raise ValueError(f"nothing to pack: {project} does not exist under the product root. the "
-                         f"project is the product's, not this task's")
+                         f"project is the product's, not this command's")
 
     docker.ensure_docker()
     # si#319: the tree this container writes must be the CALLER'S, not merely writable.
@@ -966,7 +966,7 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
 #
 # WHAT IT DOES NOT SAY: nothing of the library is called, and the project targets the SDK image's own framework only,
 # so a package for Windows or for a newer framework than the image is red here. A .NET tool is not covered: no project
-# references one, and a task of the product's own can install and run it and write the record.
+# references one, and a command of the product's own can install and run it and write the record.
 
 #: The seconds each step may run when the command names none.
 DEFAULT_TIMEOUT = 600
@@ -1066,7 +1066,7 @@ def _consumed(where: str, pinned: str, work: Path, packages: Sequence[Package], 
     tools = [package.id for package in packages if package.tool]
     if tools:
         return (f"{', '.join(tools)} is a .NET tool (`PackAsTool`), which no project can reference, and {TEST_COORDINATE} "
-                f"does not cover one. Install and run it in a task of your own that writes this record: `verdict`, and "
+                f"does not cover one. Install and run it in a command of your own that writes this record: `verdict`, and "
                 f"per package a run with its `reference` (the path) and `id` (`sha256:...`)")
     root = context.current().root
     ids = [package.id for package in packages]

@@ -2,7 +2,7 @@
 
 firn v0.1.0 answers rc 0 when it KEEPS a file no template produces any more (W301) and when it appends a
 protected region a template no longer produces (W300) - measured in the part 4 spec. The kept file still
-defines a task class with a live KEY, so after a rename two classes carry one coordinate: green, and wrong.
+defines a command class with a live KEY, so after a rename two classes carry one coordinate: green, and wrong.
 `gen --format=json` names both in `diagnostics[].code`, and this reads it (spec decision 6).
 
 It also does what `build model` did by hand-typed lists until 4b: firn v0.1.0 wrote every file 0600, so each
@@ -41,7 +41,7 @@ from simplon.tasks import firnscreen, imagefile, toolchain
 
 #: firn's diagnostics that leave a file behind with rc 0 (docs/04 §2.5; still rc 0 in v0.5.0).
 #: W301 (and the `kept` list below) stays for a product that pins firn older than v0.3.0 (si#645, Marco
-#: 2026-11-13). From v0.3.0 on firn reports a renamed task's old file itself as W305 and exits 4 (measured on
+#: 2026-11-13). From v0.3.0 on firn reports a renamed command's old file itself as W305 and exits 4 (measured on
 #: v0.3.0..v0.11.0 and v0.21.0). Retire W301 here once no reachable manifest pins firn older than v0.3.0.
 REFUSED = ("W300", "W301")
 #: The kernel's own verdict for them: firn's OUTPUT_NOT_CURRENT, which is what they are in substance.
@@ -117,7 +117,7 @@ def past_limit(where: str, what: str, result: Result, timeout: int) -> bool:
     return True
 
 
-#: The parameter of every task here that names a library jar, and where a firn library's description is inside its jar
+#: The parameter of every command here that names a library jar, and where a firn library's description is inside its jar
 #: (firn docs/05 section 4; `firn library` writes it).
 LIBRARY_PARAM = "library"
 MARKER = "META-INF/firn/firn.toml"
@@ -233,7 +233,7 @@ def verify(ctx: typer.Context, image: str = "", cwd: str | None = None, network:
     return 0
 
 
-#: The task that writes what `test:model-format` asks for (si#1317).
+#: The command that writes what `test:model-format` asks for (si#1317).
 FORMAT_COMMAND = "support:firn-fmt"
 #: How firn begins a diagnostic of its own on `fmt`'s output (measured on v0.27.1 and v0.28.1).
 _DIAGNOSTIC = re.compile(r"error\[E\d+\]")
@@ -278,7 +278,7 @@ def format_write(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
     and exits 1. It names a file BEFORE it writes it, so on any other red code the last one named may be
     unwritten, and this does not claim it changed; nor on a run past its limit, which may have written files
     all the same. An empty list is "nothing to format" on rc 0 only. firn REPLACES a file it writes: the mode
-    stays, the owner becomes whoever runs the task.
+    stays, the owner becomes whoever runs the command.
     """
     where = ctx.command_path or FORMAT_COMMAND
     got = _fmt(where, image, [], cwd, network, timeout, library, FORMAT_COMMAND)
@@ -335,7 +335,7 @@ def _diagnosed(rest: list[str]) -> bool:
 
 def _format_hint(image: str, cwd: str | None, library: str) -> str:
     """How this product writes the format: its own command on `support:firn-fmt`, as a person types it, or,
-    when it places none that can run on `cwd`, the task to place."""
+    when it places none that can run on `cwd`, the command to place."""
     here = posixpath.normpath(cwd or ".")
     found = []
     for group, members in context.current().manifest().tasks.items():
@@ -359,7 +359,7 @@ def _format_hint(image: str, cwd: str | None, library: str) -> str:
             + " under a command of `support:`, run that")
 
 
-#: The task that carries a kept file's protected regions over, and the first firn that has the command (si#1351).
+#: The command that carries a kept file's protected regions over, and the first firn that has the command (si#1351).
 REGIONS_COMMAND = "support:firn-regions-move"
 REGIONS_SINCE = "v0.29.0"
 #: firn's refusals of a move, which exit 4, 2 and 3 (measured on v0.29.0); each leaves the tree as it was.
@@ -378,7 +378,7 @@ def regions_move(ctx: typer.Context, image: str = "", cwd: str | None = None, ne
 
     THE PAIRS ARE GIVEN, NOT DERIVED: firn's reports name the kept file and never its replacement, and they are the
     same for a rename and for a deletion beside a new resource (measured on v0.29.0). firn takes a wrong pair of one
-    target without a word, so a guess would put a person's code into another resource's file. Without pairs the task
+    target without a word, so a guess would put a person's code into another resource's file. Without pairs the command
     therefore only reads `firn verify`: no file kept for its regions is "nothing to move", any other answer is red
     and names the files.
 

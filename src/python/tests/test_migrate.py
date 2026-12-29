@@ -670,7 +670,7 @@ def test_cleon_without_its_hand_edit_is_refused_by_name_with_the_kinds():
     # assert: the lists pinned as literals - built from READERS/REFINES on both sides, this could not see
     # an order change
     assert result.reason == (
-        "artifacts: updatesite declares no `kind:`, and no command reads it through a catalogue task that "
+        "artifacts: updatesite declares no `kind:`, and no task reads it through a catalogue command that "
         "names its kind (build:choco-pack, build:compile, build:conan-cache, build:fetch, build:image, build:image-file, build:maven-pack, build:msi, build:nuget-config, build:nuget-pack, build:nuget-restore, build:vsix-pack, release:artifact, release:conan, release:github-draft, release:image, release:library, release:maven, release:notes, release:nuget, release:open-vsx, test:image, test:image-provenance, test:maven, test:nuget) - add `kind:` to it by hand, one of artifact, image, directory, file, homebrew-formula, binary, msi, vsix, site, nuget, maven, conan, test-result, release-notes, tag, release, github-release, release-assets, published, pushed, and run again")
 
 

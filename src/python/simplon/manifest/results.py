@@ -111,7 +111,7 @@ def held(snapshot: Snapshot, rc: int) -> int:
 # body, and not in the five release bodies - one reader cannot drift from four others.
 #
 # The record is the verdict record `test:image` writes, the one producer of a test result in the catalogue
-# (measured over the eight reachable manifests on 2026-10-15: no product task produces one). Its contract
+# (measured over the eight reachable manifests on 2026-10-15: no product command produces one). Its contract
 # is a JSON object with an integer `verdict`, 0 for green. Four answers are kept apart, because each
 # sends the reader somewhere else: NOT WRITTEN (the test has not run here - run it), RED (it ran and
 # failed - read its runs), NO VERDICT (something wrote the file, but nothing a release can read), and NO
@@ -172,7 +172,7 @@ def _subjects(name: str, record: dict) -> "tuple[Subject, ...] | None":
     return tuple(out)
 def evidence_of(spec: object) -> tuple[str, ...]:
     """The artifacts a command binds to its input ports that take a test result - its evidence, in port
-    order. Read off the ports rather than off the port NAME `evidence`, so a product task whose input port
+    order. Read off the ports rather than off the port NAME `evidence`, so a product command whose input port
     takes a test result under another name is read too."""
     consumes = getattr(spec, "consumes", None) or {}
     return tuple(name for port in getattr(spec, "ports", ()) or ()

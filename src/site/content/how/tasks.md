@@ -1,11 +1,11 @@
 ---
-title: "Writing a task"
+title: "Writing a command"
 weight: 5
 aliases:
   - "/building/tasks/"
 ---
 
-A task body is a plain Python function. Not a subclass, not a decorated callable, not an object with a
+A command body is a plain Python function. Not a subclass, not a decorated callable, not an object with a
 `run()` method - a function that takes what the manifest binds to it and returns an exit code.
 
 ```python
@@ -22,12 +22,11 @@ module level and nothing else about it is special.
 
 **In the product** (a module under the orchestrator block, which the launcher puts on `PYTHONPATH`) when it knows something about *this*
 product: which artefacts, which registry, which service. That is most of what a new product writes.
-words: 2
 
 **In the kernel's catalogue** when it knows nothing about any particular product. Rendering
 documentation, running a declared pytest suite, pushing a stack to Portainer, provisioning host tooling
-- the mechanics of all four carry no product knowledge, so all four are catalogue tasks and every
-product gets them by declaring a command.
+- the mechanics of all four carry no product knowledge, so all four are catalogue commands and every
+product gets them by declaring a task.
 
 The test for which side a body belongs on is not "is it useful to more than one product". It is: **can
 it be written without naming this product's directories, images or services?** If yes, the data that
@@ -38,7 +37,7 @@ Once a body is in the kernel, the next question is what it may lean on: not ever
 package is yours to import, and not every module you may import is where you would guess. [What you may
 import](../../with-what/surface/) draws that line and says what happens when a module moves.
 
-There is a corollary, and it is the discipline that keeps the catalogue honest: a catalogue task is a
+There is a corollary, and it is the discipline that keeps the catalogue honest: a catalogue command is a
 promise to three products, not a convenience for one. A body that reaches for a directory it merely
 happens to know about has imposed one product's layout on everybody, and it will be the second product
 that finds out.
@@ -89,7 +88,7 @@ def build() -> int:
     name = ctx.name                     # the product's own name
 ```
 
-`manifest_data()` is how a section like `site:` or `suites:` reaches the task that reads it. Validate it
+`manifest_data()` is how a section like `site:` or `suites:` reaches the command that reads it. Validate it
 loudly and in one place - `declared(data)` style, returning a frozen dataclass - so a manifest mistake
 fails at load with the key named, rather than three minutes later as a container run against a path that
 does not exist.
@@ -167,7 +166,7 @@ tell a missing tool from a broken one. It is the same idiom `run.Result` uses, f
 
 ## Registering it
 
-**A product-local body:** declare the task, place the command.
+**A product-local body:** declare the command, place the task.
 
 ```yaml
 commands:
@@ -183,11 +182,11 @@ ci:
 wording, and products place it by coordinate. The catalogue is a firn model,
 `src/firn/model/simplon/catalogue/tasks.firn`, and `./simplon.sh build model` writes `catalogue.yaml` from it.
 
-A new catalogue task is also a new name in every product's firn model, `build:site` as `build_site`. A product that has
+A new catalogue command is also a new name in every product's firn model, `build:site` as `build_site`. A product that has
 one like it keeps its own, and firn warns there (W012), so the release notes name every new task.
 
 Choosing that coordinate's **namespace** is a real decision and not a label: a namespace that is one of
-the platform's group names pins the task to that group in every product, and any other namespace leaves
+the platform's group names pins the command to that group in every product, and any other namespace leaves
 the placement to each product. Make it deliberately - see [placement or
 family](../task-and-command/#placement-or-family-which-half-of-a-coordinate-says-where-it-goes).
 
@@ -203,7 +202,7 @@ build_site typeOf simplon.pipeline.Command {
 
 ### Its help text
 
-`help` is the line the command's group lists, and every product that places the task shows it. It follows
+`help` is the line the task's group lists, and every product that places the command shows it. It follows
 the kernel's wording rules (si#1188):
 
 1. One line, at most about 60 characters, starting with a verb, with no trailing period.
@@ -214,15 +213,15 @@ the kernel's wording rules (si#1188):
    `help`. A group's listing shows the first paragraph only.
 
 A group's `help` follows rules 1 and 2 too. `tests/test_catalogue_help_wording.py` holds rules 1 and 2 over
-every catalogue task and group; its `VERBS` list grows when a new task starts with a verb nobody used yet.
+every catalogue command and group; its `VERBS` list grows when a new command starts with a verb nobody used yet.
 A product's own `help:` is the product's wording and is not held to these rules; it can take the same shape,
 a first line and a second paragraph after a blank line (`"Run every test\n\nThe pytest suite, ..."`).
 
-Whether a coordinate is also *placed* by the catalogue - so that every product gets the command without
+Whether a coordinate is also *placed* by the catalogue - so that every product gets the task without
 asking - depends on one thing: whether it needs product data. `vcs:commit` needs none, so the catalogue
 places it and every product has `support git commit`. `build:site` needs a `site:` section, so it stays a
-task and a product declares the command the day it has the section. Placed for everybody, it would be a
-command that dies on its first line in every product that has no website.
+command and a product declares the task the day it has the section. Placed for everybody, it would be a
+task that dies on its first line in every product that has no website.
 
 ## Testing it
 

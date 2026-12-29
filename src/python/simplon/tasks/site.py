@@ -12,7 +12,7 @@ the tool, wiping the destination and checking that a page came out needs no prod
 What is the product's is the DATA - the image, where the sources live, where the output goes, which theme,
 which base URL - and all of it flows in through the manifest's `website:` section. A kernel default for any
 of them would be simplon's own directory layout imposed on every other product, which is exactly what a
-catalogue task must not do: it is a promise to three products, not a convenience for one.
+catalogue command must not do: it is a promise to three products, not a convenience for one.
 
 IN DOCKER, for the reason `docs.py` states for docToolchain (netctl#1280's rule): bring the tool rather
 than provision the development machine. It also collapses the tool question. A Hextra-style theme is a

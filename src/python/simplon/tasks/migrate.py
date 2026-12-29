@@ -18,7 +18,7 @@ a `kind:` on every artifacts entry, `source:` into `path:`, `deploy: source: { i
 `{ artifacts: }`). A product still on the `groups:` form arrives in the current form in one run, and one that
 already ran cut 1 reruns the same command for cut 2. Each pass is spliced, parsed back against its own oracle and
 line-accounted on its own; a refusal in any pass writes nothing, so no pass is ever half-applied. `_bind` is si#344 C.2:
-`with: { name: X }` on a port task becomes `produces:`/`consumes:`; what it cannot rewrite safely stays, and the
+`with: { name: X }` on a port command becomes `produces:`/`consumes:`; what it cannot rewrite safely stays, and the
 loader reads it as the same binding. The fifth, `simplon.tasks.migratewords`, comes last and swaps the words by their
 position in the text; the four before it are `areas_text`. They read an entry's `task:` under its new name too, so a
 manifest that already says `words: 2` and still holds an older form comes through.
@@ -344,8 +344,8 @@ def _derived_kind(name: str, read: dict[str, dict[str, str]]) -> tuple[str, str]
     if len(kinds) == 1:
         return kinds[0], ""
     if not kinds:
-        return "", (f"artifacts: {name} declares no `kind:`, and no command reads it through a catalogue "
-                    f"task that names its kind ({', '.join(sorted(READERS))}) - add `kind:` to it by hand, "
+        return "", (f"artifacts: {name} declares no `kind:`, and no task reads it through a catalogue "
+                    f"command that names its kind ({', '.join(sorted(READERS))}) - add `kind:` to it by hand, "
                     f"one of {', '.join(REFINES)}, and run again")
     said = ", ".join(f"{coordinate} reads a {kind}" for coordinate, kind in sorted(readers.items()))
     return "", (f"artifacts: {name} declares no `kind:`, and the commands that read it disagree ({said}) - "
@@ -587,7 +587,7 @@ def _fold(text: str) -> Migration:
             folded = body
             removed.append(block[at])
             out.append(block[:at])
-            if not images:  # Task 3 review T3a: an empty section moves no entry, so it says its own move
+            if not images:  # Command 3 review T3a: an empty section moves no entry, so it says its own move
                 moved.append("images: deleted - it holds no entry, and artifacts: already stands")
         else:
             if not images:

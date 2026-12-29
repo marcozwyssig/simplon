@@ -68,11 +68,11 @@ simplon typeOf Product {
     // house rots unseen. What made it urgent is si#199, which wants a product usable as a container
     // beside the venv; that route needs an image to exist.
     //
-    // `with: { name: kernel }` pins WHICH image, the shape every catalogue task with a `name` uses. One
+    // `with: { name: kernel }` pins WHICH image, the shape every catalogue command with a `name` uses. One
     // image today; a product with two declares two commands rather than making the caller remember a
     // string.
     //
-    // NO `--tag` ANYWHERE, and that is si#200's tag decision made visible: the task derives VERSION
+    // NO `--tag` ANYWHERE, and that is si#200's tag decision made visible: the command derives VERSION
     // from `git describe` and stamps it into the image, and since si#200 the tag defaults to that same
     // number. A `tag:` under `artifacts:` below would be a second place to keep one version, which is the
     // arrangement #3 deleted from pyproject.toml.
@@ -120,7 +120,7 @@ simplon typeOf Product {
     // against two sources for one thing is what the generated reference exists to enforce in the first
     // place. Siblings execute in list order, so [reference, site] IS the edge.
     //
-    // It has to be an aggregate: a command either instantiates a task or plans other commands, never
+    // It has to be an aggregate: a task either instantiates a command or plans other tasks, never
     // both, so neither leaf could carry the dependency itself. `stop_on_failure` stays at its default
     // (false), deliberately: if the reference step fails, the Hugo run is still worth attempting and its
     // own verdict is still worth seeing - the site simply renders without that one page - and the
@@ -195,27 +195,27 @@ simplon typeOf Product {
     // is the guard. (It also refused a file firn reported deleted and one holding only its id line, until
     // si#568: firn#966 covers both since firn v0.2.0, more accurately.) Until
     // 4b those were two steps of their own, `model-whole` and `model-mode`, each with the same list of five
-    // files typed out - and one class per catalogue task would have added a line per task to both.
+    // files typed out - and one class per catalogue command would have added a line per command to both.
     //
     // `build:model` also turns what firn only WARNS about into rc 4 (si#568): a file kept because it holds a
     // protected region no template produces any more (W301), and a region appended to the end of a file
-    // (W300). A kept task file still defines its class with its old KEY (part 4 spec, decision 6). And a
+    // (W300). A kept command file still defines its class with its old KEY (part 4 spec, decision 6). And a
     // generated file edited by hand is firn's W303, kept and rc 4: until si#561 a `model-guard` step refused
     // hand-written lines outside the catalogue's protected region before firn ran, because firn v0.1.0
     // deleted them with rc 0. si#561 measured W303 on firn v0.11.0 over the whole-generated catalogue (a
-    // line appended after the id line, and a task changed in place: both kept, rc 4) and removed the
-    // region, the guard and its task with it.
+    // line appended after the id line, and a command changed in place: both kept, rc 4) and removed the
+    // region, the guard and its command with it.
     //
     // firn v0.22.0 on (firn#1478, si#918): a checkout, rebase or merge that brings another firn output back is
     // regenerated, not a hand edit, so `build:model` keeps firn's cache (.firn-cache/) between runs again.
     //
-    // Renaming or removing a catalogue task this file places takes three steps (si#1345), because this file is read with
-    // the metamodel of the checkout and loaded against the committed catalogue: add the new task beside the old one and
+    // Renaming or removing a catalogue command this file places takes three steps (si#1345), because this file is read with
+    // the metamodel of the checkout and loaded against the committed catalogue: add the new command beside the old one and
     // run this, place the new one here, then remove the old one and run this again. In one step no command starts.
     run model typeOf Task {
       help = """Generate the catalogue and its code from simplon's firn model
 
-Writes the catalogue (kinds, groups, tasks), the artifact schema, one class per catalogue task and the kinds page. Model first: change the .firn model or template, run this, then write the code and manifest that read the new generated names - every command, this one too, loads the manifest first."""
+Writes the catalogue (kinds, groups, commands), the artifact schema, one class per catalogue command and the kinds page. Model first: change the .firn model or template, run this, then write the code and manifest that read the new generated names - every command, this one too, loads the manifest first."""
       command = build_model
       with image typeOf Value {
         text = "ghcr.io/marcozwyssig/firn:v0.30.0"
@@ -365,7 +365,7 @@ Run it when `test architecture` misses a filter or a pipe, then `build architect
     //
     // AND IT IS GREEN ON A MACHINE WITH NO RENDERER. `test:report` is red only when a render tool was
     // present and failed; with neither the allure CLI nor Docker it writes what it can and says so.
-    // That is deliberate in the task and worth repeating here: archiving carries no verdict, the gate
+    // That is deliberate in the command and worth repeating here: archiving carries no verdict, the gate
     // does.
     //
     // ci.yml uploads the archive as a CI artefact and deliberately NOT to the website: a published report is
@@ -437,7 +437,7 @@ The model is src/firn/architecture. Its image is private: without access to it t
       command = test_walk
     }
     // THE LOCAL GATE (si#156), and an impl-less AGGREGATE for the same reason `build docs` above is
-    // one: a command either instantiates a task or plans other commands, never both.
+    // one: a task either instantiates a command or plans other tasks, never both.
     //
     // si#89 moved the release-notes guard out of `src/python/tests/test_releases_page.py` and into the coordinate
     // above, which was right and had a side effect nobody stated: the check left the local gate. `test
@@ -789,7 +789,7 @@ Run it logged in to gh as the owner of the repositories. The table is written to
     run pins typeOf Task {
       command = support_pins
     }
-    // si#1194: the CI-host tasks have their own coordinates, `runner:*`, and their own shelf, `support runner`,
+    // si#1194: the CI-host commands have their own coordinates, `runner:*`, and their own shelf, `support runner`,
     // which the catalogue declares with help and no command. Each is placed here by hand, for the reasons below.
     group runner typeOf Group {
       // PLACED DELIBERATELY, which is what the catalogue asks of this one (si#92). It is declared there
@@ -910,7 +910,7 @@ Run it logged in to gh as the owner of the repositories. The table is written to
   // checked. `src/site/content/with-what/commands.md` is generated too and is deliberately NOT here: it is
   // gitignored and produced on every build, so there is no committed copy to go stale.
   // `test generated` rules on what REGENERATING CHANGES under each path (si#746, Marco's decision of
-  // 2026-11-18), not on how the tree differs from HEAD: an uncommitted hand-written module beside the task
+  // 2026-11-18), not on how the tree differs from HEAD: an uncommitted hand-written module beside the command
   // classes, or a regeneration not yet committed, is not stale. A clean CI checkout gets the same verdict
   // either way, so a regenerated file nobody committed is still red there.
   generated typeOf Generated {
@@ -944,7 +944,7 @@ Run it logged in to gh as the owner of the repositories. The table is written to
       by = "build model"
     }
     // The loader's COMMAND_KEYS and INHERITED (si#561), generated WHOLE by firn from the M2's Command and
-    // Task properties: it has no protected region, so a hand edit is red here first.
+    // Command properties: it has no protected region, so a hand edit is red here first.
     entry task-keys typeOf GeneratedEntry {
       path = "src/python/simplon/manifest/commandkeys.py"
       by = "build model"
@@ -954,7 +954,7 @@ Run it logged in to gh as the owner of the repositories. The table is written to
       path = "src/site/content/with-what/kinds.md"
       by = "build model"
     }
-    // The task coordinates page (si#562), generated by firn from the catalogue's tasks and groups.
+    // The command coordinates page (si#562), generated by firn from the catalogue's commands and groups.
     entry coordinates-page typeOf GeneratedEntry {
       path = "src/site/content/with-what/coordinates.md"
       by = "build model"
@@ -999,8 +999,8 @@ Run it logged in to gh as the owner of the repositories. The table is written to
       path = "src/python/simplon/model/work.py"
       by = "build model"
     }
-    // One class per catalogue task (si#400 4b), firn's whole output in this directory beside the hand-written
-    // task modules: a directory entry, so a class for a new task is stale until committed.
+    // One class per catalogue command (si#400 4b), firn's whole output in this directory beside the hand-written
+    // command modules: a directory entry, so a class for a new command is stale until committed.
     entry task-classes typeOf GeneratedEntry {
       path = "src/python/simplon/tasks"
       by = "build model"
@@ -1149,7 +1149,7 @@ Run it logged in to gh as the owner of the repositories. The table is written to
       }
     }
   }
-  // Simplon's own three bodies. A task is the TEMPLATE for a body, declared once here; a command under
+  // Simplon's own three bodies. A command is the TEMPLATE for a body, declared once here; a task under
   // `ci:` or `support:` is an instance of one. These three are one-off callables rather than reusable
   // templates - no other product will ever place `orchestrator.cli:build_wheel` - and they are declared
   // here anyway, because there is no second way to declare a body any more: the flat form that let a
@@ -1166,7 +1166,7 @@ Run it logged in to gh as the owner of the repositories. The table is written to
   }
   // NAMED `suite` since si#156, and the rename is the whole mechanism of that ticket. This body is the
   // pytest run and nothing else; `all` is now the AGGREGATE over it and the release-notes guard, and a
-  // command either instantiates a task or plans other commands (si#895/si#896), so the leaf had to give
+  // task either instantiates a command or plans other tasks (si#895/si#896), so the leaf had to give
   // the name `all` up to get one of its own.
   commands suite typeOf ProductCommand {
     body = "orchestrator.cli:test_suite"
@@ -1228,7 +1228,7 @@ Run it logged in to gh as the owner of the repositories. The table is written to
   // no default while `source` gained one.
   //
   // THE KNOWN POINT, and the publishing job (task 4) has to know it: `theme` here is the single place the
-  // theme version is declared, and the task makes src/site/go.mod agree with it by running
+  // theme version is declared, and the command makes src/site/go.mod agree with it by running
   // `hugo mod get <module>@<version>` before every build. That WRITES src/site/go.mod and refreshes
   // src/site/go.sum in this working tree. It is idempotent while the pin and go.mod already agree - the normal
   // state, and both files are committed - but the first build after the pin moves leaves a real diff. A CI

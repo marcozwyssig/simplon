@@ -17,7 +17,7 @@ seventh. Five of them are the **phases of the delivery loop** - `build`, `test`,
 
 That is the corset the rest of this half of the site is written inside. The manifest chapter describes a
 file whose top level is these groups; the environments chapter is about a distinction that exists only
-between them; the placement rule in [Task and command](../../how/task-and-command/) is a rule about their
+between them; the placement rule in [Command and task](../../how/task-and-command/) is a rule about their
 names. This chapter is the one that says what they are.
 
 ## The five, and the one beside them
@@ -129,8 +129,8 @@ The declaration, the matrix of environments, the dispatch's four steps and the b
 
 ## What the catalogue offers today
 
-A coordinate reaches a phase two ways, and [Task and
-command](../../how/task-and-command/#placement-or-family-which-half-of-a-coordinate-says-where-it-goes) is
+A coordinate reaches a phase two ways, and [Command and
+task](../../how/task-and-command/#placement-or-family-which-half-of-a-coordinate-says-where-it-goes) is
 where that rule lives:
 
 - a coordinate whose namespace **is** a group name carries a **placement** - `build:image` sits under
@@ -139,10 +139,10 @@ where that rule lives:
 - any other namespace is a **family**, and the product files it where it likes - `toolchain:run` is under
   `build` in one product and under `test` in another, or in both.
 
-So the count of tasks *named after* a phase is not the count of commands that phase ends up holding. It
+So the count of commands *named after* a phase is not the count of tasks that phase ends up holding. It
 is, however, the honest measure of what the platform carries **for that phase and no other**, which is
 the number that says whether a rib is filled. Every namespace with its kind, its count and its coordinates is on
-[Task coordinates](../coordinates/), which `./simplon.sh build model` generates from the catalogue's model
+[Command coordinates](../coordinates/), which `./simplon.sh build model` generates from the catalogue's model
 (si#562). This page held the same table and lists by hand until then, and does not repeat them.
 
 **What each coordinate does is not written out here.** The sentence that says what one is for lives in the
@@ -154,8 +154,8 @@ word *architecture*, `test:typecheck-python` had lost *(no Docker, no lab)*, `vc
 that reason - a number typed onto a page is the second source this paragraph is about. The reliable
 fix is not to guard the copy but not to keep one.
 
-Separately from all of this, a catalogue task is either **offered** - a product declares a command for
-it - or **placed**, written into the tree for everybody. The bar a placed command has to clear, and why
+Separately from all of this, a catalogue command is either **offered** - a product declares a task for
+it - or **placed**, written into the tree for everybody. The bar a placed task has to clear, and why
 `release:tag` does not clear it, are in [Offered, or placed](../../how/task-and-command/#offered-or-placed).
 
 ### `build`
@@ -163,14 +163,14 @@ it - or **placed**, written into the tree for everybody. The bar a placed comman
 *Produce the artefacts.* Whatever a product ships: a wheel, a container image, a bundle, a generated
 site.
 
-Its tasks: [`build`](../coordinates/#build).
+Its commands: [`build`](../coordinates/#build).
 
 **What a product brings itself.** The artefact, and the source tree the two generators read. There are
 three things the kernel knows how to build for you: a container image, the build files a C++ or a .NET
 product hands to its compiler, and - since si#127 and si#128 - the half of a package handover that
 happens on the CONSUMING side. Everything past that is a body in the product's own `commands:`, because
-"build" means something different in every language. Each `build:` task reads something the product
-brings - `build:image` an `artifacts:` entry of `kind: image`, the two generators a tree of sources, a package task an
+"build" means something different in every language. Each `build:` command reads something the product
+brings - `build:image` an `artifacts:` entry of `kind: image`, the two generators a tree of sources, a package command an
 `artifacts:` entry of its own kind - which is why they are offered rather than placed: declared for everybody, `build:image` would die on its first
 line in a product with no Dockerfile, and a generator would write a CMake project for a product with
 no C++ in it. `build:model` (si#400 4b) is offered by the same bar: it runs `firn gen` over a product's
@@ -199,13 +199,13 @@ the point. A product whose build outgrows what the two generators can express ke
 files and declares neither coordinate - nothing degrades, it simply does what every product does today.
 
 This is also the rib where families land most, and simplon's own `build` is the illustration: `reference`,
-`acceptance` and `site` in it run documentation commands. The count of phase-named tasks is not the count of commands a phase ends up with.
+`acceptance` and `site` in it run documentation commands. The count of phase-named commands is not the count of tasks a phase ends up with.
 
 ### `test`
 
 *Verify the artefacts.* Over artefacts that already exist - the phase deliberately does not produce any.
 
-Its tasks: [`test`](../coordinates/#test).
+Its commands: [`test`](../coordinates/#test).
 
 **What a product brings itself.** A `suites:` section naming its levels, and a `mypy.ini` if it wants
 the type gate. `test:gate` is the clearest case in the catalogue of one body under several names: a
@@ -283,7 +283,7 @@ ci:
 ```firn
 ci test {
   run asciidoc {
-    task = simplon.catalogue.test_asciidoc
+    command = simplon.catalogue.test_asciidoc
     with image { text = "asciidoctor/docker-asciidoctor:1.108.1" }
     with documents { texts = "docs/**/*.adoc" }
   }
@@ -296,7 +296,7 @@ ci test {
   takes only a piece of it (`tag=`, `lines=`), or shows it in a listing or in a table cell without the style `a`, it is checked by itself too. A piece that cannot
   stand alone, because it links to its surroundings, say, is then red: name the documents in `documents` and leave it out.
 - `documents` and `attributes` are lists of texts; anything else is refused. `attributes` are what `-a` is to Asciidoctor:
-  `["partsdir=../parts", "draft"]` in YAML, `with attributes { texts = "partsdir=../parts", "draft" }` in firn. The task sets
+  `["partsdir=../parts", "draft"]` in YAML, `with attributes { texts = "partsdir=../parts", "draft" }` in firn. The command sets
   `imagesoutdir` and `diagram-cachedir` itself. What stands in a branch an `ifdef` switches off is not checked; a command
   for each set of attributes checks both sides.
 - `level` is the severity from which a message is red. The default is `info`, because a dead link is no more than that to
@@ -331,7 +331,7 @@ model-verify: { command: "test:model-verify", with: { image: "ghcr.io/marcozwyss
 Then a run that compared 0 output files is red, and so is one whose count the kernel cannot read. It rules on the whole
 project: one target of several that produces nothing is still firn's warning W302 only.
 
-**`test:model-projects` checks every firn project of a repository in one run** (si#692). The other firn tasks run one
+**`test:model-projects` checks every firn project of a repository in one run** (si#692). The other firn commands run one
 project, the one their `cwd` names. A repository with several lists them in `firn-workspace.toml` at its root, and one
 command runs firn's steps in each:
 
@@ -358,7 +358,7 @@ ci:
 - **A project with Java functions** needs its own binary. Put `binary` first and pin `firn-builder`, which has Gradle:
   firn then runs the steps after it with the binary it built. A binary an earlier run built is not used. Building many
   takes long, so raise `timeout` (900 seconds by default).
-- `cwd`, `library` and `expect_output` of the tasks for one project have no counterpart here.
+- `cwd`, `library` and `expect_output` of the commands for one project have no counterpart here.
 
 **And one of them is answered by a person.** `test:walk` puts somebody through the product's own
 `.feature` files a step at a time and records what they said - the manual half of an acceptance test, so
@@ -372,7 +372,7 @@ A step the person REFUSES becomes a bug ticket, worded by the product through a
 
 **`test:unit` runs a product's own pytest suite** (si#859). The product names the data and the kernel
 supplies the mechanism: a venv it provisions itself, the requirements installed into it, pytest over the
-test roots. It is the task for the two hand-written CI lines most Python products carry
+test roots. It is the command for the two hand-written CI lines most Python products carry
 (`pip install pytest -r requirements.txt`, then `python -m pytest <root>`), placed under the `ci test`
 group like any other test task:
 
@@ -433,11 +433,11 @@ to the product root) and declares that directory under `suites: report: merge:`;
 *Publish the artefacts.* The point where a mistake stops being local: a tag can be deleted but not un-seen, and a
 pushed image is somebody else's dependency by the time you notice.
 
-Its tasks: [`release`](../coordinates/#release).
+Its commands: [`release`](../coordinates/#release).
 
-**What a product brings itself.** An `artifacts:` entry of the kind the task reads, or an `assets:` section, and - for
+**What a product brings itself.** An `artifacts:` entry of the kind the command reads, or an `assets:` section, and - for
 `release:tag` - a workflow that a tag actually triggers. Every one of them is **offered** rather than placed, and `release:tag`
-is the case that fixed that bar: it is the one `release:` task that reads no product data at all, so it
+is the case that fixed that bar: it is the one `release:` command that reads no product data at all, so it
 came closest to being handed to everybody, and it is still not - because it **publishes**, and a
 misfire is public and cannot be taken back.
 
@@ -446,7 +446,7 @@ registry that a consuming pipeline pulls with its own token, and files on a rele
 downloads. Which of the two a product offers is a question about its audience, and about what its
 licence lets it hand out - never one the kernel answers for it.
 
-The `release:github-*` tasks are one GitHub Release, one task per moment of it: `unpublished` asks, before
+The `release:github-*` commands are one GitHub Release, one command per moment of it: `unpublished` asks, before
 anything is built, whether the tag's release is still unfinished (a draft or none - a published one is
 never overwritten); `draft` writes the draft with the release notes as its body before the build; `attach` puts the tested
 files and their `.sha256` sidecars on that draft after the build; and `publish` makes it public after the image,
@@ -469,7 +469,7 @@ it**, so a green publish that uploaded nothing is reachable here.
 Its verification has three outcomes rather than two, because a `401` means the token may not look and is not
 the same answer as a missing jar.
 
-Since si#344 C.3 it is two tasks, as `release:nuget` is: `build:maven-pack` stages `gradle publish` into a file
+Since si#344 C.3 it is two commands, as `release:nuget` is: `build:maven-pack` stages `gradle publish` into a file
 repository under the entry's `path:`, so the jar exists before the release and a test can consume it, and
 `release:maven` uploads exactly those files and then reads them back.
 
@@ -489,7 +489,7 @@ staged and reads it back. The read-back always runs (si#337). 0.24.0 let the ent
 another one with `task:`, and si#334 measured the cost: `task: publishToMavenLocal` reaches no registry, so
 the read-back found nothing and reported a green local publish as a failed release, with a wrong diagnosis.
 The key was too wide rather than too weakly checked - this coordinate claims "the jars are in the registry,
-and I looked", and a task that does not go there cannot be held to it. So the key is **withdrawn and
+and I looked", and a command that does not go there cannot be held to it. So the key is **withdrawn and
 refused**, not ignored, because ignoring `task: ":core:publish"` would run a different publication without a
 word. A publish that is not a release is the product's own command through `toolchain:run`.
 
@@ -511,7 +511,7 @@ resolved - that distinction is spelled out in [Handing a package over](../../wha
 
 *Put the artefacts into an environment.* Env-first: the environment is the outer token, before the group.
 
-Its tasks: [`deploy`](../coordinates/#deploy).
+Its commands: [`deploy`](../coordinates/#deploy).
 
 **And one of them makes the thing `up` and `down` deploy onto** (si#5). `deploy:carrier` reads the
 `carriers:` section an environment points at and builds what it names: the machine on Proxmox, then the
@@ -612,7 +612,7 @@ not declare is refused naming the ones it does.
   Ctrl-C, 143 for SIGTERM, 129 for SIGHUP, so closing the terminal ends the servers too. The last line
   names who ended the run and how.
 
-**`deploy:compose` brings a stack a suite runs against up and down** (si#1019). One task, two actions bound
+**`deploy:compose` brings a stack a suite runs against up and down** (si#1019). One command, two actions bound
 with `with:`, so a system suite that needs a compose stack (agile-cockpit's GitLab test lab) needs no product
 code and no hand-written workflow. Both ends are members of a gate aggregate (`ci: gate:`, with `cadence:`
 beside it for a nightly):
@@ -692,7 +692,7 @@ what these grow into.
 *Watch what runs in an environment.* Env-first, for the same reason: "what is running" is a question about one
 environment.
 
-Its tasks: [`monitor`](../coordinates/#monitor).
+Its commands: [`monitor`](../coordinates/#monitor).
 
 `deploy:up` leaves a **record of what runs** at the target: product, environment, backend, version, when it was started,
 and where the product has them the instance and the estate (its name, never its content). It stands as labels on the
@@ -742,14 +742,14 @@ A backend whose containers this machine's docker does not hold offers `instance(
 
 *Check and set up the host and its tooling.* Not a phase - the group the five stand on.
 
-Its tasks: [`support`](../coordinates/#support).
+Its commands: [`support`](../coordinates/#support).
 
-**What a product brings itself.** Nothing, for the tasks here the catalogue **places**: every product gets them
+**What a product brings itself.** Nothing, for the commands here the catalogue **places**: every product gets them
 without asking, under the words [the list](../coordinates/#support) gives beside each. The placement itself is the catalogue's command tree (`groups.firn`). Each is useful in every product: `support install` touches the machine and reads no
 manifest at all; `support completion` writes the product's shell completion out of the command tree every
 manifest already has, and a completion that has to be asked for is a completion nobody has; `support sources`
 tells a product with no `sources:` so in one line and succeeds. The rest read a section a product may not have
-(`nexus:`, `environments:`), and are therefore offered. The tasks that prepare a CI runner are the
+(`nexus:`, `environments:`), and are therefore offered. The commands that prepare a CI runner are the
 `runner` shelf below.
 
 `support:toolchain` was offered for a reason of its own until si#550 (si#95): it WRITES the product's own
@@ -794,7 +794,7 @@ support:
 `support:firn-regions-move` (si#1351) runs `firn regions move`, which firn has from v0.29.0 on. After a resource is
 renamed in the model, `firn gen` writes the new file and keeps the old one, because its protected regions hold
 hand-written lines; `build:model` and `test:model-verify` are red until those lines are in the new file and the old one
-is gone. The task does both. It takes the parameters of `build:model`, and:
+is gone. The command does both. It takes the parameters of `build:model`, and:
 
 - `pairs`, one `<old>=<new>` for each move, relative to `cwd`. A pair firn refuses changes nothing, and with several
   pairs all are checked before the first is moved.
@@ -822,7 +822,7 @@ support:
 | would move (`check`) | `would move <n> region(s) from <old> to <new>` | 4, simplon's verdict |
 | failed | firn's code (E191, E192, E536 to E538, or a model error) with the file, and what the rc means | firn's |
 
-Without `pairs` the task asks `firn verify` which files are kept for their regions: none is "nothing to move", and any
+Without `pairs` the command asks `firn verify` which files are kept for their regions: none is "nothing to move", and any
 other answer names them and is red (4). It does not guess the new file. firn names no replacement, its report is the
 same for a rename and for a deletion beside a new resource, and it takes a wrong pair without a word.
 
@@ -885,11 +885,11 @@ disk-guard:
 
 `SHOP_DISK_GUARD=0` switches it off, `SHOP_DISK_MIN_FREE_PCT=25` prunes earlier; a value it cannot read is red. A disk
 it could not measure and a prune docker refused are warnings with rc 0, because the work behind it may still succeed;
-the task that says no to a full disk is `runner:disk-preflight`. It is offered, not placed.
+the command that says no to a full disk is `runner:disk-preflight`. It is offered, not placed.
 
 ### `runner`
 
-Its tasks: [`runner`](../coordinates/#runner).
+Its commands: [`runner`](../coordinates/#runner).
 
 *Set up and check a CI host.* A shelf in `support`, not a phase and not a family (si#1194): until then these
 were `support:ci-*`. The catalogue declares the group `support runner` with help and no command, a product
@@ -947,12 +947,12 @@ Where that half belongs - in the kernel behind an extra, in a separate package, 
 
 ## The families, and where they land
 
-The other coordinates name no group, so they say what a task **is** without saying when it runs. A
+The other coordinates name no group, so they say what a command **is** without saying when it runs. A
 product files each one where it belongs in *its* loop:
 
 ### `vcs`
 
-Its tasks: [`vcs`](../coordinates/#vcs).
+Its commands: [`vcs`](../coordinates/#vcs).
 
 Committing belongs to no phase at all, which is the clearest argument that the second axis has to exist:
 had every coordinate been forced to name a group, this family would have been the first thing to break.
@@ -960,15 +960,15 @@ The catalogue places them under `support git`.
 
 ### `tasks`
 
-Its tasks: [`tasks`](../coordinates/#tasks).
+Its commands: [`tasks`](../coordinates/#tasks).
 
-The task machinery itself, and host tooling for whoever develops the product rather than a stage of the
+The command machinery itself, and host tooling for whoever develops the product rather than a stage of the
 loop - which is why the catalogue places them under `support tasks` and not at the top level, where
 `tasks` would have claimed a very generic token beside `build` and `test`.
 
 ### `toolchain`
 
-Its tasks: [`toolchain`](../coordinates/#toolchain).
+Its commands: [`toolchain`](../coordinates/#toolchain).
 
 A pinned image run over the product tree, as the calling user, with named caches (si#95). It is the half
 of a build that is the same in every language: Java, C++, .NET and Python differ in which image runs and
@@ -1257,10 +1257,10 @@ with:
 ## Where to go next
 
 The six groups are the top level of every manifest, so [The manifest](../../how/manifest/) is the next chapter
-to read: the tree, the group lock, and the product data sections each of the tasks above reads.
+to read: the tree, the group lock, and the product data sections each of the commands above reads.
 
 For what this looks like on a real product, the [command reference](../commands/) is simplon's
 own, generated from the assembled application on every build - and worth reading for what is *not* in
 it. There is no `deploy` and no `monitor` in that reference at all, because a group with no command anywhere
 under it does not render, and simplon neither deploys nor watches anything of its own - it OFFERS the
-deploy tasks without placing them. The emptiness is visible from the other side there.
+deploy commands without placing them. The emptiness is visible from the other side there.

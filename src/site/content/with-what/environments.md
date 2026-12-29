@@ -87,7 +87,7 @@ Four steps, in order:
 1. **Consume a leading environment token, if there is one.** Whether one was given *explicitly* is
    remembered, because an agnostic group has to be able to reject one.
 2. **Export the active environment** into the process environment variable the product's provider names,
-   so a task body reads it from one place.
+   so a command body reads it from one place.
 3. **Ask the manifest taxonomy for a verdict** on the command's group: `reject-env` for an agnostic
    group that was handed an explicit environment, `gate-backend` for an env-first group, `ok` otherwise.
 4. **Apply it.** A rejection is an error with the command you meant. A `gate-backend` verdict against a

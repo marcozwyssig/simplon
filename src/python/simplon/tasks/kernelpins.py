@@ -5,13 +5,13 @@ A product's launcher reaches the kernel two ways: the venv route installs what t
 (`...simplon:vX.Y.Z@sha256:...`). The launcher promises both give the same verdicts, which two kernels
 cannot, and the drift is silent: on the container route the requirements.txt kernel is installed into
 the user base and shadows the image's (firn#198). The launcher's own stale check (si#366) catches that
-only on the container route, and only with docker up; this task is the text comparison for every route.
+only on the container route, and only with docker up; this command is the text comparison for every route.
 
 A TEXT CHECK AND NOTHING MORE: no docker, no network. It compares the version in the image's TAG with
 the `simplon==` version; whether the tag still resolves to the digest beside it is the registry's business.
-The wording mirrors firn's `kernelPinsAgree`, which this task replaces.
+The wording mirrors firn's `kernelPinsAgree`, which this command replaces.
 
-OPT-IN, and therefore never green over nothing. A product that placed this task and carries only one of
+OPT-IN, and therefore never green over nothing. A product that placed this command and carries only one of
 the two pins (no image.pin, no `simplon==` line, an editable install) has nothing for it to rule on;
 "the pins agree" about a pin that does not exist would be the recurring defect, so that is red too and
 says which pin is missing.

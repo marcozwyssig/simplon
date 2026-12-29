@@ -661,7 +661,7 @@ def test_an_advisory_publishing_leaf_is_refused_as_a_tolerated_publish_is_no_rel
     """si#1248 point 5 (Marco, 2026-12-18): a release whose publish is tolerated is no release."""
     text = _PRODUCT.replace('      publish: { command: "release:github-publish" }',
                             '      publish: { command: "release:github-publish", advisory: true }')
-    with pytest.raises(ValueError, match=r"command 'release publish' publishes, and `advisory` would tolerate its red"):
+    with pytest.raises(ValueError, match=r"task 'release publish' publishes, and `advisory` would tolerate its red"):
         manifest_mod.load(text, catalogue=catalogue_mod.load(), manifest_path="app.yaml")
 
 

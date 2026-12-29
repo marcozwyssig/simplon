@@ -130,7 +130,7 @@ ArtifactEntry typeOf firn.core.Class extends simplon.pipeline.Keyed {
   modifier = firn.core.InheritanceModifier.Abstract
 }
 
-// A task's port (spec C.1): the kind it accepts (and every kind refining it), the body parameter that
+// A command's port (spec C.1): the kind it accepts (and every kind refining it), the body parameter that
 // receives the bound artifact's NAME at run time, if any, and the keys that port NEEDS on the entry it
 // reads (si#344 B2's requiredness, which belongs to the reader: `build:nuget-config` needs a registry only,
 // `release:nuget` an image and a project too). Since si#344 C.1 the port IS the reader; B2's separate reader class is gone.
@@ -149,14 +149,14 @@ Port typeOf firn.core.Class extends simplon.pipeline.Keyed {
     subjectCardinality = 0..N
     objectCardinality = 0..N
   }
-  // si#789 (rule 6): an INPUT port of a release task whose body holds the artifact it reads against the evidence
+  // si#789 (rule 6): an INPUT port of a release command whose body holds the artifact it reads against the evidence
   // the command consumes, before it publishes. Only on such a port does a test about an artifact the same command
   // produced beside this one count as a test about this one (`ports._check_release`); written only where true.
   property verifies_against_evidence typeOf firn.core.Attribute {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
-  // si#938: an evidence port (accepting `test-result`) whose task's body holds every reference it publishes against
+  // si#938: an evidence port (accepting `test-result`) whose command's body holds every reference it publishes against
   // what the bound evidence ran (`results.untested`), and refuses with nothing bound. Only such a port must be bound
   // under `ci: release:` even when the command consumes nothing else (`ports._check_release`); written only where
   // true, and a test holds it equal to the bodies that call `results.untested`.
@@ -191,13 +191,13 @@ CommandBase typeOf firn.core.Class extends simplon.pipeline.Keyed {
 // model`), and a template over `CommandBase` would gather theirs too. Since si#400 4a it holds every catalogue command, ported or not.
 //
 // si#561: what catalogue.yaml's `commands:` says of a command beyond its coordinate, its body and its ports, so firn
-// generates that section from here. `help` and `unattended` are on every task (`unattended` is false, true, or
+// generates that section from here. `help` and `unattended` are on every command (`unattended` is false, true, or
 // absent - and absent is refused at load, so it is 1..1 here); the other three are written only where they are
-// true or set. `params` is the task's `params:`, one CommandParam per parameter presented.
+// true or set. `params` is the command's `params:`, one CommandParam per parameter presented.
 Command typeOf firn.core.Class extends simplon.pipeline.CommandBase {
   allowRoot = true
   // Required here and optional on every other keyed thing (si#400 part 4, decision 4): a coordinate holds a `:`,
-  // which no name can, so a catalogue task without a key would have none.
+  // which no name can, so a catalogue command without a key would have none.
   property key typeOf firn.core.Attribute extends simplon.pipeline.Keyed.key {
     range = firn.core.StringLiteral
     subjectCardinality = 1..1
@@ -207,7 +207,7 @@ Command typeOf firn.core.Class extends simplon.pipeline.CommandBase {
     subjectCardinality = 1..1
   }
   // si#1188: what the command's own `--help` says below `help`, the one line its group lists. catalogue.yaml
-  // carries it as `help`'s second paragraph, so it is the catalogue's alone and no key a product task declares.
+  // carries it as `help`'s second paragraph, so it is the catalogue's alone and no key a product command declares.
   property details typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
@@ -238,14 +238,14 @@ Command typeOf firn.core.Class extends simplon.pipeline.CommandBase {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
-  // si#1436: the task reads the history or the tags of the repository, so two commits of one content can get two
+  // si#1436: the command reads the history or the tags of the repository, so two commits of one content can get two
   // verdicts; ci.yml runs it even where `ci: take_over:` took over another run. The catalogue's alone, as `permission`
   // is; generated as `artifactschema.READS_HISTORY`. A product says it of a command with `ci: { after_take_over: true }`.
   property reads_history typeOf firn.core.Attribute {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
-  // si#916: the token scopes the task's step needs beyond the `contents: read` every derived job has. A derived
+  // si#916: the token scopes the command's step needs beyond the `contents: read` every derived job has. A derived
   // promotion job carries them as its own `permissions:`; generated as `artifactschema.PERMISSIONS`.
   property permission typeOf firn.core.Composition {
     range = simplon.pipeline.CommandPermission
@@ -272,10 +272,10 @@ CommandPermission typeOf firn.core.Class extends firn.core.NamedResource {
   }
 }
 
-// One entry of a `params:` block (si#561), on a catalogue task or on a command the catalogue places: how a body
+// One entry of a `params:` block (si#561), on a catalogue command or on a task the catalogue places: how a body
 // parameter is presented on the command line. `key` is the parameter's name; the resource's own name carries a
 // `p_` prefix, so a parameter and a port of one name (`test:file`'s `file`)
-// do not collide. A port's `param` is restated here where the catalogue presents it: the help is the task's own,
+// do not collide. A port's `param` is restated here where the catalogue presents it: the help is the command's own,
 // and a port the catalogue does not present (`release:github-attach`'s `assets`) has none.
 CommandParam typeOf firn.core.Class extends firn.core.NamedResource {
   property key typeOf firn.core.Attribute {
@@ -300,10 +300,10 @@ CommandParam typeOf firn.core.Class extends firn.core.NamedResource {
   }
   // si#887: the body cannot run without a value for this parameter: it refuses an empty one, or has no default
   // at all. Absent means false. The signature cannot say it: `test:unit`'s `paths` and `requirements` have empty
-  // defaults and are refused empty all the same. The derived CI reads it (the task class's `REQUIRED`) and
+  // defaults and are refused empty all the same. The derived CI reads it (the command class's `REQUIRED`) and
   // refuses a leaf whose `with:` and `ci: { params: }` leave it unbound, which would otherwise be red on every
   // run. Not written into catalogue.yaml: `params:` there is presentation, and a product's own entry replaces
-  // the task's whole, so a mark carried there would fall away with a re-worded help.
+  // the command's whole, so a mark carried there would fall away with a re-worded help.
   property required typeOf firn.core.Attribute {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
@@ -357,7 +357,7 @@ ProductCommand typeOf firn.core.Class extends simplon.pipeline.CommandBase {
   }
 }
 
-// One `params:` entry a product writes, on its own task or on a command: how a body parameter is presented. CommandParam
+// One `params:` entry a product writes, on its own command or on a task: how a body parameter is presented. CommandParam
 // is the catalogue's, whose `key` and `help` are required and which carries `required`, no key of a manifest.
 ParamPresentation typeOf firn.core.Class extends simplon.pipeline.Keyed {
   property help typeOf firn.core.Attribute {
@@ -531,7 +531,7 @@ CiVariant typeOf firn.core.Class extends simplon.pipeline.CiSection {
   }
   // si#1436: `true` where the leaf reads more than the content of the commit (its history, the tags, the date), so the
   // derived ci.yml runs it even where `ci: take_over:` took over another run. `Command.reads_history` says the same
-  // of a task of the catalogue.
+  // of a command of the catalogue.
   property after_take_over typeOf firn.core.Attribute {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
@@ -669,7 +669,7 @@ Binding typeOf firn.core.Class extends simplon.pipeline.Keyed {
     subjectCardinality = 1..N
     objectCardinality = 0..N
   }
-  // The port of the command's task this names, and the artifacts here that are of no kind it accepts (si#647). `Task` in
+  // The port of the task's command this names, and the artifacts here that are of no kind it accepts (si#647). `Task` in
   // full: a selector is compiled in the project that loads it, and cleon-firn has classes of that name too.
   property port typeOf firn.core.SelectorRelation {
     range = simplon.pipeline.Port
@@ -683,8 +683,8 @@ Binding typeOf firn.core.Class extends simplon.pipeline.Keyed {
     objectCardinality = 0..N
     selector = "self.artifact[self.port.count() > 0][not ((.typeOf() union .typeOf().allSuperTypes()).fullName() contains self.port.accepts.fullName())]"
   }
-  // What the loader refuses of the generated manifest, said at the line that is wrong. A port the task does not have,
-  // and a command whose task only the catalogue's placement knows, stay the loader's.
+  // What the loader refuses of the generated manifest, said at the line that is wrong. A port the command does not have,
+  // and a task whose command only the catalogue's placement knows, stay the loader's.
   aspect typeOf firn.core.validation.ValidationAspectImplementation {
     comment = "A port takes the kind it accepts."
     implements = firn.core.ResourceValidationAspect
@@ -711,8 +711,8 @@ Binding typeOf firn.core.Class extends simplon.pipeline.Keyed {
 }
 
 Task typeOf firn.core.Class extends simplon.pipeline.TaskBase {
-  // Absent on a command that refines one the catalogue places (`help:`, `with:`) and leaves its task. A command
-  // with neither a task nor a plan is the loader's to refuse, which alone knows what the catalogue places.
+  // Absent on a task that refines one the catalogue places (`help:`, `with:`) and leaves its command. A task
+  // with neither a command nor a plan is the loader's to refuse, which alone knows what the catalogue places.
   property command typeOf firn.core.Association {
     range = simplon.pipeline.CommandBase
     subjectCardinality = 0..1
@@ -744,7 +744,7 @@ Task typeOf firn.core.Class extends simplon.pipeline.TaskBase {
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
-  // A product task's body, `module:attribute` (si#400): the model's `CommandBase.body`, as the manifest spells it.
+  // A product command's body, `module:attribute` (si#400): the model's `CommandBase.body`, as the manifest spells it.
   property impl typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1
@@ -754,7 +754,7 @@ Task typeOf firn.core.Class extends simplon.pipeline.TaskBase {
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }
-  // How the body's parameters are presented (netctl#1437), as a catalogue task's `params` are.
+  // How the body's parameters are presented (netctl#1437), as a catalogue command's `params` are.
   property params typeOf firn.core.Composition {
     range = simplon.pipeline.ParamPresentation
     subjectCardinality = 0..N
@@ -764,7 +764,7 @@ Task typeOf firn.core.Class extends simplon.pipeline.TaskBase {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
-  // si#490, si#858: inherited from the task where the command writes none (Command).
+  // si#490, si#858: inherited from the command where the task writes none (Task).
   property publishes typeOf firn.core.Attribute {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
@@ -804,9 +804,9 @@ Task typeOf firn.core.Class extends simplon.pipeline.TaskBase {
     subjectCardinality = 0..1
     objectCardinality = 0..1
   }
-  // si#1126: what the command plans BEFORE its own task, as an aggregate's `depends_on`, and the four flags
-  // that shape that plan. One word is then both a task and the chain that ends in it; run as a step of a
-  // plan, the command runs its task alone (`simplon.kernel.product.PLANNED`).
+  // si#1126: what the task plans BEFORE its own command, as an aggregate's `depends_on`, and the four flags
+  // that shape that plan. One word is then both a command and the chain that ends in it; run as a step of a
+  // plan, the task runs its command alone (`simplon.kernel.product.PLANNED`).
   property depends_on typeOf firn.core.Association {
     range = simplon.pipeline.TaskBase
     subjectCardinality = 0..N
@@ -1178,8 +1178,8 @@ Group typeOf firn.core.Class extends simplon.pipeline.Keyed {
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }
-  // The three kinds of command, each with a concrete range, so an author writes no `typeOf` (si#1219): `run` runs a
-  // task, `plan` plans other commands, `bundle` is the release aggregate. All three are commands of the group.
+  // The three kinds of task, each with a concrete range, so an author writes no `typeOf` (si#1219): `run` runs a
+  // command, `plan` plans other tasks, `bundle` is the release aggregate. All three are tasks of the group.
   property run typeOf firn.core.Composition extends simplon.pipeline.Group.task {
     range = simplon.pipeline.Task
     subjectCardinality = 0..N

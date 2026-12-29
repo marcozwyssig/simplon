@@ -37,7 +37,7 @@ NOT_THE_KEY = {
     ("manifest/deliverymodel.py", "shape == 'command'"): "the shape of a value in the model's schema",
     ("manifest/launcherenv.py", "getattr(leaf.spec, 'command', '')"): "an attribute of a loaded task",
     ("manifest/ports.py", "getattr(spec, 'command', '')"): "an attribute of a loaded task",
-    ("manifest/ports.py", "kind = 'command' if isinstance(spec, Task) else 'aggregate'"): "a word of a message",
+    ("manifest/ports.py", "kind = 'task' if isinstance(spec, Task) else 'aggregate'"): "a word of a message",
     ("tasks/choco.py", "{'command': command}"): "a field of the report a host run writes",
     ("tasks/msi.py", "{'command': command}"): "a field of the report a host run writes",
     ("tasks/releasepipeline.py", "PREPARE_PARAM = 'command'"): "the parameter of `release:prepare`",

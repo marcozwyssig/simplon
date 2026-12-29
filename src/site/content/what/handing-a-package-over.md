@@ -85,7 +85,7 @@ tests' work. A package for Windows only, or for a newer framework than the image
   already has that version. A source given as a relative path in `nuget.config` is not reachable from the test.
 - A Chocolatey package has a test of its own, `test:choco`.
 - **A .NET tool** (`PackAsTool`) is not covered, because no project can reference one, and the test says so and is red.
-  Write the record with a task of your own under `ci: test:` that installs and runs the tool: a JSON object with
+  Write the record with a command of your own under `ci: test:` that installs and runs the tool: a JSON object with
   `verdict` (0 is green) and `runs`, each with the package's path as `reference` and `sha256:<digest>` as `id`.
 
 **`release:nuget` pushes only what that test ran** (si#1315), and asks the feed first:
@@ -313,7 +313,7 @@ skipped, leaves the secrets only that job passes unchecked (naming them), and th
 hand with the variable unset, `release:open-vsx` refuses and publishes nothing; it never falls back to
 open-vsx.org.
 
-After the publish the task asks Open VSX for the version and compares the sha256 it serves with the file's. A
+After the publish the command asks Open VSX for the version and compares the sha256 it serves with the file's. A
 read-back that does not see the version within its limit is red with `published (ovsx rc 0) but not visible after
 <N> s; rerun this job to confirm`: the upload went through, the registry may still be scanning it, and rerunning the
 job confirms rather than publishes twice.
@@ -321,7 +321,7 @@ job confirms rather than publishes twice.
 {{< callout type="info" >}}
 The release derives the promotion job (si#916). Place the `release:open-vsx` command in the release group and
 leave it out of the release aggregate: release.yml then runs it in a job of its own, named after the command,
-after the jobs that built the `.vsix` and its record, which hand both over. Its token scopes are its task's in the
+after the jobs that built the `.vsix` and its record, which hand both over. Its token scopes are its command's in the
 catalogue, and its time limit the release job's, unless the command says `ci: { timeout_minutes: 30 }`
 (si#1064): a hung read-back then frees the runner after that limit. A rehearsal runs it with `--dry-run` and without the secret; the `release` job checks that the secret
 is set before it cuts the tag. A job a product still declares for the command keeps running it, through
@@ -354,13 +354,13 @@ gh auth refresh -h github.com -s read:packages,write:packages
 `read:packages` is the one a **consumer** needs, which is worth knowing because the first person to hit
 it is usually not the person who published.
 
-## Why the Maven and PyPI tasks came late
+## Why the Maven and PyPI commands came late
 
-.NET and C++ had a task each while Java and Python had none, which was filed as a gap (si#234). It was measured before it was
+.NET and C++ had a command each while Java and Python had none, which was filed as a gap (si#234). It was measured before it was
 filled. On 2026-09-14 no product that installed this kernel published a language package: not a wheel, not a jar, not a
 nupkg, not a Conan package. So nothing was built.
 
-**That measurement is no longer true, and the tasks followed the products.** firn, massif and simplon itself publish jars today,
+**That measurement is no longer true, and the commands followed the products.** firn, massif and simplon itself publish jars today,
 to GitHub's Maven registry: `build:maven-pack` stages them, `test:maven` checks what was staged, and `release:maven` uploads exactly
 that ([`kind: maven`](../../how/manifest/#kind-maven---the-jar)). simplon publishes its wheel through `release:pypi`.
 
@@ -374,18 +374,18 @@ None of the three knows what language built what it moves, and all twelve publis
 family bind one of them or the product's own body. **That is where the symmetry is**: Python and Java
 hand things over exactly the way .NET and C++ do.
 
-### Python's answer: the task checks, the derived job uploads
+### Python's answer: the command checks, the derived job uploads
 
-simplon publishes its own wheel through `release:pypi` (si#916), and the task still holds no credential. Its
+simplon publishes its own wheel through `release:pypi` (si#916), and the command still holds no credential. Its
 body checks that every file in `dist/` was built as the tag's version and is the one `test:wheel` installed in a
 clean venv and ran, then writes a `published` record. The upload itself is a step the derived release job adds
 after the body: `pypa/gh-action-pypi-publish` by Trusted Publishing, in the `pypi` environment with
-`id-token: write`. Trusted publishing exists only inside a CI run, so a task that uploaded by itself would need an
+`id-token: write`. Trusted publishing exists only inside a CI run, so a command that uploaded by itself would need an
 API token - the exact credential trusted publishing removes. The split keeps the check typeable
 (`release pypi --dry-run` from a checkout) and the secret absent.
 
 {{< callout type="info" >}}
-**A registry with a token is a `release` task end to end; a registry with Trusted Publishing is a task that
+**A registry with a token is a `release` command end to end; a registry with Trusted Publishing is a command that
 checks plus a derived upload.** `release:nuget` exists because GitHub Packages serves NuGet. `release:conan`
 exists because it does *not* serve Conan and a file had to be moved instead. `release:pypi` exists because the
 bytes must be checked and recorded before an upload nobody can take back, and the upload is the workflow's.

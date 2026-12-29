@@ -51,7 +51,7 @@ REWRITE = "https://x-access-token:{token}@github.com/"
 
 def variables_kept(*commands: str) -> tuple[str, ...]:
     """The names a command bound to one of `tasks` keeps of the launcher's list (si#873): what the `sources:`
-    section derives (`variable_roles`) for `support:sources`, () for any other task, so `confine` unsets the
+    section derives (`variable_roles`) for `support:sources`, () for any other command, so `confine` unsets the
     token for every other command. The secret values are registered here, before the body runs."""
     if declared_sources.COMMAND not in commands:
         return ()

@@ -245,7 +245,7 @@ $ ./myctl.sh support environments
 
 ## 6. Run the whole pipeline as one command
 
-An aggregate is a command with no body of its own - only a list of what must happen first:
+An aggregate is a task with no command of its own - only a list of what must happen first:
 
 ```yaml
 all: { help: "Build then deploy, end to end.", depends_on: [build, up] }

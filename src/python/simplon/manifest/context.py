@@ -336,7 +336,7 @@ class ProductContext:
         """The parsed + validated command manifest the CLI engine assembles the product's CLI from
         (delegates to ``simplon.manifest.load.load``).
 
-        The kernel's task CATALOGUE is passed in, and it is not optional in practice: it carries both the
+        The kernel's command CATALOGUE is passed in, and it is not optional in practice: it carries both the
         coordinate space a command names instead of a module path (`task: "vcs:commit"`, netctl#1437) and
         the command TREE every product's groups hang off (netctl#1469). Without it a product would declare
         its own loop and reach no platform body at all.

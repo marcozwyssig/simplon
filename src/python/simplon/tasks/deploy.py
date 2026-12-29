@@ -12,7 +12,7 @@ own tool, with this vocabulary in front of it.
 
 THE SERVER PATH DISPATCHES ON NOTHING, which is the whole of `simplon.adapters.backend`'s design: the product
 registers one implementation per backend tag and the kernel resolves the environment to an instance. What
-si#235 added there is a REGISTRATION seam, because a catalogue task is called by the CLI with
+si#235 added there is a REGISTRATION seam, because a catalogue command is called by the CLI with
 manifest-pinned parameters and nothing else - it cannot be handed a registry as an argument the way
 `backend.resolve` is.
 
@@ -114,14 +114,14 @@ def _refuse_a_local_client(version: deployment.Version) -> None:
     """`local` on a client is refused rather than half-answered.
 
     Installing a published version is a fetch; installing the current code base would be a copy out of a
-    build directory this task cannot name, because where a product's build lands is the product's own
+    build directory this command cannot name, because where a product's build lands is the product's own
     business. Refusing says that in one sentence. Answering it by fetching the newest published version
     instead would be the defect this whole ticket removes, one command later.
     """
     if version.builds:
         raise ValueError(
             f"`{deployment.LOCAL}` installs the current code base, and a client install fetches a "
-            f"PUBLISHED version - this task cannot know where your build lands. Publish it and deploy "
+            f"PUBLISHED version - this command cannot know where your build lands. Publish it and deploy "
             f"that version, or install it yourself")
 
 
@@ -411,7 +411,7 @@ def run_once(ctx: typer.Context, service: str = "", argv: list[str] | None = Non
         raise context.TaskRefused(f"{where}: {error}") from error
 
 
-#: The body each derived task runs, as `artifactschema.BODIES` spells it.
+#: The body each derived command runs, as `artifactschema.BODIES` spells it.
 _UP, _DOWN = f"{__name__}:{up.__name__}", f"{__name__}:{down.__name__}"
 _CARRIER = f"{carrier.__name__}:{carrier.up.__name__}"
 #: si#1393: its `status` asks the declared package server as the administrator.
@@ -426,7 +426,7 @@ _OPERATIONS = tuple(f"{__name__}:{body.__name__}" for body in (stop, start, vers
 _VSIX_PUBLISH = "simplon.tasks.vsix:publish"
 #: si#1170 decision 8: `release:tag` reads the App token and the job's decision the release job hands it.
 _RELEASE_TAG = f"{release.__name__}:{release.tag.__name__}"
-#: si#1193: the tasks that read the decision the release job hands them (`releasepipeline.HANDS_NEWEST`).
+#: si#1193: the commands that read the decision the release job hands them (`releasepipeline.HANDS_NEWEST`).
 _HANDED_NEWEST = (f"{image.__name__}:{image.release.__name__}", "simplon.tasks.githubrelease:publish",
                   f"{artifact.__name__}:{artifact.publish.__name__}")
 #: si#1015: they ask the target what runs, so they read what a destroy reads to find it.

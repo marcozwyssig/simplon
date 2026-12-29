@@ -3,7 +3,7 @@ template Work {
   // src/python/simplon/model/work.py (si#1021, Marco 2026-12-09 decision 4): the WHOLE module. What a command's `ci:`
   // says is generated, one frozen dataclass per `simplon.pipeline.Ci*` class and a field per property, named as the
   // manifest's key; the hand-written parts (EnvValue, param_value, ParamPresentation and the command kinds) sit in
-  // two protected regions, the pattern the task classes use (tasks.firnt).
+  // two protected regions, the pattern the command classes use (tasks.firnt).
   //
   // A field's type follows its range and cardinality, as workflowschema.firnt's do: a literal is `str`/`bool`/`int`,
   // 1..1 has no default, 0..1 defaults to empty or None (a boolean too: None is unwritten, the kernel's default,

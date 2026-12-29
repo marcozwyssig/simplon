@@ -30,7 +30,7 @@ ON THE CONTAINER ROUTE THAT DIRECTORY IS OUTSIDE THE ONE MOUNT, and `simplon.ada
 as the trigger for a mount of its own. The launcher is rendered with the variable's name (`launchers`
 reads `env_var` here), and when the variable names a directory on the host it mounts it read-only at
 `ESTATES_MOUNT`, sets the variable to that path inside, and declares both sides (`hostpath.ESTATES_HOST_ENV`,
-`hostpath.ESTATES_MOUNT_ENV`), so a product task can hand the estate file on to a container of its own. A
+`hostpath.ESTATES_MOUNT_ENV`), so a product command can hand the estate file on to a container of its own. A
 directory the launcher did not mount is refused by name in `resolve`, never read as "not a file": measured
 with the 0.60.0 kernel image before this, an estate file that was there on the host was reported missing.
 
@@ -39,7 +39,7 @@ lab up`), which `simplon.cli.main` takes off the line and exports as `ESTATE_ENV
 the plan leaves a command runs as subprocesses get it too. A run that names none takes the `estate:` of the
 environment it selected (si#1224): the declared mapping a derived run line writes as `--estate`, so a
 hand-written workflow line and a derived one get the same estate (`named`). There is still NO DEFAULT: a
-deploy task that reads the estate on a manifest declaring `cd: estates:`, where neither names one, refuses
+deploy command that reads the estate on a manifest declaring `cd: estates:`, where neither names one, refuses
 (si#883 c). A manifest without the section has no estates, and nothing here asks it for one.
 
 ON THE CONTAINER ROUTE the environment's `estate:` needs nothing to cross: the kernel resolves it inside,
@@ -164,7 +164,7 @@ def ci_estate(document: Mapping[str, object], spec: EstateSpec, environment: str
     line without an env token selects): that environment's `estate:`, next to its `deploys:`, or "" when it
     names none.
 
-    "" WRITES NO `--estate`, AND THAT IS NOT A DEFAULT. A deploy task that reads the estate then refuses on
+    "" WRITES NO `--estate`, AND THAT IS NOT A DEFAULT. A deploy command that reads the estate then refuses on
     the runner with `required`'s sentence, and a command that reads none (a status) runs as it would have.
     A name it returns is the one `named` takes at run time too, when the line names none (si#1224).
     Refusing here instead was measured as an expression rule: it would forbid the second, which works. A
@@ -216,17 +216,17 @@ def resolve(name: str, spec: EstateSpec, root: Path, environ: Mapping[str, str])
 
 
 def current() -> Path:
-    """The estate file this run deploys, for a product's deploy task to read (`selected`'s file)."""
+    """The estate file this run deploys, for a product's deploy command to read (`selected`'s file)."""
     return selected()[1]
 
 
 def selected() -> tuple[str, Path]:
     """The estate this run deploys, and its file.
 
-    Refuses on a manifest that declares no `cd: estates:`, because a task asking for one there is wired to
+    Refuses on a manifest that declares no `cd: estates:`, because a command asking for one there is wired to
     a capability the product does not have, and on a manifest that declares them when no name was given
     and the run's environment declares no `estate:` either: there is no default estate, in CI or anywhere
-    else (si#883 c). The name is `named`'s, and the file is exported, so what the task hands it to - a
+    else (si#883 c). The name is `named`'s, and the file is exported, so what the command hands it to - a
     backend, a `./<product>.sh` subprocess - reads the same file.
 
     THE NAME IS EXPORTED ONLY WHEN IT WAS NAMED (si#1224 review). One taken from the environment's `estate:`
@@ -237,7 +237,7 @@ def selected() -> tuple[str, Path]:
     document = ctx.manifest_data()
     spec = declared(document)
     if spec is None:
-        raise context.TaskRefused(f"this task reads an estate, and {ctx.manifest_path} declares no '{SAID}:'")
+        raise context.TaskRefused(f"this command reads an estate, and {ctx.manifest_path} declares no '{SAID}:'")
     environment = os.environ.get(context.ENVIRONMENT_ENV, "").strip()
     name, from_environment = named(document, spec, environment, os.environ)
     if not name:

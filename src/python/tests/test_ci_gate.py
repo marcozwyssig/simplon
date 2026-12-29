@@ -342,7 +342,7 @@ def test_attended_member_refused():
 def test_undecided_member_refused_naming_the_gate():
     from simplon.tasks import cipipeline
     loaded = _system_as("")
-    with pytest.raises(ValueError, match=r"the gate of `test lab`: command 'test system' does not say"):
+    with pytest.raises(ValueError, match=r"the gate of `test lab`: task 'test system' does not say"):
         cipipeline.gates(loaded)
 
 
@@ -1324,14 +1324,14 @@ def test_an_advisory_that_is_no_boolean_is_refused(value):
 
 
 def test_advisory_beside_before_all_is_refused():
-    with pytest.raises(ValueError, match=r"command 'deploy.down': advisory and before_all together"):
+    with pytest.raises(ValueError, match=r"task 'deploy.down': advisory and before_all together"):
         manifest.load(_lab_text().replace("down: { command: ship, unattended: true }",
                                           "down: { command: ship, unattended: true, before_all: true, advisory: true }"),
                       catalogue=catalogue.load(), manifest_path="netctl.yaml")
 
 
 def test_advisory_on_an_aggregate_is_refused_as_it_makes_nothing_advisory():
-    with pytest.raises(ValueError, match=r"command 'test.lab': advisory applies to a leaf"):
+    with pytest.raises(ValueError, match=r"task 'test.lab': advisory applies to a leaf"):
         manifest.load(_lab_text().replace('        help: "Lab."\n', '        help: "Lab."\n        advisory: true\n'),
                       catalogue=catalogue.load(), manifest_path="netctl.yaml")
 
@@ -1340,7 +1340,7 @@ def test_an_advisory_deploy_is_refused_as_every_later_leaf_depends_on_it():
     """Review of si#1248: a Deploy prepares its job - every later leaf waits for its step's success - so a tolerated
     red deploy would skip every deciding leaf after it and leave the job green. The approved rule, a command that
     decides may not depend on an advisory one, reaches the deploy too."""
-    with pytest.raises(ValueError, match=r"command 'deploy up' is a deploy, and every later leaf of its job waits "
+    with pytest.raises(ValueError, match=r"task 'deploy up' is a deploy, and every later leaf of its job waits "
                                          r"for it: `advisory` there"):
         manifest.load(_lab_text().replace("up: { command: ship, unattended: true }",
                                           "up: { command: ship, unattended: true, advisory: true }"),
@@ -1360,7 +1360,7 @@ def _produced_by_advisory(consumer: str) -> str:
 
 
 def test_a_leaf_that_decides_may_not_consume_what_an_advisory_leaf_produces():
-    with pytest.raises(ValueError, match=r"command 'test acceptance-dataplane' consumes 'bundle', which 'test system' "
+    with pytest.raises(ValueError, match=r"task 'test acceptance-dataplane' consumes 'bundle', which 'test system' "
                                          r"produces, and 'test system' is `advisory`"):
         manifest.load(_produced_by_advisory(""), catalogue=catalogue.load(), manifest_path="netctl.yaml")
     manifest.load(_produced_by_advisory(", advisory: true"), catalogue=catalogue.load(), manifest_path="netctl.yaml")

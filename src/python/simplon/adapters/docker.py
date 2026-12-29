@@ -520,7 +520,7 @@ def ownership_fault(tops: Iterable[Path], root: Path) -> str:
     caller's (si#319).
 
     ONE MESSAGE IN ONE PLACE, for the reason `user_args` gives about itself: a convention restated in
-    five task bodies is a convention that drifts in one of them. It names the count, the first offender
+    five command bodies is a convention that drifts in one of them. It names the count, the first offender
     and the way out, because "permission denied" is what the tool would have said and that is the message
     this one exists to replace.
     """
@@ -782,7 +782,7 @@ def lifecycle(product: str | None = None, instance: str = "") -> tuple[str, list
     """`(name, flags)` for ONE kernel-started container: a fresh `container_name` and the
     `lifecycle_args` that carry it (si#412). The name is what `stopped_on_interrupt` is then handed.
 
-    `product` defaults to the registered product context's name, because every catalogue task runs inside
+    `product` defaults to the registered product context's name, because every catalogue command runs inside
     one and the label is only worth having if it is the name a product filters by
     (`--filter label=simplon.run=<product>`). A caller with NO context - `allure.render_report` is handed a
     directory and nothing else, on purpose - gets an EMPTY value rather than a refusal: the container

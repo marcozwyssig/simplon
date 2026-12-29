@@ -61,7 +61,7 @@ SECTION = "assets"
 COORDINATE = "release:asset"
 
 #: si#1286: the commit release.yml's cells build, set there alone (`releasecells`), under the prefix the launcher
-#: forwards into its container. Unset, GitHub cuts the tag of a release this task
+#: forwards into its container. Unset, GitHub cuts the tag of a release this command
 #: creates where it always did, at the default branch's tip.
 COMMIT_ENV = "DELIVERY_RELEASE_COMMIT"
 
@@ -149,7 +149,7 @@ def _planned(document: Mapping[str, Any], name: str, tag: str, root: Path,
     files = sorted(p for p in root.glob(pattern) if p.is_file()) if pattern else []
     if not files:
         log.error(f"nothing to publish for asset '{name}': `source: {source}` matches no file under the product "
-                  f"root. The assets are built by the product, not by this task; a declared file that is not "
+                  f"root. The assets are built by the product, not by this command; a declared file that is not "
                   f"there is red, never an empty success")
         return spec, tag, None
     planned = [_File(f, _expand(template, tag, host) if template else f.name, checksum.sha256_of(f),

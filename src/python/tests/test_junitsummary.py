@@ -466,7 +466,7 @@ def test_trx_is_not_read_and_says_so_without_going_red(monkeypatch, tmp_path, ca
 
 
 def test_a_run_in_which_no_gate_leaves_a_junit_is_not_read_not_passed_and_not_red(monkeypatch, tmp_path, capsys):
-    # arrange: nothing here is missing, there is only nothing this task reads. Red would fail every run of
+    # arrange: nothing here is missing, there is only nothing this command reads. Red would fail every run of
     # such a product for a reason it cannot fix (a .NET product whose gates write TRX); PASSED would claim
     # what was never read.
     _product(monkeypatch, tmp_path, """\
@@ -482,7 +482,7 @@ def test_a_run_in_which_no_gate_leaves_a_junit_is_not_read_not_passed_and_not_re
     out = _listed(capsys)
     assert rc == 0
     assert "== unit: NOT READ - an 'impl' gate without 'results_from' leaves no junit" in out
-    assert out.endswith("== overall: NOT READ (no gate in 'suites:' left a junit report this task reads)\n")
+    assert out.endswith("== overall: NOT READ (no gate in 'suites:' left a junit report this command reads)\n")
 
 
 def test_a_product_whose_every_gate_writes_trx_is_not_red(monkeypatch, tmp_path, capsys):
@@ -497,7 +497,7 @@ def test_a_product_whose_every_gate_writes_trx_is_not_red(monkeypatch, tmp_path,
     # assert
     assert rc == 0
     assert _listed(capsys).endswith(
-        "== overall: NOT READ (no gate in 'suites:' left a junit report this task reads)\n")
+        "== overall: NOT READ (no gate in 'suites:' left a junit report this command reads)\n")
 
 
 def test_a_missing_pytest_junit_beside_an_unread_gate_stays_no_verdict(monkeypatch, tmp_path, capsys):

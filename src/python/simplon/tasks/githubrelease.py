@@ -61,7 +61,7 @@ ARTIFACTS = "artifacts"
 ENTRY = artifactschema.Release_notesEntry
 ATTACH_COORDINATE = "release:github-attach"
 
-#: What GitHub keeps of an asset name as it is (measured, si#553 Task 0). Any other ASCII character is stored as
+#: What GitHub keeps of an asset name as it is (measured, si#553 Command 0). Any other ASCII character is stored as
 #: `.`, a non-ASCII one or a leading `.` earns a `default.` prefix, so the URL the release would name is wrong.
 _KEPT_NAME = re.compile(r"^[A-Za-z0-9_+@-][A-Za-z0-9_.+@-]*$")
 

@@ -136,7 +136,7 @@ def test_a_use_of_an_entry_of_another_kind_names_both_kinds():
 
     # assert
     assert str(caught.value) == (
-        "demo.yaml: 'artifacts.app' is of kind 'image', and this task reads a 'directory' or a kind that "
+        "demo.yaml: 'artifacts.app' is of kind 'image', and this command reads a 'directory' or a kind that "
         "refines it - name an entry of that kind, or change the entry's `kind:`")
 
 

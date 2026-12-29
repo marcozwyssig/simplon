@@ -544,7 +544,7 @@ DoctoolchainVersion typeOf firn.core.Class extends simplon.manifest.KernelSectio
 // `env_var:`, a scalar: the variable the active environment rides in.
 EnvVar typeOf firn.core.Class extends simplon.manifest.KernelSection {}
 
-// `generate:`: read whole by its task, no key below it by key.
+// `generate:`: read whole by its command, no key below it by key.
 Generate typeOf firn.core.Class extends simplon.manifest.KernelSection {}
 
 // `generated:` (si#525): each generated file, by name, and the command that writes it.

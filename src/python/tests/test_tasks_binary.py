@@ -267,8 +267,8 @@ def test_a_header_laid_out_as_a_linker_writes_it_names_its_platform(tmp_path):
 
 
 @pytest.mark.parametrize("payload, said", [
-    (b"#!/bin/sh\n", "no executable this task reads"),
-    (b"\xca\xfe\xba\xbe" + bytes(16), "no executable this task reads"),
+    (b"#!/bin/sh\n", "no executable this command reads"),
+    (b"\xca\xfe\xba\xbe" + bytes(16), "no executable this command reads"),
     (_elf(0x28), "an ELF file for machine 0x28"),
 ])
 def test_a_file_that_is_no_executable_for_a_known_platform_says_what_it_is(tmp_path, payload, said):
@@ -450,7 +450,7 @@ artifacts:
 
 def test_a_gate_consuming_a_binary_no_command_compiles_is_refused_at_load():
     # act / assert
-    with pytest.raises(ValueError, match="consumes 'tool', and no command produces it"):
+    with pytest.raises(ValueError, match="consumes 'tool', and no task produces it"):
         manifest_mod.load("""
 product: demo
 words: 2

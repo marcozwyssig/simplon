@@ -17,7 +17,7 @@ It renders, mirroring the shape netctl's own `netctl.yaml` + `netctl.sh` use but
     <product>.sh                                     the entry point (bash): declares the four LAUNCH_*
                                                      params, provisions a host venv, execs the CLI
     <product>.cmd                                    the same entry point for Windows (cmd.exe)
-    <product>.yaml                                   the starter manifest (tasks + the ci/cd/support
+    <product>.yaml                                   the starter manifest (commands + the ci/cd/support
                                                      tree the Pydantic loader accepts)
     <orch-dir>/requirements.txt                      the host-venv deps: the kernel pinned by version
                                                      (`simplon==...`) + product-only pins
@@ -464,7 +464,7 @@ allure-report/
 # no host python.
 .venv/
 
-# The kernel imports every module your tasks name on EVERY run, so `./<product>.sh help` leaves one of these
+# The kernel imports every module your commands name on EVERY run, so `./<product>.sh help` leaves one of these
 # beside your own first body. A containerised `build unit` adds one per package it collects.
 __pycache__/
 """

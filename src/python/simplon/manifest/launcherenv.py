@@ -2,18 +2,18 @@
 
 THE GAP. On the container route the launcher forwards a fixed set into the kernel's container -
 `DELIVERY_*`, `<PRODUCT>_*` and the fixed names in `FORWARDED_ROLES` (a CI runner's handful, `gh`'s two
-tokens, and since si#1156 the runner's own `GITHUB_*` names a kernel task reads) - and nothing else, on purpose: forwarding an unbounded environment is how a secret reaches a place nobody looked. A
+tokens, and since si#1156 the runner's own `GITHUB_*` names a kernel command reads) - and nothing else, on purpose: forwarding an unbounded environment is how a secret reaches a place nobody looked. A
 third-party tool that reads its secret under its own fixed name could therefore not be reached. firn's
 `release publish-extension` needs `VSCE_PAT`, the name `vsce` reads, and ran only on the venv route
 (firn#1041).
 
-THE SHAPE, decided by Marco on 2026-11-11 (si#492), on the command that needs the variable:
+THE SHAPE, decided by Marco on 2026-11-11 (si#492), on the task that needs the variable:
 
     ci:
       release:
-        commands:
+        tasks:
           publish-extension:
-            task: ...
+            command: ...
             env: { pass: [VSCE_PAT] }
 
 Each name crosses BY NAME - `-e VSCE_PAT`, never `-e VSCE_PAT=<value>` - so the value is in no argv, no
@@ -59,10 +59,10 @@ other command's. A derived name takes a carrier's prefix, so `url_from: my-haus`
 which bash cannot export and the launcher still carries (si#824, `_CARRIED`). One no launcher can carry is
 left off the list and named - by `simplon init --launchers-only`, and by the kernel when the command that
 reads it runs - rather than arriving unset behind a "not set" that blames the host. `support sources` is
-placed by the catalogue, so no command of the document carries its names: they are read off the `sources:`
-section itself (`sources.variable_roles`, si#873) and appended after every command's. A command that declares
-`token: app`, or inherits it from its task, derives `APP_TOKEN`, the GitHub App token its derived step mints
-(si#1184): read off the command's own `token:`, else its task's declaration (`_token`), and kept by that command
+placed by the catalogue, so no task of the document carries its names: they are read off the `sources:`
+section itself (`sources.variable_roles`, si#873) and appended after every task's. A task that declares
+`token: app`, or inherits it from its command, derives `APP_TOKEN`, the GitHub App token its derived step mints
+(si#1184): read off the task's own `token:`, else its command's declaration (`_token`), and kept by that task
 and no other (`app_token`).
 
 THE NAMES THE LAUNCHER SETS ITSELF ARE REFUSED, and they are read off the launcher templates rather than
@@ -98,8 +98,8 @@ KEY = "env"
 PASS = "pass"
 
 #: si#1184: the variable a `token: app` command's derived step hands it the minted GitHub App token in (si#534;
-#: `workflowgen.APP_TOKEN_ENV` is this name). The kernel derives it for every command that declares `token: app`
-#: or inherits it from its task, onto the launcher's list and that command's keep-list, as si#810 derives
+#: `workflowgen.APP_TOKEN_ENV` is this name). The kernel derives it for every task that declares `token: app`
+#: or inherits it from its command, onto the launcher's list and that task's keep-list, as si#810 derives
 #: `deploy:up`'s names: the declaration says the body reads it, so a product repeats nothing under `env: pass:`.
 APP_TOKEN = "GH_APP_TOKEN"
 
@@ -137,7 +137,7 @@ FORWARDED = tuple(FORWARDED_ROLES)
 #: a name joined `FORWARDED_ROLES` agreed with the manifest and still dropped that name, unseen.
 FORWARDED_EXPORTED = "DELIVERY_FORWARDED"
 
-#: The `GITHUB_*`/`RUNNER_*` names a kernel task reads that the launchers do NOT forward, and why (si#1156).
+#: The `GITHUB_*`/`RUNNER_*` names a kernel command reads that the launchers do NOT forward, and why (si#1156).
 #: On the container route they are unset, so the reader's own unset branch runs.
 HELD_BACK = {
     "GITHUB_PATH": "a file under the runner's temp directory, outside the mounted tree: the kernel's "
@@ -204,14 +204,14 @@ def of_command(env: object, where: str) -> tuple[str, ...]:
     """
     if env is None:
         return ()
-    said = f"command '{where}': `{KEY}:`"
-    said_pass = f"command '{where}': `{KEY}: {PASS}:`"
+    said = f"task '{where}': `{KEY}:`"
+    said_pass = f"task '{where}': `{KEY}: {PASS}:`"
     if not isinstance(env, Mapping):
         raise ValueError(f"{said} must be a mapping with `{PASS}: [NAME, ...]`, not {type(env).__name__}")
     unknown = sorted(str(k) for k in env if str(k) != PASS)
     if unknown:
         raise ValueError(f"{said} does not take {', '.join(unknown)} - it takes `{PASS}:`. A key it ignored "
-                         f"would pass nothing, and the command that needed the variable would fail on the "
+                         f"would pass nothing, and the task that needed the variable would fail on the "
                          f"container route with no word about why")
     names = env.get(PASS)
     if names is None:
@@ -290,12 +290,12 @@ def _token(spec: Mapping[str, object], data: Mapping[str, object]) -> object:
 
 def _tasks(data: Mapping[str, object], source: str,
               derive: Callable[[str], tuple[str, ...]]) -> Iterator[tuple[tuple[str, ...], tuple[str, ...]]]:
-    """Each task command's own `env: pass:` and what the kernel derives for it, in document order: what `derive`
-    answers for its task, and the App token for a `token: app` command (si#1184).
+    """Each task's own `env: pass:` and what the kernel derives for it, in document order: what `derive`
+    answers for its command, and the App token for a `token: app` task (si#1184).
 
-    A command with a `task:` counts whether or not it also writes `depends_on:`: since si#1126 such a leaf plans
-    its dependencies and then runs its own task, through the same dispatch (`cli._bound`, the generated module)
-    that keeps its names, so the launcher has to forward them. Only an aggregate, which runs no task, is
+    A task with a `command:` counts whether or not it also writes `depends_on:`: since si#1126 such a leaf plans
+    its dependencies and then runs its own command, through the same dispatch (`cli._bound`, the generated module)
+    that keeps its names, so the launcher has to forward them. Only an aggregate, which runs no command, is
     skipped."""
     check_retired(data, source)
     _, flat = treeform.lower(treeform.tree_from_areas(dict(data), {}))
@@ -323,21 +323,21 @@ def left_out(data: Mapping[str, object], source: str = "manifest", *,
 
 def declared(data: Mapping[str, object], source: str = "manifest", *,
              derive: Callable[[str], tuple[str, ...]], product: str = "") -> tuple[str, ...]:
-    """The UNION of every task command's `env: pass:` in this document, and of the names the kernel derives
-    for its task (si#810), in the order written, or () when there are none - the names the launcher
+    """The UNION of every task's `env: pass:` in this document, and of the names the kernel derives
+    for its command (si#810), in the order written, or () when there are none - the names the launcher
     forwards into the kernel's container.
 
     Read off the raw document, because two of its readers have no loaded manifest: the launcher renderer
     (`simplon init --launchers-only`) and the container-route check, which runs before the CLI is
     assembled. An aggregate's list is not in it: an aggregate runs no `toolchain:run` line (si#492).
 
-    `derive(command)` is the names a kernel task reads that this same document already declares elsewhere -
+    `derive(command)` is the names a kernel command reads that this same document already declares elsewhere -
     `tasks.deploy.variables_read` over it, for `deploy:up`, `deploy:down` (si#810) and `deploy:carrier`
     (si#812). It is handed in because the readers live above this layer, and it is REQUIRED so that
     neither caller can render or check a list without it: the launcher and the stale check disagreeing
     would refuse every run. It is
-    asked only for a task a command is bound to, so a document whose commands bind no such task reads no
-    environment at all. It takes the task and not the document, so the census's section walk follows the
+    asked only for a command a task is bound to, so a document whose tasks bind no such command reads no
+    environment at all. It takes the command and not the document, so the census's section walk follows the
     document into the reader by name at the caller (`test_every_hand_off_of_the_document_is_followed`). A
     derived name
     the launcher could not forward by name (`HOME`, or `my$haus_PASSWORD`) is left off rather than

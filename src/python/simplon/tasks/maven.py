@@ -33,7 +33,7 @@ second release does NOT replace the version list. `upload` put 0.0.1 and then 0.
 writes; outside the `info.zwyssig` namespace, deleted 2026-11-19). Each PUT carried a `maven-metadata.xml` that listed only its own version. Read back afterwards, the
 metadata listed `0.0.1` and `0.0.2` with `latest` 0.0.2. What GitHub served was not the uploaded file either:
 it had no XML declaration and no `<release>`, both of which the upload carried. So GitHub builds the metadata
-itself, and the remote merge `mvn deploy` does first is not needed here. This task publishes only to GitHub
+itself, and the remote merge `mvn deploy` does first is not needed here. This command publishes only to GitHub
 (`repository_url(checked=True)`), so no other registry's behaviour is reachable from it.
 The probe built its layout by hand; a staging directory written by a real Gradle composite is
 `tests/test_maven_pack_e2e.py`'s since si#1269 (staging only, nothing uploaded).
@@ -94,7 +94,7 @@ from simplon.tasks import buildcopy
 # only in its `-e` flags, which is why it now takes them as an argument. The SECTION READER below is copied instead - see its
 # own docstring for why the asymmetry is the right way round.
 from simplon.tasks.nuget import WORKDIR, _inside_the_output_root, docker_argv
-# si#1216: the one tag-to-version mapping, shared with the vsix tasks rather than parsed a second time.
+# si#1216: the one tag-to-version mapping, shared with the vsix commands rather than parsed a second time.
 from simplon.tasks.vsix import release_version
 
 #: The manifest section this module reads - the same one `tasks/artifact`, `tasks/asset`, `tasks/nuget` and
@@ -235,7 +235,7 @@ def _declared(document: Mapping[str, Any], name: str, coordinate: str) -> artifa
     """The `artifacts:` entry `name` names, or a refusal listing the ones that exist.
 
     COPIED FROM `tasks/nuget` RATHER THAN IMPORTED, and the asymmetry with `docker_argv` above is the point.
-    The wording is deliberately identical - "a product reading two refusals from two publishing tasks
+    The wording is deliberately identical - "a product reading two refusals from two publishing commands
     should read the same sentence twice", which is `tasks/artifact`'s own note and why four siblings each
     carry this function.
 
@@ -281,11 +281,11 @@ def repository_url(registry: str, *, checked: bool = False) -> str:
         if "://" in registry:
             raise ValueError(
                 f"artifact registry '{registry}' carries a scheme; declare the host and the path only "
-                f"(`maven.pkg.github.com/<owner>/<repo>`). The scheme is this task's, because a doubled "
+                f"(`maven.pkg.github.com/<owner>/<repo>`). The scheme is this command's, because a doubled "
                 f"one produces a URL error reported as a missing package")
         if not githubpackages.is_github_packages(registry):
             raise ValueError(
-                f"artifact registry '{registry}' is not GitHub's. This task sends a GitHub token, so it "
+                f"artifact registry '{registry}' is not GitHub's. This command sends a GitHub token, so it "
                 f"publishes only to GitHub Packages - naming another host would hand that token to "
                 f"somebody else. GitHub's Maven registry is `maven.pkg.github.com/<owner>/<repo>`")
     return "https://" + registry.strip("/")
@@ -569,7 +569,7 @@ def _modules(spec: artifactschema.MavenEntry, name: str) -> list[str]:
     """The modules `name` publishes, refusing an empty declaration by name.
 
     REQUIRED, and it would have been easy to make optional. Gradle knows which publications exist and
-    this task does not - so without a declaration there is nothing to read back, and a publish that
+    this command does not - so without a declaration there is nothing to read back, and a publish that
     verifies nothing is the defect the read-back was added for. A product with one artifact writes a list
     of one.
     """
@@ -579,8 +579,8 @@ def _modules(spec: artifactschema.MavenEntry, name: str) -> list[str]:
     if not isinstance(declared, (list, tuple)) or not declared:
         raise ValueError(
             f"artifact '{name}' declares no `modules:`; a jar publish is verified by asking the registry "
-            f"for each module's POM, so this task has to be told which coordinates to expect - gradle "
-            f"knows its publications and this task does not. One artifact is a list of one")
+            f"for each module's POM, so this command has to be told which coordinates to expect - gradle "
+            f"knows its publications and this command does not. One artifact is a list of one")
     wrong = [item for item in declared if not isinstance(item, str) or not item]
     if wrong:
         raise ValueError(f"artifact '{name}': `modules:` is a list of module NAMES, and "
@@ -592,7 +592,7 @@ def _resolved(spec: artifactschema.MavenEntry, name: str, tag: str) -> str:
     """The version `build:maven-pack` stages and `release:maven` uploads, one answer for both (si#1216).
 
     A `--tag` IS A RELEASE TAG: `vX.Y.Z` publishes `X.Y.Z`, by `vsix.release_version`, the mapping the vsix
-    tasks use. Anything else is refused rather than passed on, because a published Maven version cannot be
+    commands use. Anything else is refused rather than passed on, because a published Maven version cannot be
     taken back; before si#1216 `v1.2.3` went to gradle verbatim. A `tag:` declared on the entry is the
     product's own constant and stays as written - a snapshot such as `0.1.0-SNAPSHOT` is one.
     """
@@ -793,7 +793,7 @@ def push(name: str = "", tag: str = "", dry_run: bool = False) -> int:
         return 1
     if state == UNKNOWN:
         log.warn(
-            f"uploaded, but this task could not VERIFY it: {repository_url(registry)} answered neither "
+            f"uploaded, but this command could not VERIFY it: {repository_url(registry)} answered neither "
             f"200 nor 404 for the modules' POMs. That is a token that may not read the registry, or a "
             f"request that never arrived - not evidence that the jars are missing.\n"
             + githubpackages.scope_advice())

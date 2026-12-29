@@ -209,7 +209,7 @@ def test_a_name_the_shell_cannot_say_is_refused_where_it_was_declared():
     text = _MANIFEST.replace("      unit:  { command: four }", "      \"uni t\":  { command: four }")
 
     # act / assert
-    with pytest.raises(ValueError, match=r"command 'test uni t'"):
+    with pytest.raises(ValueError, match=r"task 'test uni t'"):
         _tree(text)
 
 

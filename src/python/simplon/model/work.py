@@ -27,7 +27,7 @@ aggregate's is `AggregateTask.ci`, a `CiMatrix` under `ci build` or `ci test`; a
 A COMMAND is a class (si#400 part 4), one per command firn generates (`<package>/tasks/<name>.py`). It carries its
 coordinate in `KEY`, its ports as `ClassVar[Port]` attributes, and its body as `run`, which until a product moves the
 body into the method is the wrapper `run = staticmethod(<impl>)` in the class's protected region (spec decision 3).
-The suite holds each one to the catalogue it is generated from (tests/test_task_classes.py). Since 4c every task's
+The suite holds each one to the catalogue it is generated from (tests/test_task_classes.py). Since 4c every command's
 body runs through a class (`body_of`): a catalogue coordinate's generated one, named by `class_ref` and imported only
 when it is resolved, or - for a product's own command, until spec step 6 generates its class - one built here around
 the function its `impl:` names.
@@ -244,7 +244,7 @@ class Task(TaskBase):
     #: The names this command's `env: pass:` hands BY NAME to its `toolchain:run` line, and to no other
     #: command's (si#492).
     env_pass: tuple[str, ...] = ()
-    #: si#1126: what this leaf plans BEFORE its own task, as an aggregate's `depends_on` plans its members - so one
+    #: si#1126: what this leaf plans BEFORE its own command, as an aggregate's `depends_on` plans its members - so one
     #: word is both a catalogue command and the chain that ends in it (cleon-firn's `release tag`). Empty for a plain
     #: leaf. The four flags beside it mean what they mean on an aggregate (`AggregateTask`) and are refused
     #: without `depends_on` for its reasons. How a planned run keeps the leaf from planning its dependencies a

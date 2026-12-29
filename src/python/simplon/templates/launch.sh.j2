@@ -184,7 +184,7 @@ if [ "$DELIVERY_ROUTE" = container ]; then
 
     # THE CONTAINER ROUTE. The kernel runs in the image si#200 builds, this checkout is bind-mounted at
     # /src, and the host's docker socket comes with it so the kernel can still start the toolchain
-    # containers every task is made of.
+    # containers every command is made of.
     [ -n "$KERNEL_IMAGE" ] || {
         printf '%s: the container route needs a published kernel image, and\n' "$LAUNCH_PRODUCT" >&2
         printf '%s:   %s\n' "$LAUNCH_PRODUCT" "$LAUNCH_IMAGE_PIN" >&2
@@ -235,7 +235,7 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     # function's `os.getuid()` answer the caller's uid inside the container, so the sibling containers
     # inherit the right owner for free.
     DOCKER_RUN+=(--user "$(id -u):$(id -g)")
-    # THE SOCKET, WHEN THERE IS ONE. Every task in this kernel is a `docker run`, so without it the
+    # THE SOCKET, WHEN THERE IS ONE. Every command in this kernel is a `docker run`, so without it the
     # container route can only do the work that needs no container. It is not made mandatory: the pytest
     # suite and the release-notes guard need no daemon, and refusing them would be refusing a run that
     # works. `--group-add` is what lets a non-root caller write a socket that is root:docker 0660; the
@@ -360,7 +360,7 @@ if [ "$DELIVERY_ROUTE" = container ]; then
     # WHICH VARIABLES CROSS. The venv route inherits the caller's whole environment and this one inherits
     # nothing, so the difference has to be named rather than left to be discovered. Two namespaces plus
     # the handful of variables a CI runner speaks: the kernel's own DELIVERY_*, this product's, and
-    # CI/NO_COLOR/TERM/TZ/GITHUB_TOKEN/GH_TOKEN, plus the runner's own names a kernel task reads (si#1156):
+    # CI/NO_COLOR/TERM/TZ/GITHUB_TOKEN/GH_TOKEN, plus the runner's own names a kernel command reads (si#1156):
     # GITHUB_ACTIONS/GITHUB_ACTOR/GITHUB_API_URL/GITHUB_REF/GITHUB_REPOSITORY/GITHUB_RUN_ID/GITHUB_SERVER_URL.
     # Anything else stays on the host on purpose - a plain name a workflow's `env:` sets included - PATH and
     # HOME from the host mean nothing in the image, and forwarding an unbounded environment is how a

@@ -236,7 +236,7 @@ class Manifest(NamedTuple):
                 dep_spec = self.spec_by_name(dep)
                 if dep_spec is None:
                     raise ValueError(
-                        f"command '{cmd}': dependency '{dep}' is not an unambiguous command in the manifest")
+                        f"task '{cmd}': dependency '{dep}' is not an unambiguous task in the manifest")
                 visit(dep, dep_spec)
             trail.pop()
             done.add(cmd)
@@ -290,7 +290,7 @@ class Manifest(NamedTuple):
                 dep_spec = self.spec_by_name(dep)
                 if dep_spec is None:
                     raise ValueError(
-                        f"command '{cmd}': dependency '{dep}' is not an unambiguous command in the manifest")
+                        f"task '{cmd}': dependency '{dep}' is not an unambiguous task in the manifest")
                 child = visit(dep, dep_spec, self._path_for(dep))
                 if child is not None:
                     children.append(child)
@@ -453,7 +453,7 @@ class _TaskSpecModel(BaseModel):
             return None
         if not isinstance(value, bool):
             raise ValueError(
-                f"'publishes' is true or false, got '{value}'. It says whether this task's act cannot be "
+                f"'publishes' is true or false, got '{value}'. It says whether this command's act cannot be "
                 f"taken back, so a derived release's dry run skips it")
         return value
 
@@ -506,7 +506,7 @@ class _TaskSpecModel(BaseModel):
             return ""
         if value not in ("github", "app"):
             raise ValueError(
-                f"'token' is github, app or absent, got '{value}'. `github` says this task's body "
+                f"'token' is github, app or absent, got '{value}'. `github` says this command's body "
                 f"authenticates to GitHub, so a derived release hands its step the run's GITHUB_TOKEN; `app` "
                 f"mints a GitHub App token for the one repository the leaf's `repository` names, or for every "
                 f"repository of the `owner` it names; any other "
@@ -593,14 +593,14 @@ class _ManifestModel(BaseModel):
                 # runs each leaf as its own subprocess, so there is no single forwarding target (#896).
                 if spec.depends_on and spec.passthrough_args:
                     raise ValueError(
-                        f"command '{group}.{name}': passthrough_args cannot combine with depends_on")
+                        f"task '{group}.{name}': passthrough_args cannot combine with depends_on")
                 # stop_on_failure scopes to the SUBTREE of the command that declares it (netctl#1317), and
                 # a leaf's subtree is the leaf: by the time it has failed there is nothing left below it to
                 # skip. Someone writing it on `up-preflight` to stop the bring-up would get a clean load and
                 # no effect whatsoever, which is the same trap keep_awake and hidden are rejected for.
                 if spec.stop_on_failure and not spec.depends_on:
                     raise ValueError(
-                        f"command '{group}.{name}': stop_on_failure applies to an aggregate "
+                        f"task '{group}.{name}': stop_on_failure applies to an aggregate "
                         f"(depends_on); on a leaf it would scope to that leaf alone and skip nothing - "
                         f"declare it on the aggregate whose remaining steps should be skipped")
                 # `parallel` says a command's DEPENDENCIES need not wait for each other (si#147), so a
@@ -609,29 +609,29 @@ class _ManifestModel(BaseModel):
                 # are rejected for.
                 if spec.parallel and not spec.depends_on:
                     raise ValueError(
-                        f"command '{group}.{name}': parallel applies to an aggregate (depends_on); a "
+                        f"task '{group}.{name}': parallel applies to an aggregate (depends_on); a "
                         f"leaf has no dependencies to run side by side - declare it on the aggregate "
                         f"whose dependencies may share a machine")
                 # `passes` hands the aggregate's own option to the leaves it PLANS (si#433); a leaf plans
                 # nothing, so the key would be inert where it is written - parallel's trap above.
                 if spec.passes and not spec.depends_on:
                     raise ValueError(
-                        f"command '{group}.{name}': passes applies to an aggregate (depends_on); a "
-                        f"leaf plans no other command to pass a value to - a leaf takes the value "
+                        f"task '{group}.{name}': passes applies to an aggregate (depends_on); a "
+                        f"leaf plans no other task to pass a value to - a leaf takes the value "
                         f"on its own command line")
                 # si#1248: `advisory` makes a derived job's STEP for this leaf tolerated; an aggregate has no step of
                 # its own, so the key would do nothing where it is written - parallel's trap above - while it reads
                 # as "this whole run decides nothing" (the job-level form Marco rejected, A3).
                 if spec.advisory and spec.depends_on and not (spec.impl or spec.command):
                     raise ValueError(
-                        f"command '{group}.{name}': advisory applies to a leaf, whose step a derived job runs; an "
+                        f"task '{group}.{name}': advisory applies to a leaf, whose step a derived job runs; an "
                         f"aggregate has no step of its own, so it would make nothing advisory - write `advisory: "
                         f"true` on each leaf whose verdict the run should not depend on")
                 # si#1248: `before_all` already tolerates the leaf's red, ahead of every other leaf; `advisory` beside
                 # it would say a second, different thing about the same step (where it runs, and what it reports).
                 if spec.advisory and spec.before_all:
                     raise ValueError(
-                        f"command '{group}.{name}': advisory and before_all together - a `before_all` leaf already "
+                        f"task '{group}.{name}': advisory and before_all together - a `before_all` leaf already "
                         f"runs first with its red tolerated, and an advisory one runs where it stands and reports "
                         f"its verdict; keep the one you mean")
                 # keep_awake is honoured by `run_command`, which only ever runs an aggregate's PLAN. The
@@ -639,7 +639,7 @@ class _ManifestModel(BaseModel):
                 # and a flag that does nothing where it is written is worse than no flag (netctl#1238).
                 if spec.keep_awake and not spec.depends_on:
                     raise ValueError(
-                        f"command '{group}.{name}': keep_awake applies to an aggregate's plan "
+                        f"task '{group}.{name}': keep_awake applies to an aggregate's plan "
                         f"(depends_on); a leaf's own impl arms it itself")
                 # A NESTED group-default group does not assemble, and si#60 is the decision to SAY so
                 # rather than build it. The seam: `clitaxonomy.is_group_default_command` compares a
@@ -661,7 +661,7 @@ class _ManifestModel(BaseModel):
                 # group, and why it now cannot need to: the nested case no longer exists.
                 if "." in group and name == group.rsplit(".", 1)[-1] and len(members) > 1:
                     raise ValueError(
-                        f"command '{group}.{name}': a NESTED group cannot have a group-default namesake "
+                        f"task '{group}.{name}': a NESTED group cannot have a group-default namesake "
                         f"member. `{group}` is nested and its member '{name}' repeats the group's last "
                         f"segment, which would make it the sub-app's default action - and this kernel "
                         f"cannot assemble that: the taxonomy matches on the segment '{name}' while the "
@@ -677,15 +677,15 @@ class _ManifestModel(BaseModel):
                 # nested case this condition could never have matched anyway.
                 if spec.hidden and name == group and len(members) > 1:
                     raise ValueError(
-                        f"command '{group}.{name}': hidden has no effect on a group-default namesake "
+                        f"task '{group}.{name}': hidden has no effect on a group-default namesake "
                         f"member (it is the sub-app's default action, never a listed command); "
                         f"hidden a sibling instead")
                 if not spec.impl and not spec.depends_on:
-                    raise ValueError(f"command '{group}.{name}': missing impl")
+                    raise ValueError(f"task '{group}.{name}': missing impl")
                 if spec.impl:
-                    work._split_impl(spec.impl, f"command '{group}.{name}'")   # validates the "module:function" shape
+                    work._split_impl(spec.impl, f"task '{group}.{name}'")   # validates the "module:function" shape
                 if not spec.help:
-                    raise ValueError(f"command '{group}.{name}': missing help")
+                    raise ValueError(f"task '{group}.{name}': missing help")
 
         # rule 4 (#895, si#580): every `depends_on` entry names ONE known command, and is stored as that
         # command's plan word (`Manifest.word_for`). A bare entry names the command when exactly one group
@@ -718,17 +718,17 @@ class _ManifestModel(BaseModel):
                             where = (f"group '{owner}' holds: {', '.join(sorted(held))}" if held is not None
                                      else f"the manifest has no group '{owner}'")
                             raise ValueError(
-                                f"command '{group}.{name}': dependency '{dep}' names no command - {where}")
+                                f"task '{group}.{name}': dependency '{dep}' names no task - {where}")
                         words.append(word_for(owner, member))
                         continue
                     owners = owners_by_name.get(dep, [])
                     if not owners:
                         raise ValueError(
-                            f"command '{group}.{name}': dependency '{dep}' is not a command in the manifest")
+                            f"task '{group}.{name}': dependency '{dep}' is not a task in the manifest")
                     if len(owners) > 1:
                         spellings = " or ".join(f"'{_qualified(owner, dep)}'" for owner in sorted(owners))
                         raise ValueError(
-                            f"command '{group}.{name}': dependency '{dep}' is ambiguous "
+                            f"task '{group}.{name}': dependency '{dep}' is ambiguous "
                             f"(owned by groups {sorted(owners)}) - name the one you mean by its group: "
                             f"{spellings}")
                     words.append(dep)
@@ -868,7 +868,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
         -> spec, is the ONE membership + spec source);
       - every command spec declares a non-empty `help`, plus either a well-formed "module:function" `impl`
         (a leaf), a non-empty `depends_on` (an impl-less aggregate, #895), or both (si#1126: a leaf that
-        plans its dependencies before its own task);
+        plans its dependencies before its own command);
       - every `depends_on` entry (#895) names ONE known command - by a bare name only one group owns, or
         by its group path, `build toolchain` (si#580) - and the dependency graph is acyclic;
       - `keep_awake` (netctl#1238) is declared only on a command that plans (`depends_on`), because `run_command` - which runs a
@@ -885,7 +885,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
         never reaches the registration `simplon.cli.assemble` would apply it to;
       - a `tasks:` entry no command instantiates whose NAME a command has taken for a different body
         (si#81) is rejected as a half-finished move - the declaration is inert and the body written in
-        the manifest runs nowhere. A declared task whose name nothing has taken is an OFFER and loads:
+        the manifest runs nowhere. A declared command whose name nothing has taken is an OFFER and loads:
         that is the whole difference from `check_every_task_is_used`, which si#53 struck.
 
     `catalogue` (netctl#1437) supplies the platform's coordinate space AND its command tree: the product's
@@ -1056,7 +1056,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
     keep = (treeform.declared_paths(treeform.elide_transparent(own_tree)[0])
             | treeform.paths_with_tasks(flat))
     flat = {path: members for path, members in flat.items() if path in keep}
-    # A declared task whose NAME a command has taken for a different body (si#81). This is what is left
+    # A declared command whose NAME a task has taken for a different body (si#81). This is what is left
     # of `check_every_task_is_used` after si#53 struck it: that rule refused every `tasks:` entry no
     # command instantiated, offer and mistake alike, and this one refuses only the mistake - the entry
     # standing beside a command of the same name that runs something else, which is what a half-finished
@@ -1188,7 +1188,7 @@ def _ci_skip(spec: "_TaskSpecModel", where: str, ci_leaf: bool, release: bool = 
     runs the complete test through the nightly before it publishes (si#1167). A DIAGNOSIS: no generator reads the
     key any more, so accepting it would publish nothing and say nothing.
 
-    `promoting` (si#1064) is a command of `ci release` whose task publishes: the release may derive a promotion job
+    `promoting` (si#1064) is a task of `ci release` whose command publishes: the release may derive a promotion job
     for it (`releasepipeline.promotions`), and its `ci:` may hold
     `timeout_minutes:` alone, that job's time limit.
     Any other key would shape nothing there, a diagnosis; whether the job is derived at all is decided where the
@@ -1694,7 +1694,7 @@ def _ci_take_over(section: object) -> bool:
 
 def _ci_after_take_over(value: object, where: str) -> bool | None:
     """si#1436: `ci: after_take_over:`, `true` or unwritten. A DIAGNOSIS: `false` would read as a way to take the mark off a
-    task the catalogue marks (`artifactschema.READS_HISTORY`), and nothing does that."""
+    command the catalogue marks (`artifactschema.READS_HISTORY`), and nothing does that."""
     if value is None or value is True:
         return value
     raise ValueError(
@@ -1888,7 +1888,7 @@ def _reads_its_secret(task: TaskBase, named: Mapping[str, str]) -> TaskBase:
 def _reads_its_build_secrets(task: TaskBase, named: Mapping[str, tuple[str, ...]], baked: frozenset[str]) -> TaskBase:
     """`task`, with the secrets its image's `secrets:` names among its `env: pass:` names where it builds one
     (si#1360), the way `_reads_its_secret` hands a fetch its own. `release:image` builds too, where it pushes several
-    platforms (`baked`) out of the builder and not from an archive. GITHUB_TOKEN stays out: the two tasks are
+    platforms (`baked`) out of the builder and not from an archive. GITHUB_TOKEN stays out: the two commands are
     `token: github`, which hands it over already."""
     if not isinstance(task, Task) or task.command not in BUILDS_AN_IMAGE:
         return task
@@ -1945,16 +1945,16 @@ def _task(spec: "_TaskSpecModel", group: str, name: str, taxonomy: CommandTaxono
              areas: dict[str, str], product_commands: dict) -> TaskBase:
     """The object of the class a validated spec's kind names (si#400 4d), carrying only that kind's fields:
     an aggregate that names its release bundle is a `ReleaseTask`, any other one an `AggregateTask`;
-    a task command in an env-first group is a `Deploy`, any other one a `Task`. Only a TASK command
+    a task with a command in an env-first group is a `Deploy`, any other one a `Task`. Only a task with a COMMAND
     is a `Deploy` - an aggregate in `deploy` stays an aggregate, as `simplon.pipeline` has it. Env-first is
     the taxonomy's answer, the one the CLI gates with, so a node marked `env_first:` below the top counts.
 
     `spec` first: the refusal census records a rule's first argument as the population it rules on."""
     common: dict[str, Any] = {"help": spec.help, "hidden": spec.hidden, "unattended": spec.unattended}
-    # si#1126: a task command that also plans (`impl` and `depends_on`) is a `Task` carrying the plan:
+    # si#1126: a task with a command that also plans (`impl` and `depends_on`) is a `Task` carrying the plan:
     # everything below that tells the kinds apart reads it as the leaf it is.
     aggregate = bool(spec.depends_on) and not spec.impl
-    # si#492: only a task command carries `env:` - an aggregate runs no `toolchain:run` line, so it passes
+    # si#492: only a task with a command carries `env:` - an aggregate runs no `toolchain:run` line, so it passes
     # nothing of its own and each member keeps its own list. Written on an aggregate it would reach nothing,
     # so it is refused (Marco, 2026-11-11).
     if aggregate and spec.env is not None:
@@ -2002,14 +2002,14 @@ def _task(spec: "_TaskSpecModel", group: str, name: str, taxonomy: CommandTaxono
         # si#1248 point 5 (Marco, 2026-12-18): a release whose publish is tolerated is no release - the run would go
         # green past an act that cannot be taken back and did not happen, or happened half.
         raise ValueError(
-            f"command '{group.replace('.', ' ')} {name}' publishes, and `advisory` would tolerate its red: a release "
+            f"task '{group.replace('.', ' ')} {name}' publishes, and `advisory` would tolerate its red: a release "
             f"whose publish failed would end green. Take `advisory` off it")
     if spec.advisory and kind is Deploy:
         # Review of si#1248: si#1248's rule that a command which decides may not depend on an advisory one, reached
         # through the job rather than an artifact. A deploy prepares its job: every later leaf waits for its step's
         # success (si#861 decision 6), so a tolerated red deploy would skip every deciding leaf and end green.
         raise ValueError(
-            f"command '{group.replace('.', ' ')} {name}' is a deploy, and every later leaf of its job waits for it: "
+            f"task '{group.replace('.', ' ')} {name}' is a deploy, and every later leaf of its job waits for it: "
             f"`advisory` there would tolerate a failed deploy, skip every leaf after it and leave the job green. Take "
             f"`advisory` off it; mark the checks after it advisory instead")
     return kind(**common, impl=spec.impl, passthrough_args=spec.passthrough_args, with_=spec.with_,
@@ -2080,7 +2080,7 @@ def _enforce_the_catalogue_owns_the_groups(members: dict[str, tuple[str, ...]],
     build -> test -> release -> deploy -> monitor loop. It stopped one step short: a product could still
     invent a top-level group by writing a bare `groups:` key nobody had declared, and `_flat_tree` would
     dutifully emit a node for it. Shape without existence is most of the value gone - the promise is that
-    a person moving between two products finds the same groups with the same general tasks in them, and a
+    a person moving between two products finds the same groups with the same general commands in them, and a
     product that can put `lint` beside `test` or `ci` beside `build` has broken exactly that promise.
 
     THE FOUR GROUPS THAT ARGUMENT NAMED ARE GONE, AND THAT IS NOT AN ARGUMENT AGAINST THE RULE (si#53).
@@ -2114,7 +2114,7 @@ def _enforce_the_catalogue_owns_the_groups(members: dict[str, tuple[str, ...]],
     and `load()` validates every dotted key against the finished tree straight after this - a check that
     predates the lock and is strictly stronger for that case.
 
-    The whole rule is conditional on the catalogue declaring a taxonomy. A product on a tasks-only
+    The whole rule is conditional on the catalogue declaring a taxonomy. A product on a commands-only
     catalogue, and every fixture that parses a manifest with no catalogue at all, keeps today's freedom -
     which is what lets a product adopt the shape in its own time rather than in one jump.
     """
@@ -2188,7 +2188,7 @@ def _validate_param_bindings(tasks: dict[str, dict[str, TaskBase]]) -> None:
 
 
 def resolve_impl(spec: Task) -> Callable[..., object]:
-    """The callable the CLI runs for a leaf: its task class's `run` (si#400 4c, `work.body_of`) - where the
+    """The callable the CLI runs for a leaf: its command class's `run` (si#400 4c, `work.body_of`) - where the
     manifest's declarative reference becomes real code. Raises a clear ValueError if the module cannot be
     imported, the attribute is missing, or it is no body at all (so a stale ref fails loudly, not silently).
     """

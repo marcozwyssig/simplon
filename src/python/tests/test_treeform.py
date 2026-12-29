@@ -688,7 +688,7 @@ def test_a_task_without_an_impl_is_rejected_by_name():
 def test_a_task_declaring_a_command_only_key_is_rejected():
     # arrange: `hidden` is a real _TaskSpecModel key and reads as plausible on a template, which is
     # exactly why silently dropping it is worse than refusing it
-    with pytest.raises(ValueError, match="belongs on a command"):
+    with pytest.raises(ValueError, match="belongs on a task"):
         treeform.check_command("lab-image", {"impl": "a:b", "help": "h.", "hidden": True})
 
 

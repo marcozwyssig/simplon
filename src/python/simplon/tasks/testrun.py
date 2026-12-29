@@ -312,7 +312,7 @@ class Suites:
     precondition: str = ""
     #: si#1114: the directory a run leaves its logs in (netctl's container logs, `test/reports/logs`), relative to
     #: the product root; "" when the manifest names none. Only the derived gate's report upload reads it: the
-    #: kernel has no task that writes logs yet (si#684), so the one who writes them says where.
+    #: kernel has no command that writes logs yet (si#684), so the one who writes them says where.
     logs: str = ""
     #: si#1324: the command that writes them, as the CLI types it (netctl's `monitor collect-logs`), which a derived
     #: lab job runs after each test phase as well as where its aggregate places it; "" when the manifest names none.
@@ -682,13 +682,13 @@ def _command(path: str, where: str) -> Callable[[], int]:
                          f"(declared: {known or 'none'})")
     if not isinstance(spec, Task):
         raise ValueError(f"{where}: '{path}' plans other commands and runs no body of its own, so there "
-                         f"is no single rc for a gate to report - name one of the commands it plans")
+                         f"is no single rc for a gate to report - name one of the tasks it plans")
     if spec.depends_on:
         # si#1126: a leaf that plans runs its plan when it is typed; called here, in process, it would run its
         # body without what it plans - a rc about a different thing than the command a person runs.
-        raise ValueError(f"{where}: '{path}' plans {', '.join(spec.depends_on)} before its own task, and a gate "
-                         f"calls a body in this process without its plan - name one of the commands it plans, "
-                         f"or the command alone that runs its task")
+        raise ValueError(f"{where}: '{path}' plans {', '.join(spec.depends_on)} before its own command, and a gate "
+                         f"calls a body in this process without its plan - name one of the tasks it plans, "
+                         f"or the task alone that runs its command")
     body = work.body_of(spec, where=f"{where} ('{path}')")
     pinned = dict(spec.with_ or {})
     if _runs_gates(body):
@@ -1458,7 +1458,7 @@ def gate(ctx: typer.Context, name: str = "", binary: str = "") -> int:
     section; trailing args reach pytest verbatim where the level declares `args: true`.
 
     `name` is a manifest-pinned parameter (`with: { name: ... }`, netctl#1469 plan 2): the command tree
-    places this ONE task at several commands, each pinning its own suite name, so the gate resolves from
+    places this ONE command at several tasks, each pinning its own suite name, so the gate resolves from
     a value rather than from which command it was invoked as.
 
     THE `or ctx.info_name` FALLBACK SURVIVED THE FLAT FORM'S DELETION (si#33), and deliberately - the

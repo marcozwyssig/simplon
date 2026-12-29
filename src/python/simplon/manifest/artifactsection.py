@@ -6,8 +6,8 @@ its coordinate NEEDS. Two functions, for the two moments the section is read:
 
   - `check(document, kinds, source)` at LOAD, from `orchestrator.manifest.load`: every entry is a mapping,
     names a kind the catalogue declares, and declares only its kind's keys, in their shapes;
-  - `entry(section, name, wanted, source, coordinate)` at USE, from a task that reads one entry by name: the
-    entry is of the kind the task reads or of one that refines it ("a port accepts a kind and every kind that
+  - `entry(section, name, wanted, source, coordinate)` at USE, from a command that reads one entry by name: the
+    entry is of the kind the command reads or of one that refines it ("a port accepts a kind and every kind that
     refines it"), validated into its generated model, with every key `coordinate` needs.
 
 A PRODUCT asks one question of it: `is_a(kind, wanted)` - "is this entry an image?" - so that its own code
@@ -21,7 +21,7 @@ it, included - with a traceback. Here it stops them with the way out.
 THE CENSUS SEES ALL OF IT. Each refusal here is a `raise ValueError` the refusal census reaches from the
 loader (`check`) and from `tasks.image.declared` (`entry`); a shape or unknown-key refusal is raised in the
 generated root's validators, which the walk reaches through the model classes. `_validated` re-raises what a
-model raised and carries `_validation_message`, the census's funnel: it refuses nothing of its own. The task
+model raised and carries `_validation_message`, the census's funnel: it refuses nothing of its own. The command
 readers (`tasks.artifact`, `.conan`, `.nuget`, `.maven` and the rest) take the section out of a document they
 are HANDED and give `entry` the SECTION; the census walks them from that hand-off (si#928), and the hole
 `tasks/maven.py`'s `_declared` describes stays closed.
@@ -371,7 +371,7 @@ def tag_from(tag: object, declared: object, where: str) -> TagFrom | None:
 
 
 def read_tag(spec: TagFrom, root: Path) -> str:
-    """The tag `spec` names, read off the product tree when a task needs it: the value of the file's one `KEY=value` line.
+    """The tag `spec` names, read off the product tree when a command needs it: the value of the file's one `KEY=value` line.
     A file that is not there, one without the key, one that writes it twice, an empty value and one no tag can be are
     answers of their own, each red with the file and the key: none of them is "no tag declared", which would fall back
     to another one. `releasepipeline.TAG_FROM_SCRIPT` asks the same on a release's dry run, before the step that reads it,
@@ -403,7 +403,7 @@ def entry(section: Mapping[str, object], name: str, wanted: type[Entry], source:
           *, param: str = "name", port: str = "", spared: Sequence[str] = ()) -> Entry:
     """The entry `name`, validated as the generated model of its kind - `wanted`'s kind or one that refines
     it - and holding every key `coordinate` needs (`NEEDS`, in the model). A ValueError says which kind it is
-    and which the task reads, or which key is missing and every key the coordinate reads.
+    and which the command reads, or which key is missing and every key the coordinate reads.
 
     `param` is the body parameter the port binds. `READERS` and `NEEDS` hold only the ports that bind `name`;
     a coordinate with two artifact ports (`build:homebrew-formula`'s `wheel` and `formula`) names its port
@@ -432,7 +432,7 @@ def entry(section: Mapping[str, object], name: str, wanted: type[Entry], source:
         raise ValueError(f"{where} names no kind this kernel knows ({kind!r}); the kinds are: "
                          f"{', '.join(REFINES)}")
     if not accepts(REFINES, wanted.KIND, kind):
-        raise ValueError(f"{where} is of kind '{kind}', and this task reads a '{wanted.KIND}' or a kind that "
+        raise ValueError(f"{where} is of kind '{kind}', and this command reads a '{wanted.KIND}' or a kind that "
                          f"refines it - name an entry of that kind, or change the entry's `kind:`")
     validated = _validated(kind, body, where)
     if not isinstance(validated, wanted):
