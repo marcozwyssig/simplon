@@ -34,7 +34,8 @@ AN UPLOAD HAS A CONNECTION OF ITS OWN (si#1441). Measured on PyGithub 2.10.0, an
 the client holds for the API's host alone. For any other host, and GitHub's uploads go to `uploads.github.com`, PyGithub opens a
 connection without a time limit, so a server that fell silent there held a release job for four hours. And where the limit does hold,
 it is one for each wait: an answer that trickles never meets it. So `upload` hands PyGithub the connection, with a limit
-for each wait and one for the whole (`End`).
+for each wait and one for the whole (`End`). Connecting has `TIMEOUT_S` for each address, whatever the size. LIMIT: the lookup of the
+host's name is the system's and in neither.
 """
 from __future__ import annotations
 
@@ -238,7 +239,8 @@ def assets(release: GitRelease) -> list[GitReleaseAsset]:
                                    {"per_page": PER_PAGE, "page": len(found) // PER_PAGE + 1})
             if not isinstance(page, list):
                 raise Unanswered(f"{what}: the answer is no list")
-            found += [GitReleaseAsset(release.requester, headers, each) for each in page]
+            # `completed`: PyGithub would ask for what an answer left out, with a question of its own, whenever it is read.
+            found += [GitReleaseAsset(release.requester, headers, each, completed=True) for each in page]
             if len(page) < PER_PAGE:
                 return found
     except GithubException as refused:
@@ -264,6 +266,8 @@ def _whole(requester: Requester, verb: str, url: str, what: str, parameters: "di
         answer = {"message": output[:200]}
     if status >= 400:
         raise requester.createException(status, headers, answer if isinstance(answer, dict) else {})
+    if not 200 <= status < 300:
+        raise Unanswered(f"{what}: the answer is HTTP {status}")
     return headers, answer
 
 
@@ -299,6 +303,13 @@ class _Watched(requests.adapters.HTTPAdapter):
         pool.ConnectionCls = Connection
         return pool
 
+    def send(self, *args: Any, **kwargs: Any) -> requests.Response:
+        """A 301 ends here: PyGithub follows one with a body it has closed, or raises a RuntimeError. The urls are of GitHub's own answers."""
+        answer = super().send(*args, **kwargs)
+        if answer.status_code == 301:
+            raise requests.exceptions.RequestException("the answer is HTTP 301, a redirect, which is not followed")
+        return answer
+
 
 def upload_limit(size: int) -> float:
     """The seconds the upload of `size` bytes may take as a whole."""
@@ -306,14 +317,18 @@ def upload_limit(size: int) -> float:
 
 
 def _connection(requester: Requester, url: str, wait: float, end: End) -> "HTTPRequestsConnectionClass | HTTPSRequestsConnectionClass":
-    """The connection to the host of `url`, with a limit of `wait` seconds for each wait. The token goes with it, so the host is the API's or one beside it (`api.github.com`,
-    `uploads.github.com`), which PyGithub asks for a connection it opens itself."""
+    """The connection to the host of `url`, with a limit of `wait` seconds for each wait and `TIMEOUT_S` to connect. The token goes with
+    it, so the host is the API's or one beside it (`api.github.com`, `uploads.github.com`), with the API's scheme and port, which PyGithub
+    asks for a connection it opens itself."""
     api, to = urlsplit(requester.base_url), urlsplit(url)
     host, own = to.hostname or "", api.hostname or ""
-    if not (host == own or host.endswith("." + own.removeprefix("api."))) or (to.scheme != "https" and to.scheme != api.scheme):
+    beside = host == own or host.endswith("." + own.removeprefix("api."))
+    usual = {"https": 443, "http": 80}.get(api.scheme)
+    if not beside or to.scheme != api.scheme or (to.port or usual) != (api.port or usual):
         raise Unanswered(f"{api.netloc} names {to.scheme}://{to.netloc}, which is not of {api.netloc}, so neither the token nor a file is sent there")
     kind = HTTPSRequestsConnectionClass if to.scheme == "https" else HTTPRequestsConnectionClass
-    connection = kind(host, to.port, timeout=math.ceil(wait), verify=requester.kwargs["verify"])
+    each: Any = (TIMEOUT_S, math.ceil(wait))        # `requests`' pair: to connect, and to wait for the answer
+    connection = kind(host, to.port, timeout=each, verify=requester.kwargs["verify"])
     connection.session.mount(f"{to.scheme}://", _Watched(end))
     return connection
 
@@ -352,11 +367,22 @@ def _taken(refused: GithubException) -> bool:
     return refused.status == 422 and any(isinstance(each, dict) and each.get("code") == "already_exists" for each in errors or [])
 
 
+def _unclear(there: "GitReleaseAsset | None", size: int) -> str:
+    """Why nobody can say yet whether the asset `there` is a file of `size` bytes, or ""."""
+    if there is None or there.state in ("starter", "open"):
+        return ""
+    if there.state != "uploaded":
+        return f"the release holds {there.name} with the state {there.state!r}"
+    return f"GitHub names no digest for the {there.name} on the release" if there.size == size and not there.digest else ""
+
+
 def attach(release: GitRelease, path: Path, name: str, sha256: str) -> GitReleaseAsset:
     """`upload`, with a line before and after it, and once more when it got no answer (si#1441).
 
     WHAT THE RELEASE HOLDS DECIDES, because no answer does not say that nothing was stored: a complete asset with the file's
     sha256 is done; a half one (GitHub leaves an empty asset with the state `starter`) or a foreign one is deleted, and the file sent again.
+    NOT KNOWN IS NOT FOREIGN: a complete asset of the file's size for which GitHub names no digest, or a state nobody knows, is looked at
+    again after each of `askagain.PAUSES`, and then the upload is red with nothing deleted.
     The same for a 429, 502, 503 or 504 and for a name that is taken. Any other refusal is the GithubException it is, at once."""
     size = path.stat().st_size
     what = f"{name} ({human_bytes(size)})"
@@ -375,12 +401,19 @@ def attach(release: GitRelease, path: Path, name: str, sha256: str) -> GitReleas
                 raise
             failure, why = refused, f"GitHub answered the upload of {name} with {said(refused)}"
         log.warn(f"{why}, after {time.monotonic() - began:.0f} s; looking at what the release holds")
-        time.sleep(askagain.PAUSES[0])      # what arrived may still be on its way into the release
-        try:
-            there = next((each for each in assets(release) if each.name == name), None)
-        except Unanswered as unread:
-            raise Unanswered(f"{why}; and then {unread}") from None
-        whole = there is not None and there.state == "uploaded"
+        for pause in askagain.PAUSES:
+            time.sleep(pause)      # what arrived may still be on its way into the release
+            try:
+                there = next((each for each in assets(release) if each.name == name), None)
+            except Unanswered as unread:
+                raise Unanswered(f"{why}; and then {unread}") from None
+            whole = there is not None and there.state == "uploaded"
+            unclear = _unclear(there, size)
+            if not unclear:
+                break
+        else:
+            raise Unanswered(f"{why}; and then {unclear}, so whether that is this file is not "
+                             f"known and nothing was deleted")
         if there is not None and whole and there.size == size and there.digest == f"sha256:{sha256}":
             log.ok(f"{what} is on the release complete, with this file's sha256")
             return there
@@ -388,7 +421,10 @@ def attach(release: GitRelease, path: Path, name: str, sha256: str) -> GitReleas
             raise failure
         if there is not None:
             log.warn(f"deleting the {'other' if whole else 'unfinished'} {name} on the release ({human_bytes(there.size)})")
-            delete(there)
+            try:
+                delete(there)
+            except UnknownObjectException:      # GitHub's 404: gone already
+                pass
         log.warn(f"sending {name} once more")
     raise AssertionError("the second try returns or raises")
 

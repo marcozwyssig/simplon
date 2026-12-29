@@ -65,7 +65,7 @@ before the next create is handled, so that create loses the race.
 `state["uploads"]` is what the server does with each upload in turn, then as always (si#1441): "head" and "body" trickle an
 answer that never ends, "silent" gives none, "stop" stops reading the file, "cut" closes in the middle of it, "late" stores the
 file and gives no answer, "half" answers 502 and leaves the empty asset with the state `starter` that GitHub's documentation names,
-"after" gives no answer and stores the file only when the next upload has begun, and a number is that status.
+"after" gives no answer and stores the file only when the next upload has begun, a number is that status, and a url a 301 to it.
 `state["uploads_at"]` is the base of `upload_url` where it is another host than the API's, as on github.com.
 `state["fail"]` forces a status for a `(method, path prefix)`; `state["keep_draft"]` makes a PATCH answer
 200 while leaving `draft` as it was (a proxy, a race); `state["force_public"]` makes a PATCH answer with the release public whatever was asked;
@@ -164,7 +164,12 @@ def serve(shared: dict) -> tuple[str, Callable[[], None]]:
                     self._store(*shared["pending"])
                     shared["pending"] = None
                 target = (int(path.split("/")[-2]), parse_qs(split.query).get("name", [""])[0], raw)
-                if isinstance(does, int):
+                if isinstance(does, str) and does.startswith("http"):
+                    self.send_response(301)
+                    self.send_header("Location", does)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                elif isinstance(does, int):
                     self._send(does, {"message": f"scripted {does}"})
                 elif does == "half":
                     self._store(target[0], target[1], b"", state="starter")

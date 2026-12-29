@@ -34,7 +34,7 @@ This is M5.1.
 - **An upload to a GitHub release ends, and says which file it is** (si#1441). `release:github-attach` and `release:asset` write a line before and after each
   file, with its name, size and seconds. Each upload has a limit as a whole: 30 seconds and what the file takes at 64 KB/s, so 14 minutes for 54 MB. After it, or
   after a lost connection, simplon looks at what the release holds: a complete file with the right sha256 is done, a half or foreign one is
-  deleted and sent once more. A refusal (401, 403, 404) ends it at once. Until now GitHub's upload host had no time limit at all, and one release job stood for four hours
+  deleted and sent once more. One that GitHub names no sha256 for is looked at again, and then the step is red with nothing deleted. A refusal (401, 403, 404) ends it at once. Until now GitHub's upload host had no time limit at all, and one release job stood for four hours
   without a word.
 - **Every other upload ends too** (si#1446): Maven, NuGet, Open VSX, `oras push`, the copy of an image archive and `docker push`. Each has a limit as a whole that grows with the
   size, two minutes and the bytes at 64 KB/s (Maven 30 seconds a file, and the bytes): 500 MB get over two hours. Past it the step is red and names what was on its way. Only Maven

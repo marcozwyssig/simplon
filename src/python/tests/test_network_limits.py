@@ -20,11 +20,12 @@ from urllib.parse import urlsplit
 
 import pytest
 
+import selfsigned
 from conftest import ROOT
 from simplon.adapters import githubpackages
 from simplon.kernel import limits
 from simplon.kernel import run as run_module
-from simplon.tasks import gitops
+from simplon.tasks import gitops, maven, nuget
 
 
 def test_a_timed_out_run_names_the_tool_the_operation_and_the_limit():
@@ -399,3 +400,23 @@ def test_an_oras_push_gets_the_limit_of_its_size_and_a_stopped_one_says_what_to_
 
     # assert
     assert given == [limits.upload(1_000_000)] * 2
+
+
+# --- the connections the kernel opens itself check the certificate (si#1446) ----------------------------------
+
+
+@pytest.mark.parametrize("send", [
+    lambda url: maven._put(url, b"jar", "t"),
+    lambda url: nuget._put_package(url, b"package", "u", "t")[0],
+], ids=["maven", "nuget"])
+def test_a_registry_with_a_certificate_nobody_vouches_for_gets_nothing(tmp_path, monkeypatch, send):
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    with selfsigned.serve(tmp_path, 201, b"") as (port, certificate, seen):
+        # act
+        refused = send(f"https://localhost:{port}/x")
+        untrusted = list(seen)
+        monkeypatch.setenv("SSL_CERT_FILE", certificate)
+        taken = send(f"https://localhost:{port}/x")
+
+    # assert: the same server gets it once its certificate is trusted, so it was the check
+    assert (refused, untrusted) == (0, []) and taken == 201 and len(seen) == 1

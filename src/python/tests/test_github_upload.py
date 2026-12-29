@@ -19,6 +19,7 @@ from github.GitRelease import GitRelease
 from github.GitReleaseAsset import GitReleaseAsset
 
 import githubstandin
+import selfsigned
 from simplon.adapters import github
 
 RELEASE = 7
@@ -322,3 +323,182 @@ def test_a_release_with_more_assets_than_a_page_is_listed_whole(api):
 
     # assert
     assert names == [f"a{n}" for n in range(101)]
+
+
+# --- what the review of si#1441 found ---------------------------------------------------------------------
+
+
+def _listed(api) -> int:
+    return sum(method == "GET" and asked.endswith(f"/releases/{RELEASE}/assets") for method, asked, _ in api["requests"])
+
+
+def test_a_whole_asset_without_a_digest_is_looked_at_again_and_never_deleted(api, path, monkeypatch):
+    # arrange: ours, stored without an answer, and GitHub names no digest: not known is not foreign
+    monkeypatch.setattr(github.askagain, "PAUSES", (0.0, 0.0, 0.0))
+    api["asset_digest"] = "none"
+    api["uploads"] = ["late"]
+
+    # act
+    with pytest.raises(github.Unanswered, match=f"could not upload {NAME}.*names no digest.*nothing was deleted"):
+        _attach(path)
+
+    # assert
+    assert _listed(api) == 3 and _deleted(api) == 0 and _uploads(api) == 1 and _held(api) == [(NAME, "uploaded", BODY)]
+
+
+def test_a_digest_that_comes_later_decides(api, path, monkeypatch):
+    # arrange
+    monkeypatch.setattr(github.askagain, "PAUSES", (0.0, 0.0, 0.0))
+    api["asset_digest"] = "none"
+    api["uploads"] = ["late"]
+    known = github.assets
+
+    def assets(release):
+        if _listed(api) == 2:
+            api["assets"][0]["digest"] = f"sha256:{OURS}"
+        return known(release)
+    monkeypatch.setattr(github, "assets", assets)
+
+    # act
+    made = _attach(path)
+
+    # assert
+    assert made.digest == f"sha256:{OURS}" and _uploads(api) == 1 and _deleted(api) == 0
+
+
+def test_an_asset_in_a_state_nobody_knows_is_not_deleted(api, path):
+    # arrange
+    api["assets"].append({"id": 50, "release_id": RELEASE, "name": NAME, "size": 3, "state": "scanning"})
+    api["asset_bytes"][50] = b"abc"
+
+    # act
+    with pytest.raises(github.Unanswered, match="'scanning'"):
+        _attach(path)
+
+    # assert
+    assert _deleted(api) == 0
+
+
+def test_a_half_asset_that_is_gone_before_the_delete_is_no_failure(api, path, monkeypatch):
+    # arrange: GitHub clears it away between the look and the delete, which it answers with 404
+    api["uploads"] = ["half"]
+    known = github.delete
+
+    def delete(asset):
+        api["assets"].clear()
+        known(asset)
+    monkeypatch.setattr(github, "delete", delete)
+
+    # act
+    _attach(path)
+
+    # assert
+    assert _deleted(api) == 1 and _uploads(api) == 2 and _held(api) == [(NAME, "uploaded", BODY)]
+
+
+@pytest.mark.parametrize("to", ["http://127.0.0.1/elsewhere", "https://elsewhere.test/x"])
+def test_a_redirect_of_an_upload_is_red_and_not_followed(api, path, to):
+    # arrange: PyGithub follows the first with a file it has closed, and raises a RuntimeError for the second
+    api["uploads"] = [to, to]
+
+    # act
+    with pytest.raises(github.Unanswered, match=f"could not upload {NAME}.*HTTP 301"):
+        _attach(path)
+
+    # assert
+    assert _held(api) == [] and not any(asked == "/elsewhere" for _, asked, _ in api["requests"])
+
+
+def test_an_upload_that_is_answered_with_another_success_than_201_is_not_taken_for_one(api, path):
+    api["uploads"] = [200]
+
+    with pytest.raises(github.Unanswered, match="HTTP 200 and names no asset"):
+        github.upload(_release(), path, NAME)
+
+
+def test_a_delete_that_is_answered_with_a_redirect_is_no_delete(api, path):
+    # arrange
+    api["assets"].append({"id": 50, "release_id": RELEASE, "name": NAME, "size": 1, "state": "uploaded", "digest": "sha256:00"})
+    held = github.assets(_release())[0]
+    api["fail"][("DELETE", "/")] = 302
+
+    # act, assert
+    with pytest.raises(github.Unanswered, match=f"could not delete asset {NAME}.*HTTP 302"):
+        github.delete(held)
+
+
+@pytest.mark.parametrize("base, to", [
+    ("https://api.github.test", "http://uploads.github.test/x{?name}"),
+    ("https://api.github.test", "https://uploads.github.test:8443/x{?name}"),
+    ("https://github.test:8443/api/v3", "https://github.test/api/uploads/x{?name}"),
+])
+def test_the_token_goes_to_no_other_scheme_or_port(monkeypatch, path, base, to):
+    # arrange: nothing may be asked at all
+    asked: list = []
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, *a, **k: asked.append(host) or (_ for _ in ()).throw(OSError("asked")))
+    client = Github(auth=Auth.Token("t"), base_url=base, retry=None)
+
+    # act
+    with pytest.raises(github.Unanswered, match="so neither the token nor a file is sent there"):
+        github.upload(GitRelease(client.requester, {}, {"id": 7, "upload_url": to}, completed=True), path, NAME)
+
+    # assert
+    assert asked == []
+
+
+def test_an_upload_host_with_a_certificate_nobody_vouches_for_gets_nothing(tmp_path, path, monkeypatch):
+    # arrange
+    for name in ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
+        monkeypatch.delenv(name, raising=False)
+    with selfsigned.serve(tmp_path, 201, b'{"id": 1, "name": "tool-linux"}') as (port, certificate, seen):
+        base = f"https://localhost:{port}"
+        client = Github(auth=Auth.Token("t"), base_url=base, retry=None)
+        release = GitRelease(client.requester, {}, {"id": 7, "upload_url": f"{base}/x{{?name}}"}, completed=True)
+
+        # act
+        with pytest.raises(github.Unanswered, match="(?i)certificate"):
+            github.upload(release, path, NAME)
+        untrusted = list(seen)
+        monkeypatch.setenv("REQUESTS_CA_BUNDLE", certificate)
+        made = github.upload(release, path, NAME)
+
+    # assert: the same server gets the file once its certificate is trusted, so it was the check
+    assert untrusted == [] and made.name == NAME and len(seen) == 1
+
+
+def test_connecting_has_a_limit_of_its_own_that_does_not_grow_with_the_file(path, monkeypatch):
+    # arrange: a listener whose queue is full, so a further connection is never made; the limits of a big file
+    monkeypatch.setattr(github, "TIMEOUT_S", 1)
+    monkeypatch.setattr(github, "UPLOAD_BYTES_PER_S", 1)
+    monkeypatch.setattr(github, "SLOWEST", 1)
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(0)
+    waiting = []
+    for _ in range(4):
+        one = socket.socket()
+        one.setblocking(False)
+        one.connect_ex(listener.getsockname())
+        waiting.append(one)
+    base = f"http://127.0.0.1:{listener.getsockname()[1]}"
+    client = Github(auth=Auth.Token("t"), base_url=base, retry=None)
+    began = time.monotonic()
+
+    # act
+    with pytest.raises(github.Unanswered):
+        github.upload(GitRelease(client.requester, {}, {"id": 7, "upload_url": f"{base}/x"}, completed=True), path, NAME)
+
+    # assert
+    assert time.monotonic() - began < 6
+    for one in (*waiting, listener):
+        one.close()
+
+
+def test_an_upload_answered_with_201_and_no_asset_is_not_taken_for_one(tmp_path, path, monkeypatch):
+    with selfsigned.serve(tmp_path, 201, b"[]") as (port, certificate, _):
+        monkeypatch.setenv("REQUESTS_CA_BUNDLE", certificate)
+        base = f"https://localhost:{port}"
+        client = Github(auth=Auth.Token("t"), base_url=base, retry=None)
+
+        with pytest.raises(github.Unanswered, match="HTTP 201 and names no asset"):
+            github.upload(GitRelease(client.requester, {}, {"id": 7, "upload_url": f"{base}/x"}, completed=True), path, NAME)
