@@ -6,8 +6,9 @@
 # What follows the closing bracket goes to `simplon init` as it is; --help lists its options.
 #
 # It looks for git, and for Python or docker. With Python it installs simplon into a temporary folder, which it removes
-# at the end, and runs `simplon init` from there. Without Python it runs `simplon init` in simplon's docker image.
-# It asks nothing, needs no administrator, changes nothing outside the repository, no execution policy either, and
+# at the end, and runs `simplon init` from there. Without Python it runs `simplon init` in simplon's docker image, which
+# stays in docker, because the launcher runs in it.
+# It asks nothing, needs no administrator, changes nothing else outside the repository, no execution policy either, and
 # installs no git, Python or docker: it says what is missing. When it fails it throws, so your shell stays open and a
 # script that calls it stops.
 #
@@ -33,6 +34,15 @@ function Install-Simplon([string[]] $InitArguments) {
 
     function Say([string[]] $lines) { foreach ($line in $lines) { Write-Host "simplon: $line" } }
     function Fail([string[]] $lines) { Say $lines; throw "simplon: $($lines[0])" }
+    # What git and docker write is UTF-8, and a console of Windows may read another code page.
+    function Read-Utf8([scriptblock] $command) {
+        $console = [Console]::OutputEncoding
+        try {
+            try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { $console = $null }  # no console
+            & $command
+        }
+        finally { if ($console) { [Console]::OutputEncoding = $console } }
+    }
     function Has([string] $name) { [bool](Get-Command $name -CommandType Application -ErrorAction SilentlyContinue) }
 
     if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
@@ -42,9 +52,14 @@ function Install-Simplon([string[]] $InitArguments) {
     if (-not (Has 'git')) {
         Fail 'git is missing. Nothing was written.', "Install it, ${again}: winget install Git.Git, or https://git-scm.com/downloads"
     }
-    $top = & git rev-parse --show-toplevel
-    if ($LASTEXITCODE -ne 0) {
-        Fail "$PWD is not in a git repository. Nothing was written.",
+    $top = Read-Utf8 { (& git rev-parse --show-toplevel 2>&1 | ForEach-Object { "$_" }) -join "`n" }
+    $inRepository = $LASTEXITCODE -eq 0
+    if (-not $inRepository -and $top -match 'safe\.directory') {
+        Fail "git does not use the repository at $PWD, since it belongs to somebody else. Nothing was written.", $top,
+            "Work as its owner or, if you trust it, type what git says above, ${again}."
+    }
+    if (-not $inRepository) {
+        Fail "$PWD is not in a git repository. Nothing was written.", "  git says: $top",
             "Go into the repository of the new product, or make one, ${again}:", '  git init myctl; cd myctl'
     }
     $there = Get-ChildItem -LiteralPath $top -Filter *.sh -File | Where-Object { Select-String -LiteralPath $_.FullName -Pattern '^LAUNCH_PRODUCT=' -Quiet }
@@ -52,7 +67,8 @@ function Install-Simplon([string[]] $InitArguments) {
         $name = @($there)[0].BaseName
         $run = if ($windows) { ".\$name.cmd" } else { "./$name.sh" }
         Fail "there is a simplon product here already: $name. Nothing was written.", "To run it:             $run help",
-            'To take a new simplon: change the version in its requirements.txt, then', "                       $run support launchers"
+            'To take a new simplon: change the version in its requirements.txt, and in deploy/image/image.pin',
+            "                       if it has one, then", "                       $run support launchers"
     }
 
     $whyPython = $null
@@ -78,18 +94,37 @@ function Install-Simplon([string[]] $InitArguments) {
                 '  docker: https://docs.docker.com/get-started/get-docker/'
         }
         Say "$whyPython, so simplon $version runs in docker"
+        if (-not $InitArguments -and (Test-Path -LiteralPath "$top/.git" -PathType Leaf)) {
+            Fail 'this is a linked worktree or a submodule, and in docker git does not see the repository it belongs to.',
+                'Nothing was written. Name the product, then it works:', $stopped[1]
+        }
         # In the container the repository stands under a Linux path with the same last name, which `simplon init` may read.
         $inside = '/work/' + (Split-Path -Leaf $top)
-        $below = "$(& git rev-parse --show-prefix)".TrimEnd('/')
         $user = if ($windows) { @() } else { '--user', "$(id -u):$(id -g)" }
-        & docker run --rm --init --network none --read-only @user -v "${top}:$inside" -w "$inside/$below".TrimEnd('/') `
+        $below = "$(Read-Utf8 { & git rev-parse --show-prefix })".TrimEnd('/')
+        $words = @($InitArguments)
+        if (-not ($words -match '^--(launchers-only|estate)')) { $words = @("--image-pin=$image") + $words }
+        $said = Read-Utf8 { & docker run --rm --init --network none --read-only @user --mount "type=bind,source=$top,target=$inside" `
+            -w "$inside/$below".TrimEnd('/') `
             -e HOME=/nonexistent -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e 'GIT_CONFIG_VALUE_0=*' `
-            $image simplon init "--image-pin=$image" @InitArguments
-        if ($LASTEXITCODE -eq 125) {
-            Fail "docker could not run $image; its own words are above. Nothing was written.",
+            $image simplon init @words }
+        $code = $LASTEXITCODE
+        $said | Out-Host
+        if ($code -eq 125) {
+            & docker image inspect $image 2>$null | Out-Null
+            $hint = if ($LASTEXITCODE -ne 0) {
                 'If the image is not found, simplon is being released right now: run the same line again in some minutes.'
+            } else { 'If the path is not found, docker runs on another machine or in a VM that does not share this folder.' }
+            Fail "docker could not run $image on $top; its own words are above. Nothing was written.", $hint
         }
-        if ($LASTEXITCODE -ne 0) { Fail $stopped }
+        if ($code -ne 0) { Fail $stopped }
+        if (($said -join "`n") -match "(?m)^Scaffolded '([^']+)' under (.*)$") {
+            $launcher = "$top$($Matches[2].TrimEnd().Substring($inside.Length))/$($Matches[1]).sh"
+            if (-not (Test-Path -LiteralPath $launcher)) {
+                Fail "docker wrote the product into a folder of another machine: $launcher is not here.",
+                    'Run the line on the machine docker runs on, or get Python 3.11 or newer here.'
+            }
+        }
         Say "$inside is $top here."
         if ($windows) { Say 'On Windows the launcher is the .cmd file beside the .sh.' }
         if (Has $python) { Say "The launcher would take the $python here, so on this machine type this first:", "  `$env:DELIVERY_ROUTE = 'container'" }
@@ -97,18 +132,22 @@ function Install-Simplon([string[]] $InitArguments) {
     }
 
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ('simplon-' + [Guid]::NewGuid().ToString('N'))
+    $before = $env:TMPDIR, $env:TEMP, $env:TMP
     try {
         New-Item -ItemType Directory -Path $tmp -ErrorAction Stop | Out-Null
+        $env:TMPDIR = $env:TEMP = $env:TMP = $tmp  # what Python and pip leave there goes with it
         Say "loading simplon $version into a temporary folder"
         & $python -I -m venv "$tmp/venv"
         if ($LASTEXITCODE -ne 0) { Fail 'Python could not make an environment with pip; its own words are above. Nothing was written.' }
         $own = if ($windows) { "$tmp/venv/Scripts/python.exe" } else { "$tmp/venv/bin/python" }
         $pip = '-I', '-m', 'pip', 'install', '-q', '--no-cache-dir', '--disable-pip-version-check', '--require-hashes'
+        # Whatever pip's settings on this machine say, it installs here.
+        $here = '--no-user', '--target=', "--root=$([IO.Path]::GetPathRoot($tmp))", "--prefix=$tmp/venv"
         Set-Content -LiteralPath "$tmp/simplon.txt" -Value "simplon==$version --hash=sha256:$sha256" -Encoding Ascii
-        & $own @pip --no-deps --only-binary :all: -r "$tmp/simplon.txt"
+        & $own @pip @here --no-deps --only-binary :all: -r "$tmp/simplon.txt"
         if ($LASTEXITCODE -eq 0) {
             $lock = @(Get-Item "$tmp/venv/Lib/site-packages/simplon/install.lock", "$tmp/venv/lib/python*/site-packages/simplon/install.lock" -ErrorAction SilentlyContinue)[0].FullName
-            & $own @pip -r $lock
+            & $own @pip @here -r $lock
         }
         if ($LASTEXITCODE -ne 0) {
             Fail "simplon $version was not installed; pip's own words are above. Nothing was written.",
@@ -119,6 +158,7 @@ function Install-Simplon([string[]] $InitArguments) {
         if ($LASTEXITCODE -ne 0) { Fail $stopped }
     }
     finally {
+        $env:TMPDIR, $env:TEMP, $env:TMP = $before
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
     }
 }

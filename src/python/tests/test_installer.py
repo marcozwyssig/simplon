@@ -14,7 +14,9 @@ import pytest
 import yaml
 
 import simplon
+from simplon.adapters import pypi
 from simplon.cli import bootstrap
+from simplon.kernel.run import Result
 from simplon.manifest.context import TaskRefused
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -37,7 +39,7 @@ def machine(tmp_path):
     """A PATH with the few tools the script uses and no python3 or docker, and a way to run the script on it."""
     tools = tmp_path / "bin"
     tools.mkdir()
-    for name in ("git", "grep", "head", "tail", "mktemp", "rm", "id", "cat", "touch"):
+    for name in ("git", "grep", "head", "tail", "mktemp", "rm", "id", "cat", "touch", "sed"):
         (tools / name).symlink_to(str(shutil.which(name)))
     repo = tmp_path / "myctl"
     repo.mkdir()
@@ -193,6 +195,61 @@ def test_a_python_that_is_too_old_is_left_for_docker_and_the_launcher_is_told_to
     assert "export DELIVERY_ROUTE=container" in done.stderr
 
 
+def _docker(machine, body: str) -> None:
+    """A docker that answers, and does `body` when it is asked to run."""
+    subprocess.run(["git", "init", "-q"], cwd=machine.repo, check=True)
+    _tool(machine.tools, "docker", f'case $1 in version) ;; image) exit "${{NO_IMAGE:-0}}" ;; run) {body} ;; esac')
+
+
+@pytest.mark.parametrize("args", [["myctl", "--launchers-only"], ["myctl", "--estate", "example.invalid/x"], ["myctl", "--estate"]])
+def test_an_option_that_writes_no_product_goes_to_docker_without_an_image_pin(machine, args):
+    _docker(machine, f'printf "%s\\n" "$@" > "{machine.repo}/asked"')
+    done = machine(_render("install.sh"), *args)
+    assert done.returncode == 0, done.stderr
+    assert (machine.repo / "asked").read_text(encoding="utf-8").splitlines()[-len(args) - 3:] == [
+        "example.invalid/k:v1.2.3", "simplon", "init", *args]
+
+
+def test_what_docker_wrote_somewhere_else_is_no_success(machine):
+    _docker(machine, f"echo \"Scaffolded 'myctl' under {machine.repo}/sub\"")
+    done = machine(_render("install.sh"))
+    assert done.returncode == 1 and f"{machine.repo}/sub/myctl.sh is not here" in done.stderr
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_a_release_that_is_going_on_is_only_named_when_the_image_is_missing(machine, missing):
+    _docker(machine, "exit 125")
+    text = _render("install.sh")
+    done = machine(f"export NO_IMAGE=1\n{text}" if missing else text)
+    assert done.returncode == 1 and "Nothing was written" in done.stderr
+    assert ("being released right now" in done.stderr) is missing
+    assert ("does not share this folder" in done.stderr) is not missing
+
+
+def test_a_linked_worktree_on_the_docker_way_is_told_to_name_the_product(machine):
+    # arrange
+    _docker(machine, "exit 3")
+    git = ["git", "-c", "user.name=a", "-c", "user.email=a@example.invalid"]
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "a"], cwd=machine.repo, check=True)
+    tree = machine.repo.parent / "tree"
+    subprocess.run([*git, "worktree", "add", "-q", str(tree)], cwd=machine.repo, check=True)
+
+    # act
+    done, named = machine(_render("install.sh"), cwd=tree), machine(_render("install.sh"), "myctl", "--dir", ".", cwd=tree)
+
+    # assert
+    assert done.returncode == 1 and "linked worktree or a submodule" in done.stderr and "-- myctl --dir ." in done.stderr
+    assert "linked worktree" not in named.stderr, "and with a name it goes on"
+
+
+def test_a_repository_of_somebody_else_is_not_answered_with_git_init(machine):
+    _tool(machine.tools, "git", "echo \"fatal: detected dubious ownership in repository at '/r'\n"
+                                "\tgit config --global --add safe.directory /r\" >&2; exit 128")
+    done = machine(_render("install.sh"))
+    assert done.returncode == 1 and "belongs to somebody else. Nothing was written." in done.stderr
+    assert "--add safe.directory /r" in done.stderr and "git init" not in done.stderr
+
+
 # --- the lock and the command -----------------------------------------------------------------------------
 
 
@@ -223,12 +280,29 @@ def product(tmp_path, monkeypatch):
     monkeypatch.setattr(installer.context, "current", lambda: Context)
     monkeypatch.setattr(installer.site, "declared", lambda data, root: SimpleNamespace(base_url=URL))
 
-    def wheel(version):
+    monkeypatch.delenv("RELEASE_VERSION", raising=False)
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    world = SimpleNamespace(pypi={"w.whl": "a" * 64}, ghcr=Result(1, "", "Error: example: not found\n"))
+
+    def files(name, version):
+        if isinstance(world.pypi, Exception):
+            raise world.pypi
+        return tuple(pypi.File(name, "", sha256, "bdist_wheel") for name, sha256 in world.pypi.items())
+    monkeypatch.setattr(installer.pypi, "files", files)
+    monkeypatch.setattr(installer.githubpackages, "require_oras", lambda: None)
+    monkeypatch.setattr(installer, "run", lambda argv, **limits: world.ghcr)
+
+    def wheel(version, release="", dry_run=None):
+        if release:
+            monkeypatch.setenv("RELEASE_VERSION", release)
+        if dry_run is not None:
+            (tmp_path / "event.json").write_text(json.dumps({"inputs": {"dry_run": dry_run}}), encoding="utf-8")
+            monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "event.json"))
         (tmp_path / "dist").mkdir()
         monkeypatch.setattr(installer.homebrewformula, "the_wheel", lambda dist: dist / "w.whl")
         monkeypatch.setattr(installer.homebrewformula, "wheel_meta", lambda path: SimpleNamespace(
             version=version, sha256="a" * 64, filename="w.whl"))
-    return SimpleNamespace(root=tmp_path, wheel=wheel,
+    return SimpleNamespace(root=tmp_path, wheel=wheel, world=world,
                            build=lambda: installer.build(wheel="dist", image="oci", shell="a", powershell="b"))
 
 
@@ -239,7 +313,7 @@ def _record(root: Path, text: str) -> None:
 
 def test_a_release_names_its_image_by_the_digest_the_build_recorded(product):
     # arrange
-    product.wheel("1.2.3")
+    product.wheel("1.2.3", "v1.2.3")
     _record(product.root, json.dumps({"index": f"sha256:{'b' * 64}", "platforms": {}}))
 
     # act
@@ -253,7 +327,7 @@ def test_a_release_names_its_image_by_the_digest_the_build_recorded(product):
 
 @pytest.mark.parametrize("record", [None, "{}", '{"index": "sha256:12"}'])
 def test_a_release_without_a_digest_gets_no_installer(product, record):
-    product.wheel("1.2.3")
+    product.wheel("1.2.3", "v1.2.3")
     if record:
         _record(product.root, record)
 
@@ -262,8 +336,49 @@ def test_a_release_without_a_digest_gets_no_installer(product, record):
     assert not (product.root / "install.sh").exists()
 
 
-def test_a_build_that_is_no_release_says_that_its_image_is_not_held_to_a_digest(product):
-    product.wheel("1.2.3.post1.dev0+g1")
+DIGEST = f"sha256:{'b' * 64}"
+
+
+@pytest.mark.parametrize("version, dry_run, world, said", [
+    ("1.2.3", False, {"pypi": {"w.whl": "c" * 64}}, "PyPI has w.whl with sha256 ccc"),
+    ("1.2.3", True, {"pypi": {"w.whl": "c" * 64}}, "PyPI has w.whl with sha256 ccc"),
+    ("1.2.3", False, {"pypi": pypi.NotListed("gone")}, "a wheel PyPI has to have"),
+    ("1.2.3", None, {"pypi": pypi.NotListed("gone")}, "a wheel PyPI has to have"),
+    ("1.2.3", True, {"pypi": pypi.PyPIError("no answer")}, "is not known: no answer"),
+    ("1.2.3", False, {"ghcr": Result(0, json.dumps({"digest": f"sha256:{'d' * 64}"}), "")}, "is sha256:ddd.* already"),
+    ("1.2.3", False, {"ghcr": Result(1, "", "Error: denied\n")}, "is not known: Error: denied"),
+    ("1.2.4", False, {}, "is not of the release v1.2.3"),
+])
+def test_a_release_whose_files_are_not_what_the_world_gets_changes_no_installer(product, version, dry_run, world, said):
+    # arrange
+    product.wheel(version, "v1.2.3", dry_run)
+    _record(product.root, json.dumps({"index": DIGEST}))
+    vars(product.world).update(world)
+
+    # act
+    with pytest.raises(TaskRefused, match=said):
+        product.build()
+
+    # assert
+    assert not (product.root / "install.sh").exists()
+
+
+@pytest.mark.parametrize("dry_run, world", [
+    (True, {"pypi": pypi.NotListed("not there yet")}),
+    ("true", {"pypi": pypi.NotListed("not there yet")}),
+    (False, {"ghcr": Result(0, json.dumps({"digest": DIGEST}), "")}),
+])
+def test_a_release_whose_files_are_the_worlds_or_a_dry_run_before_them_gets_its_installer(product, dry_run, world):
+    product.wheel("1.2.3", "v1.2.3", dry_run)
+    _record(product.root, json.dumps({"index": DIGEST}))
+    vars(product.world).update(world)
+    product.build()
+    assert (product.root / "install.sh").is_file()
+
+
+@pytest.mark.parametrize("version", ["1.2.3.post1.dev0+g1", "1.2.3"])
+def test_a_build_that_is_no_release_says_that_its_image_is_not_held_to_a_digest(product, version):
+    product.wheel(version)
     product.build()
     assert all("NOT in this build" in (product.root / script).read_text(encoding="ascii") for script in SCRIPTS)
 
@@ -278,6 +393,35 @@ def test_without_a_wheel_the_installer_is_refused_and_an_old_one_is_gone(product
 
     # assert
     assert not (tmp_path / "install.sh").exists()
+
+
+@pytest.mark.parametrize("line, launcher, said", [
+    ("true", "echo myctl", ""),
+    ("exit 3", "echo myctl", "the line failed (rc=3)"),
+    ("touch $TMPDIR/left", "echo myctl", "the line left left in the temporary folder"),
+    ("true", "exit 4", "the launcher failed (rc=4)"),
+    ("true", "echo", "the launcher ran and named no myctl"),
+])
+def test_the_line_on_this_machine_is_only_green_when_the_launcher_ran(tmp_path, line, launcher, said):
+    write = f"printf '#!/bin/sh\\n{launcher}\\n' > myctl.sh; chmod +x myctl.sh; {line}"
+    failed = installer._tried(["sh", "-c", write], tmp_path / "w\u00f6rk", "http://127.0.0.1:9/")
+    assert failed.startswith(said) and bool(failed) == bool(said)
+
+
+@pytest.mark.parametrize("failed, rc", [("", 0), ("the line failed", 1)])
+def test_the_command_says_what_the_line_did(product, monkeypatch, failed, rc):
+    product.wheel("1.2.3")
+    (product.root / "dist" / "w.whl").write_bytes(b"")
+    monkeypatch.setattr(installer, "_tried", lambda *args: failed)
+    assert installer.check(wheel="dist") == rc
+
+
+def test_windows_is_asked_with_both_powershells(monkeypatch):
+    monkeypatch.setattr(installer.os, "name", "nt")
+    shells = installer._shells("{load} http://x/{name} | {into}")
+    monkeypatch.undo()
+    assert {name: argv[-1] for name, argv in shells.items()} == dict.fromkeys(
+        ("powershell", "pwsh"), "irm http://x/install.ps1 | iex")
 
 
 # --- `simplon init`, which the installer calls ------------------------------------------------------------
@@ -314,6 +458,55 @@ def test_image_pin_is_refused_where_nothing_would_write_it(tmp_path, other):
     with pytest.raises(SystemExit) as refused:
         bootstrap.main(["init", "myctl", "--dir", str(tmp_path), f"--image-pin={PINNED_IMAGE}", *other])
     assert refused.value.code == 2 and not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("stopped", [OSError(28, "No space left on device"), KeyboardInterrupt()])
+@pytest.mark.parametrize("after", [0, 3, 8, "ignore"])
+def test_a_disk_that_fills_up_or_a_ctrl_c_leaves_the_tree_as_it_was(tmp_path, monkeypatch, capsys, stopped, after):
+    # arrange: a repository with files of its own, and a write that stops in the middle of one
+    (tmp_path / ".gitignore").write_text("mine\n", encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "own.txt").write_text("mine", encoding="utf-8")
+    before = {path: path.is_file() and path.read_bytes() for path in tmp_path.rglob("*")}
+    whole, count = Path.write_text, iter(range(100))
+
+    def write_text(self, data, *args, **kwargs):
+        if next(count) == after:
+            whole(self, data[:5], encoding="utf-8")
+            raise stopped
+        return whole(self, data, *args, **kwargs)
+
+    def ignore(path, block):
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(block[:5])
+        raise stopped
+    monkeypatch.setattr(Path, "write_text", write_text)
+    if after == "ignore":
+        monkeypatch.setattr(bootstrap, "apply_ignore_block", ignore)
+
+    # act
+    argv = ["init", "myctl", "--dir", str(tmp_path)]
+    if isinstance(stopped, OSError):
+        assert bootstrap.main(argv) == 2
+        assert "No space left on device. Nothing of it stays" in capsys.readouterr().err
+    else:
+        with pytest.raises(KeyboardInterrupt):
+            bootstrap.main(argv)
+
+    # assert
+    assert {path: path.is_file() and path.read_bytes() for path in tmp_path.rglob("*")} == before
+
+
+def test_what_cannot_be_removed_again_is_named(tmp_path, monkeypatch, capsys):
+    def full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    def kept(self, missing_ok=False):
+        raise OSError(30, "Read-only file system", str(self))
+    monkeypatch.setattr(Path, "write_text", full)
+    monkeypatch.setattr(Path, "unlink", kept)
+    assert bootstrap.main(["init", "myctl", "--dir", str(tmp_path)]) == 2
+    assert "could not be removed again: [Errno 30] Read-only file system" in capsys.readouterr().err
 
 
 def test_a_place_that_cannot_be_written_is_a_sentence_and_not_a_traceback(tmp_path, capsys):

@@ -8,8 +8,14 @@ served one are the same).
 """
 from __future__ import annotations
 
+import http.server
 import json
+import os
 import re
+import shutil
+import tempfile
+import threading
+from functools import partial
 from importlib import metadata
 from pathlib import Path
 from typing import NamedTuple
@@ -18,11 +24,13 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
+from simplon.adapters import githubpackages, pypi
 from simplon.cli.bootstrap import released_pin
-from simplon.kernel import log
+from simplon.kernel import limits, log
+from simplon.kernel.run import run, without_python_paths
 from simplon.manifest import context
 from simplon.manifest.context import TaskRefused
-from simplon.tasks import homebrewformula, image as image_task, site
+from simplon.tasks import homebrewformula, image as image_task, site, workflowgen
 
 from . import paths
 
@@ -34,6 +42,8 @@ INSTALL_LOCK = "src/python/simplon/install.lock"
 PIP_URL = ("https://files.pythonhosted.org/packages/81/58/267b69da183283de67d6f1567dca30b7725f556a5a96451a096e426097e4/"
            "pip-26.3.1-py3-none-any.whl")
 PIP_SHA256 = "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"  # 2026-12-10
+#: One step of `check`: the line, or the first run of the launcher, each with a venv to fill from the network.
+CHECK_TIMEOUT_S = 900
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 _PACKAGE = re.compile(r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)==")
@@ -118,6 +128,44 @@ def index_digest(archive: Path, name: str) -> str:
     return digest
 
 
+def rehearses() -> bool:
+    """Whether this release run is a dry run, from what GitHub was started with. What cannot be read is a real run, which is
+    held to more."""
+    try:
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+        return str(event["inputs"]["dry_run"]).lower() == "true"
+    except (KeyError, OSError, ValueError, TypeError):
+        return False
+
+
+def served_as_built(meta: homebrewformula.WheelMeta, reference: str, digest: str, *, rehearsal: bool) -> None:
+    """Refuse unless what the installer names is what the world gets. A second whole run of a release builds another wheel,
+    while PyPI keeps the first; `release image` writes the tag anew, and the first image stays only under its digest."""
+    try:
+        listed = {each.filename: each.sha256 for each in pypi.files("simplon", meta.version)}
+    except pypi.NotListed as missing:
+        if not rehearsal:
+            raise TaskRefused(f"the installer names a wheel PyPI has to have: {missing}") from missing
+    except pypi.PyPIError as failed:
+        raise TaskRefused(f"whether PyPI has this wheel is not known: {failed}") from failed
+    else:
+        if listed.get(meta.filename) != meta.sha256:
+            raise TaskRefused(f"PyPI has {meta.filename} with sha256 {listed.get(meta.filename, '(none)')}, and this run built it "
+                              f"with {meta.sha256}. The website stays as it is: rerun the failed jobs of the run that "
+                              f"published it (`Re-run failed jobs`), or release the next version")
+    try:
+        githubpackages.require_oras()
+    except githubpackages.PackageError as failed:
+        raise TaskRefused(f"whether {reference} is there already is not known: {failed}") from failed
+    asked = run(["oras", "manifest", "fetch", "--descriptor", reference], timeout=limits.ORAS, terminal=False)
+    if not asked.ok:
+        if not asked.err.rstrip().endswith(": not found"):
+            raise TaskRefused(f"whether {reference} is there already is not known: {asked.err.strip()}")
+    elif (there := json.loads(asked.out)["digest"]) != digest:
+        raise TaskRefused(f"{reference} is {there} already, and this run built {digest}. The website stays as it is: rerun "
+                          f"the failed jobs of the run that published it, or release the next version")
+
+
 def build(wheel: str = "", image: str = "", shell: str = "", powershell: str = "") -> int:
     """Write the installer of the website for the wheel in the `wheel` artifact and the image in the `image` one."""
     ctx = context.current()
@@ -131,16 +179,81 @@ def build(wheel: str = "", image: str = "", shell: str = "", powershell: str = "
                           f"wheel: run `./simplon.sh build wheel` first")
     meta = homebrewformula.wheel_meta(homebrewformula.the_wheel(dist))
     url = site.declared(ctx.manifest_data(), root=ctx.root).base_url
-    released = released_pin(meta.version)
-    digest = index_digest(ctx.root / section[image]["path"], "kernel")
-    if released == meta.version and not digest:
-        raise TaskRefused(f"{meta.version} is a release, and its installer names the image by digest: run `./simplon.sh build "
-                          f"image` for all its platforms first, which records it in {section[image]['path']}/")
-    reference = f"{context.KERNEL_REPOSITORY}:v{released}" + (f"@{digest}" if digest and released == meta.version else "")
+    reference = f"{context.KERNEL_REPOSITORY}:v{released_pin(meta.version)}"
+    if release := os.environ.get(workflowgen.RELEASE_ENV, "").removeprefix("v"):
+        if meta.version != release:
+            raise TaskRefused(f"{meta.filename} is not of the release v{release}, so no installer names it")
+        digest = index_digest(ctx.root / section[image]["path"], "kernel")
+        if not digest:
+            raise TaskRefused(f"the installer of a release names the image by digest, and {section[image]['path']}/ records none: "
+                              f"run `./simplon.sh build image` for all its platforms first")
+        served_as_built(meta, reference, digest, rehearsal=rehearses())
+        reference += f"@{digest}"
     for out in outs:
         text = render(out.name, version=meta.version, sha256=meta.sha256, url=url, image=reference)
         out.write_text(text, encoding="ascii", newline="\n")
     log.ok(f"wrote {', '.join(out.name for out in outs)} for {meta.filename}")
-    if released != meta.version:
-        log.info(f"{meta.version} is no release, so these two work only with an index that serves this wheel")
+    if not release:
+        log.info("this is no release run, so these two work only with an index that serves this very wheel")
     return 0
+
+
+class _Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):  # noqa: A002 - the base class's name for it
+        pass
+
+
+def _shells(line: str) -> dict[str, list[str]]:
+    """What runs the website's line here, by the name of the shell: on Windows both PowerShells people have."""
+    if os.name == "nt":
+        script = line.format(name="install.ps1", load="irm", into="iex")
+        return {name: [name, "-NoProfile", "-NonInteractive", "-Command", script] for name in ("powershell", "pwsh")}
+    return {"sh": ["sh", "-c", line.format(name="install.sh", load="curl -fsSL", into="sh")]}
+
+
+def check(wheel: str = "") -> int:
+    """Run the website's line on this machine, with every shell people use here, in a repository with an umlaut and a space
+    in its path, and then the launcher it wrote. The script and the wheel come from a server on this machine."""
+    ctx = context.current()
+    held = homebrewformula.the_wheel(ctx.root / ctx.manifest_data()["artifacts"][wheel]["path"])
+    meta = homebrewformula.wheel_meta(held)
+    red = 0
+    with tempfile.TemporaryDirectory(prefix="installer-", ignore_cleanup_errors=True) as made:
+        work = Path(made).resolve()
+        index = work / "site" / "simple" / "simplon"
+        index.mkdir(parents=True)
+        shutil.copy2(held, index)
+        (index / "index.html").write_text(f'<a href="{held.name}#sha256={meta.sha256}">{held.name}</a>', encoding="utf-8")
+        handler = partial(_Quiet, directory=str(work / "site"))
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            url = f"http://127.0.0.1:{server.server_port}/"
+            for script in ("install.sh", "install.ps1"):
+                text = render(script, version=meta.version, sha256=meta.sha256, url=url, image="no-image.invalid/simplon")
+                (work / "site" / script).write_text(text, encoding="ascii", newline="\n")
+            for shell, argv in _shells(f"{{load}} {url}{{name}} | {{into}}").items():
+                failed = _tried(argv, work / f"w\u00f6rk {shell}", url)
+                red += bool(failed)
+                (log.error if failed else log.ok)(f"{shell}: {failed or 'installed, and the launcher ran `help`'}")
+            server.shutdown()
+    return 1 if red else 0
+
+
+def _tried(argv: list[str], place: Path, url: str) -> str:
+    """What went wrong with the line `argv` and the launcher in a new repository below `place`, or ""."""
+    repo, temporary = place / "myctl", place / "tmp"
+    repo.mkdir(parents=True)
+    temporary.mkdir()
+    # The person's machine, and not the launcher's settings this process was started with.
+    env = {name: value for name, value in without_python_paths().items() if not name.startswith(("DELIVERY_", "LAUNCH_"))}
+    env |= {"DELIVERY_ROUTE": "venv", "PIP_INDEX_URL": f"{url}simple/", "PIP_EXTRA_INDEX_URL": "https://pypi.org/simple/",
+            **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(temporary))}
+    launcher = ["cmd", "/c", "myctl.cmd", "help"] if os.name == "nt" else ["./myctl.sh", "help"]
+    for what, words in (("git init", ["git", "init", "-q"]), ("the line", argv), ("the launcher", launcher)):
+        done = run(words, cwd=str(repo), env=env, inherit=False, timeout=CHECK_TIMEOUT_S, terminal=False)
+        print(done.out + done.err, flush=True)
+        if not done.ok:
+            return f"{what} failed (rc={done.rc}); its own words are above"
+        if words is argv and (left := [each.name for each in temporary.iterdir()]):
+            return f"the line left {', '.join(left)} in the temporary folder"
+    return "" if "myctl" in done.out else "the launcher ran and named no myctl"

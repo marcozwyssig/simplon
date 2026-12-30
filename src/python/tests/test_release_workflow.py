@@ -55,7 +55,7 @@ DOCS_JOB = "docs"
 PAGES_JOB = "pages"
 THE_ONE_COMMAND = "exec ./simplon.sh build docs"
 #: si#204 added `acceptance` between them - a second page written into the content tree before Hugo runs.
-EXPECTED_PLAN = ("reference", "acceptance", "installer", "site")
+EXPECTED_PLAN = ("reference", "acceptance", "build installer", "site")
 
 #: Actions whose whole purpose is to answer "which files changed". Any of them in this workflow would be
 #: the `paths:` filter wearing a different hat.

@@ -38,7 +38,8 @@ and in PowerShell on Windows:
     irm https://marcozwyssig.github.io/simplon/install.ps1 | iex
 
 It needs git, and Python 3.11 or newer or docker, asks nothing, and changes
-nothing outside the repository. To read the script first, load it with
+nothing outside the repository, except that without Python simplon's image
+stays in docker. To read the script first, load it with
 `curl -fsSL https://marcozwyssig.github.io/simplon/install.sh -o install.sh`,
 read it, and run `sh install.sh`. [Getting
 started](https://marcozwyssig.github.io/simplon/how/getting-started/) has the

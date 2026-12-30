@@ -150,7 +150,7 @@ simplon typeOf Product {
     plan docs typeOf AggregateTask {
       help = """Write the command reference and the installer, then build the site from them
 
-The installer names the wheel in dist/, so in a checkout `build wheel` comes first, and on a release's tag `build image`, too."""
+The installer names the wheel in dist/, so in a checkout `build wheel` comes first."""
       depends_on = reference, acceptance, build.installer, site
     }
     // The Homebrew formula (si#537), rendered by the kernel from the wheel in `dist` (si#536). Its URL and
@@ -537,6 +537,14 @@ The model is src/firn/architecture. Its image is private: without access to it t
     // on the push, not on release day; on the tag it runs in the `artifacts` job with the wheel it tests.
     // `python: ["3.14"]` (si#1119): the wheel also installs on the interpreter the Homebrew formula uses, in a job of
     // its own, so `dist` crosses from the job `ci` to that one: the hand-off of a derived workflow, on every push.
+    // The one-line installer on the machine this runs on (si#1458), from the wheel in `dist`: the line of the website, and then
+    // the new product's launcher. The containers of test_installer_e2e.py hold everything else about it.
+    run installer typeOf Task {
+      command = installer-check
+      input wheel typeOf Binding {
+        artifact = dist
+      }
+    }
     run wheel typeOf Task {
       command = test_wheel
       input wheel typeOf Binding {
@@ -1217,6 +1225,15 @@ Run it logged in to gh as the owner of the repositories. The table is written to
       param = "powershell"
     }
     help = "Write the website's one-line installer for the wheel in dist/"
+    unattended = true
+  }
+  commands installer-check typeOf ProductCommand {
+    body = "orchestrator.installer:check"
+    input wheel typeOf Port {
+      accepts = Directory
+      param = "wheel"
+    }
+    help = "Install simplon with the website's one line on this machine, from the wheel in dist/, and run the new product's launcher"
     unattended = true
   }
   commands install-lock typeOf ProductCommand {

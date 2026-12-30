@@ -271,6 +271,10 @@ checkout and the artifacts its commands take, and nothing more.
 digest in them are the released ones. They and the
 pages are one upload, after PyPI has the wheel; a release that is not the newest moves neither.
 
+Before `build docs` writes them, it asks PyPI for the wheel's checksum and ghcr.io for the digest of the tag, and another
+one stops the site: a second whole run of a release builds other files, and PyPI keeps the first wheel, while `release image` moves the tag to the
+new image. So a release that broke off is finished with "Re-run failed jobs".
+
 A dry run therefore carries the placeholder URL `https://pypi.invalid/dry-run/<wheel>` in the formula, and
 the test is `brew audit --strict` and `brew style` only. Nothing goes to PyPI or the tap. The build (for the
 install closure) and the test both run in a pinned brew image; on a fresh runner the build is the step that

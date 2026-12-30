@@ -461,6 +461,10 @@ jobs:
       - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
           == 'success' && steps.prepare_disk.outcome == 'success' && steps.leaf_build_wheel.outcome == 'success'
           }}
+        run: exec ./simplon.sh test installer
+      - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
+          == 'success' && steps.prepare_disk.outcome == 'success' && steps.leaf_build_wheel.outcome == 'success'
+          }}
         run: exec ./simplon.sh test wheel
       - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
           == 'success' && steps.prepare_disk.outcome == 'success' }}

@@ -15,7 +15,7 @@ In the git repository of the product, which may be empty:
 {{< install >}}
 
 The line sets up the repository as `simplon init` does and ends with the command to type next. It needs git, and Python
-3.11 or newer or docker. It asks nothing, needs no administrator and changes nothing outside the repository. What is missing on
+3.11 or newer or docker. It asks nothing, needs no administrator and changes nothing outside the repository, except that on a machine without Python simplon's image stays in docker. What is missing on
 the machine it names, with the way to get it, and installs none of it. A repository that is a simplon product already is left as it is.
 
 **A name, or another option of `simplon init`**, goes at the end:
@@ -57,8 +57,13 @@ A script that arrived only in part does nothing.
 **The launcher of the new product** installs simplon by version at first. `./myctl.sh support launchers` writes the
 [lock](../what-init-wrote/#the-python-packages-by-checksum), and from then on it, too, goes by checksum. Commit it with the rest.
 
+**Tested** so far on Linux: Debian and Alpine, with Python and with docker, and PowerShell 7. macOS, Windows and Windows PowerShell 5.1 are not tested yet.
+
 **Behind a proxy** it goes the way pip and docker go: `HTTPS_PROXY`, `PIP_INDEX_URL`, and docker's own settings.
 `DELIVERY_ROUTE=container` or `DELIVERY_ROUTE=venv` in front chooses between docker and Python, as it does for the launcher.
+
+**An old Windows** whose PowerShell offers only TLS 1.0 cannot load the line. Type
+`[Net.ServicePointManager]::SecurityProtocol = 'Tls12'` first.
 
 **During a release** the line installs the version before until the website is new. For some minutes after that, docker may not
 find the new image yet; the script then says so, writes nothing, and works a little later.

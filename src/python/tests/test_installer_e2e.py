@@ -38,7 +38,8 @@ MACHINES = {
     "debian-nothing": f"FROM debian:13-slim\n{APT} >/dev/null\n",
     "alpine-python": "FROM alpine:3.22\nRUN apk add -q git curl bash python3\n",
     "alpine-docker": "FROM docker:29-cli\nRUN apk add -q git curl bash\n",
-    "powershell": f"FROM mcr.microsoft.com/powershell:7.5-debian-12\n{APT} python3-venv >/dev/null\n",
+    "powershell": f"FROM mcr.microsoft.com/powershell:7.5-debian-12\n{APT} python3-venv >/dev/null\n"
+                  "COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker\n",
 }
 
 
@@ -139,7 +140,7 @@ def on(images, served):
             ["docker", "run", "--rm", "--init", "--network", "host", "-e", f"PIP_INDEX_URL={served.url}simple/",
              "-e", "PIP_EXTRA_INDEX_URL=https://pypi.org/simple/", "-e", f"LINE=curl -fsSL {served.url}{script}",
              "-e", f"URL={served.url}", "-e", "LANG=C.UTF-8", *docker, images(machine), *shell, command],
-            capture_output=True, text=True, timeout=600)
+            capture_output=True, text=True, errors="replace", timeout=600)
     return run
 
 
@@ -159,16 +160,88 @@ def test_with_python_alone_the_line_sets_up_a_product_whose_launcher_runs(on, ma
     assert "Usage: ./myctl.sh [OPTIONS] COMMAND" in done.stdout
 
 
-def test_with_docker_alone_the_line_sets_up_a_product_whose_launcher_runs(on, served, tmp_path):
-    # arrange: the daemon is this machine's, so the repository has to stand at one path here and there
-    served.kernel()
-    repo = tmp_path / "my wörk"
+def _on_the_daemons_machine(tmp_path: Path, name: str) -> tuple[Path, list[str]]:
+    repo = tmp_path / name
     repo.mkdir()
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     socket = os.stat("/var/run/docker.sock").st_gid
-    here = ["-v", "/var/run/docker.sock:/var/run/docker.sock", "-v", f"{tmp_path}:{tmp_path}", "-w", str(repo),
-            "--user", f"{os.getuid()}:{os.getgid()}", "--group-add", str(socket), "-e", "HOME=/tmp",
-            "-e", "DELIVERY_DIST_CACHE=off", "-e", f"DELIVERY_DIR_CACHE={tmp_path}/caches"]
+    return repo, ["-v", "/var/run/docker.sock:/var/run/docker.sock", "-v", f"{tmp_path}:{tmp_path}", "-w", str(repo),
+                  "--user", f"{os.getuid()}:{os.getgid()}", "--group-add", str(socket), "-e", "HOME=/tmp",
+                  "-e", "DELIVERY_DIST_CACHE=off", "-e", f"DELIVERY_DIR_CACHE={tmp_path}/caches"]
+
+
+def test_a_colon_and_a_comma_in_the_path_are_no_words_to_docker(on, served, tmp_path):
+    served.kernel()
+    repo, here = _on_the_daemons_machine(tmp_path, "a: b,c")
+    done = on("alpine-docker", "$LINE | sh -s -- myctl --dir .", *here)
+    assert done.returncode == 0, done.stderr
+    assert (repo / "myctl.sh").is_file()
+
+
+@pytest.mark.parametrize("machine, line", [
+    ("alpine-docker", "$LINE | sh -s -- myctl --dir ."),
+    ("powershell", "$env:DELIVERY_ROUTE = 'container'; & ([scriptblock]::Create((irm $env:URL/install.ps1))) myctl --dir ."),
+])
+@pytest.mark.parametrize("there", [True, False])
+def test_a_docker_that_does_not_see_this_folder_is_no_success(on, served, tmp_path, machine, line, there):
+    # arrange: the repository is in the container only, as in one with the socket of a docker elsewhere
+    served.kernel()
+    path = tmp_path / "elsewhere"
+    if there:
+        path.mkdir()
+
+    # act
+    done = on(machine, f"mkdir -p {path}; cd {path}; git init -q .; {line}", "-v", "/var/run/docker.sock:/var/run/docker.sock")
+
+    # assert
+    said = done.stdout + done.stderr
+    assert done.returncode == 1, said
+    assert ("myctl.sh is not here" if there else "does not share this folder") in said
+    assert path.exists() is there, "and docker made no folder of that name"
+
+
+def test_powershell_on_a_console_of_another_code_page_takes_the_very_folder(on, served, tmp_path):
+    # arrange
+    served.kernel()
+    repo, here = _on_the_daemons_machine(tmp_path, "my wörk")
+
+    # act
+    done = on("powershell", "[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(28591); $env:DELIVERY_ROUTE = 'container'; "
+              "& ([scriptblock]::Create((irm $env:URL/install.ps1))) myctl --dir .; \"page: $([Console]::OutputEncoding.CodePage)\"", *here)
+
+    # assert
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (repo / "myctl.sh").is_file() and [each.name for each in tmp_path.iterdir()] == ["my wörk"]
+    assert "page: 28591" in done.stdout
+
+
+@pytest.mark.parametrize("machine", ["debian-python", "alpine-python"])
+def test_the_settings_a_person_has_for_pip_send_nothing_elsewhere(on, machine):
+    # act: each one by itself, in a repository of its own
+    each = "mkdir /r$n; cd /r$n; git init -q; $LINE | env PIP_$set sh -s -- myctl --dir . >/dev/null && test -f myctl.sh && echo ok $set"
+    done = on(machine, f"n=0; for set in TARGET=/t PREFIX=/t ROOT=/t USER=1; do n=$((n+1)); {each}; done; ls -d /t /root/.local; ls -A /tmp")
+
+    # assert
+    assert done.stdout == "ok TARGET=/t\nok PREFIX=/t\nok ROOT=/t\nok USER=1\n", done.stdout + done.stderr
+
+
+def test_the_settings_a_person_has_for_pip_send_nothing_elsewhere_in_powershell_either(on):
+    done = on("powershell", "mkdir /r | Out-Null; cd /r; git init -q; $env:PIP_TARGET = '/t'; "
+              "& ([scriptblock]::Create((irm $env:URL/install.ps1))) myctl --dir .; \"there: $(Test-Path myctl.sh) $(Test-Path /t)\"")
+    assert "there: True False\n" in done.stdout, done.stdout + done.stderr
+
+
+def test_a_temporary_folder_that_runs_no_program_is_said_with_what_helps(on):
+    done = on("debian-python", f'{NEW} && $LINE | sh; echo "rc=$?"; ls -A; ls -A /tmp; export TMPDIR="$HOME"; $LINE | sh; echo "rc=$?"',
+              "--tmpfs", "/tmp:noexec")
+    assert done.stdout.startswith("rc=1\n.git\n") and done.stdout.endswith("rc=0\n"), done.stdout + done.stderr
+    assert 'export TMPDIR="$HOME"' in done.stderr
+
+
+def test_with_docker_alone_the_line_sets_up_a_product_whose_launcher_runs(on, served, tmp_path):
+    # arrange: the daemon is this machine's, so the repository has to stand at one path here and there
+    served.kernel()
+    repo, here = _on_the_daemons_machine(tmp_path, "my wörk")
 
     # act
     outside = on("alpine-docker", "$LINE | sh -s -- myctl --dir /elsewhere", *here)
@@ -239,14 +312,14 @@ def test_a_file_in_the_way_stops_it_and_stays(on):
     done = on("alpine-python", f'{NEW} && echo mine > myctl.yaml && $LINE | sh; echo "rc=$?"; ls -A; cat myctl.yaml')
 
     assert done.stdout == "rc=1\n.git\nmyctl.yaml\nmine\n"
-    assert "nothing was written" in done.stderr and "myctl.yaml" in done.stderr
+    assert "refusing to overwrite, nothing was written" in done.stderr and "myctl.yaml" in done.stderr
 
 
-@pytest.mark.parametrize("signal, rc", [("INT", 130), ("TERM", 143)])
+@pytest.mark.parametrize("signal, rc", [("INT", 130), ("TERM", 143), ("HUP", 129)])
 def test_a_run_that_is_stopped_leaves_nothing(on, signal, rc):
-    # act: as the terminal does it, to the whole process group of the script
+    # act: as the terminal does it, to the whole process group of the script, while pip has folders of its own
     done = on("debian-python", f"{NEW} && $LINE > /install.sh && exec bash -c '"
-              "set -m; sh /install.sh & p=$!; until ls /tmp/*/venv/bin/python >/dev/null 2>&1; do sleep 0.05; done; "
+              "set -m; sh /install.sh & p=$!; until ls -d /tmp/pip-[a-z]* /tmp/*/pip-[a-z]* 2>/dev/null | grep -q .; do sleep 0.05; done; "
               f"kill -{signal} -$p; wait $p; echo rc=$?; ls -A; ls -A /tmp'")
 
     assert done.stdout == f"rc={rc}\n.git\n", done.stderr

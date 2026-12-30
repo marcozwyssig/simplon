@@ -7,8 +7,9 @@
 # What follows `--` goes to `simplon init` as it is; `-s -- --help` lists its options.
 #
 # It looks for git, and for python3 or docker. With python3 it installs simplon into a temporary folder, which it
-# removes at the end, and runs `simplon init` from there. Without python3 it runs `simplon init` in simplon's docker image.
-# It asks nothing, needs no administrator, changes nothing outside the repository, and installs no git, Python or docker:
+# removes at the end, and runs `simplon init` from there. Without python3 it runs `simplon init` in simplon's docker image,
+# which stays in docker, because the launcher runs in it.
+# It asks nothing, needs no administrator, changes nothing else outside the repository, and installs no git, Python or docker:
 # it says what is missing.
 #
 # What is checked: with python3, simplon by the sha256 below, every package it needs by the sha256 simplon carries, and pip by
@@ -60,7 +61,12 @@ init_with_python() {
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    printf '#!/bin/sh\n' > "$tmp/try" && chmod +x "$tmp/try" && "$tmp/try" ||
+        fail "no program may run in the temporary folder. Nothing was written. Name another one, then run the same line again:" \
+            '  export TMPDIR="$HOME"'
+    export TMPDIR="$tmp"  # what Python and pip leave there goes with it
     python="$tmp/venv/bin/python"
+    here() { "$@" --no-user --target= --root=/ --prefix="$tmp/venv"; }  # whatever pip's settings on this machine say
 
     say "loading simplon $version into a temporary folder"
     if python3 -I -m ensurepip --version >/dev/null 2>&1; then
@@ -77,11 +83,11 @@ except OSError as error:
 if hashlib.sha256(data).hexdigest() != want:
     sys.exit(f"simplon: {url} has another checksum than {want}")
 open(to, "wb").write(data)' "$pip" "$pip_sha256" "$wheel" &&
-            "$python" -I "$wheel/pip" install -q --no-index --no-deps --no-cache-dir "$wheel"
+            here "$python" -I "$wheel/pip" install -q --no-index --no-deps --no-cache-dir "$wheel"
     fi || fail 'python3 could not make an environment with pip; its own words are above. Nothing was written.'
 
     printf 'simplon==%s --hash=sha256:%s\n' "$version" "$sha256" > "$tmp/simplon.txt"
-    install() { "$python" -I -m pip install -q --no-cache-dir --disable-pip-version-check --require-hashes "$@"; }
+    install() { here "$python" -I -m pip install -q --no-cache-dir --disable-pip-version-check --require-hashes "$@"; }
     install --no-deps --only-binary :all: -r "$tmp/simplon.txt" &&
         install -r "$tmp"/venv/lib/python*/site-packages/simplon/install.lock ||
         fail "simplon $version was not installed; pip's own words are above. Nothing was written." \
@@ -93,17 +99,33 @@ open(to, "wb").write(data)' "$pip" "$pip_sha256" "$wheel" &&
 
 init_with_docker() {
     say "$why_python, so simplon $version runs in docker"
+    if [ $# -eq 0 ] && [ -f "$top/.git" ]; then
+        fail 'this is a linked worktree or a submodule, and in docker git does not see the repository it belongs to.' \
+            'Nothing was written. Name the product, then it works:' "$example"
+    fi
     # The repository stands in the container where it stands here, so the paths simplon prints are the ones to type.
     # Nothing else can be written there. safe.directory: git asks who owns a tree, and Docker Desktop answers differently.
-    docker run --rm --init --network none --read-only --user "$(id -u):$(id -g)" -v "$top:$top" -w "$(pwd -P)" \
-        -e HOME=/nonexistent -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-        "$image" simplon init "--image-pin=$image" "$@"
-    case $? in
-        0) ;;
-        125) fail "docker could not run $image; its own words are above. Nothing was written." \
-            'If the image is not found, simplon is being released right now: run the same line again in some minutes.' ;;
-        *) fail "$stopped" "$example" ;;
+    case " $* " in
+        *' --launchers-only '*|*' --estate'*) ;;
+        *) set -- "--image-pin=$image" "$@" ;;
     esac
+    out=$(docker run --rm --init --network none --read-only --user "$(id -u):$(id -g)" \
+        --mount "type=bind,\"source=$top\",\"target=$top\"" -w "$(pwd -P)" \
+        -e HOME=/nonexistent -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+        "$image" simplon init "$@")
+    code=$?
+    [ -z "$out" ] || printf '%s\n' "$out"
+    if [ $code -eq 125 ]; then
+        say "docker could not run $image on $top; its own words are above. Nothing was written."
+        docker image inspect "$image" >/dev/null 2>&1 ||
+            fail 'If the image is not found, simplon is being released right now: run the same line again in some minutes.'
+        fail 'If the path is not found, docker runs on another machine or in a VM that does not share this folder.'
+    fi
+    [ $code -eq 0 ] || fail "$stopped" "$example"
+    launcher=$(printf '%s\n' "$out" | sed -n "s|^Scaffolded '\(.*\)' under \(.*\)$|\2/\1.sh|p")
+    [ -z "$launcher" ] || [ -f "$launcher" ] ||
+        fail "docker wrote the product into a folder of another machine: $launcher is not here." \
+            'Run the line on the machine docker runs on, or get Python 3.11 or newer here.'
     ! command -v python3 >/dev/null 2>&1 ||
         say 'The launcher would take the python3 here, so on this machine type this first:' '  export DELIVERY_ROUTE=container'
 }
@@ -112,14 +134,19 @@ simplon_install() {
     [ -z "${ZSH_VERSION:-}" ] || emulate sh  # `| zsh` works too
     command -v git >/dev/null 2>&1 || fail 'git is missing. Nothing was written. Install it, then run the same line again:' \
         '  https://git-scm.com/downloads, or your package manager: apt install git, apk add git, brew install git'
-    top=$(git rev-parse --show-toplevel 2>&1) || fail "$(pwd) is not in a git repository. Nothing was written." \
-        "  git says: $top" 'Go into the repository of the new product, or make one, then run the same line again:' \
-        '  git init myctl && cd myctl'
+    top=$(git rev-parse --show-toplevel 2>&1) || case "$top" in
+        *safe.directory*) fail "git does not use the repository at $(pwd), since it belongs to somebody else. Nothing was written." \
+            "$top" 'Work as its owner or, if you trust it, type what git says above. Then run the same line again.' ;;
+        *) fail "$(pwd) is not in a git repository. Nothing was written." \
+            "  git says: $top" 'Go into the repository of the new product, or make one, then run the same line again:' \
+            '  git init myctl && cd myctl' ;;
+    esac
     for launcher in "$top"/*.sh; do
         if [ $# -eq 0 ] && grep -q '^LAUNCH_PRODUCT=' "$launcher" 2>/dev/null; then
             fail "there is a simplon product here already: $launcher. Nothing was written." \
                 "To run it:             ./${launcher##*/} help" \
-                'To take a new simplon: change the version in its requirements.txt, then' \
+                'To take a new simplon: change the version in its requirements.txt, and in deploy/image/image.pin' \
+                "                       if it has one, then" \
                 "                       ./${launcher##*/} support launchers"
         fi
     done

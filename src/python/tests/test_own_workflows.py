@@ -280,7 +280,7 @@ def test_the_derived_pipeline_over_this_manifest_is_the_unattended_build_and_tes
         "build wheel", "build reference", "build acceptance", "build image", "build installer", "build install-lock", "build site",
         "build homebrew-formula", "build model", "build architecture", "build architecture-decorate", "build m2-library", "build maven-pack", "test suite", "test typecheck-python",
         "test release-notes",
-        "test report", "test model-verify", "test architecture", "test generated", "test image", "test wheel", "test maven-m2", "test homebrew-formula",
+        "test report", "test model-verify", "test architecture", "test generated", "test image", "test installer", "test wheel", "test maven-m2", "test homebrew-formula",
         "test model", "test manifest-model"]
 
 

@@ -31,7 +31,7 @@ aliases:
 
 <div class="hx:mb-8 hx:w-full" style="max-width: 48rem">
 
-In the git repository of your product:
+In the git repository of your product (new? `git init myctl && cd myctl`):
 
 {{< install >}}
 
