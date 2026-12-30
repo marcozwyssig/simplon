@@ -136,7 +136,7 @@ commands:
 suites:
   reports: tests/reports
   runs:
-    - { name: system, suite: tests, results: clear, junit: system.xml }
+    - { name: system, level: system, suite: tests, results: clear, junit: system.xml }
 cd:
   deploy:
     tasks:
@@ -150,8 +150,8 @@ cd:
 ci:
   test:
     tasks:
-      unit: { command: ship, unattended: true }
-      system: { command: "test:suite", with: { name: system } }
+      unit: { command: ship, level: unit, type: functional, unattended: true }
+      system: { command: "test:suite", type: functional, with: { name: system } }
       report: { command: "test:report" }
       nightly:
         depends_on: [testlab-up, system, report, testlab-down]

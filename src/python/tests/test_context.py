@@ -17,7 +17,7 @@ commands:
 ci:
   test:
     tasks:
-      lint: { command: "lint" }
+      lint: { command: "lint", level: system, type: functional }
 """
 
 
@@ -95,7 +95,7 @@ def test_manifest_names_the_file_when_the_document_does_not_parse(tmp_path):
     assert "line 3, column 8" in str(caught.value)
 
 
-_GROUPS_MANIFEST = "product: sample\nwords: 2\ngroups:\n  test:\n    tasks:\n      lint: { command: lint }\n"
+_GROUPS_MANIFEST = "product: sample\nwords: 2\ngroups:\n  test:\n    tasks:\n      lint: { command: lint, level: system, type: functional }\n"
 
 
 def test_the_cut_message_names_the_launchers_real_paths(monkeypatch, tmp_path):

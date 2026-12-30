@@ -1076,7 +1076,7 @@ def test_a_hanging_firn_is_stopped_at_its_limit_and_leaves_no_container(tmp_path
 
 
 def test_every_firn_tasks_timeout_help_names_the_kernels_default():
-    """The help types the default, as test:unit's and test:image's do; this keeps it the constant's."""
+    """The help types the default, as test:suite's and test:image's do; this keeps it the constant's."""
     from simplon.manifest import catalogue
     tasks = catalogue.load().commands
 

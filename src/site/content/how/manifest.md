@@ -79,12 +79,19 @@ these is refused with the new name:
 | `docs:render` | `build:documents` | `ci: build:` |
 | `docs:workflows-census` | `support:workflows-census` | `support:` |
 
-And 0.101.0 gave the suites their own word, because a gate holds criteria and runs nothing (si#450):
+And 0.101.0 gave the suites their own word, because a gate holds criteria and runs nothing, and made one command of the two
+that run pytest (si#450):
 
 | until 0.100.0 | since 0.101.0 |
 |---|---|
 | `test:gate` | `test:suite` |
+| `test:unit` | `test:suite`, with `level: unit` and `type: functional` |
 | `suites: gates:` | `suites: runs:` |
+
+Since then every test says its [level and its type](../../with-what/test-levels/#level-and-type), and a manifest with one that
+does not is refused. The migration writes the level where the name of the test says it (`system`, `acceptance-ui`), and
+prints a list of what a person has to write. Until that is written every command is refused with the same list, also the
+ones the migration prints, so do it first.
 
 The `command:` of a suite, of a workflow step and `logs_command:` are the words a person types, and did not change.
 
@@ -94,10 +101,10 @@ line an old file could be read as another manifest. A firn model has no such lin
 
 **After a new pin, first run `./<product>.sh help`.** It installs the new version, refuses the manifest and prints the line to
 copy, `simplon manifest migrate`, for the venv and for the container. Run before that, the venv still holds the old simplon,
-which finds nothing to migrate and ends with 0. The migration rewrites a manifest in place. It loads none, so it also works on the one
+which finds nothing to migrate and ends with 0. The migration rewrites a manifest in place, and it works on one
 that is refused:
 
-- **YAML**: the words and names of these tables and the new line change, and nothing else: comments, order, quotes and line endings stay. An
+- **YAML**: the words and names of these tables, the new line and the levels change, and nothing else: comments, order, quotes and line endings stay. An
   older form (`groups:`, `images:`) is brought up in the same run.
 - **a firn model**: the words change in every file below `src/firn/delivery/`, and firn has to prove it first. The old model, read
   with the metamodel of the release it was written for, and the new one have to say the same, or nothing is written. So this needs docker, and the
@@ -247,12 +254,12 @@ The same body, placed twice, with different data:
 ci:
   test:
     tasks:
-      unit:   { command: "test:suite", with: { name: "unit" },   help: "Run the unit suite." }
-      system: { command: "test:suite", with: { name: "system" }, help: "Run the system suite." }
+      price:       { command: "test:suite", level: unit, type: functional, with: { name: "price" }, help: "The price rules." }
+      shop-system: { command: "test:suite", level: system, type: functional, with: { name: "lab" }, help: "The shop in the lab." }
 ```
 
 A pinned parameter is removed from the generated signature and supplied at call time, so it is absent
-from the command line entirely: `myctl test unit --name system` is not a command.
+from the command line entirely: `myctl test price --name lab` is not a command.
 
 A pinned value keeps the type YAML gave it, and nothing converts it on the way to the body. Where the
 body declares a parameter `str`, `bool`, `int` or `float`, a value of another type is refused when the
@@ -425,6 +432,7 @@ ci:
     tasks:
       image:
         command: "test:image"
+        level: system
         consumes: { image: kernel }
         produces: { test-result: kernel-checked }
         with: { argv: "simplon --help", expect: "usage: simplon" }
@@ -1162,7 +1170,7 @@ about every artifact a release publishes, so `release:maven` is placed with one 
 ci:
   test:
     tasks:
-      jars: { command: "test:maven", consumes: { maven: jar }, produces: { test-result: jar-check } }
+      jars: { command: "test:maven", level: component, consumes: { maven: jar }, produces: { test-result: jar-check } }
   release:
     tasks:
       maven: { command: "release:maven", consumes: { maven: jar, evidence: [jar-check] } }
@@ -1547,6 +1555,7 @@ LABEL com.example.app.revision=$REVISION com.example.app.tree=$SOURCE_TREE
 ```yaml
 provenance:
   command: "test:image-provenance"
+  level: system
   consumes: { image: app }
   with: { revision: com.example.app.revision, tree: com.example.app.tree }   # optional: source: <the label with the repository's address>
 ```
@@ -1962,6 +1971,7 @@ ci:
     tasks:
       native-macos-version:
         command: "test:host-file"
+        level: system
         with: { argv: "--version", expect: "firn {tag}", timeout: 60 }
         consumes: { file: firn-darwin-arm64 }
         produces: { test-result: firn-darwin-arm64-runs }
@@ -2000,6 +2010,7 @@ ci:
   ```yaml
   native-windows-gen-03:
     command: "test:host-file"
+    level: system
     consumes: { file: firn-windows-amd64 }
     with: { argv: "gen --project ../../../../../../tests/acceptance/03-hello-entity", timeout: 120,
             written: tests/acceptance/03-hello-entity/gen, expected: tests/acceptance/03-hello-entity/expected }
@@ -2056,6 +2067,7 @@ ci:
   ```yaml
   native-windows-gen-03:
     command: "test:host-file"
+    level: system
     consumes: { file: firn-windows-amd64 }
     with: { argv: "gen --project ../../../../../../tests/acceptance/03-hello-entity", timeout: 120,
             written: tests/acceptance/03-hello-entity/gen, expected: tests/acceptance/03-hello-entity/expected,
@@ -2084,6 +2096,8 @@ ci:
   ```yaml
   native-windows-acceptance:
     command: "test:host-gradle"
+    level: acceptance
+    type: functional
     advisory: true
     produces: { test-result: firn-windows-acceptance }
     with: { tool: gradle, target: acceptanceTest, args: [-PnativeStatic=false], toolchains: [graalvm-windows, gradle-dist],
@@ -2198,6 +2212,7 @@ ci:
     tasks:
       msi-windows:
         command: "test:host-msi"
+        level: system
         consumes: { file: firn-windows-amd64-msi }
         produces: { test-result: firn-windows-amd64-msi-check }
         with: { timeout: 300 }
@@ -2290,6 +2305,7 @@ ci:
     tasks:
       choco-windows:
         command: "test:choco"
+        level: system
         consumes: { nuget: firn-choco }
         produces: { test-result: firn-choco-check }
         with: { timeout: 600 }
@@ -2377,7 +2393,7 @@ ci:
       site: { command: "build:site", produces: { site: firn-site } }
   test:
     tasks:
-      site: { command: "test:directory", consumes: { directory: firn-site },
+      site: { command: "test:directory", level: component, consumes: { directory: firn-site },
               produces: { test-result: firn-site-checked } }
   release:
     tasks:
@@ -3198,7 +3214,7 @@ holds only [`gate:`](#gate-an-aggregate-that-runs-only-when-it-is-asked-for), wi
 ci:
   test:
     tasks:
-      lab: { command: "test:suite", ci: { skip: "needs a running lab; run by hand before a release" } }
+      shop-system: { command: "test:suite", level: system, type: functional, ci: { skip: "needs a running lab; run by hand before a release" } }
 ```
 
 **`cadence: tag` beside the skip runs the leaf on the tag alone** (si#1098). No ci file runs it, as for any
@@ -3218,6 +3234,7 @@ ci:
     tasks:
       builder-arm64:
         command: "test:image"
+        level: component
         ci: { skip: "native-image under QEMU, 9000 s: too slow for every push", cadence: tag }
         consumes: { image: firn-builder }
         produces: { test-result: firn-builder-check-arm64 }
@@ -3244,7 +3261,7 @@ before those two there.
 
 **A leaf whose command needs a parameter nothing binds is refused** (si#887). A derived step runs the
 command with nothing but its `ci: { params: }`, so a catalogue command that cannot run without a value
-(`test:unit`'s `paths` and `requirements`, `build:homebrew-formula`'s `source`, an artifact's `name` a
+(`build:homebrew-formula`'s `source`, an artifact's `name` a
 port would hand it) would be red in every run. When neither the command's `with:` (a `produces:` or
 `consumes:` binding counts, it is written there) nor `ci: { params: }` binds such a parameter, generating
 the workflow is refused, naming the command, the parameter and the two ways out: bind it for the derived
@@ -3580,15 +3597,15 @@ read at load, and a value of the wrong shape is refused with the form it should 
 ci:
   test:
     tasks:
-      compose:  { command: "test:suite", ci: { cadence: nightly } }
-      weekly:   { command: "test:suite", ci: { cadence: "17 3 * * 1" } }
-      cells:    { command: "test:suite", ci: { platforms: [linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64] } }
-      newest:   { command: "test:suite", ci: { python: ["3.14"] } }
-      routed:   { command: "test:suite", ci: { routes: [venv, container] } }
-      lab:      { command: "test:suite", ci: { timeout_minutes: 95 } }
-      foreign:  { command: "test:suite", ci: { emulates: [linux/arm64] } }
-      system:   { command: "test:suite", ci: { params: { name: system } } }
-      slow:     { command: "test:suite", ci: { env: { COCKPIT_TESTLAB_READY_MINUTES: "35" } } }
+      compose:  { command: "test:suite", level: system, type: functional, ci: { cadence: nightly } }
+      weekly:   { command: "test:suite", level: system, type: functional, ci: { cadence: "17 3 * * 1" } }
+      cells:    { command: "test:suite", level: system, type: functional, ci: { platforms: [linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64] } }
+      newest:   { command: "test:suite", level: system, type: functional, ci: { python: ["3.14"] } }
+      routed:   { command: "test:suite", level: system, type: functional, ci: { routes: [venv, container] } }
+      lab:      { command: "test:suite", level: system, type: functional, ci: { timeout_minutes: 95 } }
+      foreign:  { command: "test:suite", level: system, type: functional, ci: { emulates: [linux/arm64] } }
+      system:   { command: "test:suite", level: system, type: functional, ci: { params: { name: system } } }
+      slow:     { command: "test:suite", level: system, type: functional, ci: { env: { COCKPIT_TESTLAB_READY_MINUTES: "35" } } }
 ```
 
 `platforms:`, `python:` and `routes:` are the three matrix axes, one per leaf; each gives the leaf a job of
@@ -3835,13 +3852,13 @@ dispatch, never on a push or a pull request:
 ci:
   test:
     tasks:
-      unit:       { command: "test:suite", with: { name: "unit" } }
-      system:     { command: "test:suite", with: { name: "system" } }
-      acceptance: { command: "test:suite", with: { name: "acceptance" } }
-      report:     { command: "test:report" }
+      price:           { command: "test:suite", level: unit, type: functional }
+      shop-system:     { command: "test:suite", level: system, type: functional }
+      shop-acceptance: { command: "test:suite", level: acceptance, type: functional }
+      report:          { command: "test:report" }
       nightly:
         help: "The complete test: system and acceptance."
-        depends_on: [system, acceptance, report]
+        depends_on: [shop-system, shop-acceptance, report]
         ci:
           cadence: nightly
           timeout_minutes: 75
@@ -4361,7 +4378,7 @@ reader, and a report that quietly moved looks exactly like a report that does no
 **`<output>/logs/` is written by a run made of STEPS, not by every command.** Measured, because "on every
 run" and "on a step run" are two different promises: the run transcript is written by the step pipeline -
 the TUI and the headless runner - and by `test walk`; a step's own log is written when that step CRASHES,
-or when an operator saves it from the TUI's palette. A gate invoked straight from the CLI (`test unit`)
+or when an operator saves it from the TUI's palette. A gate invoked straight from the CLI (`test price`)
 runs the command body and no pipeline, so it writes neither, and a product that has only ever run gates
 correctly finds no `logs/` directory at all. Reported by a consumer who upgraded, looked for it, and did
 not find it.

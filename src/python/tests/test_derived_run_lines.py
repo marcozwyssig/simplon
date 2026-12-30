@@ -176,7 +176,7 @@ ci:
       build: { command: "build:image", produces: { image: app, archive: app-oci } }
   test:
     tasks:
-      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked },
+      image: { command: "test:image", level: system, consumes: { image: app }, produces: { test-result: app-checked },
                with: { argv: "app --help", expect: "usage" } }
   release:
     tasks:
@@ -205,7 +205,7 @@ ci:
       other: { command: ship }
   test:
     tasks:
-      unit: { command: ship }
+      unit: { command: ship, level: unit, type: functional }
 """
 """A group-default namesake: `build` beside a sibling, so the bare `build` token runs it."""
 
@@ -280,7 +280,7 @@ ci:
       other: { command: ship }
   test:
     tasks:
-      test: { command: ship, ci: { skip: "a reason" } }
+      test: { command: ship, level: system, type: functional, ci: { skip: "a reason" } }
 """
 """asbundle's shape, both kinds: a group-default namesake (`build`) and a collapsed group's member (`test`) left
 out of CI, so the file's "Left out" note names them."""

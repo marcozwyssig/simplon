@@ -985,7 +985,7 @@ def test_the_release_rule_refuses_exactly_the_products_that_release_untested():
     for product in PRODUCTS:
         migrated = with_the_words(realmanifests.text(product))
         try:
-            manifest.load(migrated.text, catalogue=catalogue.load(), manifest_path=f"{product}.yaml")
+            manifest.load(realmanifests.say_levels(migrated.text), catalogue=catalogue.load(), manifest_path=f"{product}.yaml")
         except ValueError as exc:
             if "no test produces a result about it" not in str(exc):
                 raise
@@ -1024,7 +1024,9 @@ def test_migrate_writes_the_file_and_says_what_moved(tmp_path, capsys):
     assert path.read_text() == IN_WORDS
     out = capsys.readouterr().out
     assert "groups: build -> ci: build" in out
-    assert f"demo.yaml: migrated to the current form ({len(migrate_mod.migrate_text(OLD).moved)} change(s))" in out
+    assert f"demo.yaml: migrated to the current form ({len(migrate_mod.migrate_text(OLD).moved)} change(s), 1 to check above)" in out
+    # si#450: which test lacks its level is the loader's to say, and it refuses this one for a task it does not know
+    assert "is not known, because the manifest is refused for another reason" in out
 
 
 def test_migrate_warns_about_each_comment_to_check_and_counts_them(tmp_path, capsys):
@@ -1041,7 +1043,7 @@ def test_migrate_warns_about_each_comment_to_check_and_counts_them(tmp_path, cap
     out = capsys.readouterr().out
     assert any("  !" in line and "line 3: a column-0 comment moved with groups: deploy into cd:" in line
                for line in out.splitlines())
-    assert "migrated to the current form (4 change(s), 1 to check above)" in out
+    assert "migrated to the current form (4 change(s), 2 to check above)" in out
 
 
 def test_migrate_on_a_current_manifest_is_rc_0_with_its_own_sentence(tmp_path, capsys):

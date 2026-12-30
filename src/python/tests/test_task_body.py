@@ -143,8 +143,8 @@ ci:
       pre: { command: pre }
   test:
     tasks:
-      gate-a: { command: gate-a }
-      gate-b: { command: "test:suite" }
+      gate-a: { command: gate-a, level: system, type: functional }
+      gate-b: { command: "test:suite", level: unit, type: functional, with: { paths: [t], requirements: r.txt } }
 """
 
 

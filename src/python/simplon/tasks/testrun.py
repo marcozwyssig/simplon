@@ -93,7 +93,7 @@ import shutil
 import signal
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import FrameType
@@ -101,11 +101,11 @@ from typing import Any, Callable
 
 import typer
 
-from simplon.manifest import context, launcherenv, layout, outputs, signatures
+from simplon.manifest import context, launcherenv, layout, outputs, signatures, testlevels
 from simplon.model import work
 from simplon.kernel import log, verdict
 from simplon.adapters import pyvenv
-from simplon.tasks import allure, runreport
+from simplon.tasks import allure, runreport, unittests
 from simplon.tasks import binary as compiled
 from simplon.kernel.awake import keep_awake
 from simplon.model.work import Task, resolve_ref
@@ -114,32 +114,6 @@ from simplon.kernel.verdict import GateVerdict, RunVerdict, Verdict
 
 # The manifest section this module owns.
 SECTION = "suites"
-
-#: The normed test LEVELS (si#283). A gate's `name:` is one of these, optionally followed by `-<suite>`:
-#: `unit`, `acceptance-ui`, `acceptance-dataplane`. The level says what a failure MEANS; the suffix says
-#: which runner produced it, which is a different question and the reason both exist.
-#:
-#: WHY A SET AT ALL. The kernel checked a gate's name against the product's own manifest and nothing
-#: else, so two products could spell one level differently and a third could put a way of REACHING the
-#: product where a level goes. `with-what/test-levels.md` taught `ui` as a level for months, because
-#: there was no list to check it against - the page's own defect, found by si#196.
-#:
-#: MEASURED BEFORE IT WAS WRITTEN, over all eight manifests this family can reach: `unit` three times,
-#: `system` three times, `acceptance-dataplane` and `acceptance-ui` once each - and `delivery`
-#: (agile-cockpit) and `artefact` (secure-windows-images) once each, which this set does not carry.
-#: `integration` is normed and used by nobody. Both of those facts are deliberate and both are published:
-#: a taxonomy that is only the union of what exists is a report, and a report cannot tell a product that
-#: `ui` is not a level.
-#:
-#: The same measurement dissolved the question the ticket asked about `component` and `boot`. They are
-#: not levels because they are not gates: netctl's manifest declares `system`, `acceptance-dataplane`
-#: and `acceptance-ui`, and the six prefixes the site quoted are its GRADLE SOURCE SETS. The one
-#: taxonomy the documentation had was a report about directory names.
-LEVELS = ("unit", "integration", "system", "acceptance")
-
-#: What separates a level from the suite of it that a product runs. One character, named because the
-#: rule depends on it: `acceptance-ui` is legal and `acceptanceui` is not.
-LEVEL_SUFFIX = "-"
 
 #: Where a run's outputs go when the manifest names no `reports:`. It was REQUIRED until every product
 #: had written the same line, which is the point at which a universal answer has been masquerading as a
@@ -293,6 +267,9 @@ class SuiteRun:
     precondition: str = ""
     preamble: str = ""
     announce: str = ""
+    #: si#450: as written here alone; what a task says for it is `testlevels.of`'s to add.
+    level: tuple[str, ...] = ()
+    type: tuple[str, ...] = ()
 
     @property
     def clears(self) -> bool:
@@ -347,16 +324,6 @@ def _str(body: Mapping, key: str, where: str, *, required: bool = False) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{where}: '{key}' must be a non-empty string")
     return value.strip()
-
-
-def level_of(name: str) -> str:
-    """The normed level a gate name claims, or `""` when it claims none.
-
-    `unit` -> unit. `acceptance-ui` -> acceptance. `delivery` -> "". The split is on the FIRST separator,
-    so a suffix may itself carry one (`acceptance-ui-firefox` is still acceptance).
-    """
-    head = name.split(LEVEL_SUFFIX, 1)[0]
-    return head if head in LEVELS else ""
 
 
 def _gate(body: object, where: str) -> SuiteRun:
@@ -424,7 +391,7 @@ def _gate(body: object, where: str) -> SuiteRun:
                 args=bool(body.get("args", False)),
                 precondition=_str(body, "precondition", where),
                 preamble=_str(body, "preamble", where),
-                announce=_str(body, "announce", where))
+                announce=_str(body, "announce", where), **testlevels.kind_of(body, where)._asdict())
 
 
 def declared(data: Mapping[str, object], source: str = "manifest") -> Suites:
@@ -1125,7 +1092,7 @@ def assess_gate(gate: SuiteRun, cfg: Suites, extra: list[str], *, filtered: bool
     verdict.clear_gate_record(reports, gate.name, filtered=filtered)
     # si#1368: the gate's results for the one report of the run; an exploratory run is quarantined and hands nothing in.
     results = Path(results_dir(cfg, filtered=filtered))
-    level = runreport.Entry(gate.name, level_of(gate.name), gate.name, ())
+    level = next(entry for entry in runreport.entries(context.current().manifest(), cfg) if entry.slug == gate.name)
     handin = None if filtered else runreport.begin(level, cfg=cfg, results=results, search=not gate.suite)
     try:
         gv = _stoppable(gate, cfg, extra, filtered=filtered, earlier=earlier)
@@ -1426,7 +1393,8 @@ def _warn_filtered(cfg: Suites) -> None:
 # shared by several commands cannot carry per-command help in its docstring, so `simplon.cli.assemble`
 # takes the help from each command's manifest `help:` instead; that is the product's own wording anyway.
 
-def gate(ctx: typer.Context, name: str = "", binary: str = "") -> int:
+def gate(ctx: typer.Context, name: str = "", binary: str = "", paths: Sequence[str] = (), requirements: str = "",
+         config: str = "", timeout: int = unittests.UNIT_TIMEOUT) -> int:
     """Run one declared test level against the running lab. Which suite that is, where its results go and
     whether it clears or appends to the shared allure results comes from the product manifest's `suites`
     section; trailing args reach pytest verbatim where the level declares `args: true`.
@@ -1456,7 +1424,12 @@ def gate(ctx: typer.Context, name: str = "", binary: str = "") -> int:
     platform in `BINARY_PLATFORM_ENV`. The suite reads them itself: the kernel does not know how a product's
     tests start a binary, and an environment variable is how this gate already speaks to its suite
     (`SETUP_MARKER_ENV`).
+
+    WITH `paths` it runs those directories instead (`simplon.tasks.unittests`, si#450): no `suites:`, no lab. The loader
+    refuses a task that mixes the two, and neither has an option for what only the other takes (`testlevels.left_out`).
     """
+    if paths or requirements:
+        return unittests.run(paths, requirements, config, timeout, ctx.args)
     if binary:
         ready = compiled.for_this_host(binary, GATE_COORDINATE, "binary")
         if ready is None:

@@ -42,9 +42,9 @@ ci:
       one: { command: "build:image", produces: { image: one, archive: one-oci } }
   test:
     tasks:
-      app: { command: "test:image", consumes: { image: app, source: lib }, produces: { test-result: app-check } }
-      bin-arm: { command: "test:file", consumes: { file: bin-arm }, produces: { test-result: bin-arm-check } }
-      one: { command: "test:image", consumes: { image: one }, produces: { test-result: one-check } }
+      app: { command: "test:image", level: system, consumes: { image: app, source: lib }, produces: { test-result: app-check } }
+      bin-arm: { command: "test:file", level: system, consumes: { file: bin-arm }, produces: { test-result: bin-arm-check } }
+      one: { command: "test:image", level: system, consumes: { image: one }, produces: { test-result: one-check } }
   release:
     tasks:
       check: { command: "release:check" }
@@ -170,7 +170,7 @@ def test_what_would_shape_nothing_or_cannot_be_built_is_refused(before, after, s
 
 
 def test_a_command_pinned_to_a_platform_runs_on_that_machine_alone():
-    text = DEMO.replace("      bin-arm: { command: \"test:file\"", "      app-arm: { command: \"test:image\", consumes: { image: app }, "
+    text = DEMO.replace("      bin-arm: { command: \"test:file\"", "      app-arm: { command: \"test:image\", level: system, consumes: { image: app }, "
                         "produces: { test-result: app-arm-check }, with: { platform: linux/arm64, argv: more } }\n"
                         "      bin-arm: { command: \"test:file\"").replace(
         "\n  bin-arm: {", "\n  app-arm-check: { kind: test-result, path: build/test/app-arm.json }\n  bin-arm: {").replace(
@@ -214,12 +214,12 @@ ci:
       bin-arm64: { command: "build:image-file", consumes: { image: app }, produces: { file: bin-arm64 }, with: { inside: /app, source: local }, ci: { skip: "the release" } }
   test:
     tasks:
-      runs-amd64: { command: "test:image", consumes: { image: app }, produces: { test-result: runs-amd64 }, with: { platform: linux/amd64 }, ci: { skip: "the release" } }
-      runs-arm64: { command: "test:image", consumes: { image: app }, produces: { test-result: runs-arm64 }, with: { platform: linux/arm64 }, ci: { skip: "the release" } }
-      probe-amd64: { command: probe, with: { platform: linux/amd64 }, ci: { skip: "the release" } }
-      probe-arm64: { command: probe, with: { platform: linux/arm64 }, ci: { skip: "the release" } }
-      bin-amd64: { command: "test:file", consumes: { file: bin-amd64 }, produces: { test-result: bin-amd64-check }, ci: { skip: "the release" } }
-      bin-arm64: { command: "test:file", consumes: { file: bin-arm64 }, produces: { test-result: bin-arm64-check }, ci: { skip: "the release" } }
+      runs-amd64: { command: "test:image", level: system, consumes: { image: app }, produces: { test-result: runs-amd64 }, with: { platform: linux/amd64 }, ci: { skip: "the release" } }
+      runs-arm64: { command: "test:image", level: system, consumes: { image: app }, produces: { test-result: runs-arm64 }, with: { platform: linux/arm64 }, ci: { skip: "the release" } }
+      probe-amd64: { command: probe, level: system, type: functional, with: { platform: linux/amd64 }, ci: { skip: "the release" } }
+      probe-arm64: { command: probe, level: system, type: functional, with: { platform: linux/arm64 }, ci: { skip: "the release" } }
+      bin-amd64: { command: "test:file", level: system, consumes: { file: bin-amd64 }, produces: { test-result: bin-amd64-check }, ci: { skip: "the release" } }
+      bin-arm64: { command: "test:file", level: system, consumes: { file: bin-arm64 }, produces: { test-result: bin-arm64-check }, ci: { skip: "the release" } }
   release:
     tasks:
       check: { command: "release:check" }
@@ -378,14 +378,14 @@ def test_a_command_that_makes_a_file_runs_once_though_its_platform_is_the_machin
 
 
 def test_a_products_own_task_for_the_machines_own_platform_runs_on_every_machine():
-    text = PLANNED.replace("probe-arm64: { command: probe, with: { platform: linux/arm64 }", "probe-arm64: { command: probe, with: { platform: native }")
+    text = PLANNED.replace("probe-arm64: { command: probe, level: system, type: functional, with: { platform: linux/arm64 }", "probe-arm64: { command: probe, level: system, type: functional, with: { platform: native }")
     jobs = _jobs(text)
     assert "test probe-arm64" in _commands(jobs[BEFORE]) and "test probe-arm64" in _commands(jobs["release"])
 
 
 def test_such_a_task_alone_makes_no_machine():
     text = DEMO.replace("\nartifacts:\n", "\ncommands:\n  probe: { impl: \"test_release_native_platforms:probe\", help: \"Ask.\", unattended: true }\nartifacts:\n", 1)
-    text = text.replace("  test:\n    tasks:\n", "  test:\n    tasks:\n      probe: { command: probe, with: { platform: native } }\n", 1)
+    text = text.replace("  test:\n    tasks:\n", "  test:\n    tasks:\n      probe: { command: probe, level: system, type: functional, with: { platform: native } }\n", 1)
     jobs = _jobs(text.replace("depends_on: [check, notes, tag]", "depends_on: [check, notes, test probe, tag]"))
     assert BEFORE not in jobs and "test probe" in _commands(jobs["release"])
 
@@ -505,7 +505,7 @@ def test_the_parts_are_joined_before_another_package_is_pushed():
 
 def test_the_parts_are_joined_before_a_command_of_the_products_own_that_says_nothing_about_publishing():
     """The kernel cannot know that it publishes, so the join waits for its inputs and for nothing else."""
-    text = PLANNED.replace("      probe-amd64:", "      own: { command: probe, ci: { skip: \"the release\" } }\n      probe-amd64:", 1).replace(
+    text = PLANNED.replace("      probe-amd64:", "      own: { command: probe, level: system, type: functional, ci: { skip: \"the release\" } }\n      probe-amd64:", 1).replace(
         "test runs-arm64, test probe-amd64,", "test runs-arm64, test own, test probe-amd64,", 1).replace(
         # Listed before the build, the draft would hold the join back to its inputs by itself.
         "notes, draft, build fixture", "notes, build fixture", 1).replace("attach, tag,", "draft, attach, tag,", 1)
@@ -555,9 +555,9 @@ def test_a_preparation_on_the_native_machine_pulls_a_private_image_logged_in():
 
 REPORTED = (PLANNED.replace("\nci:\n", """
 suites:
-  runs: [{ name: system, suite: tests/system, results: clear, junit: system.xml }]
+  runs: [{ name: system, level: system, type: functional, suite: tests/system, results: clear, junit: system.xml }]
 ci:
-""", 1).replace("      probe-arm64:", """      acceptance: { command: probe, with: { platform: linux/arm64 }, ci: { skip: "the release" } }
+""", 1).replace("      probe-arm64:", """      acceptance: { command: probe, level: acceptance, type: functional, with: { platform: linux/arm64 }, ci: { skip: "the release" } }
       report: { command: "test:report" }
       probe-arm64:""", 1).replace("attach, tag,", "test acceptance, test report, attach, tag,", 1))
 
@@ -567,17 +567,20 @@ def _elsewhere(text: str) -> object:
     return json.loads(said) if said else None
 
 
+#: The product's other tests on that machine.
+OTHERS = {f"test-{name}-arm64": {BEFORE: "green"} for name in ("runs", "probe", "bin")}
+
+
 def test_the_release_job_knows_which_job_ran_a_level_that_moved():
-    assert _elsewhere(REPORTED) == {"test-acceptance": {BEFORE: "green"}}
+    assert _elsewhere(REPORTED) == {"test-acceptance": {BEFORE: "green"}, **OTHERS}
 
 
 def test_a_level_on_every_machine_is_said_to_be_planned_here_too():
-    text = REPORTED.replace("acceptance: { command: probe, with: { platform: linux/arm64 }", "acceptance: { command: probe, with: { platform: native }")
-    assert _elsewhere(text) == {"test-acceptance": {"": "", BEFORE: "green"}}
+    text = REPORTED.replace("acceptance: { command: probe, level: acceptance, type: functional, with: { platform: linux/arm64 }", "acceptance: { command: probe, level: acceptance, type: functional, with: { platform: native }")
+    assert _elsewhere(text) == {"test-acceptance": {"": "", BEFORE: "green"}, **OTHERS}
 
 
 @pytest.mark.parametrize("text", [
-    REPORTED.replace("test acceptance, ", ""),                                            # no level moved
     REPORTED.replace("test report, ", ""),                                                # nothing reports
     REPORTED.replace("ci: { native: [linux/arm64] }", "ci: { timeout_minutes: 90 }")])    # no other job
 def test_nothing_is_said_where_there_is_nothing_to_say(text):

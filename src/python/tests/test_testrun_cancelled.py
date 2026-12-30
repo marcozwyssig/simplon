@@ -35,6 +35,7 @@ if mode == "accept":
 data = {"suites": {"reports": "reports", "runs": gates}}
 context._current = ProductContext("sample", root, root / "sample.yaml")
 ProductContext.manifest_data = lambda self: data
+ProductContext.manifest = lambda self: SimpleNamespace(tasks={})
 testrun.keep_awake = contextlib.nullcontext
 testrun.pyvenv.venv_python_pip = lambda d: (sys.executable, "pip")
 if mode == "accept":

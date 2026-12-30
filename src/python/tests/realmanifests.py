@@ -24,8 +24,9 @@ from pathlib import Path
 
 import yaml
 
-from simplon.manifest import yamlwords
+from simplon.manifest import catalogue, load, testlevels, yamlwords
 from simplon.model import work
+from simplon.tasks import migratelevels
 
 #: What si#1194 moved, old -> new, for rewriting the frozen fixtures below. The kernel carried the same table for its
 #: refusal until si#1220; the fixtures stay frozen on the old names, so the edit that moves them lives here.
@@ -105,7 +106,9 @@ def without_submodules(golden: dict, surface: dict) -> None:
 
 def moved_impl(impl: str) -> str:
     """The class a frozen golden names for `impl`: the old coordinate's, where si#1194 or si#1422 moved the coordinate."""
-    back = {work.class_ref(new): work.class_ref(old) for old, new in (MOVED | yamlwords.COORDINATES).items()}
+    back: dict[str, str] = {}
+    for old, new in (MOVED | yamlwords.COORDINATES).items():
+        back.setdefault(work.class_ref(new), work.class_ref(old))   # `test:unit` went into it too, and no golden has one
     return back.get(impl, impl)
 
 
@@ -142,10 +145,10 @@ ADDED_TEST_COMMAND = "release-evidence"
 
 def answer_release_rule(product: str, migrated: str) -> str:
     """The migrated manifest with rule 6 answered: one `test:image` command consuming the released image and
-    producing a `test-result` with a `path:`, bound as `evidence` on the release command. Text unchanged for a
-    product that releases nothing untested."""
+    producing a `test-result` with a `path:`, bound as `evidence` on the release command. A product that releases
+    nothing untested keeps its text up to the levels."""
     if product not in RELEASE_RULE_ANSWERS:
-        return migrated
+        return say_levels(migrated)
     leaf, image = RELEASE_RULE_ANSWERS[product]
     data = yaml.safe_load(migrated)
     result = f"{image}-checked"
@@ -155,4 +158,18 @@ def answer_release_rule(product: str, migrated: str) -> str:
                                     "produces": {"test-result": result}}
     data["artifacts"][result] = {"kind": "test-result", "path": f"build/test/{result}.json"}
     data["ci"]["release"]["tasks"][leaf]["consumes"]["evidence"] = [result]
-    return yaml.safe_dump(data, sort_keys=False)
+    return say_levels(yaml.safe_dump(data, sort_keys=False))
+
+
+def say_levels(migrated: str) -> str:
+    """The migrated manifest with the level and the type of each test that names none (si#450). They are the product's to
+    say, and which ones they are matters to no test over the frozen manifests."""
+    try:
+        load.load(migrated, catalogue=catalogue.load())
+    except testlevels.Untold as untold:
+        data = yaml.safe_load(migrated)
+        bodies = {(kind, name): body for kind, name, body in migratelevels._entries(data)}
+        for place in untold.places:
+            bodies[place.list, place.name].update({"level": "system", "type": "functional"})
+        return yaml.safe_dump(data, sort_keys=False)
+    return migrated

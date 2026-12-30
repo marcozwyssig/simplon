@@ -10,7 +10,8 @@ template Writer {
   // The conventions both read stand at `Keyed` in pipeline.firn. What follows none is named here: the areas, the
   // groups, an artifact's kind (its class), and the associations (a task, a kind, a plan, the artifacts of a port), each
   // written as a manifest spells it.
-  // How a property is written: the word both files dispatch on. A word of its own for each association.
+  // How a property is written: the word both files dispatch on. `level` and `type` (si#450) take one word or a list of them:
+  // one is written as itself, and several as a list. A list of one is an `entry` in the model. A word of its own for each association.
   function shape(p) {
     if p.typeOf().name == "Attribute" {
       if p.range.name == "IntegerLiteral" {
@@ -19,8 +20,11 @@ template Writer {
       if p.range.name == "BooleanLiteral" {
         |flag
       }
-      if p.range.name == "StringLiteral" or p.range.name == "TextLiteral" {
+      if (p.range.name == "StringLiteral" or p.range.name == "TextLiteral") and not ((p.name == "level" or p.name == "type") and p.subjectCardinality.name.endsWith("_N")) {
         |text<<if p.subjectCardinality.name.endsWith("_N")>>s<<end>>
+      }
+      if ((p.name == "level" or p.name == "type") and p.subjectCardinality.name.endsWith("_N")) {
+        |words
       }
     }
     if p.typeOf().name == "Composition" {
@@ -116,7 +120,18 @@ template Writer {
       }
       |}
     }
-    if p.typeOf().name == "Attribute" and p.subjectCardinality.name.endsWith("_N") {
+    if ((p.name == "level" or p.name == "type") and p.subjectCardinality.name.endsWith("_N")) {
+      |if x.${p.name}.count() == 1 {
+      |  |${p.name}: ${"${"}@quoted(x.${p.name}.first())}
+      |}
+      |if x.${p.name}.count() > 1 {
+      |  |${p.name}:
+      |  for v : x.${p.name} {
+      |    |  - ${"${"}@quoted(v)}
+      |  }
+      |}
+    }
+    if p.typeOf().name == "Attribute" and p.subjectCardinality.name.endsWith("_N") and not ((p.name == "level" or p.name == "type") and p.subjectCardinality.name.endsWith("_N")) {
       |if x.${p.name} {
       |  |${p.name}:
       |  for v : x.${p.name} {

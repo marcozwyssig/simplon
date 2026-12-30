@@ -65,7 +65,7 @@ ci:
       corelib: { command: "build:nuget-pack", produces: { nuget: corelib } }
   test:
     tasks:
-      corelib: { command: "test:nuget", consumes: { nuget: corelib }, produces: { test-result: corelib-check } }
+      corelib: { command: "test:nuget", level: component, consumes: { nuget: corelib }, produces: { test-result: corelib-check } }
   release:
     tasks:
       corelib: { command: "release:nuget", consumes: { nuget: corelib, evidence: [corelib-check] } }
@@ -250,7 +250,7 @@ ci:
       extension: { command: "build:vsix-pack", produces: { vsix: ext } }
   test:
     tasks:
-      vsix: { command: "test:vsix", consumes: { vsix: ext }, produces: { test-result: ext-check } }
+      vsix: { command: "test:vsix", level: system, consumes: { vsix: ext }, produces: { test-result: ext-check } }
   release:
     tasks:
       open-vsx: { command: "release:open-vsx", consumes: { vsix: ext, evidence: [ext-check] },

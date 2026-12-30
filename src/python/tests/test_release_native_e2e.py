@@ -69,7 +69,7 @@ ADDED = (
     ("  test:\n    tasks:\n", "      cross: { command: \"toolchain:run\", produces: { out: cross-arm64 }, ci: { skip: \"the release\" }, "
      "with: { image: \"busybox:1\", argv: [sh, -c, \"mkdir -p build/bin && cp /bin/busybox build/bin/made && "
      "printf '#!/bin/sh\\necho crossed on $(uname -m)\\n' > build/bin/cross-arm64 && chmod 0755 build/bin/cross-arm64\"] } }\n"
-     "  test:\n    tasks:\n      cross: { command: \"test:file\", consumes: { file: cross-arm64 }, "
+     "  test:\n    tasks:\n      cross: { command: \"test:file\", level: system, consumes: { file: cross-arm64 }, "
      "produces: { test-result: cross-check }, with: { expect: \"on aarch64\", timeout: 60 }, ci: { skip: \"the release\" } }\n"),
     ("consumes: { image: app }, produces: { test-result: runs-amd64 }",
      "consumes: { image: app, source: fixture }, produces: { test-result: runs-amd64 }"),

@@ -33,11 +33,11 @@ _THREE = """
 ci:
   build:
     tasks:
-      one: { command: ship, unattended: true }
+      one: { command: ship, level: system, type: functional, unattended: true }
   test:
     tasks:
-      two: { command: ship, unattended: true }
-      three: { command: ship, unattended: true }
+      two: { command: ship, level: system, type: functional, unattended: true }
+      three: { command: ship, level: system, type: functional, unattended: true }
 """
 
 _DECLARED = """
@@ -131,9 +131,9 @@ def test_cell_job_gets_sources(tmp_path, monkeypatch):
     ci:
       test:
         tasks:
-          one: { command: ship, unattended: true }
-          py: { command: ship, unattended: true, ci: { python: ["3.12", "3.13"] } }
-          plat: { command: ship, unattended: true, ci: { platforms: [linux-x64, windows-x64] } }
+          one: { command: ship, level: system, type: functional, unattended: true }
+          py: { command: ship, level: system, type: functional, unattended: true, ci: { python: ["3.12", "3.13"] } }
+          plat: { command: ship, level: system, type: functional, unattended: true, ci: { platforms: [linux-x64, windows-x64] } }
     """
     files = _generated(tmp_path, monkeypatch, cells, _SOURCES)
     doc, _ = files["ci.yml"]
@@ -155,9 +155,9 @@ def test_no_checkout_no_sources(tmp_path, monkeypatch):
     ci:
       test:
         tasks:
-          two: { command: ship, unattended: true }
-          three: { command: ship, unattended: true }
-          lab: { command: ship, unattended: true }
+          two: { command: ship, level: system, type: functional, unattended: true }
+          three: { command: ship, level: system, type: functional, unattended: true }
+          lab: { command: ship, level: system, type: functional, unattended: true }
           all: { depends_on: [lab], help: "All.", ci: { gate: { label: needs-lab } } }
     """
     files = _generated(tmp_path, monkeypatch, gated, _SOURCES, _DECLARED)

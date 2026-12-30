@@ -64,10 +64,11 @@ template BlockData {
     }
     |)
     |
-    |#: (test, the command that runs it, whether a person does), and (gate, a command that decides it).
-    |TESTS: tuple[tuple[str, str, bool], ...] = (
+    |#: (test, the command that runs it, whether a person does, its level, its type, whether it is static), and (gate, a
+    |#: command that decides it).
+    |TESTS: tuple[tuple[str, str, bool, str, str, bool], ...] = (
     for t : `simplon.arc42.TaskTest` {
-      |    ("${t.simpleName()}", "${t.task.owner().simpleName()} ${t.task.simpleName()}", <<if t.isManual.isTrue()>>True<<end>><<if not t.isManual.isTrue()>>False<<end>>),
+      |    ("${t.simpleName()}", "${t.task.owner().simpleName()} ${t.task.simpleName()}", <<if t.isManual.isTrue()>>True<<end>><<if not t.isManual.isTrue()>>False<<end>>, "${t.level.simpleName()}", "${t.type.simpleName()}", <<if t.isStatic.isTrue()>>True<<end>><<if not t.isStatic.isTrue()>>False<<end>>),
     }
     |)
     |GATES: tuple[tuple[str, str], ...] = (

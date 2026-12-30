@@ -55,9 +55,10 @@ ci:
             - SHOP_PASSWORD the password of the database
   test:
     tasks:
-      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-check } }
+      image: { command: "test:image", level: component, consumes: { image: app }, produces: { test-result: app-check } }
       library:
         command: "test:directory"
+        level: component
         consumes: { directory: shop-library }
         produces: { test-result: library-check }
   release:

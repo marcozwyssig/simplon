@@ -3051,7 +3051,7 @@ def _tested(product, commands):
         "artifacts:\n", f"ci:\n  test:\n    tasks:\n{commands}artifacts:\n", 1), encoding="utf-8")
 
 
-_ARM64_TEST = '      arm-check: { command: "test:image", consumes: { image: multi }, with: { platform: linux/arm64 } }\n'
+_ARM64_TEST = '      arm-check: { command: "test:image", level: system, consumes: { image: multi }, with: { platform: linux/arm64 } }\n'
 
 
 def test_an_image_a_test_runs_on_a_platform_this_host_cannot_run_is_refused_before_the_build(
@@ -3089,7 +3089,7 @@ def test_an_image_a_test_runs_on_a_platform_this_host_runs_is_built(monkeypatch,
 def test_a_test_without_platform_runs_every_declared_platform_so_it_declares_arm64_too(
         monkeypatch, _no_provenance, _multi, capsys):
     # arrange: `test:image` without `platform:` starts every declared platform (simplon's own `test image`)
-    _tested(_multi, '      all-check: { command: "test:image", consumes: { image: multi } }\n')
+    _tested(_multi, '      all-check: { command: "test:image", level: system, consumes: { image: multi } }\n')
     _fake(monkeypatch, verdict={_ARM64_PROBE: 1}, outputs={_ARM64_PROBE: _EXEC_FORMAT})
 
     # act
@@ -3103,7 +3103,7 @@ def test_a_test_without_platform_runs_every_declared_platform_so_it_declares_arm
 def test_the_daemons_own_platform_and_a_platform_not_built_here_are_not_probed(monkeypatch, _no_provenance,
                                                                                 _multi):
     # arrange: tests run both platforms; this build is narrowed to the native one
-    _tested(_multi, '      all-check: { command: "test:image", consumes: { image: multi } }\n')
+    _tested(_multi, '      all-check: { command: "test:image", level: system, consumes: { image: multi } }\n')
     fake = _fake(monkeypatch, verdict={_ARM64_PROBE: 1}, outputs={_ARM64_PROBE: _EXEC_FORMAT})
 
     # act
@@ -4492,7 +4492,7 @@ _SUITES = """
 suites:
   reports: tests/reports
   runs:
-    - { name: unit, command: unit-tests, results: clear, results_from: tests/allure-results }
+    - { name: unit, level: unit, type: functional, command: unit-tests, results: clear, results_from: tests/allure-results }
   report: { merge: [tests/allure-results, services/worker/coverage] }
 """
 

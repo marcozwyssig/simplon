@@ -30,7 +30,7 @@ ci:
       image: { command: "build:image", produces: { image: app } }
   test:
     tasks:
-      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
+      image: { command: "test:image", level: system, consumes: { image: app }, produces: { test-result: app-checked } }
 """
 
     # act / assert
@@ -60,7 +60,7 @@ ci:
       image: { command: "build:image", produces: { image: app } }
   test:
     tasks:
-      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
+      image: { command: "test:image", level: system, consumes: { image: app }, produces: { test-result: app-checked } }
   release:
     tasks:
       image: { command: "release:image", consumes: { image: app, evidence: [app-checked] } }
@@ -157,7 +157,7 @@ def test_a_release_leaving_out_one_result_is_refused_naming_it():
     # arrange: a second test on `app`, and the release consumes only the first result
     text = CHAIN.replace("artifacts:\n", "artifacts:\n  app-ran: { kind: test-result, path: build/test/ran.json }\n").replace(
         "  release:\n",
-        '      ran: { command: "test:image", consumes: { image: app }, produces: { test-result: app-ran } }\n  release:\n')
+        '      ran: { command: "test:image", level: system, consumes: { image: app }, produces: { test-result: app-ran } }\n  release:\n')
 
     # act / assert
     with pytest.raises(ValueError, match=r"without the test result\(s\) app-ran about it"):
@@ -174,7 +174,7 @@ ci:
       image: { command: "build:image", produces: { image: app } }
   test:
     tasks:
-      unit: { command: "toolchain:run", consumes: { source: src }, produces: { out: app-checked } }
+      unit: { command: "toolchain:run", level: unit, type: functional, consumes: { source: src }, produces: { out: app-checked } }
   release:
     tasks:
       image: { command: "release:image", consumes: { image: app, evidence: [app-checked] } }

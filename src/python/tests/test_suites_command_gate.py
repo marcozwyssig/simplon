@@ -77,9 +77,9 @@ ci:
       planned: {{ command: toolchain, with: {{ rc: 0, tag: "planned" }}, depends_on: ["compile"], help: "Plans, then runs." }}
   test:
     tasks:
-      unit:   {{ command: gate, with: {{ name: "unit" }}, help: "The gate itself." }}
-      accept: {{ command: accept, help: "Every gate, in order." }}
-      ctx:    {{ command: ctxbody, with: {{ rc: 0 }}, help: "A body whose first parameter is a context." }}
+      unit:   {{ command: gate, level: unit, type: functional, with: {{ name: "unit" }}, help: "The gate itself." }}
+      accept: {{ command: accept, level: system, type: functional, help: "Every gate, in order." }}
+      ctx:    {{ command: ctxbody, level: system, type: functional, with: {{ rc: 0 }}, help: "A body whose first parameter is a context." }}
 """
 
 
@@ -158,7 +158,7 @@ def test_a_gate_whose_build_command_failed_never_reports_the_test_command_as_pas
     gate = testrun.SuiteRun(name="unit", command="build unit", preamble="build compile", results="clear")
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert: the run learned nothing about the product, and says so
     assert gv.verdict is Verdict.SETUP_FAILED, f"a failed build reported {gv.verdict}: {gv.line}"
@@ -176,7 +176,7 @@ def test_the_setup_that_succeeded_lets_the_body_run_and_the_gate_reports_it(monk
     gate = testrun.SuiteRun(name="unit", command="build unit", preamble="build compile", results="clear")
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert: both ran, in that order, and the verdict is the body's
     assert _ran() == ["compile", "unit"], f"the gate ran {_ran()}"
@@ -192,7 +192,7 @@ def test_a_red_command_gate_names_the_command_and_claims_nothing_about_a_suite(m
     gate = testrun.SuiteRun(name="unit", command="build unit", results="clear")
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.FAILED and gv.rc == 1
@@ -209,7 +209,7 @@ def test_the_gate_runs_the_command_with_the_with_block_the_manifest_pinned(monke
     gate = testrun.SuiteRun(name="unit", command="build unit", preamble="build compile", results="clear")
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert: each call carries the values ITS command pinned, not the other's
     assert test_impls.CALLS == [("pinned_rc", "compile", 0), ("pinned_rc", "unit", 3)]
@@ -224,7 +224,7 @@ def test_a_command_gate_reaches_the_setup_marker_like_every_other_gate(monkeypat
     gate = testrun.SuiteRun(name="unit", command="build unit", results="clear")
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.SETUP_FAILED, f"the marker was ignored: {gv.line}"
@@ -244,7 +244,7 @@ def test_a_command_precondition_stops_the_gate_and_clears_nothing(monkeypatch, t
                         results="clear")
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.NOT_RUN and gv.rc == 1
@@ -263,7 +263,7 @@ def test_a_command_gate_may_own_the_results_dir_and_still_writes_nothing_into_it
     gate = testrun.SuiteRun(name="unit", command="build unit", results="clear")
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert: emptied, owned, and left empty
     assert gv.owned_results
@@ -282,7 +282,7 @@ def test_a_command_the_tree_does_not_hold_is_refused_by_name(monkeypatch, tmp_pa
 
     # act
     with pytest.raises(ValueError) as refused:
-        testrun.assess_gate(gate, _cfg(), [], filtered=False)
+        testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     said = str(refused.value)
@@ -301,7 +301,7 @@ def test_a_gate_that_cannot_start_does_not_clear_the_last_runs_archive(monkeypat
 
     # act
     with pytest.raises(ValueError):
-        testrun.assess_gate(gate, _cfg(), [], filtered=False)
+        testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert (_results_dir(tmp_path) / "from-the-last-run.json").exists()
@@ -316,7 +316,7 @@ def test_an_aggregate_cannot_back_a_gate(monkeypatch, tmp_path):
 
     # act
     with pytest.raises(ValueError) as refused:
-        testrun.assess_gate(gate, _cfg(), [], filtered=False)
+        testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert "plans other commands and runs no body of its own" in str(refused.value)
@@ -332,7 +332,7 @@ def test_a_leaf_that_plans_cannot_back_a_gate(monkeypatch, tmp_path):
 
     # act
     with pytest.raises(ValueError) as refused:
-        testrun.assess_gate(gate, _cfg(), [], filtered=False)
+        testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert "plans compile before its own command" in str(refused.value)
@@ -354,7 +354,7 @@ def test_a_gate_cannot_name_the_command_that_runs_the_gates(path, monkeypatch, t
 
     # act
     with pytest.raises(ValueError) as refused:
-        testrun.assess_gate(gate, _cfg(), [], filtered=False)
+        testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert: it names the recursion and the way out, not a parameter shape
     said = str(refused.value)
@@ -371,7 +371,7 @@ def test_a_body_that_takes_a_cli_context_is_run_and_told_which_command_it_is(mon
     gate = testrun.SuiteRun(name="unit", command="test ctx", results="clear")
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert: it ran, and what it was told about itself is true
     assert gv.verdict is Verdict.PASSED and gv.rc == 0
@@ -387,7 +387,7 @@ def test_a_parameter_the_command_does_not_pin_is_refused_pointing_at_with(monkey
 
     # act
     with pytest.raises(ValueError) as refused:
-        testrun.assess_gate(gate, _cfg(), [], filtered=False)
+        testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert: it names the parameter and where to put it
     said = str(refused.value)
@@ -476,7 +476,7 @@ def test_a_typer_declaration_standing_in_for_a_default_is_refused_rather_than_pa
 
     # act
     with pytest.raises(ValueError) as refused:
-        testrun.assess_gate(gate, _cfg(), [], filtered=False)
+        testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert: named, and the body never saw the sentinel
     assert "needs deep" in str(refused.value), str(refused.value)
@@ -493,7 +493,7 @@ def test_a_with_key_that_names_no_parameter_is_refused_the_way_the_cli_refuses_i
 
     # act
     with pytest.raises(ValueError) as refused:
-        testrun.assess_gate(gate, _cfg(), [], filtered=False)
+        testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert: the command, the key and what the body DOES take
     said = str(refused.value)
@@ -509,7 +509,7 @@ def test_a_with_value_whose_type_the_body_does_not_take_is_refused_before_it_run
 
     # act
     with pytest.raises(ValueError) as refused:
-        testrun.assess_gate(gate, _cfg(), [], filtered=False)
+        testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert: the command, the key, both types and the way out; and the body never ran
     said = str(refused.value)

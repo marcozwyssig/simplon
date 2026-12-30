@@ -363,7 +363,7 @@ commands:
 ci:
   test:
     tasks:
-      gate: { command: gate }
+      gate: { command: gate, level: system, type: functional }
 cd:
   deploy:
     tasks:

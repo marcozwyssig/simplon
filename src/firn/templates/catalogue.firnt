@@ -78,6 +78,12 @@ template Catalogue {
       if t.token {
         |    token: ${t.token}
       }
+      if t.level {
+        |    level: [<<for v : t.level sep ", ">>${v}<<end>>]
+      }
+      if t.type {
+        |    type: [<<for v : t.type sep ", ">>${v}<<end>>]
+      }
       if t.passthrough_args {
         |    passthrough_args: true
       }

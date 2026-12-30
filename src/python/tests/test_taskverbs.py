@@ -284,7 +284,7 @@ def test_catalogue_marks_a_namespace_reached_via_a_raw_impl_naming_a_kernel_modu
               noop: { command: "local-task", help: "Do nothing." }
           test:
             tasks:
-              report: { command: "report" }
+              report: { command: "report", level: system, type: functional }
         generate: [test]
     """), encoding="utf-8")
     monkeypatch.setattr(context, "_current", context.ProductContext(

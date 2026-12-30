@@ -31,7 +31,7 @@ ci:
       image: { command: "build:image", produces: { image: app } }
   test:
     tasks:
-      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
+      image: { command: "test:image", level: system, consumes: { image: app }, produces: { test-result: app-checked } }
   release:
     tasks:
       push-image: { command: "release:image", consumes: { image: app, evidence: [app-checked] } }
@@ -283,9 +283,9 @@ def test_simplons_own_ci_renders_byte_identical_and_hands_over_only_the_wheel():
 
     # assert
     assert rendered == (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    # the wheel's, the allure report's, and the test results of the jobs `ci` and `test-suite-python` for that report
-    # (si#1368): nothing is kept for a release to promote (si#789)
-    assert rendered.count("actions/upload-artifact@") == 4
+    # the wheel's, the allure report's, and the test results of the job `ci` and of the three jobs a Python version has, for that report
+    # (si#1368, si#450): nothing is kept for a release to promote (si#789)
+    assert rendered.count("actions/upload-artifact@") == 6
     assert rendered.count("actions/download-artifact@") == 2
 
 

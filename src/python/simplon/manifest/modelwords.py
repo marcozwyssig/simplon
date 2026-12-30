@@ -101,6 +101,11 @@ def code(model: str) -> str:
     return _TEXT.sub(lambda found: "\n" * found[0].count("\n"), model)
 
 
+def blanked(model: str) -> str:
+    """The text of a `.firn` file with blanks for its strings and comments, character for character."""
+    return _TEXT.sub(lambda found: re.sub(r"[^\n]", " ", found[0]), model)
+
+
 def first_old(model: Mapping[str, bytes]) -> str:
     """The first line of a model that is in the old words, as `file:line: text`, or "" when none is."""
     for path, content in model.items():

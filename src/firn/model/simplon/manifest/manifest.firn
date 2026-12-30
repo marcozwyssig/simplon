@@ -739,6 +739,17 @@ Suites typeOf firn.core.Class extends simplon.manifest.KernelSection {
 
 // One `suites: runs:` entry, a list element: a kind of test, the suite or command behind it and its report.
 SuiteRun typeOf firn.core.Class extends simplon.pipeline.ListEntry {
+  // si#450: what the test looks at (unit, component, integration, system, acceptance) and which quality it looks for
+  // (functional, or a characteristic of ISO/IEC 25010:2023), one or several. The words are held by the loader
+  // (`simplon.manifest.testlevels`), which refuses a test that has neither here nor on what it runs.
+  property level typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
+  property type typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..N
+  }
   property suite typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1

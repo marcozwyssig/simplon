@@ -247,7 +247,7 @@ PACKAGES = frozenset({"tasks"})
 INTERNAL = frozenset({
     "adapters.askagain", "adapters.brew", "adapters.carriernexus", "adapters.carrierproxy", "adapters.diskguard", "adapters.firnrelease", "adapters.gh", "adapters.github", "adapters.hostinstall", "adapters.library", "adapters.modelstart", "adapters.nexusapi", "adapters.nexusclient", "adapters.nodetool", "adapters.openvsx", "adapters.oras", "adapters.pins", "adapters.pypi", "adapters.repofile", "adapters.systempackages", "adapters.tempclean", "adapters.treearchive", "adapters.uvtool", "adapters.wholelimit", "cli.bootstrap", "cli.library", "cli.placeholder", "cli.product",
     "manifest.catalogue", "manifest.clitaxonomy", "manifest.deliverymodel", "manifest.handoffs", "manifest.launcherenv", "manifest.manifestmodel", "manifest.merge", "manifest.modelfiles", "manifest.modelschema", "manifest.modelwords", "manifest.ports", "manifest.runners", "manifest.sources", "manifest.starter", "manifest.vsixregistry", "model.automerge", "model.layouttemplate", "model.workflowschema",
-    "manifest.signatures", "manifest.commandkeys", "manifest.yamlkeys", "manifest.yamllines", "manifest.yamlwords", "kernel.limits", "kernel.moved", "kernel.provenance", "kernel.runhost", "kernel.secrets", "kernel.steplog", "test_impls",
+    "manifest.signatures", "manifest.testlevels", "manifest.commandkeys", "manifest.yamlkeys", "manifest.yamllines", "manifest.yamlwords", "kernel.limits", "kernel.moved", "kernel.provenance", "kernel.runhost", "kernel.secrets", "kernel.steplog", "test_impls",
     "ui.clipboard",
 })
 

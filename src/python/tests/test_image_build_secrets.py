@@ -38,8 +38,8 @@ ci:
       many: { command: "build:image", produces: { image: many, archive: many-oci } }
   test:
     tasks:
-      app: { command: "test:image", consumes: { image: app }, produces: { test-result: seen } }
-      many: { command: "test:image", consumes: { image: many }, produces: { test-result: seen-many } }
+      app: { command: "test:image", level: system, consumes: { image: app }, produces: { test-result: seen } }
+      many: { command: "test:image", level: system, consumes: { image: many }, produces: { test-result: seen-many } }
   release:
     tasks:
       app: { command: "release:image", consumes: { image: app, evidence: [seen] } }

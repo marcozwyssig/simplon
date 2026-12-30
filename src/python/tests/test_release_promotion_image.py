@@ -52,6 +52,7 @@ ci:
     tasks:
       builder:
         command: "test:image"
+        level: system
         consumes: { image: firn-builder }
         produces: { test-result: firn-builder-check }
         with: { platform: linux/amd64, mount: "build/system/builder-product:/product", argv: "sh first-binary.sh" }
@@ -190,6 +191,7 @@ _ARM64_TAG = '        ci: { skip: "native-image under QEMU, 9000 s: too slow for
 
 _ARM64 = """      builder-arm64:
 %s        command: "test:image"
+        level: system
         consumes: { image: firn-builder, source: firn-builder-product }
         produces: { test-result: firn-builder-check-arm64 }
         with: { platform: linux/arm64, mount: "build/system/builder-product:/product", argv: "sh first-binary.sh one-binary", timeout: 9000 }
@@ -271,7 +273,7 @@ def test_a_ci_leaf_consuming_what_only_a_tag_leaf_produces_is_refused_naming_it(
     # arrange: a summary of the arm64 record, run in ci.yml
     text = _with_arm64(_declared(FIRN)).replace(
         "  release:\n    tasks:\n",
-        "      arm64-summary: { command: toolchain:run, consumes: { source: firn-builder-check-arm64 },\n"
+        "      arm64-summary: { command: toolchain:run, level: system, type: functional, consumes: { source: firn-builder-check-arm64 },\n"
         "                       with: { image: \"ghcr.io/marcozwyssig/firn-toolchain:25\", argv: [true] } }\n"
         "  release:\n    tasks:\n", 1)
 

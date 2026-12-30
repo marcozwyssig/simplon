@@ -254,7 +254,7 @@ commands:
 ci:
   test:
     tasks:
-      unit: { command: "other" }
+      unit: { command: "other", level: unit, type: functional }
   release:
     tasks:
       notes: { command: "notes", with: { name: "kernel-notes" }, params: { tag: { help: "the version to write" } } }
@@ -1237,9 +1237,9 @@ ci:
       diff: { command: "diff" }
   test:
     tasks:
-      all: { command: "all" }
-      unit: { command: "unit" }
-      internal: { command: "internal", hidden: true }
+      all: { command: "all", level: system, type: functional }
+      unit: { command: "unit", level: unit, type: functional }
+      internal: { command: "internal", level: system, type: functional, hidden: true }
   package:
     tasks:
       package: { command: "package" }
@@ -1522,8 +1522,8 @@ commands:
 ci:
   test:
     tasks:
-      system: { command: "system" }
-      acceptance: { command: "acceptance" }
+      system: { command: "system", level: system, type: functional }
+      acceptance: { command: "acceptance", level: acceptance, type: functional }
 """)
 
     # act
@@ -1572,7 +1572,7 @@ commands:
 ci:
   test:
     tasks:
-      all: { command: "all" }
+      all: { command: "all", level: system, type: functional }
   misc:
     tasks:
       test_all: { command: "test_all" }
@@ -1810,7 +1810,7 @@ commands:
 ci:
   test:
     tasks:
-      unit: { command: "unit" }
+      unit: { command: "unit", level: unit, type: functional }
 support:
   groups:
     git:
@@ -1841,7 +1841,7 @@ commands:
 ci:
   test:
     tasks:
-      unit: { command: "unit" }
+      unit: { command: "unit", level: unit, type: functional }
 support:
   groups:
     git:
@@ -1892,7 +1892,7 @@ commands:
 ci:
   test:
     tasks:
-      unit: { command: "unit" }
+      unit: { command: "unit", level: unit, type: functional }
 support:
   tasks:
     old: { command: "old" }
@@ -1930,7 +1930,7 @@ commands:
 ci:
   test:
     tasks:
-      unit: { command: "unit" }
+      unit: { command: "unit", level: unit, type: functional }
 support:
   tasks:
     doctor: { command: "doctor" }
@@ -2081,7 +2081,7 @@ commands:
 ci:
   test:
     tasks:
-      all: { command: "all" }
+      all: { command: "all", level: system, type: functional }
   misc:
     tasks:
       test_all: { command: "test_all" }

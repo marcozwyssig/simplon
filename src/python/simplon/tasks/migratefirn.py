@@ -17,13 +17,14 @@ which is gone or, worse, means the other thing now. They are guesses by name, an
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import itertools
 import json
 import os
 import re
 import tokenize
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Set
 from itertools import zip_longest
 from pathlib import Path
 
@@ -32,7 +33,7 @@ import yaml
 from simplon.adapters import modelstart
 from simplon.kernel import log, moved
 from simplon.manifest import context, modelfiles, modelwords, treeform, yamlkeys, yamlwords
-from simplon.tasks import migratewords
+from simplon.tasks import migratelevels, migratewords
 
 #: Directories that hold no source of the product: what is built, fetched, or a tool's own.
 _NOT_SOURCE = {"build", "dist", "node_modules", "target", "out"}
@@ -265,6 +266,47 @@ def _written(root: Path, changed: Mapping[str, bytes], before: Mapping[str, byte
     return ""
 
 
+def _with_levels(root: Path, name: str, manifest: str, model: dict[str, bytes], units: Set[str] = frozenset()) -> tuple[str, dict[str, bytes]]:
+    """The model in the current words, which gives `manifest`, with the levels its tasks' names say (si#450), and the
+    manifest of that. Both as they were where firn does not say the same with them. What is left to a person is said."""
+    said, unknown = migratelevels.wanted(manifest, units)
+    if unknown:
+        log.warn(unknown)
+        return manifest, model
+    if said and (new := migratelevels.in_model(model, said)) != model:
+        with contextlib.suppress(modelstart.ModelWrong, context.ManifestUnreadable, RuntimeError):
+            after = modelstart.rendered(name, root, modelfiles.kernel_files(), new)
+            if migratelevels.proved(said, manifest, after):
+                manifest, model = after, new
+    moved, by_hand = migratelevels.told(said, manifest)
+    for line in moved:
+        log.info(line)
+    for line in by_hand:
+        log.warn(line)
+    return manifest, model
+
+
+def _levels_alone(root: Path, name: str, model: dict[str, bytes]) -> int:
+    """`migrate` for a model that is in the current words: its levels, and the product's CLI module."""
+    where = f"{modelfiles.PROJECT_DIR}/"
+    try:
+        manifest = modelstart.rendered(name, root, modelfiles.kernel_files(), model)
+    except (modelstart.ModelWrong, context.ManifestUnreadable, RuntimeError) as unread:
+        log.error(f"{where}: the model is already in the current words, and it gives no manifest, so nothing else of it is "
+                  f"checked or changed: {str(unread).removeprefix('simplon: ')}")
+        return 1
+    after, new = _with_levels(root, name, manifest, model)
+    changed = {path: content for path, content in new.items() if content != model[path]}
+    if failed := _written(root, changed, model):
+        log.error(f"{where}: not migrated - {failed}")
+        return 1
+    if changed:
+        log.ok(f"{where}: the levels are written ({len(changed)} file(s))")
+    else:
+        log.ok(f"{where}: the model is already in the current words - nothing to migrate")
+    return renew_modules(root, yaml.load(after, Loader=yamlkeys.UniqueKeyLoader))
+
+
 def migrate(root: Path) -> int:
     """Rewrite the delivery model below `root`. rc 0 when it is rewritten and when there was nothing to rewrite, each
     with its own sentence; rc 1, with nothing written, when the proof could not be made."""
@@ -278,16 +320,7 @@ def migrate(root: Path) -> int:
         return 1
     changed = {path: content for path, content in new.items() if content != model[path]}
     if not changed:
-        log.ok(f"{where}: the model is already in the current words - nothing to migrate")
-        if not _outdated_modules(root):
-            return 0
-        try:
-            return renew_modules(root, yaml.load(modelstart.rendered(name, root, modelfiles.kernel_files(), model),
-                                                 Loader=yamlkeys.UniqueKeyLoader))
-        except (modelstart.ModelWrong, context.ManifestUnreadable, RuntimeError) as unread:
-            log.error(f"the product's CLI module imports commands under their old names, and it is not changed, because the "
-                      f"model gives no manifest: {str(unread).removeprefix('simplon: ')}")
-            return 1
+        return _levels_alone(root, name, model)
     try:
         try:
             before = modelstart.rendered(name, root, modelwords.kernel_before(model), model)
@@ -316,8 +349,11 @@ def migrate(root: Path) -> int:
                   f"{_first_difference(_said(want), _said(after))}")
         return 1
     for path, content in changed.items():
+        # before the levels, which are lines of their own
         pairs = zip(model[path].decode("utf-8").split("\n"), content.decode("utf-8").split("\n"))
         log.info(f"{path}: the words on {sum(old != now for old, now in pairs)} line(s)")
+    after, new = _with_levels(root, name, after, new, migratelevels.unit_tests(before))
+    changed = {path: content for path, content in new.items() if content != model[path]}
     data = yaml.load(after, Loader=yamlkeys.UniqueKeyLoader)
     misplaced = treeform.misplaced(data)
     for said in misplaced.values():

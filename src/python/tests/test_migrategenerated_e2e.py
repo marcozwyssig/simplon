@@ -36,6 +36,7 @@ ci:
   test:
     tasks:
       system: { command: "test:suite", with: { name: system } }
+      price: { command: "test:suite", with: { paths: [tests], requirements: tests/r.txt } }
 suites:
   runs:
     - { name: system, suite: tests, results: clear }
@@ -74,20 +75,42 @@ def _later(one: str, other: str) -> bool:
     return [int(part) for part in one.split(".")] > [int(part) for part in other.split(".")]
 
 
+#: What a person writes after the migration, for what no name says (si#450).
+BY_HAND = {"level: system": "level: system, type: functional", 'level = "system"': 'level = "system"\n      type = "functional"'}
+
+
+def _described(text: str) -> str:
+    """The product as it is once the migration and the person are done: what the generator is asked with."""
+    return text.replace("with: { name: system }", "level: system, type: functional, with: { name: system }").replace(
+        "with: { paths:", "level: unit, type: functional, with: { paths:")
+
+
 def _old(module: str, release: str) -> str:
     """The generated module as `release` wrote it: its template is the same, the classes that moved since are not."""
     for old, gone in moved.GONE.items():
         if old.startswith("tasks.") and _later(gone.removed_in, release):
             assert gone.home in module, "the product places each of them"
-            module = module.replace(gone.home, f"simplon.{old}")
-            for before, after in gone.names.items():
-                module = module.replace(f".{after}(", f".{before}(")
+            lines = module.split("\n")
+            for n, line in enumerate(lines):
+                # two of them are one command now: the call with directories was `test:unit`
+                if old in ("tasks.test_gate", "tasks.test_unit") and ".TestSuite(" in line \
+                        and ("paths=" in line) != (old == "tasks.test_unit"):
+                    continue
+                if line.startswith("import ") and gone.home in line:
+                    lines[n] = "\n".join(dict.fromkeys(f"import simplon.{each}" for each, other in moved.GONE.items()
+                                                      if other.home == gone.home and _later(other.removed_in, release)))
+                    continue
+                line = line.replace(gone.home, f"simplon.{old}")
+                for before, after in gone.names.items():
+                    line = line.replace(f".{after}(", f".{before}(")
+                lines[n] = line
+            module = "\n".join(lines)
     return module
 
 
 def _product(root: Path, text: str, *, firn: bool = False, release: str = "0.99.0") -> None:
     source = "demo.firn" if firn else "demo.yaml"
-    mf = manifest.load(text, catalogue=catalogue.load())
+    mf = manifest.load(_described(text), catalogue=catalogue.load())
     package = root / "democli"
     package.mkdir()
     (package / "__init__.py").write_text("", encoding="utf-8")
@@ -99,6 +122,8 @@ def _product(root: Path, text: str, *, firn: bool = False, release: str = "0.99.
     launcher.chmod(0o755)
     if firn:
         model = _export(text).text.replace("    runs system {", "    gates system {")
+        before, _, price = model.partition("run price ")
+        model = before + "run price " + price.replace("simplon.catalogue.test_suite", "simplon.catalogue.test_unit", 1)
         for old, new in modelwords.NAMES.items():
             if release == "0.99.0" or old == "test_gate":
                 model = model.replace(f"simplon.catalogue.{new}\n", f"simplon.catalogue.{old}\n")
@@ -108,7 +133,7 @@ def _product(root: Path, text: str, *, firn: bool = False, release: str = "0.99.
         path.parent.mkdir(parents=True)
         path.write_text(model, encoding="utf-8")
         return
-    text = text.replace("  runs:\n", "  gates:\n")
+    text = text.replace("  runs:\n", "  gates:\n").replace('price: { command: "test:suite"', 'price: { command: "test:unit"')
     for old, new in yamlwords.COORDINATES.items():
         if release == "0.99.0" or old == "test:gate":
             text = text.replace(f'command: "{new}"', f'command: "{old}"')
@@ -142,10 +167,15 @@ def test_a_product_with_a_committed_cli_module_works_after_the_commands_the_migr
     assert refused != 0 and "simplon manifest migrate" in said, said
     # act
     rc, said = _migrate(tmp_path, *([] if firn else ["demo.yaml"]))
-    # assert: the module names the new classes, and each command that is printed runs
+    # assert: the module names the new classes, what a person has to write is one key of one test, and then each command
+    # that is printed runs
     assert rc == 0, said
+    assert [line.strip() for line in said.splitlines() if line.startswith("  ") and "`type:`" in line] == ["ci: test: tasks: system: `type:`"], said
+    source = tmp_path / (f"{modelfiles.PROJECT_DIR}/demo.firn" if firn else "demo.yaml")
+    migrated = source.read_text(encoding="utf-8")
+    source.write_text(migrated.replace(*next(pair for pair in BY_HAND.items() if pair[0] in migrated), 1), encoding="utf-8")
     module = (tmp_path / MODULE).read_text(encoding="utf-8")
-    assert "simplon.tasks.docs_" not in module and "test_gate" not in module, said
+    assert "simplon.tasks.docs_" not in module and "test_gate" not in module and "test_unit" not in module, said
     printed = [shlex.split(each) for each in dict.fromkeys(re.findall(r"`(\./demo\.sh [^`]+)`", said))]
     assert [each[:4] for each in printed] == [["./demo.sh", "support", "tasks", "generate"]], said
     for command in [*printed, ["./demo.sh", "--help"], ["./demo.sh", "build", "docs", "--help"], [*printed[0], "--check"]]:
@@ -157,6 +187,8 @@ def test_a_module_that_still_has_the_old_names_beside_a_migrated_manifest_is_bro
     # arrange: the manifest is done and the module is not, as after a merge that took the older one
     _product(tmp_path, PRODUCT)
     assert _migrate(tmp_path, "demo.yaml")[0] == 0
+    source = tmp_path / "demo.yaml"
+    source.write_text(source.read_text(encoding="utf-8").replace("level: system", BY_HAND["level: system"]), encoding="utf-8")
     module = tmp_path / MODULE
     module.write_text(_old(module.read_text(encoding="utf-8"), "0.99.0"), encoding="utf-8")
     broken, said = _run(tmp_path, "./demo.sh", "--help")

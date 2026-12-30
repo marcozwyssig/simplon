@@ -7,11 +7,14 @@ aliases:
 
 ## Look it up
 
-A **level** is one entry under `suites: runs:`, and this chapter is what the keys in it mean.
+Every test says two things about itself: its **level**, what it looks at (one unit, one component, the whole system), and
+its **type**, which quality it looks for. [Level and type](#level-and-type) has the words. A **suite** is one entry under
+`suites: runs:`, and the rest of this chapter is what the keys in it mean.
 
 | key | on a suite | what it decides |
 |---|---|---|
-| `name` | required | the level's name, and what `with: { name: ... }` pins on the command |
+| `name` | required | the suite's name, and what `with: { name: ... }` pins on the command |
+| `level`, `type` | required, unless the task that runs it says them | [what kind of test it is](#level-and-type) |
 | `suite` | one of three | a pytest directory the kernel runs itself |
 | `impl` | one of three | [an opaque body](#an-impl-suite-is-opaque-and-says-so): your runner, your verdict |
 | `command` | one of three | [a command in your own tree](#a-suite-may-name-a-command-in-your-own-tree) |
@@ -34,7 +37,7 @@ Three questions this chapter answers, if one of them is yours:
 
 - *How do I attach a runner that is not pytest?* [`suite:` against `impl:`](#suite-against-impl---and-this-is-how-you-attach-gradle).
 - *Why does my level report green when nothing ran?* [When a level does not exist](#when-a-level-does-not-exist).
-- *What do I have to write to add one?* [Checklist for adding a level](#checklist-for-adding-a-level).
+- *What do I have to write to add one?* [Checklist for adding a suite](#checklist-for-adding-a-suite).
 
 ---
 
@@ -47,86 +50,75 @@ are data in a manifest section rather than code.
 ci:
   test:
     tasks:
-      unit:       { command: "test:suite", with: { name: "unit" },       help: "Run the unit suite." }
-      system:     { command: "test:suite", with: { name: "system" },     help: "Run the system suite, against the lab." }
-      acceptance: { command: "test:suite", with: { name: "acceptance" }, help: "Run the acceptance journeys." }
-      all:        { command: "test:accept", help: "Every level in order, then the report." }
+      price:           { command: "test:suite", level: unit, type: functional, help: "The price rules, without the rest." }
+      shop-system:     { command: "test:suite", level: system, type: functional, help: "The shop in the lab." }
+      shop-acceptance: { command: "test:suite", level: acceptance, type: functional, help: "The journeys of a customer." }
+      all:             { command: "test:accept", help: "Every suite in order, then the report." }
 ```
 
-Four commands, two bodies. What each level actually *is* comes from the `suites:` section.
+Four tasks, two commands. Which directory or runner each one has comes from the `suites:` section, where the entry has the
+task's name (`with: { name: ... }` names another one).
 
-**A level is not a way of reaching the product.** `acceptance` is a level; a browser journey and a
-dataplane probe are two SUITES of it. A suite called `ui` would put the browser where the level goes and
-teach a taxonomy no product uses - which this very page did for months, because there was no list to
-check it against (si#196, repaired by hand; si#283, which is why there is a list).
+## Level and type
 
-## The four levels
+**Every test says both**, and a manifest with a test that lacks one is refused, with every such test in one message
+(si#450). A run's report is grouped by them, and before, a test without a known level was missing from it.
 
-There are four, and this is a **taxonomy** rather than a report of what somebody happens to use:
-
-| level | what a failure in it means | where it lives |
+| `level:` | what the test looks at | example of a test object |
 |---|---|---|
-| `unit` | one piece is wrong on its own, with nothing else running | `src` |
-| `integration` | two pieces disagree where they meet | `src` |
-| `system` | the assembled product misbehaves against real infrastructure | `tests` |
-| `acceptance` | the product does not do what somebody asked it for | `tests` |
+| `unit` | one building block of the code | `price` |
+| `component` | one component of the product | `backend` |
+| `integration` | components that work together | `backend-database` |
+| `system` | all components together, which is the product | `shop` |
+| `acceptance` | the same system as its customer sees it | `shop` |
 
-**Where a level lives is part of what it is.** `unit` and `integration` sit beside the code they judge,
-under `src`, because they are read by whoever changes that code and they move with it. `system` and
-`acceptance` sit under `tests`, because their subject is the assembled product and no single source
-directory owns them.
+| `type:` | what it looks for |
+|---|---|
+| `functional` | it does what it should |
+| `performance-efficiency`, `compatibility`, `usability`, `reliability`, `security`, `maintainability`, `portability`, `safety` | the quality characteristic of ISO/IEC 25010:2023 |
 
-{{< callout type="warning" >}}
-**The placement is stated and not mechanically checked**, and this kernel keeps it: si#283 moved
-simplon's own unit suite out of `tests/` and into `src/python/tests/`, so the page no longer asks of a product
-what its author declines to do. That is the [rules page](../rules/)'s standing claim applied to a
-placement rather than to a refusal - *none exempts the kernel* - and it was paid for rather than
-asserted. `tests/` at the root still holds the acceptance level and the run's
-artefacts, which is what the taxonomy says belongs there.
+```yaml
+ci:
+  test:
+    tasks:
+      backend:  { command: "test:suite", level: component, type: functional }
+      types:    { command: "test:typecheck-python" }              # unit and maintainability, which the command says itself
+      image:    { command: "test:image", level: system }          # functional; the image is the whole product
+      smoke:    { command: smoke, level: system, type: [functional, reliability] }
+```
 
-It is not enforced because enforcement would measure the wrong thing. A suite may be a `command:` and
-carry no path at all - simplon's own is one - and netctl spells its directory `test/` rather than
-`tests/` for a shape that is right in every other respect. A check that warned two products and let the
-author's own suite through would be worse than the sentence it replaced.
+- **One word or a list.** A test with several stands under each of them in the report and is counted once.
+- **Write only what the command does not say.** Most `test:` commands of the catalogue know both, and
+  [the coordinates page](../coordinates/) shows which. A command that tests an artifact knows its type alone: an image or a
+  package that is the whole product is `system`, one of several is a `component`. A key on the task wins over the command's.
+- **On a task or on the suite it runs**, not on both. A command of your own under `commands:` can say them for every task
+  that runs it.
+- **A static check has a level too**: that of what it reads. One source, model or document by itself is `unit`; things that
+  have to agree, such as a generated file and its source, are `integration`.
+- **What is a test:** every task in the group `test`, every task that runs a `test:` command elsewhere, and any other task
+  that says a level or a type. `test:report`, `test:accept`, `test:failures`, the command `suites: logs_command:`
+  names and a task that only plans others are none.
 
-**What the move cost, written down because every Python product laid out this way will meet it.** Under
-`src/`, setuptools' `packages.find` treats a directory as a package: the first wheel built after the move
-shipped `tests` as a **top-level package**, which would have landed on every consumer's import path and
-shadowed their own. `pyproject.toml` excludes it now. And mypy's `files = src` swept the suite in - 382
-errors in 64 files - because the suite had never been excluded by a decision, only by living somewhere
-else. `mypy.ini` says it now.
-{{< /callout >}}
+**A task's name says what is tested, the test object**: `backend`, `image`, `price`. The kernel reads neither level nor type
+from a name. Where one object is tested at two levels, call the tasks `shop-system` and `shop-acceptance`. That is a
+convention: nothing checks it.
 
-**A suite of a level is that level, a `-`, and a name of your own.** `acceptance-ui` and
-`acceptance-dataplane` are two suites of one level; `unit-java` and `unit-typescript` are two runners
-under one. The level says what a failure MEANS, the suffix says which runner produced it, and a norm
-without the suffix rule would break every product that has more than one.
+`support manifest migrate` writes the level where a name of before said it (`system`, `acceptance-ui`), and lists the tests
+a person has to describe, with the words to choose from.
 
-**A suite may have a name that is no level**, `kernel-pins` or `names` for instance: it says what is tested, and
-nothing is wrong with it.
+### Where the tests of a level live
 
-### What was measured before the set was written
+| level | directory |
+|---|---|
+| `unit`, `component` | beside the component: `src/<technology>/<component>/tests`, or where its build tool wants them (`src/test/java`) |
+| `integration`, `system`, `acceptance` | `tests/<level>` at the root |
 
-Over all eight manifests this family can reach, every suite declared today:
+The first two are read by whoever changes that component, and move with it. The others look at more than one, so no source
+directory owns them. `support layout` reports a directory it does not know and refuses nothing.
 
-| name | products | in the set |
-|---|---|---|
-| `unit` | agile-cockpit, simplon, secure-windows-images | yes |
-| `system` | agile-cockpit, netctl, secure-windows-images | yes |
-| `acceptance-dataplane`, `acceptance-ui` | netctl | yes, as suites of `acceptance` |
-| `delivery` | agile-cockpit | **no** |
-| `artefact` | secure-windows-images | **no** |
-| `integration` | nobody | yes, and unused |
-
-Both of the last two facts are deliberate. A taxonomy that is only the union of what exists is a report,
-and a report cannot tell a product that `ui` is not a level; a set that carries a name nobody uses yet is
-a set rather than a census. `artefact` tests a built OVA and `delivery` tests a pipeline - only those
-products can say which level that is.
-
-**The same measurement dissolved a question this page had left open.** It used to name `component` and
-`boot` among netctl's levels. They are not levels, because they are not suites: netctl's manifest declares
-`system`, `acceptance-dataplane` and `acceptance-ui`, and the six prefixes quoted here were its Gradle
-source sets. The one taxonomy this page had was a report about directory names.
+What a move of a Python suite below `src/` costs: setuptools' `packages.find` treats the directory as a package, and the
+first wheel after it shipped `tests` as a **top-level package**, on every consumer's import path. Exclude it in
+`pyproject.toml`, and in mypy's configuration if the tests are not type-checked.
 
 ## The `suites:` section
 
@@ -136,18 +128,18 @@ suites:
   precondition: "orchestrator.health:cluster_ready"
 
   runs:
-    - name: "unit"
+    - name: "price"
       suite: "test/unit/python"
       junit: "junit-unit.xml"
       results: "clear"
-    - name: "system"
+    - name: "shop-system"
       suite: "test/system/python"
       junit: "junit-system.xml"
       results: "append"
       args: true
       preamble: "orchestrator.lab:ready"
       announce: "system suite: the dataplane suite against the running lab"
-    - name: "acceptance"
+    - name: "shop-acceptance"
       impl: "orchestrator.journeys:run"
 
   report:
@@ -347,7 +339,7 @@ that needs the wire.
 Because the kernel only calls an `impl:` suite's runner for the return code, three keys make no sense on
 one, and declaring them **fails** rather than being quietly dropped:
 
-> sample.yaml: 'suites.runs[2]' ('acceptance'): an 'impl' suite cannot declare 'junit', 'args' - the
+> sample.yaml: 'suites.runs[2]' ('shop-acceptance'): an 'impl' suite cannot declare 'junit', 'args' - the
 > kernel only calls its runner for the rc
 
 A `command:` suite is opaque in the same way and shares two of those three. `preamble` is the key that
@@ -607,7 +599,7 @@ mixes two runs in one report. Both are green-looking artefacts describing someth
 
 At most one suite may take the arguments, and a second is refused:
 
-> sample.yaml: at most one suite may declare args: true; got ['system', 'acceptance']
+> sample.yaml: at most one suite may declare args: true; got ['shop-system', 'shop-acceptance']
 
 The reason is specific: both suites would receive the same `-k <expr>` verbatim, and an expression written
 for one suite filters a different suite down to zero tests **while still reporting green**. A partial run
@@ -707,26 +699,27 @@ not already know.
 
 ## One report per run
 
-**Every run that executes tests ends with one Allure report over all of them** (si#1368), grouped by level: `unit`,
-`system`, `acceptance`. It is written to the reports directory: `build/reports/` with `layout: { template: 1 }` or
-without a `suites:` section, else where `suites: reports:` says. One `test unit` gives the same report with that one
-level. The product writes nothing for it.
+**Every run that executes tests ends with one Allure report over all of them** (si#1368), one group for each test.
+It is written to the reports directory: `build/reports/` with `layout: { template: 1 }` or
+without a `suites:` section, else where `suites: reports:` says. One `test price` gives the same report with that one
+test. The product writes nothing for it.
 
-**What a level is:** every suite of `suites:`, every `test:unit` command, and a command of the `test` group named after a
-level (`test system`), or `build unit`.
+**What is in it:** every suite of `suites:` and every other [test](#level-and-type) the manifest declares, a linter or a type
+checker too: such a check has no tests to count, so its entry says that it passed or failed.
 
 **Where the results come from:**
 
 | runner | what the kernel does |
 |---|---|
 | a pytest suite | takes the Allure results it writes anyway |
-| `test:unit` | asks pytest for a JUnit XML |
+| `test:suite` with `paths:` | asks pytest for a JUnit XML |
 | Gradle, Maven, or any runner that writes JUnit or TRX | finds every such file written while the command ran, in any module |
 | ctest, `dotnet test`, npm, a plain `pytest` | the same, once the runner is told to write one: `--output-junit`, `--logger trx`, `jest-junit`, `--junit-xml`. The scaffolded C++, .NET and Python `unit` commands do; one scaffolded before v0.85.0 needs the option added |
 | a directory named in `report: merge:` or `results_from:` | takes that and does not search |
 
 The kernel recognises a result file by its content, so no folder is listed for the usual case. Two test commands that
-run at the same moment can both find a file; name the directories then.
+run at the same moment can both find a file; name the directories then. A test whose only type is `maintainability` does
+not search while another one runs.
 
 **What the report says about a level that is not simply green or red.** Each is an entry of its own beside the levels,
 so the overview is never all green with one missing, and the same sentence is in the report's *Environment*, in the
@@ -996,10 +989,8 @@ that may not be there, a suite a timeout can kill — then an aggregate cannot t
 that is broken, and that is the whole of what `suites: runs:` buys.
 
 {{< callout type="info" >}}
-**The four levels above are what `suites: runs:` may carry**, so a product that declares no suites is
-outside this norm by its own arrangement and gets no warning about its level names. That is stated rather
-than assumed: half this family is in that position, and most of them never met the question rather than
-declining it.
+A product that declares no suites has its tests in the same report, under the level and type of each task. What it lacks
+is the five verdicts.
 {{< /callout >}}
 
 ## When a level does not exist
@@ -1007,9 +998,9 @@ declining it.
 A command bound to `test:suite` whose pinned `name` matches no declared suite is a manifest typo, not a
 runtime condition to limp along with, and the error lists what *is* declared:
 
-> 'suites.runs' declares no suite 'sytem' (declared: unit, system, acceptance)
+> 'suites.runs' declares no suite 'shop-sytem' (declared: price, shop-system, shop-acceptance)
 
-## A gate that is not a level: `test:release-notes`
+## A test that is no suite: `test:release-notes`
 
 Not every command under `test` is a suite. `test:release-notes` declares no gate, appears in no
 `suites:` section and runs no runner. It asks one question about the repository - does the releases page
@@ -1070,7 +1061,7 @@ the reason for it. It asks for `#N` and says why.
 a report that nobody looked. The tag-less checkout is diagnosed as the *checkout*: `actions/checkout`
 fetches no tags unless you ask, so the message names `fetch-depth: 0` rather than blaming the page.
 
-## Checklist for adding a level
+## Checklist for adding a suite
 
 1. Decide `suite:` or `impl:` - is this pytest, or is the runner yours?
 2. Put it in `runs:` **in the position it should run in**. If it must run first, it is the one that
@@ -1081,6 +1072,6 @@ fetches no tags unless you ask, so the message names `fetch-depth: 0` rather tha
    as a gap that looks like a pass.
 5. Give it a `preamble:` if it needs the environment prepared, and a `precondition:` if it should abort
    early rather than fail slowly. Both return an `int` on every path.
-6. Place the command: `{ command: "test:suite", with: { name: "<the gate name>" }, help: "..." }`.
+6. Place the task: `{ command: "test:suite", level: <level>, type: <type>, with: { name: "<the entry's name>" }, help: "..." }`.
 7. Run it once on purpose against something broken, and check that the exit code is not 0. A gate is only
    worth having if it can go red.

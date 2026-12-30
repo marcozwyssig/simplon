@@ -55,8 +55,8 @@ ci:
   # an ordinary group, one of whose members is hidden from --help
   test:
     tasks:
-      unit:  { command: four }
-      inner: { command: five, hidden: true }
+      unit:  { command: four, level: unit, type: functional }
+      inner: { command: five, level: system, type: functional, hidden: true }
 cd:
   default: dev
   environments:
@@ -206,7 +206,7 @@ def test_a_name_the_shell_cannot_say_is_refused_where_it_was_declared():
     turning into a `case` arm that is a glob or an unbalanced quote in somebody's interactive shell,
     where the failure arrives with no connection to the manifest that caused it."""
     # arrange
-    text = _MANIFEST.replace("      unit:  { command: four }", "      \"uni t\":  { command: four }")
+    text = _MANIFEST.replace("      unit:  { command: four, level: unit, type: functional }", "      \"uni t\":  { command: four, level: system, type: functional }")
 
     # act / assert
     with pytest.raises(ValueError, match=r"task 'test uni t'"):
@@ -405,8 +405,8 @@ def test_a_grown_manifest_makes_check_report_the_new_command(tmp_path):
     """
     # arrange: a written file, then a manifest that has grown a command
     completiongen.write(_tree(), tmp_path, product="demo", source="demo.yaml")
-    grown = _MANIFEST.replace("      unit:  { command: four }",
-                              "      unit:  { command: four }\n      smoke: { command: four }")
+    grown = _MANIFEST.replace("      unit:  { command: four, level: unit, type: functional }",
+                              "      unit:  { command: four, level: unit, type: functional }\n      smoke: { command: four, level: system, type: functional }")
 
     # act
     drift = completiongen.check(_tree(grown), tmp_path, product="demo", source="demo.yaml")

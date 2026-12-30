@@ -1,23 +1,12 @@
-"""The normed test levels (si#283): the set, the suffix rule, and the page that teaches them.
-
-WHY THIS FILE EXISTS. `with-what/test-levels.md` defined a level precisely and then taught it with three
-example names. The kernel checked a gate's name against the product's own manifest and nothing else, so
-two products could spell one level differently and a third could put a way of REACHING the product where
-a level goes - which the page itself did, teaching `ui` as a level for months because there was no list
-to check it against.
-
-WHAT IS ASSERTED, and the split matters. The SET is asserted against the code, not against a memory of
-it.
-
-WHAT IS NOT ASSERTED: that a product's suites live where the taxonomy says they do. That is measured and
-reported on si#283 rather than checked, because this kernel's own `unit` gate runs pytest under `tests/`
-and a rule the kernel breaks is the one CLAUDE.md says may not be written unexamined.
-
-AAA throughout.
+"""The page of the levels and types of a test (si#283, si#450), read back against the code: what it teaches is what the
+kernel takes. AAA throughout.
 """
+import re
+
 import pytest
 
 import sitepages
+from simplon.manifest import testlevels
 from simplon.tasks import testrun
 
 PAGE = sitepages.chapter("test-levels.md")
@@ -30,41 +19,18 @@ def _text() -> str:
 # --- the set --------------------------------------------------------------------------------------------
 
 
-def test_there_are_four_levels_and_the_page_names_the_same_four():
-    """The page states the taxonomy; the kernel enforces it. Two sources for one truth is exactly what
-    this repository refuses, so the page is read back against the constant rather than proofread."""
+@pytest.mark.parametrize("words", testlevels.ALLOWED.values(), ids=testlevels.ALLOWED)
+def test_the_page_names_every_word_a_test_may_say(words):
+    for word in words:
+        assert re.search(rf"^\|[^|]*`{word}`[^|]*\|", _text(), re.MULTILINE), f"`{word}` has no row in the page's tables"
+
+
+def test_the_page_names_every_command_that_is_no_test():
     text = _text()
-
-    for level in testrun.LEVELS:
-        assert f"| `{level}` |" in text, (
-            f"`{level}` is in testrun.LEVELS and the page's taxonomy table does not carry it")
-    assert len(testrun.LEVELS) == 4
+    assert all(f"`{command}`" in text[text.index("**What is a test:**"):] for command in testlevels.NO_TESTS)
 
 
-@pytest.mark.parametrize("name, level", [
-    ("unit", "unit"),
-    ("integration", "integration"),
-    ("system", "system"),
-    ("acceptance", "acceptance"),
-    ("acceptance-ui", "acceptance"),
-    ("acceptance-dataplane", "acceptance"),
-    ("acceptance-ui-firefox", "acceptance"),
-    ("unit-java", "unit"),
-])
-def test_a_suite_of_a_level_is_that_level(name, level):
-    """THE RULE WITHOUT WHICH THE NORM BREAKS EVERY REAL CONSUMER. netctl runs two acceptance suites and
-    two unit runners; a set without the suffix rule would know none of the four."""
-    assert testrun.level_of(name) == level
-
-
-@pytest.mark.parametrize("name", ["ui", "delivery", "artefact", "acceptanceui", "", "unitary"])
-def test_a_name_that_is_not_a_level_claims_none(name):
-    """`acceptanceui` is the one worth reading: the separator is the rule, so a level's name glued to a
-    suite's is not that level. `unitary` is the other - a prefix is not a level either."""
-    assert testrun.level_of(name) == ""
-
-
-# --- a name off the set -------------------------------------------------------------------------------
+# --- a name says nothing ------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("name", ["delivery", "acceptance-ui"])

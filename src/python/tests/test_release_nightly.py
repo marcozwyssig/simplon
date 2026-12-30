@@ -39,10 +39,10 @@ ci:
       build: { command: "build:image", produces: { image: app, archive: app-oci } }
   test:
     tasks:
-      unit: { command: ship }
-      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked },
+      unit: { command: ship, level: unit, type: functional }
+      image: { command: "test:image", level: system, consumes: { image: app }, produces: { test-result: app-checked },
                with: { argv: "app --help", expect: "usage" } }
-      system: { command: ship }
+      system: { command: ship, level: system, type: functional }
 NIGHTLIES
   release:
     tasks:

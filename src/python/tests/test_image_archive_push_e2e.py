@@ -78,6 +78,7 @@ ci:
     tasks:
       image:
         command: "test:image"
+        level: system
         consumes: {{ image: hello-image }}
         produces: {{ test-result: hello-checked }}
         with: {{ argv: "/hello --version", expect: "hello {{tag}}", timeout: 120 }}

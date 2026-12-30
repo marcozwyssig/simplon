@@ -127,7 +127,7 @@ template Docs {
     if `simplon.pipeline.Command`[.key.beforeLast(":") == n] {
       |
       for t : `simplon.pipeline.Command`[.key.beforeLast(":") == n].sortBy(.key) {
-        |- `${t.key}`<<for c : `simplon.pipeline.PlacedTask`[.command == t]>>, placed as `${@typed(c)}`<<end>>
+        |- `${t.key}`<<for c : `simplon.pipeline.PlacedTask`[.command == t]>>, placed as `${@typed(c)}`<<end>><<if t.level>>, level `${t.level}`<<end>><<if t.type>>, type `${t.type}`<<end>>
       }
     }
   }
@@ -143,7 +143,8 @@ template Docs {
     |Every command the kernel's catalogue offers, by the namespace its coordinate opens with. What each namespace is for
     |and what a product brings to it is in [The five phases](../phases/); what one command does is said in the
     |[command reference](../commands/). A command marked "placed as" is in every product under those words; any other is
-    |offered, and a product places it ([Offered, or placed](../../how/task-and-command/#offered-or-placed)).
+    |offered, and a product places it ([Offered, or placed](../../how/task-and-command/#offered-or-placed)). A `test:`
+    |command names the [level and the type](../test-levels/#level-and-type) it says itself; the task says what is not there.
     |
     |A **phase**, `support` and a **shelf** are groups of the command tree: a coordinate named after one may only be
     |placed there. A **family** names no group, and a product places its commands where it likes

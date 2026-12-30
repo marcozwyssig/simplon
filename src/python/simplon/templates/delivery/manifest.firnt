@@ -1366,6 +1366,24 @@ template Manifest {
   }
 
   function recordSuiteRun(x) {
+    if x.level.count() == 1 {
+      |level: ${@quoted(x.level.first())}
+    }
+    if x.level.count() > 1 {
+      |level:
+      for v : x.level {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.type.count() == 1 {
+      |type: ${@quoted(x.type.first())}
+    }
+    if x.type.count() > 1 {
+      |type:
+      for v : x.type {
+        |  - ${@quoted(v)}
+      }
+    }
     for v : x.suite {
       |suite: ${@quoted(v)}
     }
@@ -1399,10 +1417,10 @@ template Manifest {
     if not x.name and x.name().contains("$") == false {
       |name: ${@quoted(x.name())}
     }
-    if (x.entry union x.suite union x.command union x.junit union x.results union x.results_from union x.args union x.announce).count() > 0 {
+    if (x.entry union x.level union x.type union x.suite union x.command union x.junit union x.results union x.results_from union x.args union x.announce).count() > 0 {
       |${@recordSuiteRun(x)}
     }
-    if (x.entry union x.suite union x.command union x.junit union x.results union x.results_from union x.args union x.announce).count() == 0 and not x.name and x.name().contains("$") == true {
+    if (x.entry union x.level union x.type union x.suite union x.command union x.junit union x.results union x.results_from union x.args union x.announce).count() == 0 and not x.name and x.name().contains("$") == true {
       |{}
     }
   }
@@ -1858,17 +1876,35 @@ template Manifest {
     for v : x.after_all {
       |after_all: ${v}
     }
+    if x.level.count() == 1 {
+      |level: ${@quoted(x.level.first())}
+    }
+    if x.level.count() > 1 {
+      |level:
+      for v : x.level {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.type.count() == 1 {
+      |type: ${@quoted(x.type.first())}
+    }
+    if x.type.count() > 1 {
+      |type:
+      for v : x.type {
+        |  - ${@quoted(v)}
+      }
+    }
     for v : x.entry {
       |${@pairValue("", v)}
     }
   }
 
   function pairProductCommand(k, x) {
-    if (x.entry union x.body union x.input union x.output union x.help union x.passthrough_args union x.params union x.unattended union x.publishes union x.token union x.token_reads union x.after_all).count() > 0 {
+    if (x.entry union x.body union x.input union x.output union x.help union x.passthrough_args union x.params union x.unattended union x.publishes union x.token union x.token_reads union x.after_all union x.level union x.type).count() > 0 {
       |${@label(k, x)}:
       |  ${@recordProductCommand(x)}
     }
-    if (x.entry union x.body union x.input union x.output union x.help union x.passthrough_args union x.params union x.unattended union x.publishes union x.token union x.token_reads union x.after_all).count() == 0 {
+    if (x.entry union x.body union x.input union x.output union x.help union x.passthrough_args union x.params union x.unattended union x.publishes union x.token union x.token_reads union x.after_all union x.level union x.type).count() == 0 {
       |${@label(k, x)}: {}
     }
   }
@@ -2252,6 +2288,24 @@ template Manifest {
     for v : x.advisory {
       |advisory: ${v}
     }
+    if x.level.count() == 1 {
+      |level: ${@quoted(x.level.first())}
+    }
+    if x.level.count() > 1 {
+      |level:
+      for v : x.level {
+        |  - ${@quoted(v)}
+      }
+    }
+    if x.type.count() == 1 {
+      |type: ${@quoted(x.type.first())}
+    }
+    if x.type.count() > 1 {
+      |type:
+      for v : x.type {
+        |  - ${@quoted(v)}
+      }
+    }
     for v : x.token {
       |token: ${@quoted(v)}
     }
@@ -2291,11 +2345,11 @@ template Manifest {
   }
 
   function pairTask(k, x) {
-    if (x.entry union x.help union x.hidden union x.unattended union x.command union x.consumes union x.produces union x.input union x.output union x.ci union x.impl union x.with union x.params union x.passthrough_args union x.publishes union x.after_all union x.before_all union x.advisory union x.token union x.token_reads union x.env union x.depends_on union x.passes union x.stop_on_failure union x.parallel union x.keep_awake).count() > 0 {
+    if (x.entry union x.help union x.hidden union x.unattended union x.command union x.consumes union x.produces union x.input union x.output union x.ci union x.impl union x.with union x.params union x.passthrough_args union x.publishes union x.after_all union x.before_all union x.advisory union x.level union x.type union x.token union x.token_reads union x.env union x.depends_on union x.passes union x.stop_on_failure union x.parallel union x.keep_awake).count() > 0 {
       |${@label(k, x)}:
       |  ${@recordTask(x)}
     }
-    if (x.entry union x.help union x.hidden union x.unattended union x.command union x.consumes union x.produces union x.input union x.output union x.ci union x.impl union x.with union x.params union x.passthrough_args union x.publishes union x.after_all union x.before_all union x.advisory union x.token union x.token_reads union x.env union x.depends_on union x.passes union x.stop_on_failure union x.parallel union x.keep_awake).count() == 0 {
+    if (x.entry union x.help union x.hidden union x.unattended union x.command union x.consumes union x.produces union x.input union x.output union x.ci union x.impl union x.with union x.params union x.passthrough_args union x.publishes union x.after_all union x.before_all union x.advisory union x.level union x.type union x.token union x.token_reads union x.env union x.depends_on union x.passes union x.stop_on_failure union x.parallel union x.keep_awake).count() == 0 {
       |${@label(k, x)}: {}
     }
   }
@@ -2910,4 +2964,4 @@ template Manifest {
     }
   }
 }
-// Generated by firn, do not edit outside protected regions. id=[Writer:,059c60202d83c7ec]
+// Generated by firn, do not edit outside protected regions. id=[Writer:,42397020e38188b1]

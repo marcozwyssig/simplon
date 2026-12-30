@@ -180,7 +180,7 @@ commands:
 ci:
   test:
     tasks:
-      unit: { command: "unit" }
+      unit: { command: "unit", level: unit, type: functional }
       all: { help: "Every test stage.", depends_on: ["unit"] }
 cd:
   deploy:
@@ -290,7 +290,7 @@ commands:
 ci:
   test:
     tasks:
-      unit: { command: "unit" }
+      unit: { command: "unit", level: unit, type: functional }
       all: { help: "Every test stage.", depends_on: ["unit"] }
 cd:
   deploy:
@@ -421,15 +421,15 @@ ci:
       toolchain: { command: t }
   lint:
     tasks:
-      lint: { command: l }
+      lint: { command: l, level: system, type: functional }
   pack:
     tasks:
-      pack: { command: k }
+      pack: { command: k, level: system, type: functional }
       diff: { command: k, help: "Diff." }
   test:
     tasks:
-      lint: { command: l, help: "Lint the tests." }
-      pack: { command: k, help: "Pack the tests." }
+      lint: { command: l, level: system, type: functional, help: "Lint the tests." }
+      pack: { command: k, level: system, type: functional, help: "Pack the tests." }
 support:
   tasks:
     toolchain: { command: p }

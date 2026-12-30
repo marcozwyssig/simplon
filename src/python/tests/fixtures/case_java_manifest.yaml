@@ -25,7 +25,7 @@ ci:
       docs: { command: "build:documents", help: "Render the architecture documentation to HTML and PDF." }
   test:
     tasks:
-      unit:   { command: "test:suite", with: { name: "unit" }, help: "Run the Java unit suite (gradle)." }
+      unit:   { command: "test:suite", level: unit, type: functional, with: { name: "unit" }, help: "Run the Java unit suite (gradle)." }
       accept: { command: "test:accept", help: "Every level in order, then the report." }
       report: { command: "test:report", help: "Merge and render the allure archive." }
   release:

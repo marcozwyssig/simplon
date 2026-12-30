@@ -28,7 +28,7 @@ commands:
 ci:
   test:
     tasks:
-      all: { command: suite }
+      all: { command: suite, level: system, type: functional }
 """
 
 
@@ -105,8 +105,8 @@ def test_check_returns_one_when_the_manifest_has_grown_a_command(product):
     # arrange: a generated file, then a manifest with one more command in it
     completion_task.generate()
     product.manifest_path.write_text(
-        textwrap.dedent(_MANIFEST).replace("      all: { command: suite }",
-                                           "      all: { command: suite }\n      unit: { command: suite }"),
+        textwrap.dedent(_MANIFEST).replace("      all: { command: suite, level: system, type: functional }",
+                                           "      all: { command: suite, level: system, type: functional }\n      unit: { command: suite, level: unit, type: functional }"),
         encoding="utf-8")
 
     # act
@@ -122,8 +122,8 @@ def test_check_names_the_new_command_and_the_command_that_fixes_it(product, caps
     # arrange
     completion_task.generate()
     product.manifest_path.write_text(
-        textwrap.dedent(_MANIFEST).replace("      all: { command: suite }",
-                                           "      all: { command: suite }\n      smoke: { command: suite }"),
+        textwrap.dedent(_MANIFEST).replace("      all: { command: suite, level: system, type: functional }",
+                                           "      all: { command: suite, level: system, type: functional }\n      smoke: { command: suite, level: system, type: functional }"),
         encoding="utf-8")
     capsys.readouterr()
 

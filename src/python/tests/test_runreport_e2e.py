@@ -21,12 +21,12 @@ MANIFEST = textwrap.dedent("""\
     layout: { template: 1 }
     suites:
       runs:
-        - { name: system, suite: tests/system, results: clear, junit: system.xml }
-        - { name: acceptance, suite: tests/acceptance, junit: acceptance.xml }
+        - { name: system, level: system, type: functional, suite: tests/system, results: clear, junit: system.xml }
+        - { name: acceptance, level: acceptance, type: functional, suite: tests/acceptance, junit: acceptance.xml }
     ci:
       test:
         tasks:
-          unit: { command: "toolchain:run", with: { image: "x:1", argv: [any] } }
+          unit: { command: "toolchain:run", level: unit, type: functional, with: { image: "x:1", argv: [any] } }
     """)
 
 TRX = ('<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results><UnitTestResult executionId="1" testId="1" '

@@ -111,10 +111,13 @@ ci:
       build: { command: build }
   test:
     tasks:
-      # WHAT YOU CHECK, and one task per level rather than one that runs everything: `test unit`,
-      # `test system`, `test typecheck-python`. The kernel's `test:suite` runs a declared pytest suite,
-      # `test:typecheck-python` runs mypy - declare a task for either the day you have its config.
-      check: { command: check }
+      # WHAT YOU CHECK: one task per test object, named after what it tests. Every test says its `level:` (unit,
+      # component, integration, system, acceptance) and its `type:` (functional, security, ...), one word or a list,
+      # and is refused without them; the name is never read for either. A catalogue command says what it knows:
+      # `test:typecheck-python` needs neither key, `test:suite` (a declared pytest suite) needs both.
+      #   backend:         { command: "test:suite", level: component, type: functional }
+      #   shop-acceptance: { command: "test:suite", level: acceptance, type: functional }
+      check: { command: check, level: system, type: functional }
       # THREE WORKFLOWS, DERIVED (si#1167): `ci` runs on every check-in, `release` cuts a version, tests it
       # and publishes it, and a NIGHTLY runs the complete test once a night. Unit and integration levels
       # are plain leaves here, so ci.yml runs them per push; the system and acceptance levels go into one
@@ -122,7 +125,7 @@ ci:
       # own (ci-test-nightly.yml), run at 02:17 UTC and on dispatch, never on a pull request:
       #   nightly:
       #     help: "The complete test: system and acceptance."
-      #     depends_on: [system, acceptance]
+      #     depends_on: [shop-system, shop-acceptance]
       #     ci: { cadence: nightly, timeout_minutes: 90 }
   release:
     tasks:

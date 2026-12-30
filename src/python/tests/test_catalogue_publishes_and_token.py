@@ -279,7 +279,7 @@ RELEASE = """
 READERS = {
     "build:nuget-pack": "with: { name: net }",
     "build:nuget-restore": "with: { name: net }",
-    "test:nuget": "with: { name: net }",
+    "test:nuget": "level: system, with: { name: net }",
     "build:conan-cache": "with: { name: cache }",
     "build:image": "with: { name: base }",
     "build:image-file": "with: { name: base, file: binary, inside: /app }",

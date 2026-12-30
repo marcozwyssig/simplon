@@ -434,10 +434,13 @@ ci:
     tasks:
       unit:
         command: "test:suite"
+        level: unit
+        type: functional
         consumes: { binary: tool }
         with: { name: unit }
 artifacts:
   tool: { kind: binary, path: build/tool, platform: linux/amd64 }
+suites: { runs: [{ name: unit, level: unit, suite: tests/unit, junit: u.xml, results: clear }] }
 """
 
     # act
@@ -457,7 +460,8 @@ words: 2
 ci:
   test:
     tasks:
-      unit: { command: "test:suite", consumes: { binary: tool }, with: { name: unit } }
+      unit: { command: "test:suite", type: functional, consumes: { binary: tool }, with: { name: unit } }
 artifacts:
   tool: { kind: binary, path: build/tool, platform: linux/amd64 }
+suites: { runs: [{ name: unit, level: unit, suite: tests/unit, junit: u.xml, results: clear }] }
 """, catalogue=catalogue.load(), manifest_path="demo.yaml")

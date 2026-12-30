@@ -56,7 +56,7 @@ def test_every_reachable_manifest_still_loads_after_migration():
         result = migrate_text(text)
         assert result.status == "migrated", (path.name, result.reason)
         try:
-            manifest.load(result.text, catalogue=catalogue.load())
+            manifest.load(realmanifests.say_levels(result.text), catalogue=catalogue.load())
         except ValueError as exc:
             # the release rule (si#344 C.3) is the one refusal a migrated fixture may meet, and only the
             # products measured to release untested

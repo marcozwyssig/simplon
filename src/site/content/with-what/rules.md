@@ -71,9 +71,14 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 758 | nothing - the declaration had no working meaning |
-| expression rule | 110 | something it could otherwise have said |
-| **all load-time refusals** | **868** | |
+| diagnosis | 761 | nothing - the declaration had no working meaning |
+| expression rule | 112 | something it could otherwise have said |
+| **all load-time refusals** | **873** | |
+
+si#450 added three diagnoses and two expression rules around `level:` and `type:`, what a test looks at and for what. The
+expression rules: **every test says both**, since a report leaves out what it cannot place, and neither names a word twice.
+The diagnoses: a word that is no level or type, either key on a task that only plans others, and a `test:suite` that runs neither an
+entry of `suites:` nor directories of its own.
 
 si#1451 added four diagnoses and one expression rule for `token_reads:`, what the run's token reads for a task. The
 expression rule: **a write is refused there**. GitHub would grant it, but a job that may write is derived from a command of
@@ -774,7 +779,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 95 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 97 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 15 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 
@@ -798,7 +803,7 @@ being talked about? The second one is the one that keeps going missing.
 **What replaces it is a measurement rather than a label.** The reach column above was hand-written, and a
 hand-written word beside a rule is exactly the kind of thing that was wrong. So the kernel's own manifest is
 now loaded against the real catalogue with every rule-bearing function on the merge path recorded, and each
-rule is asked what it was actually handed. The catalogue holds **128** coordinates and its own tree places
+rule is asked what it was actually handed. The catalogue holds **127** coordinates and its own tree places
 **23** of them; those 23 are the platform's half - in the merged tree because the catalogue put them there,
 not because this product asked - and all 23 reach every rule the table calls *held to it too*. Exactly two
 functions never see them, `check_no_old_form` (which rules on the product's document alone; it was shown

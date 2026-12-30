@@ -749,7 +749,7 @@ def _provision(server: Server, root: Path, where: str) -> int | None:
     digest. None when the venv is ready; otherwise pip's rc, after pip's own lines and a last line saying
     nothing was started.
 
-    THE STAMP IS THE REQUIREMENTS' CONTENT, `test:unit`'s digest (its file and every `-r`/`-c` include),
+    THE STAMP IS THE REQUIREMENTS' CONTENT, the digest of `unittests` (its file and every `-r`/`-c` include),
     rather than a modification time: a rewrite in the same second as the last install, or a checkout that
     carries an older time onto new content, would otherwise read as "unchanged". It is written only after
     pip succeeded, so a failed or interrupted install is tried again on the next start, never taken for a

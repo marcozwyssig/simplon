@@ -43,7 +43,7 @@ ci:
       extension: {{ command: "build:vsix-pack", produces: {{ vsix: ext }} }}
   test:
     tasks:
-      vsix: {{ command: "test:vsix", consumes: {{ vsix: ext }}, produces: {{ test-result: ext-check }} }}
+      vsix: {{ command: "test:vsix", level: system, consumes: {{ vsix: ext }}, produces: {{ test-result: ext-check }} }}
   release:
     tasks:
       check: {{ command: "release:check" }}
@@ -659,12 +659,14 @@ ci:
     tasks:
       builder:
         command: "test:image"
+        level: system
         consumes: { image: app-builder }
         produces: { test-result: app-builder-check }
         with: { platform: linux/amd64, expect: "Hello, Ada" }
       builder-arm64:
         ci: { skip: "native-image under QEMU in the linux/arm64 builder image" }
         command: "test:image"
+        level: system
         consumes: { image: app-builder }
         produces: { test-result: app-builder-check-arm64 }
         with: { platform: linux/arm64, expect: "Hello, Ada" }
@@ -755,7 +757,7 @@ ci:
       maven-pack: {{ command: "build:maven-pack", produces: {{ maven: jars }} }}
   test:
     tasks:
-      maven-jars: {{ command: "test:maven", consumes: {{ maven: jars }}, produces: {{ test-result: jars-check }} }}
+      maven-jars: {{ command: "test:maven", level: system, consumes: {{ maven: jars }}, produces: {{ test-result: jars-check }} }}
   release:
     tasks:
       check: {{ command: "release:check" }}
@@ -893,9 +895,9 @@ ci:
                  produces: {{ formula: formula }} }}
   test:
     tasks:
-      binary: {{ command: "test:host-file", consumes: {{ file: mac }}, produces: {{ test-result: mac-check }},
+      binary: {{ command: "test:host-file", level: system, consumes: {{ file: mac }}, produces: {{ test-result: mac-check }},
                 with: {{ argv: "--version", timeout: 60 }} }}
-      formula: {{ command: "test:homebrew-binary-formula", {test} consumes: {{ binary: mac, formula: formula }},
+      formula: {{ command: "test:homebrew-binary-formula", level: system, {test} consumes: {{ binary: mac, formula: formula }},
                  produces: {{ test-result: formula-check }}, with: {{ where: {where} }} }}
   release:
     tasks:

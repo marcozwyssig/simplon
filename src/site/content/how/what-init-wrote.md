@@ -149,7 +149,7 @@ What to know:
   for which PyYAML has no wheel. Take a newer Python there.
 - **A tree of the checkout** (`-e .`) has no checksum. Its files are in the checkout; what it needs to run and to be built is in the lock.
 - **The checksums come from the index pip asks**: PyPI, or your `PIP_INDEX_URL`. `DELIVERY_NEXUS_URL` is not asked for them.
-- **The venvs of the test suites** (`test:unit`, `test:suite`) go on installing by version.
+- **The venvs of the test suites** (`test:suite`) go on installing by version.
 
 ## A product with a package of its own
 
@@ -328,7 +328,7 @@ Two kinds of section, and the split is the model:
   phases beside the environments they run in, and the host tooling beside the loop. The area never
   appears on the command line - `myctl test check`, not `myctl ci test check`. A task is an *instance* of a command, so it names one with
   `command:` and never writes an `impl:` of its own. That is what lets the same body sit at two tasks
-  with different pinned values - `test unit` and `test system` over one `test:suite` - without being
+  with different pinned values - `test price` and `test shop-system` over one `test:suite` - without being
   copied.
 
 Six tasks, and each is a live example of a different shape:

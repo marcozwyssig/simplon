@@ -48,7 +48,7 @@ ci:
         with: { repository: owner/homebrew-tap }
   test:
     tasks:
-      homebrew-formula: { command: "test:homebrew-formula", consumes: { formula: formula }, produces: { test-result: checked } }
+      homebrew-formula: { command: "test:homebrew-formula", level: system, consumes: { formula: formula }, produces: { test-result: checked } }
   build:
     tasks:
       formula: { command: render, produces: { formula: formula } }

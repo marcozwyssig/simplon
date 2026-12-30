@@ -51,7 +51,7 @@ commands:
 ci:
   test:
     tasks:
-      p2: {{ command: probe, consumes: {{ dir: updatesite }}, produces: {{ res: checked }} }}
+      p2: {{ command: probe, level: system, type: functional, consumes: {{ dir: updatesite }}, produces: {{ res: checked }} }}
   release:
     tasks:
       updatesite: {{ command: "release:artifact", with: {{ also: [latest] }},

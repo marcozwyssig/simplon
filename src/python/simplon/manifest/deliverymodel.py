@@ -304,6 +304,10 @@ class _Export:
             fits = isinstance(value, list) and value and all(isinstance(v, str) and not (line and "\n" in v)
                                                              for v in value)
             return [self.texts(prop, value, path)] if fits else None  # type: ignore[arg-type]
+        if shape == "words":
+            # one or several; a list of one is spelled otherwise by the template
+            many = value if isinstance(value, list) and len(value) > 1 else [value]
+            return [self.texts(prop, many, path)] if all(isinstance(v, str) and "\n" not in v for v in many) else None
         if shape == "kind":
             return [_Assign(prop, [(KINDS[value], path)], path)] if isinstance(value, str) and value in KINDS else None
         if shape == "command":

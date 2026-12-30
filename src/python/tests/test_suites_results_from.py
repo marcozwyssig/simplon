@@ -128,7 +128,7 @@ ci:
       ndjson:  {{ command: ndjson, with: {{ into: "{into}" }}, help: "A runner in a foreign format." }}
   test:
     tasks:
-      unit: {{ command: gate, with: {{ name: "unit" }}, help: "The gate itself." }}
+      unit: {{ command: gate, level: unit, type: functional, with: {{ name: "unit" }}, help: "The gate itself." }}
 """
 
 #: Where the product's runner is told to write, and what its gate then declares. One constant, because a
@@ -273,7 +273,7 @@ def test_a_command_gate_whose_runner_wrote_results_contributes_them_and_passes(m
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert: green, and the level really is in the archive's inputs
     assert gv.verdict is Verdict.PASSED, gv.line
@@ -291,7 +291,7 @@ def test_the_merge_line_a_gate_prints_names_the_gate(monkeypatch, tmp_path, caps
                         results_from=WROTE_INTO)
 
     # act
-    testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert "unit results: merged 1 file" in capsys.readouterr().out
@@ -312,7 +312,7 @@ def test_an_impl_gate_contributes_the_same_way_without_the_product_writing_the_m
                         lambda ref, where: (lambda: writes_results(rc=0, into=WROTE_INTO)))
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.PASSED, gv.line
@@ -332,7 +332,7 @@ def test_a_green_runner_that_contributed_no_results_is_not_a_green_gate(monkeypa
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.FAILED, f"a level that contributed nothing reported {gv.line}"
@@ -356,7 +356,7 @@ def test_a_directory_holding_only_the_previous_runs_results_is_the_same_red(monk
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert: red, the file stayed where it was, and the line says WHY rather than "empty"
     assert gv.verdict is Verdict.FAILED, gv.line
@@ -378,7 +378,7 @@ def test_a_red_runner_keeps_its_own_rc_and_its_own_sentence_and_its_results_stil
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.FAILED and gv.rc == 8
@@ -395,7 +395,7 @@ def test_a_red_runner_that_wrote_nothing_still_reports_the_rc_it_returned(monkey
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.rc == 8 and "'build unit' returned this rc" in gv.line, gv.line
@@ -415,7 +415,7 @@ def test_a_failed_preamble_merges_nothing_because_the_body_never_ran(monkeypatch
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.SETUP_FAILED, gv.line
@@ -435,7 +435,7 @@ def test_a_failed_precondition_merges_nothing_and_leaves_the_previous_archive(mo
                         results="clear", results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.NOT_RUN
@@ -451,7 +451,7 @@ def test_a_runner_that_said_its_own_setup_broke_is_not_judged_on_its_results(mon
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.SETUP_FAILED and gv.stage == "the container never started", gv.line
@@ -470,7 +470,7 @@ def test_a_gate_that_declares_no_results_from_behaves_exactly_as_it_did(monkeypa
     gate = testrun.SuiteRun(name="unit", command="build unit", results="clear")
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.PASSED
@@ -500,7 +500,7 @@ def test_a_pytest_gate_harvests_what_its_own_run_wrote_elsewhere(monkeypatch, tm
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.PASSED, gv.line
@@ -522,7 +522,7 @@ def test_a_pytest_gate_that_contributed_nothing_from_the_directory_it_named_is_r
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.FAILED and "contributed no results" in gv.line, gv.line
@@ -545,7 +545,7 @@ def test_an_appending_gate_that_contributed_results_owns_them(monkeypatch, tmp_p
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.owned_results, "a gate that filled the results dir reported owning nothing"
@@ -562,7 +562,7 @@ def test_an_appending_gate_that_contributed_nothing_owns_nothing(monkeypatch, tm
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.FAILED and not gv.owned_results
@@ -586,7 +586,7 @@ def test_an_environment_file_on_its_own_is_not_a_contribution(monkeypatch, tmp_p
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.FAILED, f"an environment file counted as a level's results: {gv.line}"
@@ -608,7 +608,7 @@ def test_a_results_file_carrying_no_test_case_is_not_a_contribution(monkeypatch,
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.FAILED, f"a file with no test case in it counted as results: {gv.line}"
@@ -632,7 +632,7 @@ def test_a_format_the_kernel_cannot_count_is_trusted_rather_than_refused(monkeyp
                         results_from=WROTE_INTO)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.PASSED, f"a format the kernel cannot read was called empty: {gv.line}"
@@ -659,7 +659,7 @@ def test_a_gate_whose_results_from_is_the_destination_is_red_rather_than_a_trace
                         results_from=destination)
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert: a verdict with a sentence, not an exception
     assert gv.verdict is Verdict.FAILED, gv.line
@@ -688,7 +688,7 @@ def test_a_gate_cannot_go_green_over_results_another_gate_left_in_the_destinatio
                         results_from=f"build/reports/{RESULTS}")
 
     # act
-    gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
+    gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
 
     # assert: red, and the other gate's evidence is still there and still untagged
     assert gv.verdict is Verdict.FAILED, f"a level went green over another gate's results: {gv.line}"

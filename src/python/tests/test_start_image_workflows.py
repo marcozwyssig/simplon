@@ -40,13 +40,13 @@ ci:
       site: { command: "build:site" }
   test:
     tasks:
-      unit: { command: ship, ci: { python: ["3.14"] } }
-      wheel: { command: "test:wheel", consumes: { wheel: dist }, ci: { python: ["3.14"] },
+      unit: { command: ship, level: unit, type: functional, ci: { python: ["3.14"] } }
+      wheel: { command: "test:wheel", level: system, consumes: { wheel: dist }, ci: { python: ["3.14"] },
                with: { argv: "app --help", expect: "usage" } }
-      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked },
+      image: { command: "test:image", level: system, consumes: { image: app }, produces: { test-result: app-checked },
                with: { argv: "app --help", expect: "usage" } }
-      system: { command: ship }
-      lab: { command: ship }
+      system: { command: ship, level: system, type: functional }
+      lab: { command: ship, level: system, type: functional }
       lab-all: { depends_on: [lab], ci: { gate: { label: needs-lab } }, help: l }
       nightly: { depends_on: [system], ci: { cadence: nightly }, help: n }
   release:
@@ -72,7 +72,7 @@ workflows:
 """
 SELF_HOSTED = PRODUCT + "runner: { kind: self-hosted-debian, labels: ghr-9 }\n"
 #: A command that runs a pinned private image, which a job of ci.yml then keeps a login for (si#1130).
-PINNED = SELF_HOSTED.replace("      system: { command: ship }\n", "      system: { command: ship }\n"
+PINNED = SELF_HOSTED.replace("      system: { command: ship, level: system, type: functional }\n", "      system: { command: ship, level: system, type: functional }\n"
                              '      model: { command: "test:model", unattended: true, with: { image: "ghcr.io/o/tool:v2" } }\n')
 #: The release itself runs that image, which its own pull step (si#1135) used to fetch after the first start.
 RELEASE_RUNS_IT = PINNED.replace("depends_on: [check, tag]", "depends_on: [release check, test model, release tag]")
@@ -188,8 +188,8 @@ def test_an_image_on_another_registry_is_not_asked_of_ghcr_io(tmp_path):
     assert [name for name, job, _ in _jobs(_texts(PRODUCT, "registry.example/firn:v1", tmp_path)) if _asks(job)] == []
 
 
-_DERIVED_CELLS = PRODUCT.replace("      system: { command: ship }\n", "      system: { command: ship }\n"
-                                 "      cells: { command: ship, ci: { platforms: [linux-x64, macos-arm64] } }\n")
+_DERIVED_CELLS = PRODUCT.replace("      system: { command: ship, level: system, type: functional }\n", "      system: { command: ship, level: system, type: functional }\n"
+                                 "      cells: { command: ship, level: system, type: functional, ci: { platforms: [linux-x64, macos-arm64] } }\n")
 _WINDOWS = PRODUCT.replace("typed: { runs-on: ubuntu-latest", "typed: { runs-on: windows-latest")
 _OWN_MATRIX = PRODUCT.replace("typed: { runs-on: ubuntu-latest,", "typed: { runs-on: \"${{ matrix.os }}\", "
                               "strategy: { matrix: { os: [ubuntu-latest, macos-15-intel] } },")

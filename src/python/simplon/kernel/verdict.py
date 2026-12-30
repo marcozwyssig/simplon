@@ -399,7 +399,7 @@ PYTEST_NOT_RUN: dict[int, tuple[str, str]] = {
 }
 
 #: The codes at which the suite DID run and the session is red for a reason other than a failing test, each
-#: with the name `test:unit` gives it and the sentence a `failed` record carries.
+#: with the name `tasks.unittests` gives it and the sentence a `failed` record carries.
 PYTEST_RAN_RED: dict[int, tuple[str, str]] = {
     6: ("pytest warnings over the limit",
         "every test passed, but the session raised more warnings than `--max-warnings` allows; pytest's summary "

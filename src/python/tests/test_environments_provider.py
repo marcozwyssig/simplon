@@ -16,7 +16,7 @@ commands:
 ci:
   test:
     tasks:
-      test: { command: "test" }
+      test: { command: "test", level: system, type: functional }
 cd:
   default: prod
   environments:

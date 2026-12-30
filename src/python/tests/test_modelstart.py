@@ -30,7 +30,7 @@ words: 2
 ci:
   test:
     tasks:
-      unit: { command: "test:unit", with: { path: tests } }
+      unit: { command: "test:suite", level: unit, type: functional, with: { paths: [tests], requirements: r.txt } }
 """
 
 #: What the fake client does, by the verb it was called with; `calls` records every line it got.

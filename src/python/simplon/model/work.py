@@ -34,6 +34,7 @@ the function its `impl:` names.
 """
 from __future__ import annotations
 
+import builtins
 import importlib
 import re
 from collections.abc import Callable, Mapping
@@ -233,6 +234,10 @@ class Task(TaskBase):
     #: si#1248: the task's own, never inherited from its command - a derived job (ci.yml, a cadence or gate file, a
     #: release host job) runs this leaf where it stands, says its verdict and does not depend on it. CI only.
     advisory: bool = False
+    #: si#450: what the test looks at and which quality it looks for, the task's own or its command's. What a run of
+    #: `suites:` says for it is not in here (`simplon.manifest.testlevels.of`).
+    level: tuple[str, ...] = ()
+    type: tuple[str, ...] = ()
     #: si#858, si#860: the leaf's `ci:`. `ci.skip` is why it stays out of the derived CI, "" when it runs there;
     #: the other fields are its variant keys, each empty when unwritten.
     ci: CiVariant = CiVariant()
@@ -255,7 +260,7 @@ class Task(TaskBase):
     parallel: bool = False
     keep_awake: bool = False
 
-    def command_class(self, *, where: str) -> type[Command]:
+    def command_class(self, *, where: str) -> builtins.type[Command]:
         """The Command class this task runs, resolved now: it is not held, see the function `command_class`."""
         return command_class(self.impl, self.command or where, where=where)
 

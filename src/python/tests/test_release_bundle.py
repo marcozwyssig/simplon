@@ -29,7 +29,7 @@ ci:
       image: { command: "build:image", produces: { image: app } }
   test:
     tasks:
-      image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
+      image: { command: "test:image", level: system, consumes: { image: app }, produces: { test-result: app-checked } }
   release:
     tasks:
       check: { command: "release:check" }

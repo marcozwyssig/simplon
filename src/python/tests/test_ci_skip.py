@@ -31,7 +31,7 @@ def _loaded(written: str):
         ci:
           test:
             tasks:
-              lab: { command: ship, %s }
+              lab: { command: ship, level: system, type: functional, %s }
               all: { depends_on: [lab], help: "All." }
         """) % written, catalogue=catalogue.load())
 
@@ -77,7 +77,7 @@ def test_ci_skip_on_an_aggregate_is_refused():
             ci:
               release:
                 tasks:
-                  lab: { command: ship }
+                  lab: { command: ship, level: system, type: functional }
                   all: { depends_on: [lab], help: "All.", ci: { skip: "no" } }
             """), catalogue=catalogue.load())
 
@@ -121,7 +121,7 @@ def test_ci_skip_on_a_nested_ci_test_leaf_is_read():
             groups:
               lab:
                 tasks:
-                  smoke: { command: ship, ci: { skip: "needs the lab" } }
+                  smoke: { command: ship, level: system, type: functional, ci: { skip: "needs the lab" } }
         """), catalogue=nested)
     assert loaded.tasks["test.lab"]["smoke"].ci.skip == "needs the lab"
 
@@ -133,9 +133,10 @@ def test_the_manifest_chapter_s_skip_example_loads_as_written():
     (snippet,) = [block for block in re.findall(r"```yaml\n(.*?)```", page, re.S)
                   if "ci: { skip:" in block and "cadence: tag" not in block]
 
-    loaded = manifest.load("words: 2\n" + snippet, catalogue=catalogue.load())
+    suites = "\nsuites: { runs: [{ name: shop-system, suite: tests/system, junit: s.xml, results: clear }] }\n"
+    loaded = manifest.load("words: 2\n" + snippet + suites, catalogue=catalogue.load())
 
-    assert loaded.tasks["test"]["lab"].ci.skip == "needs a running lab; run by hand before a release"
+    assert loaded.tasks["test"]["shop-system"].ci.skip == "needs a running lab; run by hand before a release"
 
 
 def test_the_manifest_chapter_s_tag_example_loads_as_written():
@@ -168,7 +169,8 @@ def test_the_manifest_chapter_s_variant_example_loads_and_names_every_platform_c
     (snippet,) = [block for block in re.findall(r"```yaml\n(.*?)```", page, re.S)
                   if "ci: { platforms:" in block and "emulates:" in block]
 
-    leaves = manifest.load("words: 2\n" + snippet, catalogue=catalogue.load()).tasks["test"]
+    suites = "\nsuites: { runs: [{ name: system, level: system, type: functional, suite: t, junit: s.xml, results: clear }] }\n"
+    leaves = manifest.load("words: 2\n" + snippet + suites, catalogue=catalogue.load()).tasks["test"]
 
     assert {name: leaf.ci for name, leaf in leaves.items()} == {
         "compose": CiVariant(cadence="nightly"),
@@ -245,7 +247,7 @@ def test_a_tag_cadence_on_an_aggregate_is_no_cadence():
             ci:
               test:
                 tasks:
-                  lab: { command: ship }
+                  lab: { command: ship, level: system, type: functional }
                   all: { depends_on: [lab], help: "All.", ci: { platforms: [linux-x64], cadence: tag } }
             """), catalogue=catalogue.load())
 
@@ -260,7 +262,7 @@ def test_a_variant_key_on_an_aggregate_names_that_key():
             ci:
               test:
                 tasks:
-                  lab: { command: ship }
+                  lab: { command: ship, level: system, type: functional }
                   all: { depends_on: [lab], help: "All.", ci: { timeout_minutes: 5 } }
             """), catalogue=catalogue.load())
 
@@ -411,6 +413,6 @@ def test_runner_on_a_non_release_aggregate_names_the_release_aggregate():
             ci:
               test:
                 tasks:
-                  lab: { command: ship }
+                  lab: { command: ship, level: system, type: functional }
                   all: { depends_on: [lab], help: "All.", ci: { runner: github-ubuntu } }
             """), catalogue=catalogue.load())

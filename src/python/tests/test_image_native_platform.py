@@ -21,7 +21,7 @@ artifacts:
 ci:
   test:
     tasks:
-      image: { command: "test:image", consumes: { image: app }, with: { platform: native } }
+      image: { command: "test:image", level: system, consumes: { image: app }, with: { platform: native } }
 """
 
 

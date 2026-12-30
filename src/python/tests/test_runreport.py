@@ -18,7 +18,7 @@ from simplon.manifest import context
 from simplon.manifest.context import ProductContext
 from simplon.tasks import allure, runreport, testrun, unittests
 
-UNIT, SYSTEM = (runreport.Entry(name, name, name, (f"test {name}",)) for name in ("unit", "system"))
+UNIT, SYSTEM = (runreport.Entry(name, name, (name,), ("functional",), (f"test {name}",)) for name in ("unit", "system"))
 GREEN = '<testsuite name="x" tests="1"><testcase classname="demo.CalcTest" name="adds"/></testsuite>'
 RED = '<testsuite name="x"><testcase classname="demo.CalcTest" name="adds"><failure/></testcase></testsuite>'
 
@@ -28,16 +28,16 @@ MANIFEST = textwrap.dedent("""\
     layout: { template: 1 }
     suites:
       runs:
-        - { name: system, suite: tests/system, results: clear, junit: system.xml }
+        - { name: system, level: system, type: functional, suite: tests/system, results: clear, junit: system.xml }
     ci:
       build:
         tasks:
-          unit: { command: "toolchain:run", with: { image: "x:1", argv: [gradle, test] } }
+          unit: { command: "toolchain:run", level: unit, type: functional, with: { image: "x:1", argv: [gradle, test] } }
           app: { command: "toolchain:run", with: { image: "x:1", argv: [gradle, build] } }
       test:
         tasks:
-          unit: { command: "toolchain:run", with: { image: "x:1", argv: [gradle, test] } }
-          system: { command: "test:suite", with: { name: system } }
+          unit: { command: "toolchain:run", level: unit, type: functional, with: { image: "x:1", argv: [gradle, test] } }
+          system: { command: "test:suite", type: functional, with: { name: system } }
           report: { command: "test:report" }
     """)
 
@@ -297,7 +297,7 @@ def test_one_history_id_twice_is_a_retry_only_where_the_level_is_green(product, 
     assert len({each["historyId"] for each in found}) == ids
 
 
-# --- test:unit --------------------------------------------------------------------------------------------
+# --- test:suite over directories --------------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("configured, asked", [("", True), ("[tool.pytest.ini_options]\naddopts='--junitxml=a.xml'", False)])

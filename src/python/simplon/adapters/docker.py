@@ -486,9 +486,9 @@ def not_owned(tops: Iterable[Path]) -> list[Path]:
     mixture is real - the top belongs to the caller and something under it belongs to root - and a
     shallow look calls that tree fine.
 
-    ASKS THE LINK, NOT WHAT IT POINTS AT (si#1068). `test:unit` builds its venv under `build/` on the
+    ASKS THE LINK, NOT WHAT IT POINTS AT (si#1068). A unit test's venv was built under `build/` on the
     host, and its `bin/python` links to the host interpreter, which root owns. `stat` followed that link
-    and reported root, so every containerised gate after `test:unit` in one job refused a tree the caller
+    and reported root, so every containerised gate after the unit tests in one job refused a tree the caller
     owned entirely. The link is the caller's to remove; its target is not in the tree. `lstat` also sees
     a link that somebody else left pointing nowhere, which `stat` could not look at and passed over.
     A TOP is the exception and is followed: it is a bind source, docker resolves a linked one, and the

@@ -25,8 +25,8 @@ runner: { kind: self-hosted-debian, labels: ghr-1 }
 ci:
   test:
     tasks:
-      unit: { command: ship, unattended: true }
-      system: { command: ship, unattended: true }
+      unit: { command: ship, level: unit, type: functional, unattended: true }
+      system: { command: ship, level: system, type: functional, unattended: true }
       lab:
         depends_on: [system]
         help: "Lab."
@@ -279,7 +279,7 @@ def test_condition_and_permissions_are_the_policys():
 def test_no_ci_workflow_is_refused():
     # Every push leaf is a gate member and another workflow is declared, so no ci.yml is derived and none declared.
     text = _text(tail="workflows:\n  docs:\n    exception: ours\n    jobs:\n      d: { runs-on: ubuntu-latest, steps: [ { command: test system } ] }\n"
-                 ).replace("      unit: { command: ship, unattended: true }\n", "")
+                 ).replace("      unit: { command: ship, level: unit, type: functional, unattended: true }\n", "")
     with pytest.raises(ValueError, match=r"merge: auto.*no CI workflow.*nothing gates the merge"):
         _workflows(text)
 

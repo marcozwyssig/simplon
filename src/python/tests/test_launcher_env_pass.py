@@ -39,11 +39,11 @@ def _declare(root, build="", check=""):
     """The scaffold's `build` and `check` commands, each with the `env: pass:` list given (none when empty)."""
     path = root / "democtl.yaml"
     text = path.read_text(encoding="utf-8")
-    for command, names in (("build", build), ("check", check)):
+    for command, names, more in (("build", build, ""), ("check", check, ", level: system, type: functional")):
         if names:
-            anchor = f"{command}: {{ command: {command} }}"
+            anchor = f"{command}: {{ command: {command}{more} }}"
             assert text.count(anchor) == 1, anchor
-            text = text.replace(anchor, f"{command}: {{ command: {command}, env: {{ pass: [{names}] }} }}")
+            text = text.replace(anchor, f"{command}: {{ command: {command}{more}, env: {{ pass: [{names}] }} }}")
     path.write_text(text, encoding="utf-8")
 
 

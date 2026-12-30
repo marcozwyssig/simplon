@@ -65,7 +65,7 @@ build:site:
   help: "Build the documentation website with Hugo in Docker"
 test:suite:
   impl: simplon.tasks.testrun:gate
-  help: "Run a declared pytest suite against the running lab."
+  help: "Run a declared suite, or the tests in given directories"
 vcs:commit:
   impl: simplon.tasks.vcs:commit
   help: "git add -A + git commit -m."
@@ -130,8 +130,8 @@ in one product or in twenty:
 ci:
   test:
     tasks:
-      unit:   { command: "test:suite", with: { name: "unit" },   help: "Run the unit suite." }
-      system: { command: "test:suite", with: { name: "system" }, help: "Run the system suite." }
+      price:       { command: "test:suite", level: unit, type: functional, with: { name: "price" }, help: "The price rules." }
+      shop-system: { command: "test:suite", level: system, type: functional, with: { name: "lab" }, help: "The shop in the lab." }
 ```
 
 Two commands, one body, and the difference between them is data. What a product supplies is exactly
@@ -161,7 +161,7 @@ by the kind of work instead of by the phase it runs in:
 | the work | what the bodies shell out to | coordinates |
 |---|---|---|
 | version control | `git`, `gh` | `vcs:commit`, `vcs:push`, `vcs:prune-branches`, `vcs:clean`, `vcs:submodules`, `vcs:maven-pin`, `vcs:auth-scopes`, `support:default-branch`, `release:tag`, `release:check`, `test:release-notes`, `test:stale-branch`, `test:denylist`, `support:sources` |
-| testing | pytest, mypy, Allure, docker, `brew`, PlantUML and Asciidoctor in their pinned images - and, for `test:walk`, a person at the terminal; nothing at all for `test:kernel-pins`, which only reads two pin files | `test:suite`, `test:accept`, `test:report`, `test:failures`, `test:typecheck-python`, `test:unit`, `test:walk`, `test:generated`, `test:image`, `test:image-provenance`, `test:file`, `test:homebrew-formula`, `test:homebrew-binary-formula`, `test:vsix`, `test:maven`, `test:nuget`, `test:kernel-pins`, `test:wheel`, `test:directory`, `test:host-file`, `test:host-gradle`, `test:host-msi`, `test:choco`, `test:plantuml`, `test:asciidoc` |
+| testing | pytest, mypy, Allure, docker, `brew`, PlantUML and Asciidoctor in their pinned images - and, for `test:walk`, a person at the terminal; nothing at all for `test:kernel-pins`, which only reads two pin files | `test:suite`, `test:accept`, `test:report`, `test:failures`, `test:typecheck-python`, `test:walk`, `test:generated`, `test:image`, `test:image-provenance`, `test:file`, `test:homebrew-formula`, `test:homebrew-binary-formula`, `test:vsix`, `test:maven`, `test:nuget`, `test:kernel-pins`, `test:wheel`, `test:directory`, `test:host-file`, `test:host-gradle`, `test:host-msi`, `test:choco`, `test:plantuml`, `test:asciidoc` |
 | documentation | Hugo, docToolchain, the assembled command line itself, the product's own `.feature` files | `build:site`, `build:documents`, `build:cli-reference`, `build:acceptance-page`, `support:workflows-census` |
 | packaging and publishing | `docker`, `oras`, `gh`, `dotnet`, Gradle on the host (the host's, or pinned by url and sha256 with a GraalVM, for `build:compile`), WiX 3.14 pinned by url and sha256 for `build:msi`, the runner's Chocolatey for `build:choco-pack`, the GitHub API, PyPI, Open VSX | `build:image`, `release:image`, `release:artifact`, `build:library`, `release:library`, `release:asset`, `release:github-unpublished`, `release:github-draft`, `release:github-attach`, `release:github-publish`, `release:notes`, `release:nuget`, `release:maven`, `release:conan`, `build:maven-pack`, `build:nuget-config`, `build:nuget-pack`, `build:nuget-restore`, `build:conan-cache`, `build:fetch`, `build:compile`, `build:msi`, `build:choco-pack`, `build:homebrew-formula`, `build:homebrew-binary-formula`, `build:image-file`, `release:homebrew-tap`, `build:vsix-pack`, `release:open-vsx`, `release:pypi`, `release:pin-pr` |
 | the machine and its services | `oras`, `docker compose`, `claude`, `sudo`/`usermod`, `systemctl`, `docker system prune`, `docker buildx prune`, `docker image prune`, `docker builder prune`, `df`, `systemd-detect-virt`, `apt-get` - and nothing at all for `support:environments`, which only reads the manifest, and `support:layout`, which only lists the product's directories | `support:install`, `support:nexus`, `support:claude-plugins`, `support:claude-md`, `support:environments`, `runner:privileges`, `runner:disk-hygiene`, `runner:arm64`, `runner:disk-preflight`, `runner:disk-cleanup`, `support:docker-preflight`, `support:disk-guard`, `runner:docker-preflight`, `support:toolchain`, `toolchain:run`, `support:layout` |

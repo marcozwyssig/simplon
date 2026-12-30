@@ -68,7 +68,7 @@ MANIFEST = textwrap.dedent("""\
             help: "ctest."
       test:
         tasks:
-          accept: { command: accept, help: "Every gate, in order." }
+          accept: { command: accept, level: system, type: functional, help: "Every gate, in order." }
     """)
 
 
@@ -273,7 +273,7 @@ def test_the_unknown_level_refusal_the_page_quotes_lists_the_page_s_own_declared
 
     # act
     with pytest.raises(ValueError) as refused:
-        cfg.gate("sytem")
+        cfg.gate("shop-sytem")
 
     # assert
     assert _flat(str(refused.value)) in _page(), (
@@ -291,5 +291,5 @@ def test_the_example_section_the_page_prints_is_one_the_kernel_would_accept():
     cfg = testrun.declared(_example_section(), source=SOURCE)
 
     # assert: three levels, and the third is the opaque one the page's prose is about
-    assert [gate.name for gate in cfg.runs] == ["unit", "system", "acceptance"]
+    assert [gate.name for gate in cfg.runs] == ["price", "shop-system", "shop-acceptance"]
     assert cfg.runs[2].impl and not cfg.runs[2].suite

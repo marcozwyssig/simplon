@@ -301,14 +301,14 @@ Simplon typeOf NamedSoftwareArc42Document {
       }
       tests ModelOutput typeOf TaskTest {
         descriptions = "The files firn generates are what the models give."
-        level = level.unit
+        level = level.integration
         type = type.maintainability
         task = product.simplon.simplon.test.model-verify
         isStatic = true
       }
       tests ArchitectureOutput typeOf TaskTest {
         descriptions = "This page and its data are what the architecture model gives."
-        level = level.unit
+        level = level.integration
         type = type.maintainability
         task = product.simplon.simplon.test.architecture
         isStatic = true
@@ -346,7 +346,7 @@ Simplon typeOf NamedSoftwareArc42Document {
       }
       tests MavenPackage typeOf TaskTest {
         descriptions = "The Maven package of the metamodel, as it is staged for the upload."
-        level = level.system
+        level = level.component
         type = type.portability
         task = product.simplon.simplon.test.maven-m2
         isStatic = true
@@ -604,6 +604,10 @@ manifest_code typeOf ComponentCode {
   }
   module m_manifest_catalogue typeOf Module {
     path = "manifest.catalogue"
+  }
+  // si#450: the level and the type of each test.
+  module m_manifest_testlevels typeOf Module {
+    path = "manifest.testlevels"
   }
   module m_manifest_runners typeOf Module {
     path = "manifest.runners"
@@ -1013,6 +1017,9 @@ tasks_code typeOf ComponentCode {
   }
   module m_tasks_migratefirn typeOf Module {
     path = "tasks.migratefirn"
+  }
+  module m_tasks_migratelevels typeOf Module {
+    path = "tasks.migratelevels"
   }
   module m_tasks_migratewords typeOf Module {
     path = "tasks.migratewords"

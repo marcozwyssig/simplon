@@ -40,8 +40,8 @@ ci:
       app: { command: "toolchain:run", unattended: true, produces: { out: doc } }
   test:
     tasks:
-      one: { command: "toolchain:run", unattended: true, consumes: { source: doc } }
-      cells: { command: ship, unattended: true, ci: { python: ["3.13", "3.14"] } }
+      one: { command: "toolchain:run", level: system, type: functional, unattended: true, consumes: { source: doc } }
+      cells: { command: ship, level: system, type: functional, unattended: true, ci: { python: ["3.13", "3.14"] } }
       notes: { command: "test:release-notes" }
 """
 
@@ -106,12 +106,12 @@ def test_the_catalogue_marks_the_tasks_that_read_the_history():
 @pytest.mark.parametrize("value", ["false", '"true"', "1"])
 def test_a_mark_that_is_not_true_is_refused(value):
     with pytest.raises(ValueError, match=r"'test one' declares `ci: after_take_over: .*is `true`"):
-        _load(_TREE.replace('one: { command: "toolchain:run", unattended: true,',
-                            f"one: {{ command: 'toolchain:run', unattended: true, ci: {{ after_take_over: {value} }},"))
+        _load(_TREE.replace('one: { command: "toolchain:run", level: system, type: functional, unattended: true,',
+                            f"one: {{ command: 'toolchain:run', level: system, type: functional, unattended: true, ci: {{ after_take_over: {value} }},"))
 
 
-_MARKED = _TREE.replace('one: { command: "toolchain:run", unattended: true, consumes: { source: doc } }',
-                        'one: { command: "toolchain:run", unattended: true, ci: { after_take_over: true } }')
+_MARKED = _TREE.replace('one: { command: "toolchain:run", level: system, type: functional, unattended: true, consumes: { source: doc } }',
+                        'one: { command: "toolchain:run", level: system, type: functional, unattended: true, ci: { after_take_over: true } }')
 
 
 @pytest.mark.parametrize("text", [
@@ -125,8 +125,8 @@ def test_a_mark_nothing_reads_is_refused(tmp_path, monkeypatch, text):
 
 
 def test_a_marked_command_that_takes_what_a_job_not_run_makes_is_refused(tmp_path, monkeypatch):
-    text = _TREE.replace('one: { command: "toolchain:run", unattended: true,',
-                         'one: { command: "toolchain:run", unattended: true, ci: { after_take_over: true },')
+    text = _TREE.replace('one: { command: "toolchain:run", level: system, type: functional, unattended: true,',
+                         'one: { command: "toolchain:run", level: system, type: functional, unattended: true, ci: { after_take_over: true },')
     with pytest.raises(ValueError, match=r"'test one' runs even where a run was taken over.*'doc'.*'build app'"):
         _ci(tmp_path, monkeypatch, text)
     # the way out it names: the maker marked too, and both run there
@@ -186,8 +186,8 @@ ci:
       app: { command: "toolchain:run", unattended: true, produces: { out: doc } }
   test:
     tasks:
-      suite: { command: "test:unit", with: { paths: [t], requirements: r.txt }, ci: { python: ["3.13", "3.14"] } }
-      mac: { command: "toolchain:run", unattended: true, consumes: { source: doc }, ci: { platforms: [macos-arm64] } }
+      suite: { command: "test:suite", level: unit, type: functional, with: { paths: [t], requirements: r.txt }, ci: { python: ["3.13", "3.14"] } }
+      mac: { command: "toolchain:run", level: system, type: functional, unattended: true, consumes: { source: doc }, ci: { platforms: [macos-arm64] } }
       report: { command: "test:report" }
 """
 

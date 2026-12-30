@@ -300,8 +300,11 @@ Run it when `test architecture` misses a filter or a pipe, then `build architect
     // The runner kind sets up no Python, so this cell is the one place CI says which Python it tests on.
     // `emulates: [linux/arm64]` (si#552): the e2e of `test:file` runs a linux/arm64 file under QEMU, and a
     // hosted runner has none (PR #557: "Exec format error"); the hosted cell registers it before the suite.
+    // The unit tests and the end-to-end tests are one pytest run, so the task has two levels (si#450).
     run suite typeOf Task {
       command = simplon.suite
+      level = "unit", "integration"
+      type = "functional"
       ci typeOf CiVariant {
         python = 3.14
         emulates = "linux/arm64"
@@ -489,6 +492,7 @@ The model is src/firn/architecture. Its image is private: without access to it t
     // on purpose (src/docker/simplon/Dockerfile, si#201), so the argv names the command.
     run image typeOf Task {
       command = test_image
+      level = "system"
       input image typeOf Binding {
         artifact = kernel
       }
@@ -515,6 +519,7 @@ The model is src/firn/architecture. Its image is private: without access to it t
     // its own, so `dist` crosses from the job `ci` to that one: the hand-off of a derived workflow, on every push.
     run wheel typeOf Task {
       command = test_wheel
+      level = "system"
       input wheel typeOf Binding {
         artifact = dist
       }
@@ -534,6 +539,7 @@ The model is src/firn/architecture. Its image is private: without access to it t
     // si#1272: the staged metamodel, the evidence `release maven` holds its upload against.
     run maven-m2 typeOf Task {
       command = test_maven
+      level = "component"
       input maven typeOf Binding {
         artifact = m2-maven
       }
@@ -549,6 +555,7 @@ The model is src/firn/architecture. Its image is private: without access to it t
     // `online` is a step parameter, like `source` above. Not in `all`, for the same 3.2 GB reason.
     run homebrew-formula typeOf Task {
       command = test_homebrew_formula
+      level = "system"
       input formula typeOf Binding {
         artifact = simplon-formula
       }

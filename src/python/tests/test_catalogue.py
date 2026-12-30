@@ -17,6 +17,7 @@ import pytest
 from simplon.manifest import catalogue
 from simplon.manifest import load as manifest
 from simplon.manifest import signatures
+from simplon.manifest import testlevels
 from simplon.manifest import treeform
 from simplon.manifest import yamlkeys
 from simplon.model import work
@@ -317,10 +318,11 @@ def test_an_override_wins_over_the_catalogues_own_declaration():
     # arrange: an entry without `impl:` defines nothing and overrides what the catalogue declared
     text = """
 words: 2
+suites: { runs: [{ name: gate, suite: tests/system, junit: s.xml, results: clear }] }
 ci:
   test:
     tasks:
-      gate: { command: "test:suite", help: "SYSTEM gate." }
+      gate: { command: "test:suite", level: system, type: functional, help: "SYSTEM gate." }
 """
 
     # act
@@ -825,11 +827,15 @@ def test_the_shipped_gate_task_documents_name_while_every_real_instantiation_pin
     cat = catalogue.load()
     text = """
 words: 2
+suites:
+  runs:
+    - { name: system, level: system, suite: tests/system, junit: s.xml, results: clear }
+    - { name: acceptance-dataplane, level: acceptance, suite: tests/acceptance, junit: a.xml, results: clear }
 ci:
   test:
     tasks:
-      system:              { command: "test:suite", with: { name: system } }
-      acceptance-dataplane: { command: "test:suite", with: { name: acceptance-dataplane } }
+      system:              { command: "test:suite", type: functional, with: { name: system } }
+      acceptance-dataplane: { command: "test:suite", type: functional, with: { name: acceptance-dataplane } }
 """
 
     # act
@@ -838,10 +844,10 @@ ci:
     # assert: both resolve, each keeps its own pin, and `name` renders as a stray option for neither
     system = mf.spec_for("test", "system")
     dataplane = mf.spec_for("test", "acceptance-dataplane")
-    # (si#447: the template's `binary` port parameter is documented too and pinned by neither, so it is the one
-    # parameter the template still presents; `name` is not among them)
-    assert system.with_ == {"name": "system"} and set(system.params) == {"binary"}
-    assert dataplane.with_ == {"name": "acceptance-dataplane"} and set(dataplane.params) == {"binary"}
+    # (si#447: the template's `binary` port parameter is documented too and pinned by neither, so it stays; what only a suite
+    # over directories takes is not offered, si#450)
+    assert system.with_ == {"name": "system"} and set(system.params) - set(testlevels.left_out(system)) == {"binary"}
+    assert dataplane.with_ == {"name": "acceptance-dataplane"} and "name" not in dataplane.params
 
 
 def test_the_shipped_catalogue_declares_the_whole_ci_cd_loop():

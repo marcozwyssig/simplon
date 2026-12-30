@@ -42,7 +42,7 @@ ci:
       stage: { command: stage, consumes: { dist: dist }, ci: { skip: "it takes what the release's cells hand over" } }
   test:
     tasks:
-      check: { command: check, consumes: { dist: dist }, produces: { result: checked } }
+      check: { command: check, level: system, type: functional, consumes: { dist: dist }, produces: { result: checked } }
   release:
     tasks:
       dist: { command: "release:artifact", consumes: { directory: dist, evidence: checked } }
@@ -142,8 +142,8 @@ def test_no_version_is_handed_to_a_member_that_takes_a_tag():
 
 
 def test_a_nightly_runs_on_the_same_commit_before_any_cell():
-    text = _text().replace("      check: { command: check,", '      night: { help: "N.", depends_on: [test unit], ci: { '
-                           'cadence: nightly } }\n      unit: { command: stage, unattended: true }\n      check: { command: check,')
+    text = _text().replace("      check: { command: check, level: system, type: functional,", '      night: { help: "N.", depends_on: [test unit], ci: { '
+                           'cadence: nightly } }\n      unit: { command: stage, level: unit, type: functional, unattended: true }\n      check: { command: check, level: system, type: functional,')
     jobs = _release(text)["jobs"]
     (nightly,) = [name for name, job in jobs.items() if "uses" in job]
 
@@ -464,8 +464,8 @@ _AXES = {"platforms": "[linux-x64, macos-arm64], cadence: manual", "python": '["
 @pytest.mark.parametrize("place", ["each", "later"])
 def test_a_member_with_an_axis_of_its_own_is_refused_and_not_run_once(place, axis, aggregate):
     keys = f"ci: {{ {axis}: {_AXES[axis]} }}"
-    member = (f"      probe: {{ help: P., depends_on: [one], {keys} }}\n      one: {{ command: plain }}\n" if aggregate else
-              f"      probe: {{ command: plain, {keys} }}\n")
+    member = (f"      probe: {{ help: P., depends_on: [one], {keys} }}\n      one: {{ command: plain, level: system, type: functional }}\n" if aggregate else
+              f"      probe: {{ command: plain, level: system, type: functional, {keys} }}\n")
     text = _text().replace("  test:\n    tasks:\n", "  test:\n    tasks:\n" + member).replace(
         "\ncommands:\n", '\ncommands:\n  plain: { impl: "simplon.test_impls:nullary", help: "P.", unattended: true }\n')
     first = "depends_on: [build make," if place == "each" else "depends_on: [build stage,"

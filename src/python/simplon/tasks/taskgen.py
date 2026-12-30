@@ -23,7 +23,7 @@ import typer
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-from simplon.manifest import bound, clitaxonomy, launcherenv, results, signatures
+from simplon.manifest import bound, clitaxonomy, launcherenv, results, signatures, testlevels
 from simplon.kernel import log
 from simplon.manifest import sources as declared_sources
 from simplon.model import work
@@ -52,7 +52,7 @@ class _Param(NamedTuple):
 
 
 def _params(body: Callable[..., object], overrides: Mapping[str, object], presentation: Mapping,
-            *, where: str) -> list[_Param]:
+            *, where: str, left_out: tuple[str, ...] = ()) -> list[_Param]:
     """The body's payload parameters: which reach the command line, and with what default.
 
     **`with:` PINS** (netctl#1442). A parameter the manifest fixes leaves the wrapper's signature and the
@@ -65,10 +65,13 @@ def _params(body: Callable[..., object], overrides: Mapping[str, object], presen
     `typer.Context.info_name` in the suite runner with a generator-supplied `gate(name="system")`, where
     `name` is required - so rejecting the combination would have removed the feature the key exists for.
 
-    A parameter that should stay settable simply does not belong in `with:`.
+    A parameter that should stay settable simply does not belong in `with:`. One in `left_out` is neither offered nor
+    passed.
     """
     out: list[_Param] = []
     for param in signatures.bindable(body):
+        if param.name in left_out:
+            continue
         shown, hint = presentation.get(param.name), signatures.annotation(param)
         if param.name in overrides:
             if shown is not None:
@@ -183,7 +186,7 @@ def receivers(mf: Manifest, group: str, name: str,
         leaf_spec = cast(Task, leaf.spec)
         params = signatures.bindable(resolve_impl(leaf_spec))
         for param in params:
-            if param.name not in out or param.name in (leaf_spec.with_ or {}):
+            if param.name not in out or param.name in (*(leaf_spec.with_ or {}), *testlevels.left_out(leaf_spec)):
                 continue
             if signatures.is_flag(param):
                 raise ManifestRefused(f"{where}: passes `{param.name}`, which `{leaf.path}` takes as a flag - "
@@ -374,7 +377,7 @@ def render(manifest: Manifest, *, source: str, product: str,
                     imports.append(module)
                 impl_body = work.body_of(spec, where=where)
                 takes_ctx = signatures.takes_context(impl_body)
-                params = _params(impl_body, spec.with_, spec.params, where=where)
+                params = _params(impl_body, spec.with_, spec.params, where=where, left_out=testlevels.left_out(spec))
                 # si#400 4c: a catalogue coordinate names its command CLASS; calling the class would only build
                 # an instance and run nothing, with rc 0 - so the generated call goes through its `run`
                 is_class = isinstance(resolve_ref(spec.impl, where), type)
@@ -662,7 +665,7 @@ def unrenderable(manifest: Manifest) -> dict[tuple[str, str], str]:
                 continue
             where = f"`{group} {name}`"
             try:
-                _params(work.body_of(spec, where=where), spec.with_, spec.params, where=where)
+                _params(work.body_of(spec, where=where), spec.with_, spec.params, where=where, left_out=testlevels.left_out(spec))
             except ValueError as exc:
                 out[(group, name)] = str(exc)
     return out
@@ -780,7 +783,7 @@ def selection(manifest: Manifest) -> Selection:
                 raise
             reason = _held_back_by(body, spec.with_ or {}, where=where)
             if reason is None:
-                _params(body, spec.with_ or {}, spec.params or {}, where=where)
+                _params(body, spec.with_ or {}, spec.params or {}, where=where, left_out=testlevels.left_out(spec))
             else:
                 blocked.setdefault(tree, []).append(reason)
     held_back: dict[str, tuple[str, ...]] = {}

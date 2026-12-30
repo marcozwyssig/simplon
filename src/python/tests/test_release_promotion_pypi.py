@@ -44,9 +44,9 @@ ci:
                  produces: { formula: formula }, ci: { skip: "after PyPI" } }
   test:
     tasks:
-      wheel: { command: "test:wheel", consumes: { wheel: dist }, produces: { test-result: wheel-check },
+      wheel: { command: "test:wheel", level: system, consumes: { wheel: dist }, produces: { test-result: wheel-check },
                with: { argv: "app --help" } }
-      formula: { command: "test:homebrew-formula", consumes: { formula: formula, wheel: dist },
+      formula: { command: "test:homebrew-formula", level: system, consumes: { formula: formula, wheel: dist },
                  produces: { test-result: formula-check }, ci: { skip: "after PyPI" } }
   release:
     tasks:
@@ -244,7 +244,7 @@ def test_a_test_that_runs_after_the_publish_is_not_asked_as_its_evidence():
 def test_a_release_with_only_a_test_after_it_is_still_refused():
     # arrange
     text = _PRODUCT.replace("consumes: { wheel: dist, evidence: [wheel-check] }", "consumes: { wheel: dist }").replace(
-        """      wheel: { command: "test:wheel", consumes: { wheel: dist }, produces: { test-result: wheel-check },
+        """      wheel: { command: "test:wheel", level: system, consumes: { wheel: dist }, produces: { test-result: wheel-check },
                with: { argv: "app --help" } }
 """, "")
 

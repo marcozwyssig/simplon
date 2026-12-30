@@ -815,6 +815,12 @@ jobs:
   # others.
   test-typecheck-python-python:
     runs-on: ubuntu-latest
+    outputs:
+      attempt-3_14: ${{ matrix.python == '3.14' && format('{0}.{1}', github.run_id, github.run_attempt) || ''
+        }}
+    env:
+      DELIVERY_TEST_JOB: test-typecheck-python-python (${{ matrix.python }})
+      DELIVERY_TEST_ATTEMPT: ${{ format('{0}.{1}', github.run_id, github.run_attempt) }}
     strategy:
       fail-fast: false
       matrix:
@@ -1120,12 +1126,29 @@ jobs:
           done
           exit "$refused"
       - run: exec ./simplon.sh test typecheck-python
+      # si#1368: the results of the test levels of this job, for the one report the job `test-report`
+      # makes. A failed upload is named there and never changes this job's verdict.
+      - name: Hand the test results to the report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-ci-test-typecheck-python-python-${{ matrix.python }}-${{ github.run_attempt }}
+          path: build/reports/levels/
+          if-no-files-found: warn
+          retention-days: 7
 
   # si#860: `test wheel` runs here once per Python version its `ci: python:` names, on GitHub-
   # hosted Ubuntu, and once more in the main job. A cell carries no report: its result is this
   # job's colour, one per cell, and `fail-fast` is off, so one red cell cancels none of the others.
   test-wheel-python:
     runs-on: ubuntu-latest
+    outputs:
+      attempt-3_14: ${{ matrix.python == '3.14' && format('{0}.{1}', github.run_id, github.run_attempt) || ''
+        }}
+    env:
+      DELIVERY_TEST_JOB: test-wheel-python (${{ matrix.python }})
+      DELIVERY_TEST_ATTEMPT: ${{ format('{0}.{1}', github.run_id, github.run_attempt) }}
     strategy:
       fail-fast: false
       matrix:
@@ -1504,6 +1527,17 @@ jobs:
           done
           exit "$refused"
       - run: exec ./simplon.sh test wheel
+      # si#1368: the results of the test levels of this job, for the one report the job `test-report`
+      # makes. A failed upload is named there and never changes this job's verdict.
+      - name: Hand the test results to the report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-ci-test-wheel-python-${{ matrix.python }}-${{ github.run_attempt }}
+          path: build/reports/levels/
+          if-no-files-found: warn
+          retention-days: 7
 
   # si#1368: one report for this run. Its test levels run in several jobs, so each of them hands
   # its results on as an artifact, and this job, after all of them and also when one is red,
@@ -1524,8 +1558,12 @@ jobs:
     continue-on-error: true
     env:
       DELIVERY_TEST_ATTEMPT: ${{ format('{0}.{1}', github.run_id, github.run_attempt) }}
-      DELIVERY_TEST_PLAN: '[{"name": "ci", "needs": "ci", "output": "attempt", "levels": ["unit"]}, {"name":
-        "test-suite-python (3.14)", "needs": "test-suite-python", "output": "attempt-3_14", "levels": ["unit"]}]'
+      DELIVERY_TEST_PLAN: '[{"name": "ci", "needs": "ci", "output": "attempt", "levels": ["unit", "test-typecheck-python",
+        "test-release-notes", "test-model-verify", "test-architecture", "test-generated", "test-image", "test-wheel",
+        "test-model", "test-manifest-model"]}, {"name": "test-suite-python (3.14)", "needs": "test-suite-python",
+        "output": "attempt-3_14", "levels": ["unit"]}, {"name": "test-typecheck-python-python (3.14)", "needs":
+        "test-typecheck-python-python", "output": "attempt-3_14", "levels": ["test-typecheck-python"]}, {"name":
+        "test-wheel-python (3.14)", "needs": "test-wheel-python", "output": "attempt-3_14", "levels": ["test-wheel"]}]'
       DELIVERY_TEST_NEEDS: ${{ toJSON(needs) }}
     steps:
       # si#756 (si#409, si#676): a cancelled job does not stop every container it started. The kernel stops

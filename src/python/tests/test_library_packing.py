@@ -257,7 +257,7 @@ def _with_image(order: str) -> str:
     return (RELEASE.replace("  build:\n    tasks:\n", "  build:\n    tasks:\n      image: { command: \"build:image\", "
                             "produces: { image: app } }\n")
             .replace("library-check: {", "app-check: { kind: test-result, path: build/test/app.json }\n  library-check: {")
-            .replace("  test:\n    tasks:\n", "  test:\n    tasks:\n      image: { command: \"test:image\", "
+            .replace("  test:\n    tasks:\n", "  test:\n    tasks:\n      image: { command: \"test:image\", level: system, "
                      "consumes: { image: app }, produces: { test-result: app-check } }\n")
             .replace("      library-push:", "      image-push: { command: \"release:image\", consumes: { image: app, "
                                             "evidence: [app-check] } }\n      library-push:")

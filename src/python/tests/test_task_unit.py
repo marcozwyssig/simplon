@@ -1,4 +1,4 @@
-"""`test:unit` (si#859, D7): a product's own pytest suite, run in a venv the kernel provisions.
+"""`test:suite` with `paths:` (si#859, D7): a product's own pytest suite, run in a venv the kernel provisions.
 
 AGAINST A REAL PRODUCT, NOT A STUB. Every test here writes a temporary product (a requirements file and
 test files), and the task builds a real venv with the host's `python3` and installs into it with real
@@ -247,7 +247,7 @@ def test_a_cache_root_the_venv_cannot_be_held_in_is_red_and_named(tmp_path: Path
     assert unittests.run(paths=["t"], requirements="requirements.txt") == 1
 
     err = capfd.readouterr().err
-    assert "test:unit needs the cache root" in err and "The unit venv lives there" in err, err
+    assert "test:suite needs the cache root" in err and "The unit venv lives there" in err, err
     assert not (loose / "demo").exists()
 
 
@@ -424,7 +424,7 @@ def test_a_red_pytest_that_is_not_a_failing_test_says_why(product: Path, capfd: 
     result = unittests.run(paths=[root], requirements="requirements.txt", config=config)
 
     assert result == rc
-    assert f"test:unit: {said}" in capfd.readouterr().err
+    assert f"test:suite: {said}" in capfd.readouterr().err
 
 
 def test_config_is_passed_as_c(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

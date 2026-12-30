@@ -40,7 +40,7 @@ Step typeOf firn.core.Class extends firn.core.NamedResource {
         |      ${s.name}: { help: "every step", depends_on: [<<for n : s.needs sep ", ">>${n}<<end>>] }
       }
       if not s.needs {
-        |      ${s.name}: { command: probe, help: "a step" }
+        |      ${s.name}: { command: probe, level: system, type: functional, help: "a step" }
       }
     }
   }

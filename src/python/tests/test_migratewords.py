@@ -129,7 +129,7 @@ ci:
 suites:   # `gates:` in a comment
   reports: out
   gates:
-    - { name: system, suite: tests/system }
+    - { name: system, level: system, type: functional, suite: tests/system }
 """
 NOW = LAST.replace('command: "test:gate"', 'command: "test:suite"').replace("command: test:gate", "command: test:suite").replace(
     "\n  gates:", "\n  runs:")
@@ -366,6 +366,6 @@ def test_the_way_out_for_the_census_in_a_derived_workflow_loads():
     impl = re.search(r'impl: "([^"]+)"', entry)[1]
     assert entry.startswith("commands: census: {") and "unattended: true, publishes: false" in entry
     loaded = load.load(f"product: demo\nwords: 2\n{entry.replace('commands: census:', 'commands: { census:')} }}\nci:\n  test:\n"
-                       "    tasks:\n      census: { command: census, token: app, with: { owner: o, output: f }, "
+                       "    tasks:\n      census: { command: census, level: system, type: functional, token: app, with: { owner: o, output: f }, "
                        "ci: { cadence: nightly } }\n", catalogue=catalogue.load(), manifest_path="demo.yaml")
     assert loaded.tasks["test"]["census"].impl == impl

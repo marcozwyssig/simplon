@@ -42,7 +42,7 @@ ci:
       site: { command: "build:site" }
   test:
     tasks:
-      p2: { command: probe, consumes: { dir: updatesite }, produces: { res: u-check } }
+      p2: { command: probe, level: system, type: functional, consumes: { dir: updatesite }, produces: { res: u-check } }
   release:
     tasks:
       check: { command: "release:check" }

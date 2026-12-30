@@ -36,7 +36,7 @@ commands:
 ci:
   test:
     tasks:
-      all: { command: suite }
+      all: { command: suite, level: system, type: functional }
 """
 
 _JOBS = """

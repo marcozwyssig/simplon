@@ -207,9 +207,9 @@ This is also the rib where families land most, and simplon's own `build` is the 
 
 Its commands: [`test`](../coordinates/#test).
 
-**What a product brings itself.** A `suites:` section naming its levels, and a `mypy.ini` if it wants
+**What a product brings itself.** A `suites:` section naming its suites, the [level and type](../test-levels/#level-and-type) of each test, and a `mypy.ini` if it wants
 the type gate. `test:suite` is the clearest case in the catalogue of one body under several names: a
-product declares one command per level and pins the level with `with:`, so `test unit` and `test system`
+product declares one task per suite and pins the suite with `with:`, so `test price` and `test shop-system`
 are two commands over one template. That mechanism is in [Test levels](../test-levels/).
 
 **Most of them run something; some only read the repository.** `test:release-notes` declares no
@@ -370,7 +370,7 @@ runner's result join instead of merely resembling each other. The scenarios are 
 A step the person REFUSES becomes a bug ticket, worded by the product through a
 [`tracker:` section](../../how/manifest/#tracker---where-a-refused-step-becomes-a-ticket).
 
-**`test:unit` runs a product's own pytest suite** (si#859). The product names the data and the kernel
+**`test:suite` with `paths:` runs test directories of the product** (si#859), without a `suites:` section or a lab. The product names the data and the kernel
 supplies the mechanism: a venv it provisions itself, the requirements installed into it, pytest over the
 test roots. It is the command for the two hand-written CI lines most Python products carry
 (`pip install pytest -r requirements.txt`, then `python -m pytest <root>`), placed under the `ci test`
@@ -380,8 +380,10 @@ group like any other test task:
 ci:
   test:
     tasks:
-      unit:
-        command: "test:unit"
+      price:
+        command: "test:suite"
+        level: unit
+        type: functional
         with:
           paths: [tests, tools/tests]
           requirements: requirements.txt
@@ -397,7 +399,7 @@ ci:
   when the requirements do not bring it, and the run says so; a product's own pin wins. The stamp keeps
   that fallback pytest on a developer's checkout until the requirements change. On a CI run (`CI` or
   `GITHUB_ACTIONS` set to `true`) every job builds the venv fresh, so the fallback is the current release
-  in every CI job. That is intended. It is rebuilt on every `test:unit` step of the job, not once per job.
+  in every CI job. That is intended. It is rebuilt on every such step of the job, not once per job.
 - **The venv lives outside the product tree** (si#1069), in the kernel's cache root (the one the directory
   caches use: `DELIVERY_DIR_CACHE`, else `$RUNNER_TOOL_CACHE/simplon/caches` on a CI runner, else
   `${XDG_CACHE_HOME:-~/.cache}/simplon/caches`), at `<product>/venvs/unit/<requirements path>-<checkout>-<digest>`.

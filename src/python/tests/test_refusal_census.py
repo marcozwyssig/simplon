@@ -1442,6 +1442,15 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("treeform", "check_words", "and that command is called `"): DIAGNOSIS,
     # si#450: `gates:` would be a key nothing reads, and the product's suites would not run
     ("treeform", "check_words", "and that list is called `"): DIAGNOSIS,
+    # si#450, the level and the type of a test. That each test has both is an EXPRESSION rule: a manifest without them
+    # ran, and its report left the test out or put it under a heading its name had by chance (decided by the maintainer,
+    # 2026-12-30). A word written twice is one too: it would have meant the word once. The rest are diagnoses: a word no
+    # report has a heading for, either key on a task that only plans others, and a `test:suite` its first run would refuse.
+    ("testlevels", "check", "every test says its level and its type"): EXPRESSION,
+    ("testlevels", "values", "twice"): EXPRESSION,
+    ("testlevels", "values", "or a list of them, and"): DIAGNOSIS,
+    ("testlevels", "check_form", "runs either an entry of"): DIAGNOSIS,
+    ("load", "_test_kind", "tests nothing itself"): DIAGNOSIS,
     ("treeform", "check_no_pre_si344_form", "A manifest maps its top-level keys"): DIAGNOSIS,
     # si#388. An empty document used to load as `{}` - a product with no name and only the catalogue's
     # commands, rc 0 for a file that says nothing.
@@ -2688,6 +2697,9 @@ REACH: dict[tuple[str, str, str], str] = {
     ("treeform", "check_no_old_form", "is written in the flat command form"): REACH_SEAM,
     # a manifest says which words it is in; the kernel's catalogue is read by the kernel beside it and says nothing
     ("treeform", "check_words", "does not say `{key}: {version}`"): REACH_SEAM,
+    # both rule on the merged tasks: a command of the catalogue says them for the tasks that run it
+    ("testlevels", "check", "every test says its level and its type"): REACH_MERGED,
+    ("testlevels", "values", "twice"): REACH_MERGED,
     ("treeform", "check_coordinate_placement", "is one of the platform's own group names"): REACH_MERGED,
     ("treeform", "check_coordinate_placement", "command belongs under `"): REACH_MERGED,
     ("treeform", "refuse_area_shape", "declares `transparent:`"): REACH_SEAM,

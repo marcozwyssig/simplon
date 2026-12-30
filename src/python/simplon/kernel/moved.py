@@ -89,6 +89,7 @@ GONE: dict[str, Gone] = {
     "tasks.docs_workflows_census": Gone("simplon.tasks.support_workflows_census", "0.100.0",
                                         {"DocsWorkflowsCensus": "SupportWorkflowsCensus"}),
     "tasks.test_gate": Gone("simplon.tasks.test_suite", "0.101.0", {"TestGate": "TestSuite"}),
+    "tasks.test_unit": Gone("simplon.tasks.test_suite", "0.101.0", {"TestUnit": "TestSuite"}),
     # Names and not modules: `kernel.plan` and `manifest.load` are still there and ask this table themselves.
     "kernel.plan.CommandDecl": Gone("simplon.kernel.plan.TaskDecl", "0.100.0"),
     # The loader imported these for itself, and products took them from there.

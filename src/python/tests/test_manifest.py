@@ -153,8 +153,8 @@ commands:
 ci:
   test:
     tasks:
-      unit: { command: "unit" }
-      all: { command: "all" }
+      unit: { command: "unit", level: unit, type: functional }
+      all: { command: "all", level: system, type: functional }
 cd:
   deploy:
     tasks:
@@ -394,7 +394,7 @@ commands:
 ci:
   test:
     tasks:
-      unit: { command: "unit" }
+      unit: { command: "unit", level: unit, type: functional }
       all: { help: "Every test stage.", depends_on: ["unit"] }
 cd:
   deploy:
@@ -431,7 +431,7 @@ commands:
 ci:
   test:
     tasks:
-      all: { command: "all" }
+      all: { command: "all", level: system, type: functional }
 cd:
   deploy:
     tasks:
@@ -875,7 +875,7 @@ commands:
 ci:
   test:
     tasks:
-      unit: { command: "unit" }
+      unit: { command: "unit", level: unit, type: functional }
       all:
         help: "The complete e2e."
         depends_on: ["up", "seed", "unit"]
@@ -1287,7 +1287,7 @@ commands:
 ci:
   test:
     tasks:
-      unit: { command: "unit" }
+      unit: { command: "unit", level: unit, type: functional }
       all: { help: "Every test stage.", depends_on: ["unit"] }
 cd:
   deploy:
@@ -1707,7 +1707,7 @@ commands:
 ci:
   test:
     tasks:
-      unit: { command: "unit" }
+      unit: { command: "unit", level: unit, type: functional }
 generate: [tset, biuld]
 """
 

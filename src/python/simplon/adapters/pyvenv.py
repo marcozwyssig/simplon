@@ -119,7 +119,7 @@ def _blocked_by(venv: Path) -> str:
 
     The nearest path on the way to `venv` that exists is the one `python3 -m venv` has to write into; when
     this uid cannot, its owner is the fact the reader needs. A root container that ran without --user is
-    how a build tree comes to be root's (si#1069: gradle in `gradle:jdk25`, ahead of `test:unit`), and the
+    how a build tree comes to be root's (si#1069: gradle in `gradle:jdk25`, ahead of the unit tests), and the
     way out is the one `docker.ownership_fault` gives for such a tree. Not that function itself: it asks
     about ownership and calls the tree a build output, and a venv's parent may be a suite's source directory.
     """

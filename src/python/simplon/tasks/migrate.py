@@ -1008,9 +1008,13 @@ def migrate_text(text: str, *, unknown_groups_into: str | None = None) -> Migrat
         words = migratewords.swap(current)
     except migratewords.Unjudged as reason:
         return Migration("refused", text, (), str(reason))
-    if words.text == text:
-        return Migration("current", text)
-    return Migration("migrated", words.text, (*areas.moved, *words.moved), checks=(*areas.checks, *words.checks))
+    # Imported here for the reason `migrate` names: this one asks the loader.
+    from simplon.tasks import migratelevels
+    told = migratelevels.in_yaml(words.text, migratelevels.unit_tests(current))
+    checks = (*areas.checks, *words.checks, *told.open)
+    if told.text == text:
+        return Migration("current", text, checks=told.open)
+    return Migration("migrated", told.text, (*areas.moved, *words.moved, *told.moved), checks=checks)
 
 
 def migrate(manifest: str = "") -> int:
@@ -1042,8 +1046,12 @@ def migrate(manifest: str = "") -> int:
         return 1
     result = migrate_text(text)
     if result.status == "current":
-        log.ok(f"{path.name}: already in the current form (ci / cd / support, every artifact with its kind, "
-               f"`{migratewords.KEY}: {migratewords.VERSION}`) - nothing to migrate")
+        for line in result.checks:
+            log.warn(line)
+        (log.warn if result.checks else log.ok)(
+            f"{path.name}: already in the current form (ci / cd / support, every artifact with its kind, "
+            f"`{migratewords.KEY}: {migratewords.VERSION}`) - nothing to migrate"
+            + (", and the rest above is to be written by hand" if result.checks else ""))
         return migratefirn.renew_modules(path.resolve().parent, yaml.load(text, Loader=UniqueKeyLoader))
     if result.status == "refused":
         log.error(f"{path.name}: not migrated, nothing written - {result.reason}")

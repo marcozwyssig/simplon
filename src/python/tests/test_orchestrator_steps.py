@@ -316,7 +316,7 @@ ci:
         stop_on_failure: BUILD_FLAG
   test:
     tasks:
-      accept: { command: "accept" }
+      accept: { command: "accept", level: system, type: functional }
       all:
         help: "Every gate."
         depends_on: ["build", "up", "accept"]

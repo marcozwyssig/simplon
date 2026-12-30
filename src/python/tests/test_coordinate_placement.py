@@ -416,10 +416,10 @@ AGILE_COCKPIT = textwrap.dedent("""
       test:
         tasks:
           typecheck-python: { command: "test:typecheck-python" }
-          unit:   { command: "test:suite", with: { name: unit } }
-          system: { command: "test:suite", with: { name: system } }
+          unit:   { command: "test:suite", level: unit, type: functional, with: { name: unit } }
+          system: { command: "test:suite", level: system, type: functional, with: { name: system } }
           report: { command: "test:report" }
-          image:  { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
+          image:  { command: "test:image", level: system, consumes: { image: app }, produces: { test-result: app-checked } }
       release:
         tasks:
           image: { command: "release:image", consumes: { image: app, evidence: [app-checked] } }
@@ -446,6 +446,10 @@ AGILE_COCKPIT = textwrap.dedent("""
       # si#344 C.3 rule 6: the release consumes a result about the image it publishes. The real manifest
       # does not yet (RELEASE_RULE_BILL), so this copy is agile-cockpit as it would answer the rule.
       app-checked: { kind: test-result, path: build/test/app.json }
+    suites:
+      runs:
+        - { name: unit, suite: tests/unit, results: clear, junit: unit.xml }
+        - { name: system, suite: tests/system, results: append, junit: system.xml }
 """)
 
 

@@ -2,10 +2,13 @@
 import re
 
 import pytest
+import yaml
 
 import ownmanifest
 from conftest import ROOT
 from generated import architecture
+from simplon.manifest import catalogue, load, testlevels
+from simplon.model import artifactschema
 
 #: The two classes of what runs. Decided on si#1418: neither is typed per kind, because the type is in the command and in the
 #: kind of the artifact. One subclass narrows the reference to simplon's own class. Named and not counted: a reading that
@@ -102,4 +105,21 @@ def test_a_gate_names_every_command_its_workflow_runs(gate, workflow, groups):
 
 def test_every_test_is_decided_by_a_gate_or_by_a_person():
     decided = {command for _, command in architecture.GATES}
-    assert [name for name, command, manual in architecture.TESTS if not manual and command not in decided] == []
+    assert [name for name, command, manual, *_ in architecture.TESTS if not manual and command not in decided] == []
+
+
+def test_each_test_has_the_level_and_the_type_its_task_has():
+    """One element of the model per level and type, where a task has several (si#450)."""
+    data = ownmanifest.document()
+    said = testlevels.of(load.load(yaml.safe_dump(data), catalogue=catalogue.load()).tasks, testlevels.runs(data)).tasks
+    drawn = {command: testlevels.Kind(
+        tuple(level for level in testlevels.LEVELS if (command, level) in {(one[1], one[3]) for one in architecture.TESTS}),
+        tuple(type_ for type_ in testlevels.TYPES if (command, type_) in {(one[1], one[4]) for one in architecture.TESTS}))
+        for _, command, *_ in architecture.TESTS}
+    assert drawn == said
+
+
+def test_a_test_is_static_where_its_command_is():
+    tasks = _commands(ownmanifest.document()["ci"]["test"], ("test",))
+    static = {command for _, command, _, _, _, static in architecture.TESTS if static}
+    assert static == {words for words, task in tasks.items() if task.get("command") in artifactschema.STATIC}

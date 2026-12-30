@@ -48,7 +48,7 @@ commands:
 ci:
   test:
     tasks:
-      all: { command: suite }
+      all: { command: suite, level: system, type: functional }
 support:
   groups:
     git:
@@ -1821,7 +1821,7 @@ ci:
       wheel: { command: wheel }
   test:
     tasks:
-      suite: { command: suite }
+      suite: { command: suite, level: system, type: functional }
       walk:  { command: "test:walk" }
       all:   { depends_on: [suite], help: "Every gate." }
 """
@@ -1896,7 +1896,7 @@ def test_a_leaf_that_says_nothing_about_running_unwatched_is_refused_by_name():
     # puts a command that wants a person on a runner.
     quiet = manifest_mod.load(
         _DERIVE_MANIFEST.replace('      all:   { depends_on: [suite], help: "Every gate." }',
-                                 '      ask:   { command: ask, help: "Ask." }'),
+                                 '      ask:   { command: ask, level: system, type: functional, help: "Ask." }'),
         catalogue=catalogue_mod.load())
 
     with pytest.raises(ValueError) as exc:
@@ -2023,7 +2023,7 @@ commands:
 ci:
   test:
     tasks:
-      gate: { command: gate }
+      gate: { command: gate, level: system, type: functional }
 cd:
   deploy:
     tasks:
@@ -2217,7 +2217,7 @@ commands:
 ci:
   test:
     tasks:
-      all: { command: suite }
+      all: { command: suite, level: system, type: functional }
 support:
   groups:
     runner:
@@ -2508,7 +2508,7 @@ commands:
 ci:
   test:
     tasks:
-      aim: { command: aim }
+      aim: { command: aim, level: system, type: functional }
 """
 
 
@@ -2627,7 +2627,7 @@ commands:
 ci:
   test:
     tasks:
-      aim: { command: aim }
+      aim: { command: aim, level: system, type: functional }
 """
 
 
@@ -2691,7 +2691,7 @@ def test_every_catalogue_parameter_renders_the_way_the_cli_reads_it(coordinate, 
     to renders, through the generator, as the form the bound CLI command reads it in."""
     import types
 
-    from simplon.manifest import signatures
+    from simplon.manifest import signatures, testlevels
     from simplon.model import work
 
     placed = types.SimpleNamespace(tasks={"g": {"leaf": spec}})
@@ -2699,7 +2699,9 @@ def test_every_catalogue_parameter_renders_the_way_the_cli_reads_it(coordinate, 
     # si#789: a bool is a flag, handed `true` rather than a value
     flags = {p.name for p in signatures.bindable(work.body_of(spec, where="sweep"))
              if signatures.annotation(p) == "bool"}
-    for key in spec.params:
+    # si#450: the options of the form a `test:suite` task does not have are on no command line
+    assert set(spec.params) - set(reads) == set(testlevels.left_out(spec))
+    for key in reads:
         value = "true" if key in flags else "x"
         rendered = workflowgen._parameters(placed, "g", "leaf", {key: value}, where="sweep")
         assert (rendered == f" -- {value}") is reads[key], \
@@ -3040,7 +3042,7 @@ ci:
       build-image: { command: "build:image", produces: { image: app }, with: { tag: "" } }
   test:
     tasks:
-      test-image: { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked },
+      test-image: { command: "test:image", level: system, consumes: { image: app }, produces: { test-result: app-checked },
                     with: { tag: "" } }
   release:
     tasks:

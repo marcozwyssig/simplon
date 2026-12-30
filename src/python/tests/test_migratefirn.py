@@ -115,12 +115,13 @@ def test_a_model_is_rewritten_when_both_give_the_same_manifest(client, old, caps
     assert "1 file(s)" in said.out + said.err and len(client.lines("run")) == 2
 
 
-def test_run_again_it_starts_nothing_and_says_so(client, old, capsys):   # noqa: F811
+def test_run_again_it_changes_nothing_and_says_so(client, old, capsys):   # noqa: F811
+    """firn is asked what the model says (si#450): a test without a level is not to be seen in the text."""
     old.write_bytes(modelwords.swap(OLD_MODEL).encode("utf-8"))
     before = old.read_bytes()
     assert migratefirn.migrate(old.parents[3]) == 0
     assert "nothing to migrate" in capsys.readouterr().out
-    assert old.read_bytes() == before and client.lines("run") == []
+    assert old.read_bytes() == before and len(client.lines("run")) == 1
 
 
 @pytest.mark.parametrize("other, said", [

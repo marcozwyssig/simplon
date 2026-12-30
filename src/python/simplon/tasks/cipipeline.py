@@ -27,7 +27,7 @@ from simplon.adapters import estates, githubpackages
 from simplon.kernel import log
 from simplon.kernel.plan import aggregate_of
 from simplon.kernel.product import PLANNED
-from simplon.manifest import artifactsection, handoffs, merge, runners, signatures, sources
+from simplon.manifest import artifactsection, handoffs, merge, runners, signatures, sources, testlevels
 from simplon.manifest.load import (MAIN_QUEUE_MAX, MAIN_QUEUE_SINGLE, ROUTE_VARIABLE, SITE, TRIGGER_PUSH, Manifest,
                                    on_tag_alone)
 from simplon.model import automerge as merge_policy
@@ -1329,8 +1329,8 @@ def _phases(manifest: Manifest, data: Mapping[str, object], leaves: Sequence[Lea
     for leaf in leaves:
         if cfg and leaf.words == cfg.logs_command:
             continue  # si#1324: it collects what the phases left, wherever it stands
-        runs_gate = leaf.spec.command == testrun.GATE_COORDINATE
-        named = leaf.spec.with_.get("name") or leaf.words.split()[-1]
+        named = testlevels.suite_of(leaf.spec, leaf.words.split()[-1])
+        runs_gate = bool(named)
         found = (declared if leaf.spec.command == ACCEPT_COMMAND else
                  tuple(gate for gate in declared if (gate.name == named if runs_gate else
                                                      leaf.words in (gate.command, f"test {gate.name}")))[:1])
@@ -2230,7 +2230,7 @@ def _refuse_unbound_required(leaf: Leaf, *, gate: str = "") -> None:
     reaches this, so one skipped or left out is not asked.
 
     A catalogue coordinate is resolved to its generated class in the kernel: the model is where `required` is
-    said, because a body's signature cannot say it (`test:unit`'s `paths` has an empty default the body
+    said, because a body's signature cannot say it (a parameter may have an empty default the body
     refuses). A product command has no model, so its body's signature says it (si#903): a bindable parameter
     without a default is one the CLI reads as a positional, and the derived step passes none. That imports the
     product's body at generation, the import `workflowgen._parameters` and `releasepipeline` already make: a
