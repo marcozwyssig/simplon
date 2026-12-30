@@ -414,8 +414,8 @@ def _host(entry: artifactschema.FileEntry, binary: str, local: Path, tag: str) -
     """The twin, installed and tested with this host's brew in the throwaway tap `HOST_TAP`, then removed."""
     here = hostnative.host_platform()
     if entry.platform != here:
-        raise TaskRefused(f"binary '{binary}' is for {entry.platform}, and this host is {here or 'one simplon cannot '
-                          f'name'}: the twin is installed on the binary\'s own machine (a `runner:` of that system)")
+        raise TaskRefused(f"binary '{binary}' is for {entry.platform}, and this host is "
+                          f"{here or 'one simplon cannot name'}: the twin is installed on the binary's own machine (a `runner:` of that system)")
     brew = shutil.which("brew")
     if brew is None:
         raise TaskRefused("there is no `brew` on this host's PATH, so the twin could not be installed; run it on a "
