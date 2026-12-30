@@ -56,34 +56,6 @@ simplon typeOf Product {
         text = "Acceptance scenarios"
       }
     }
-    // The one-line installer (si#1458): install.sh and install.ps1 with the version and the checksum of the wheel in `dist`
-    // and the digest of the image in `kernel-oci`, written beside the site's static files. In the release those are what PyPI and
-    // ghcr.io get: the derived `docs` job takes both over from `artifacts`, and waits for no push of the image.
-    run installer typeOf Task {
-      command = simplon.installer
-      input wheel typeOf Binding {
-        artifact = dist
-      }
-      input image typeOf Binding {
-        artifact = kernel-oci
-      }
-      output shell typeOf Binding {
-        artifact = install-sh
-      }
-      output powershell typeOf Binding {
-        artifact = install-ps1
-      }
-    }
-    // The packages simplon needs to run, out of the orchestrator's lock; the wheel carries it and the installer goes by it.
-    run install-lock typeOf Task {
-      command = simplon.install-lock
-    }
-    run site typeOf Task {
-      command = build_site
-      input pages typeOf Binding {
-        artifact = command-reference, acceptance-page, install-sh, install-ps1
-      }
-    }
     // The kernel's own container image (si#200). simplon has carried `build:image` and `release:image`
     // in the catalogue since #31 and had never placed either for itself - the same gap si#8 found in
     // the type gate and si#89 in the notes guard, and the same repair: a step never run in its own
@@ -124,6 +96,34 @@ simplon typeOf Product {
         params platform typeOf CiParam {
           text = "linux/amd64"
         }
+      }
+    }
+    // The one-line installer (si#1458): install.sh and install.ps1 with the version and the checksum of the wheel in `dist`
+    // and the digest of the image in `kernel-oci`, written beside the site's static files. In the release those are what PyPI and
+    // ghcr.io get: the derived `docs` job takes both over from `artifacts`, and waits for no push of the image.
+    run installer typeOf Task {
+      command = simplon.installer
+      input wheel typeOf Binding {
+        artifact = dist
+      }
+      input image typeOf Binding {
+        artifact = kernel-oci
+      }
+      output shell typeOf Binding {
+        artifact = install-sh
+      }
+      output powershell typeOf Binding {
+        artifact = install-ps1
+      }
+    }
+    // The packages simplon needs to run, out of the orchestrator's lock; the wheel carries it and the installer goes by it.
+    run install-lock typeOf Task {
+      command = simplon.install-lock
+    }
+    run site typeOf Task {
+      command = build_site
+      input pages typeOf Binding {
+        artifact = command-reference, acceptance-page, install-sh, install-ps1
       }
     }
     // The documentation website, as ONE command, and an impl-less AGGREGATE rather than a leaf (#2, task

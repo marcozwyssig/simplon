@@ -277,7 +277,7 @@ def test_the_derived_pipeline_over_this_manifest_is_the_unattended_build_and_tes
     derived = workflowgen.derive(_loaded(), ["build", "test"], where="measurement")
 
     assert [step.command for step in derived.steps] == [
-        "build wheel", "build reference", "build acceptance", "build site", "build image",
+        "build wheel", "build reference", "build acceptance", "build image", "build installer", "build install-lock", "build site",
         "build homebrew-formula", "build model", "build architecture", "build architecture-decorate", "build m2-library", "build maven-pack", "test suite", "test typecheck-python",
         "test release-notes",
         "test report", "test model-verify", "test architecture", "test generated", "test image", "test wheel", "test maven-m2", "test homebrew-formula",
@@ -292,7 +292,7 @@ def test_ci_runs_every_unattended_leaf_but_the_stated_ones():
     with manifest order, and the job `ci` now runs every unattended leaf of `ci build` and `ci test`.
 
     The differences left are choices, and each is stated where it is made.
-    `build model` and `build architecture` stay out for the next test's reason (si#886), and both homebrew
+    `build model`, `build architecture` and `build install-lock` stay out for the next test's reason (si#886), and both homebrew
     leaves say `ci: { skip: }`, for the reason of test_ci_leaves_the_homebrew_leaves_out. So do the two that stage and
     check the metamodel for Maven (si#1272), which refuse without a release tag, and `build architecture-decorate`, which writes the model.
     """
@@ -302,7 +302,7 @@ def test_ci_runs_every_unattended_leaf_but_the_stated_ones():
     ran = {step.command for job in _ci_workflow().jobs if job.name in (cipipeline.KEY, cipipeline.REPORT_JOB)
            for step in job.steps if step.command.split(" ", 1)[0] in cipipeline.CI_PHASES}
 
-    assert ran == set(derived) - {"build model", "build architecture", "build architecture-decorate", "build homebrew-formula",
+    assert ran == set(derived) - {"build model", "build architecture", "build architecture-decorate", "build install-lock", "build homebrew-formula",
                                    "test homebrew-formula", "build maven-pack", "test maven-m2"}
 
 

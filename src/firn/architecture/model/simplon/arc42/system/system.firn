@@ -215,6 +215,9 @@ Simplon typeOf NamedSoftwareArc42Document {
     pipes $x2c5efe3e774c462caf2db901847406d7 typeOf ArtifactPipe {
       artifact = product.simplon.simplon.install-ps1
     }
+    filters $x5b6d1541fe58433a9ab3535927368e2b typeOf TaskFilter {
+      task = product.simplon.simplon.build.installer
+    }
     filters $x8c6d96601fa340fdac5e0b394404bcad typeOf TaskFilter {
       task = product.simplon.simplon.build.site
     }
@@ -271,9 +274,6 @@ Simplon typeOf NamedSoftwareArc42Document {
     }
     filters $xd1fd7af7c2294fe395566a481e06678c typeOf TaskFilter {
       task = product.simplon.simplon.release.notes
-    }
-    filters $x5b6d1541fe58433a9ab3535927368e2b typeOf TaskFilter {
-      task = product.simplon.simplon.build.installer
     }
     isEnabled = true
     runtimePattern = PipesAndFilters
@@ -390,7 +390,7 @@ Simplon typeOf NamedSoftwareArc42Document {
         }
         criteria $xc81e5f0294b74a6db3270d9ae4861f57 typeOf TaskCriterion {
           text = "What is shipped can be built."
-          succeeds = product.simplon.simplon.build.wheel, product.simplon.simplon.build.image, product.simplon.simplon.build.m2-library, product.simplon.simplon.build.reference, product.simplon.simplon.build.acceptance, product.simplon.simplon.build.site
+          succeeds = product.simplon.simplon.build.wheel, product.simplon.simplon.build.image, product.simplon.simplon.build.m2-library, product.simplon.simplon.build.reference, product.simplon.simplon.build.acceptance, product.simplon.simplon.build.installer, product.simplon.simplon.build.site
         }
       }
       qualityGates ReleaseIsPublished typeOf QualityGate {
