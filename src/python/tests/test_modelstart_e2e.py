@@ -5,6 +5,7 @@ kernel's own come through (`modelfiles.kernel_files`), handed to every process o
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -13,6 +14,7 @@ import pytest
 import yaml
 
 from conftest import docker_is_usable
+from test_start_image_workflows import _WINDOWS, _taker
 
 pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker daemon here to run firn in")
 
@@ -155,3 +157,54 @@ def test_a_model_that_is_no_product_is_red_too(product):
     files = {**_FILES, "templates/m.firnt": _FILES["templates/m.firnt"].replace("manifest.yaml", "x.yaml")}
     done, _ = call("help", E2E_FILES=json.dumps(files))
     assert done.returncode == 1 and "holds no simplon.manifest.Product" in done.stderr, done.stderr
+
+
+def test_a_machine_without_docker_works_with_the_manifest_a_linux_job_handed_on(product, tmp_path):
+    """si#1458: the crossing as the generated workflow writes it, run step by step: the job that starts firn, its archive,
+    the job that takes it into another checkout, and there every command with no docker on PATH."""
+    # arrange: two checkouts of one commit, and the two jobs' own steps out of a rendered workflow
+    root, call = product
+    for words in (("init", "-q"), ("add", "."), ("-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit", "-qm", "c")):
+        subprocess.run(["git", "-C", str(root), *words], check=True)
+    cell, temp, tools = tmp_path / "cell", tmp_path / "temp", tmp_path / "tools"
+    subprocess.run(["git", "clone", "-q", str(root), str(cell)], check=True)
+    temp.mkdir()
+    tools.mkdir()
+    for name in ("sh", "git", "dirname"):
+        (tools / name).symlink_to(shutil.which(name))
+    taker, jobs = _taker(_WINDOWS, "own", "typed", tmp_path / "render")
+    after = jobs["delivery-model"]["steps"]
+    made = next(at for at, step in enumerate(after) if step.get("run", "").endswith("support model show --hand-on"))
+    output = tmp_path / "output"
+
+    def bash(step: dict, where: Path) -> None:
+        script = step["run"].replace("${{ runner.temp }}", str(temp))
+        subprocess.run(["bash", "-e", "-c", script], cwd=where, check=True, env={
+            **os.environ, "RUNNER_TEMP": str(temp), "GITHUB_OUTPUT": str(output), **step.get("env", {})})
+
+    # act: the job that hands it on
+    handed, starts = call("support", "model", "show", "--hand-on")
+    for step in after[made + 1:]:
+        if "run" in step:
+            bash(step, root)
+    # and the two actions between: what one uploads the other downloads
+    (take,) = [step for step in taker["steps"] if step.get("name", "").startswith("Take simplon-delivery-model")]
+    (temp / take["env"]["HANDOFF_FROM"]).mkdir()
+    (temp / take["env"]["HANDOFF_ARCHIVE"]).rename(temp / take["env"]["HANDOFF_FROM"] / take["env"]["HANDOFF_ARCHIVE"])
+    bash(take, cell)
+    said = taker["env"]["DELIVERY_MODEL_RESULT"].replace('"app"', '"demo"').replace(
+        "${{ needs.delivery-model.outputs.sha256 }}", output.read_text().strip().removeprefix("sha256="))
+    env = {name: value for name, value in os.environ.items() if not name.startswith(("LAUNCH_", "DELIVERY_"))}
+    env |= {"PATH": str(tools), "PYTHONPATH": f"{tmp_path / 'site'}{os.pathsep}{SRC}", "E2E_FILES": json.dumps(_FILES),
+            "E2E_LOG": str(tmp_path / "starts")}
+    shown, planned, without = (subprocess.run(["./demo.sh", *words], cwd=cell, capture_output=True, text=True, timeout=300,
+                                              env={**env, **more})
+                               for words, more in ((("support", "model", "show"), {"DELIVERY_MODEL_RESULT": said}),
+                                                   (("--no-tui", "test", "all"), {"DELIVERY_MODEL_RESULT": said}),
+                                                   (("help",), {})))
+
+    # assert
+    assert handed.returncode == 0 and starts == 1, handed.stdout + handed.stderr
+    assert shown.returncode == 0 and shown.stdout == call("support", "model", "show")[0].stdout, shown.stderr
+    assert planned.returncode == 0 and (planned.stdout + planned.stderr).count("probe ran") >= 5, planned.stdout + planned.stderr
+    assert without.returncode != 0 and "docker is missing" in without.stderr      # so the two above ran without one

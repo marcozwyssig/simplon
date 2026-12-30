@@ -2706,6 +2706,12 @@ def _login_pins(manifest: Manifest, data: Mapping[str, object], job: workflowsch
     return job_pins(manifest, data, job, named=platform or job.key == REPORT_JOB)
 
 
+def _is_handed_the_model(job: workflowschema.Job) -> bool:
+    cells = (job.matrix.platform if job.matrix is not None else ()) or tuple(
+        cell for cell, platform in workflowschema.PLATFORMS.items() if platform.label in job.runner.labels)
+    return any(workflowschema.PLATFORMS[cell].label.startswith(workflowgen.WITHOUT_LINUX_CONTAINERS) for cell in cells)
+
+
 def _registry_step(manifest: Manifest, data: Mapping[str, object], job: workflowschema.Job,
                    start_image: str) -> workflowschema.Step | None:
     """The step that gives `job` its images on `REGISTRY_HOST`, None where it needs none.
@@ -2714,9 +2720,12 @@ def _registry_step(manifest: Manifest, data: Mapping[str, object], job: workflow
     every job. A job that needs only that one pulls it and keeps no login (`REGISTRY_PULL`), as a login is kept no
     longer than a job needs it (si#1135). It keeps one where it logs in already for the manifest's pins, or where
     its machine may have no docker client yet to pull with (a runner kind the kernel's docker bootstrap serves):
-    the login step needs none."""
+    the login step needs none.
+
+    si#1458: a job on GitHub's macOS or Windows, a matrix with such a cell included, runs no firn and is handed the
+    manifest (`workflowgen._model_jobs`), so it has the step for its pins alone, as on a YAML manifest."""
     pins = _login_pins(manifest, data, job)
-    if not start_image:
+    if not start_image or _is_handed_the_model(job):
         return workflowschema.Step(kernel_step=REGISTRY_LOGIN) if pins else None
     brings_docker = any(env.env_name == runners.BOOTSTRAP for env in job.runner.kind.env)
     return workflowschema.Step(kernel_step=REGISTRY_LOGIN if pins or brings_docker else REGISTRY_PULL, params=(
@@ -3802,7 +3811,9 @@ def _called_scopes(manifest: Manifest, data: Mapping[str, object], run: GateRun,
             else dict(workflowgen._WORKFLOW_DEFAULT_PERMISSIONS))
     # si#1389: the job that removes the run's hand-offs, which the renderer adds, asks for this one.
     removes = {"actions": "write"} if handoffs.declared(data) else {}
-    return releasepipeline._raised(base, removes, *({p.scope: p.access for p in job.permission} for job in model.job))
+    # si#1458: and the job that hands the manifest on, which the renderer adds too.
+    pulls = {"packages": "read"} if start_image else {}
+    return releasepipeline._raised(base, removes, pulls, *({p.scope: p.access for p in job.permission} for job in model.job))
 
 
 def _refuse_chains_nobody_derives(matrices: Sequence[ChainRun], own: Set[str]) -> None:

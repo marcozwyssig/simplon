@@ -160,8 +160,9 @@ si#1324 added two diagnoses around `suites: logs_command:`, the command that col
 phases: one that names no command of the manifest, and one without `suites: logs:`, the directory it leaves them in.
 
 si#1334 added one diagnosis: a product with a firn model and a job that starts its launcher on GitHub's macOS or
-Windows. Every start runs a Linux container to read the model, which such a machine cannot. It goes when these cells
-are handed the manifest of their run (si#456, M2.4).
+Windows. Every start runs a Linux container to read the model, which such a machine cannot. Since si#1458 a Linux job of the
+run hands such a job the manifest, and what is still refused is one that says `checkout: false`: the manifest goes into the
+checkout the kernel makes.
 
 si#1057 added two diagnoses around a `kind: file` entry's `token_from:`: a value that is no variable's name, a token
 written there included (the message does not repeat it), and a `url:` that is no release asset on github.com, which no

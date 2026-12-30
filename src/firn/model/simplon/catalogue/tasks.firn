@@ -3888,6 +3888,10 @@ support_model_show typeOf simplon.pipeline.Command {
   help = "Print the manifest"
   details = "As YAML on stdout: the file, or what firn makes of the product's model."
   unattended = true
+  params p_hand_on typeOf simplon.pipeline.CommandParam {
+    key = "hand_on"
+    help = "write it below build/ for a macOS or Windows job of the same workflow run"
+  }
 }
 
 support_model typeOf simplon.pipeline.Command {

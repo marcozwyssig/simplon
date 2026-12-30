@@ -5,11 +5,13 @@ The property is read off the rendered files, not off the renderer's own idea of 
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 import yaml
 
+from simplon.adapters import modelstart
 from simplon.manifest import artifactsection
 from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import context
@@ -195,19 +197,120 @@ _OWN_MATRIX = PRODUCT.replace("typed: { runs-on: ubuntu-latest,", "typed: { runs
                               "strategy: { matrix: { os: [ubuntu-latest, macos-15-intel] } },")
 
 
-@pytest.mark.parametrize("product, job, machine", [
-    (_DERIVED_CELLS, "job 'test-cells-platforms'", "macos-latest"),
-    (_WINDOWS, "job 'typed'", "windows-latest"),
-    (_OWN_MATRIX, "job 'typed'", "macos-15-intel"),
-], ids=["derived-cells", "declared-job", "declared-matrix"])
-def test_a_macos_or_windows_job_of_a_product_with_a_model_is_refused_at_generation(product, job, machine, tmp_path):
+_CACHED = _DERIVED_CELLS + "handoffs: cache\n"
+#: A gate on a runner kind that is a platform cell, which the release calls or runs too.
+_TWO = _WINDOWS.replace("other: { runs-on: ubuntu-latest, steps: [{ run: \"echo nothing of the product\" }]",
+                        "other: { runs-on: macos-latest, if: \"github.ref == 'refs/heads/main'\", steps: [{ command: build site }]")
+
+
+def _taker(product: str, key: str, name: str, root: Path) -> tuple[dict, dict]:
+    """The job `name` of the workflow `key`, and the workflow's jobs."""
+    jobs = yaml.safe_load(_texts(product, START, root)[key])["jobs"]
+    return jobs[name], jobs
+
+
+@pytest.mark.parametrize("product, key, name", [
+    (_DERIVED_CELLS, "ci", "test-cells-platforms"),
+    (_CACHED, "ci", "test-cells-platforms"),
+    (_WINDOWS, "own", "typed"),
+    (_OWN_MATRIX, "own", "typed"),
+], ids=["derived-cells", "through-the-cache", "declared-job", "declared-matrix"])
+def test_a_macos_or_windows_job_takes_the_manifest_from_a_linux_job_of_its_run(product, key, name, tmp_path):
+    """si#1458. That each start then checks what it took is `test_modelstart`'s."""
+    # act
+    job, jobs = _taker(product, key, name, tmp_path)
+
+    # assert: the taker waits, says where the manifest is, has it before its first start, and pulls nothing
+    said = json.loads(job["env"][modelstart.RESULT_ENV])
+    maker = jobs[said["job"]]
+    needs = job["needs"] if isinstance(job["needs"], list) else [job["needs"]]
+    assert said["job"] in needs and said["product"] == "app" and said["path"] == modelstart.HANDED_FILE
+    assert said["sha256"] == f"${{{{ needs.{said['job']}.outputs.sha256 }}}}"
+    scripts = [str(step.get("run", "")) for step in job["steps"]]
+    taken = next(at for at, step in enumerate(job["steps"]) if step.get("name", "").startswith("Take simplon-delivery-model-"))
+    starts = [at for at, script in enumerate(scripts) if "app.sh" in script or "app.cmd" in script or "matrix.entry" in script]
+    assert starts and taken < starts[0]
+    assert _asks(job) == []
+
+    # assert: the maker runs on Linux, has the image before its start, and may read it and write nothing
+    assert maker["runs-on"] == "ubuntu-latest"
+    assert [step["env"]["IMAGES"] for _, step in _asks(maker)] == [START]
+    assert maker["permissions"] == {"contents": "read", "packages": "read"}
+    assert "exec ./app.sh support model show --hand-on" in [step.get("run") for step in maker["steps"]]
+
+
+def test_the_other_jobs_of_such_a_workflow_stay_as_they_are(tmp_path):
+    # act
+    without, with_cells = (yaml.safe_load(_texts(product, START, tmp_path)["ci"])["jobs"]
+                           for product in (PRODUCT, _DERIVED_CELLS))
+
+    # assert
+    assert set(with_cells) - set(without) == {"test-cells-platforms", "delivery-model"}
+    assert {name: with_cells[name] for name in without if name != "ci"} == {
+        name: job for name, job in without.items() if name != "ci"}
+    assert modelstart.RESULT_ENV not in str(with_cells["ci"])
+
+
+def test_one_job_hands_on_to_all_of_a_workflow_and_waits_for_no_condition_that_only_some_have(tmp_path):
+    # act
+    jobs = yaml.safe_load(_texts(_TWO, START, tmp_path)["own"])["jobs"]
+
+    # assert
+    assert [name for name in jobs if name.startswith("delivery-model")] == ["delivery-model"]
+    assert {jobs[name]["needs"] for name in ("typed", "other")} == {"delivery-model"}
+    assert "if" not in jobs["delivery-model"]
+
+
+def test_it_runs_only_when_the_one_job_it_is_for_runs(tmp_path):
+    # arrange
+    product = _WINDOWS.replace("typed: { runs-on: windows-latest,",
+                               "typed: { runs-on: windows-latest, needs: script, if: needs.script.outputs.go == 'yes',")
+
+    # act
+    job, jobs = _taker(product, "own", "typed", tmp_path)
+
+    # assert
+    assert jobs["delivery-model"]["if"] == job["if"] == "needs.script.outputs.go == 'yes'"
+    assert jobs["delivery-model"]["needs"] == "script" and job["needs"] == ["script", "delivery-model"]
+
+
+def test_a_release_job_on_macos_takes_the_manifest_of_the_commit_it_checks_out(tmp_path):
+    # arrange
+    product = PRODUCT.replace("depends_on: [check, tag]", "depends_on: [check, test mac, release tag]").replace(
+        "      system: { command: ship }\n", "      system: { command: ship }\n"
+        "      mac: { help: m, depends_on: [system], ci: { cadence: manual, runner: github-macos-arm64 } }\n")
+
+    # act
+    job, jobs = _taker(product, "release", "test-mac", tmp_path)
+    maker = jobs["delivery-model"]
+
+    # assert
+    checked_out = [step["with"].get("ref") for each in (job, maker) for step in each["steps"]
+                   if str(step.get("uses", "")).startswith("actions/checkout@")]
+    assert checked_out == ["${{ needs.commit.outputs.commit }}"] * 2
+    assert maker["needs"] == "commit" and job["needs"] == ["commit", "delivery-model"]
+
+
+def test_a_product_on_yaml_has_no_such_job(tmp_path):
+    # act
+    texts = _texts(_DERIVED_CELLS, None, tmp_path)
+
+    # assert
+    assert "delivery-model" not in "".join(texts.values()) and modelstart.RESULT_ENV not in "".join(texts.values())
+
+
+def test_a_job_that_makes_its_own_checkout_is_refused_at_generation(tmp_path):
+    """The manifest goes into the checkout the kernel makes, and the job's own would take it away again."""
+    # arrange
+    product = _WINDOWS.replace("typed: { runs-on: windows-latest,", "typed: { runs-on: windows-latest, checkout: false,")
+
     # act
     with pytest.raises(ValueError) as refused:
         _texts(product, START, tmp_path)
 
     # assert
     said = str(refused.value)
-    assert job in said and machine in said and "si#456, M2.4" in said and "YAML manifest" in said
+    assert "job 'typed'" in said and "windows-latest cannot run a Linux container" in said and "`checkout: false`" in said
     assert _texts(product, None, tmp_path)
 
 
