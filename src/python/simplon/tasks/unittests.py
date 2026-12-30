@@ -350,14 +350,12 @@ def _junit(root: Path, config_args: list[str]) -> list[str]:
 
     Not where the product's own configuration already asks for one: the command line wins, so its file would no longer
     be written. The report then finds that file."""
-    junit = runreport.junit_file()
-    if junit is None:
-        return []
     configured = [*(root / each for each in config_args[1:]),
                   *(root / name for name in ("pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg"))]
     said = os.environ.get("PYTEST_ADDOPTS", "") + "".join(
         path.read_text(encoding="utf-8", errors="replace") for path in configured if path.is_file())
-    return [] if "--junit" in said else [f"--junit-xml={junit}"]
+    junit = None if "--junit" in said else runreport.junit_file()
+    return [f"--junit-xml={junit}"] if junit else []
 
 
 def _suite(product: str, root: Path, requirements: Path, roots: list[str], config_args: list[str], limit: int,
@@ -386,6 +384,8 @@ def _suite(product: str, root: Path, requirements: Path, roots: list[str], confi
         # read as a red suite.
         stage, said = verdict.pytest_meaning(result.rc)
         log.error(f"test:suite: {stage} (exit {result.rc}) in {', '.join(roots)}: {said}")
-    if result.rc == 0:
+    if result.rc == 0 and (looked := verdict.looks_only(extra)):
+        log.info(f"test:suite: `{looked}` ran no test ({', '.join(roots)}), so this says nothing about the product")
+    elif result.rc == 0:
         log.ok(f"test:suite passed ({', '.join(roots)})")
     return result.rc

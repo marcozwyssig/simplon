@@ -355,3 +355,14 @@ def test_a_text_for_a_parameter_that_also_takes_a_text_reaches_the_body(build, p
 
     # assert: not typed is the body's own default, not Typer's text of it, which was "()"
     assert seen == [("a b", "x"), ((), None)]
+
+
+@pytest.mark.parametrize("typed, own", [
+    (["--image", "x", "one"], []), (["--image=x"], []), (["--no-push", "--push"], []), (["one", "two"], ["two"]),
+    (["--", "-k"], ["-k"]), (["--tests", "X", "one"], ["--tests", "one"]), (["--push", "--tests"], ["--tests"])])
+def test_what_is_typed_beyond_a_commands_own_options(typed, own):
+    """A positional is one word, and what follows a flag is no value of it."""
+    params = [signatures.Parameter("name", inspect.Parameter.empty, True, str), signatures.Parameter("image", "", False, str),
+              signatures.Parameter("push", False, False, bool), signatures.Parameter("extra", None, False, list[str])]
+    shown = {name: work.ParamPresentation(argument=True) for name in ("name", "extra")}
+    assert signatures.typed_beyond(typed, params, shown) == own

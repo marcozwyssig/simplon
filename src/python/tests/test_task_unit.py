@@ -83,6 +83,18 @@ def test_a_passing_root_is_green(product: Path, capfd: pytest.CaptureFixture[str
     assert "1 passed" in capfd.readouterr().out
 
 
+def test_a_run_that_only_collects_does_not_say_passed(product: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    """pytest ends 0 having run nothing, and "OK ... passed" stood under it."""
+    _write(product, "looked/test_red.py", "def test_fails():\n    assert False\n")
+
+    rc = unittests.run(paths=["looked"], requirements="requirements.txt", extra=["--collect-only"])
+
+    said = capfd.readouterr()
+    ours = [line for line in (said.out + said.err).splitlines() if "test:suite" in line]
+    assert rc == 0
+    assert "`--collect-only` ran no test" in ours[-1] and not any("passed" in line for line in ours)
+
+
 def test_a_failing_test_is_red(product: Path) -> None:
     _write(product, "red/test_red.py", "def test_fails():\n    assert False\n")
 

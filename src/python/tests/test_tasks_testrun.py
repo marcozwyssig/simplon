@@ -735,6 +735,22 @@ def test_run_gate_quarantinesAFilteredRun_leavingTheSharedArchiveUntouched(monke
     assert f"--junit-xml={tmp_path / 'test/reports/junit-filtered.xml'}" in runner["argv"]
 
 
+def test_run_gate_thatOnlyCollects_doesNotSayPassed(monkeypatch, tmp_path, runner, capsys):
+    # arrange: pytest ends 0 and ran nothing
+    _register(monkeypatch, tmp_path, _data())
+    cfg = testrun.config()
+
+    # act
+    rc = testrun.run_gate(cfg.runs[0], cfg, ["--collect-only"], filtered=True)
+
+    # assert: on the terminal and in what the run leaves
+    said = capsys.readouterr()
+    left = allure.read_environment(str(tmp_path / "test/reports/allure-results-filtered" / allure.ENVIRONMENT))
+    line = next(line for line in (said.out + said.err).splitlines() if f"{cfg.runs[0].name}: " in line)
+    assert rc == 0 and "`--collect-only` ran no test" in line and "passed" not in line
+    assert any("ran no test" in value for value in left.values()) and "passed" not in left.values()
+
+
 def test_run_gate_clearsTheQuarantineDir_soAFilteredRunIsNeverMixedWithTheLastOne(monkeypatch, tmp_path, runner):
     # arrange: an earlier filtered run left results behind
     _register(monkeypatch, tmp_path, _data())

@@ -57,7 +57,8 @@ from xml.etree import ElementTree
 
 from simplon.adapters import hostinstall
 from simplon.kernel import log, secrets
-from simplon.manifest import context, outputs, testlevels
+from simplon.manifest import context, outputs, signatures, testlevels
+from simplon.model import work
 from simplon.model.work import Task
 from simplon.tasks import allure
 
@@ -101,6 +102,8 @@ _OUTPUT_DIRS = frozenset({"build", "target", "bin", "out"})
 #: What the report calls the module that is the product itself.
 ROOT_MODULE = "the product root"
 
+BESIDE_HINT = ("Two tests that leave their files anywhere cannot run at once and be told apart: run one after the other (no "
+               "`parallel:`), or make it an entry of `suites: runs:` with `results_from:`")
 NO_FILE_HINT = ("No JUnit or TRX file was written while it ran. Let the runner write one (pytest `--junit-xml=`, ctest "
                 "`--output-junit`, dotnet test `--logger trx`), or name its directory under `suites: report: merge:`. "
                 "A runner that found everything up to date (Gradle) writes none either")
@@ -117,6 +120,11 @@ class Entry(NamedTuple):
     type: tuple[str, ...] = ()
     words: tuple[str, ...] = ()
     counts: bool = True
+
+    @property
+    def finds(self) -> bool:
+        """Whether it may write result files whose place nobody declared: not a check of the kernel's, and not a linter."""
+        return self.counts and self.type != ("maintainability",)
 
 
 #: The kernel's tests that run a product's test runner, whose result files the report takes.
@@ -248,18 +256,30 @@ class HandIn:
                        "run": os.environ.get(RUN_ENV, ""), "job": os.environ.get(JOB_ENV, ""),
                        "attempt": os.environ.get(ATTEMPT_ENV, ""), "started": self.since, "state": STARTED,
                        "line": "started, and did not end", "cases": 0, "red": 0, "uncounted": 0, "claims": [],
-                       "counts": self.entry.counts}
+                       "counts": self.entry.counts, "finds": self.search and self.entry.finds}
         self._write()
 
     def _write(self) -> None:
         (self.directory / RECORD).write_text(secrets.redact(json.dumps(self.record, indent=1)) + "\n",
                                              encoding="utf-8")
 
-    def _beside_another(self) -> bool:
-        """Whether another test of this run is running now (`parallel: true`). A linter beside a suite would find the
-        suite's files first and take them for its own."""
-        return any(record.get("state") == STARTED and record.get("run") == self.record["run"]
-                   and record.get("slug") != self.entry.slug for _, record in _read(self.directory.parent))
+    def own_place(self) -> str:
+        """Where the runner is told to write its JUnit XML. Nobody has to look for its files then."""
+        self.record["finds"] = False
+        self._write()
+        return str(self.directory / JUNIT)
+
+    def _beside(self) -> str:
+        """The other test that ran while this one did (`parallel: true`) and whose files could be the ones found here, ""
+        for none. A test that has its own place for them is none, and neither is one whose files are taken already. A
+        linter, which writes none as a rule, stands back from every other test."""
+        for _, other in _read(self.directory.parent):
+            if other.get("run") != self.record["run"] or other.get("slug") == self.entry.slug or not (
+                    other.get("finds") or not self.entry.finds):
+                continue
+            if other.get("state") == STARTED or (other.get("beside") and float(str(other.get("ended") or 0)) >= self.since):
+                return str(other.get("heading"))
+        return ""
 
     def _take(self, files: Sequence[Path]) -> None:
         modules: dict[str, str] = {}
@@ -282,8 +302,10 @@ class HandIn:
                     for path in _files(directory)
                     if path.stat().st_mtime >= self.since and _stamp(path) not in claimed]
         mine: list[Path] = []
-        searched = False
+        searched, beside = False, ""
         if state != NOT_RUN:
+            if beside := self._beside():
+                declared = []
             if results is not None and results.is_dir() and self.before is not None:
                 mine = [path for path in _files(results) if self.before.get(path.name) != path.stat().st_mtime_ns]
             own = self.directory / JUNIT
@@ -291,12 +313,13 @@ class HandIn:
                 own.unlink(missing_ok=True)
                 mine = declared
             elif not mine and not own.is_file():
-                searched = self.search and bool(self.entry.heading) and self.entry.counts and not (
-                    self.entry.type == ("maintainability",) and self._beside_another())
+                searched = self.search and bool(self.entry.heading) and self.entry.counts and not beside
                 if searched:
                     mine = [path for path in _written_since(self.root, self.since, [
                         self.directory.parent.parent, outputs.root() / outputs.HOME, outputs.root() / "cache"])
                         if _stamp(path) not in claimed]
+            if mine or own.is_file():
+                beside = ""
         self._take(mine)
         names = {path.name for path in mine}  # every one of `mine` is in it, and a declared copy of one
         self.record["claims"] = [_stamp(path) for path in dict.fromkeys((*mine, *declared)) if path.name in names]
@@ -305,7 +328,8 @@ class HandIn:
                 cases, red = _tally(path)
                 for key, more in (("cases", cases or 0), ("red", red), ("uncounted", int(cases is None))):
                     self.record[key] = int(str(self.record[key])) + more
-        self.record.update(state=state, line=line, searched=searched, parent=self.cfg.parent_suite if self.cfg else "")
+        self.record.update(state=state, line=line, searched=searched, beside=beside if self.entry.finds else "",
+                           ended=time.time(), parent=self.cfg.parent_suite if self.cfg else "")
         self._write()
 
 
@@ -377,8 +401,8 @@ def end(handin: "HandIn | None", state: str, line: str, results: "Path | None" =
 
 
 def junit_file() -> "str | None":
-    """Where the level now running may write a JUnit XML, or None when nothing collects it."""
-    return str(_open[-1].directory / JUNIT) if _open else None
+    """Where the level now running writes its JUnit XML, or None when nothing collects it. Asked by who will write there."""
+    return _open[-1].own_place() if _open else None
 
 
 # --- the report --------------------------------------------------------------------------------------------------
@@ -546,7 +570,10 @@ def _place(directory: Path, record: Mapping[str, object], dst: Path, heading: st
         return Line(heading, state, line)
     if not (record.get("cases") or record.get("uncounted")):
         why = line if state == STARTED else f"{line}, and left no results"
-        hint = f"{NO_FILE_HINT}. " if state == PASSED and record.get("searched") else ""
+        if record.get("beside"):
+            why = f"{line}; {record['beside']} ran beside it, so no file written meanwhile is known to be its own"
+        hint = ((f"{BESIDE_HINT}. " if record.get("beside") else f"{NO_FILE_HINT}. " if record.get("searched") else "")
+                if state == PASSED else "")
         _statement(dst, f"{heading}: NO RESULTS", "unknown" if state == PASSED else "broken", why, hint)
         if hint:
             log.info(f"{heading}: {hint.strip()}")
@@ -554,6 +581,9 @@ def _place(directory: Path, record: Mapping[str, object], dst: Path, heading: st
     if state != PASSED and not record.get("red"):
         # Every test that reported is green and the level is not: killed half way, or red for another reason.
         _statement(dst, heading, "broken", line)
+    if state == PASSED and record.get("red"):
+        return Line(heading, FAILED, f"ended green with {record.get('red')} red of {record.get('cases')} tests: one that was run "
+                                     f"again, or one its runner does not count")
     return Line(heading, state, f"{line} ({record.get('cases')} tests, {record.get('red')} red)")
 
 
@@ -645,16 +675,24 @@ def _say(lines: Sequence[Line], dst: Path, expected: Sequence[Entry]) -> None:
     """The same sentences in the report's Environment, on the terminal and on the workflow run's page."""
     held = {level for entry in expected for level in entry.level}
     said = {line.heading: _SAID_FIRST.get(line.state, "") + line.said for line in lines}
+    none = {level: "this product declares none" for level in testlevels.LEVELS if level not in held}
+    idle = [line for line in lines if line.state == NOT_RUN]
     for line in lines:
-        (log.ok if line.state == PASSED else log.warn)(f"report: {line.heading}: {said[line.heading]}")
-    said.update({level: "this product declares none" for level in testlevels.LEVELS if level not in held})
-    # A properties file ends a key at the first blank, so `unit (ci)` and `unit (nightly)` would be one line.
-    allure.write_environment(str(dst), {"level." + re.sub(r"[\s=:]+", "-", name): text for name, text in said.items()})
+        if line.state != NOT_RUN or len(idle) < 3:
+            (log.ok if line.state == PASSED else log.warn)(f"report: {line.heading}: {said[line.heading]}")
+    if len(idle) > 2:   # one test alone, in a product with many
+        log.warn(f"report: {len(idle)} tests did NOT RUN: {', '.join(line.heading for line in idle)}")
+    # A test may be called like a level, so each has a key of its own. A properties file ends a key at the first blank, so
+    # `unit (ci)` and `unit (nightly)` would be one line.
+    allure.write_environment(str(dst), {
+        **{f"level.{level}": text for level, text in none.items()},
+        **{"test." + re.sub(r"[\s=:]+", "-", name): text for name, text in said.items()}})
     page = os.environ.get("GITHUB_STEP_SUMMARY")
     if page:
         with _guarded("the run's summary page has no list of the test levels"), open(page, "a", encoding="utf-8") as stream:
-            stream.write(secrets.redact("## Test levels\n\n| level | result |\n|---|---|\n" + "".join(
-                f"| {name} | {text.replace('|', '/')} |\n" for name, text in said.items()) + "\n"))
+            stream.write(secrets.redact("## Tests\n\n| test object | result |\n|---|---|\n" + "".join(
+                f"| {name} | {text.replace('|', '/')} |\n" for name, text in said.items()) + "\n" + "".join(
+                f"- `{level}`: {text}\n" for level, text in none.items()) + "\n"))
 
 
 def _expected(cfg: "Suites | None" = None) -> tuple[Entry, ...]:
@@ -792,6 +830,16 @@ def of_run(argv: Sequence[str]) -> Iterator[None]:
             os.environ.pop(RUN_ENV, None)
 
 
+def _beyond(typed: Sequence[str], spec: Task, words: str) -> list[str]:
+    """What was typed for the tool behind the task. Its own options narrow nothing, and in CI the line is the one the manifest
+    writes (`ci: params:`)."""
+    if not typed or (spec.ci.params and hostinstall.ci_variable(os.environ)):
+        return []
+    hidden = {*(spec.with_ or {}), *testlevels.left_out(spec)}
+    params = [param for param in signatures.bindable(work.body_of(spec, where=words)) if param.name not in hidden]
+    return signatures.typed_beyond(typed, params, spec.params or {})
+
+
 def _begun(argv: Sequence[str]) -> "HandIn | None":
     """The hand-in of the command `argv` types, or None when it is none this wrapper collects for."""
     from simplon.tasks import testrun
@@ -808,7 +856,7 @@ def _begun(argv: Sequence[str]) -> "HandIn | None":
         if cfg is None or not cfg.merge or words.split(" ", 1)[0] not in ("build", "test"):
             return None
         entry = Entry("merge-" + re.sub(r"[^A-Za-z0-9._-]", "-", words), "", words=(words,))
-    elif spec.passthrough_args and len(argv) > len(words.split(" ")) and argv[0] == words.split(" ")[0]:
+    elif spec.passthrough_args and argv[0] == words.split(" ")[0] and _beyond(argv[len(words.split(" ")):], spec, words):
         log.info(f"`{words}` got arguments of its own, so it may run a part of its tests: it is not in the report")
         return None
     return begin(entry, cfg=cfg)

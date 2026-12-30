@@ -1047,6 +1047,8 @@ def _assessed(gate: SuiteRun, cfg: Suites, extra: list[str], *, filtered: bool,
     gv = verdict.of_pytest(gate.name, rc)
     if not gv.verdict.ran:
         return _written(gv, results, earlier, filtered)
+    if gv.ok and (looked := verdict.looks_only(extra)):
+        return _written(replace(gv, detail=f"`{looked}` ran no test, so this says nothing about the product"), results, earlier, filtered)
     log.ok(f"{gate.name} results written to {results}")
     # AFTER the checks above, deliberately: a suite that was shot reported nothing and a suite whose
     # own setup broke never ran, so neither has results to be judged on and both would meet an empty
@@ -1093,7 +1095,7 @@ def assess_gate(gate: SuiteRun, cfg: Suites, extra: list[str], *, filtered: bool
     # si#1368: the gate's results for the one report of the run; an exploratory run is quarantined and hands nothing in.
     results = Path(results_dir(cfg, filtered=filtered))
     level = next(entry for entry in runreport.entries(context.current().manifest(), cfg) if entry.slug == gate.name)
-    handin = None if filtered else runreport.begin(level, cfg=cfg, results=results, search=not gate.suite)
+    handin = None if filtered else runreport.begin(level, cfg=cfg, results=results, search=not (gate.suite or gate.results_from))
     try:
         gv = _stoppable(gate, cfg, extra, filtered=filtered, earlier=earlier)
     except BaseException as raised:  # left open, the next level of this process would write into this one's hand-in

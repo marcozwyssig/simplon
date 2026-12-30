@@ -269,10 +269,93 @@ def test_a_linter_does_not_take_the_files_of_the_suite_that_runs_beside_it(more,
     assert not beside or _record(root, "test-unit")["cases"] == 1
 
 
+def _entry(name):
+    return next(entry for entry in runreport._expected() if entry.heading == name)
+
+
+def _file(root, name, text=GREEN):
+    _write(root / f"build/test-results/test/TEST-{name}.xml", text)
+
+
+def test_two_tests_that_run_at_once_do_not_take_each_others_files(more):
+    """Whichever ended first took both files, and a check without a file then read "passed (2 tests, 1 red)"."""
+    # arrange
+    root, rendered = more
+    first, second = (runreport.begin(_entry(name), cfg=None) for name in ("unit", "backend"))
+    _file(root, "a"), _file(root, "b", RED)
+    # act
+    runreport.end(second, runreport.PASSED, "passed")
+    runreport.end(first, runreport.PASSED, "passed")
+    # assert: neither knows which file is its own, and both say so
+    assert [_record(root, slug)["cases"] for slug in ("test-unit", "test-backend")] == [0, 0]
+    assert testrun.report_cmd() == 0
+    tree = _tree(rendered[0])
+    assert "backend ran beside it" in tree["unit: NO RESULTS"][0][0] and "unit ran beside it" in tree["backend: NO RESULTS"][0][0]
+
+
+def test_the_test_after_two_that_ran_at_once_finds_its_own_files(more, monkeypatch):
+    root, _ = more
+    monkeypatch.setattr(runreport.time, "time", lambda: 1000.0)
+    both = [runreport.begin(_entry(name), cfg=None) for name in ("unit", "backend")]
+    for handin in both:
+        runreport.end(handin, runreport.PASSED, "passed")
+    monkeypatch.setattr(runreport.time, "time", lambda: 2000.0)
+    later = runreport.begin(_entry("lint"), cfg=None)
+    _file(root, "c")
+    runreport.end(later, runreport.PASSED, "passed")
+    assert _record(root, "test-lint")["cases"] == 1
+
+
+def test_a_runner_that_is_told_where_to_write_keeps_nobody_from_finding_files(more):
+    root, _ = more
+    first, told = (runreport.begin(_entry(name), cfg=None) for name in ("backend", "unit"))
+    _write(runreport.Path(runreport.junit_file()))
+    _file(root, "a")
+    runreport.end(told, runreport.PASSED, "passed")
+    runreport.end(first, runreport.PASSED, "passed")
+    assert [_record(root, slug)["cases"] for slug in ("test-unit", "test-backend")] == [1, 1]
+    assert _record(root, "test-unit")["beside"] == ""
+
+
+def test_a_green_end_over_red_results_does_not_read_as_passed(product, capsys):
+    root, rendered = product
+    _typed(["test", "unit"], lambda: _file(root, "a", RED))
+    assert _tree(rendered[0])["unit"] == [("demo.CalcTest.adds", "failed")]
+    said = capsys.readouterr()
+    line = next(line for line in (said.out + said.err).splitlines() if "report: unit: " in line)
+    assert "ended green with 1 red of 1 tests" in line and "passed" not in line
+
+
 def test_a_linter_by_itself_makes_no_report(more):
     _, rendered = more
     _typed(["test", "lint"])
     assert rendered == []
+
+
+# --- a test called like a level (si#450) ------------------------------------------------------------------------------
+
+
+def test_a_test_called_like_a_level_of_another_level_has_a_line_of_its_own(tmp_path, monkeypatch):
+    # arrange: the task `system` looks at acceptance, and nothing looks at the system
+    page = tmp_path / "page.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(page))
+    entry = SYSTEM._replace(level=("acceptance",))
+    # act
+    runreport._say([runreport.Line("system", runreport.FAILED, "failed: rc 1")], tmp_path, (entry,))
+    # assert
+    said = allure.read_environment(str(tmp_path / allure.ENVIRONMENT))
+    assert "failed: rc 1" in said["test.system"] and said["level.system"] == "this product declares none"
+    assert "level.acceptance" not in said and said["level.unit"] == "this product declares none"
+    text = page.read_text(encoding="utf-8")
+    assert "failed: rc 1 |" in text and "- `system`: this product declares none" in text
+
+
+def test_the_tests_that_did_not_run_are_one_line_where_they_are_many(tmp_path, capsys):
+    idle = [runreport.Line(f"part-{n}", runreport.NOT_RUN, "not part of this run") for n in range(5)]
+    runreport._say([runreport.Line("unit", runreport.PASSED, "passed (1 tests, 0 red)"), *idle], tmp_path, (UNIT,))
+    said = capsys.readouterr()
+    lines = [line for line in (said.out + said.err).splitlines() if "report: " in line]
+    assert len(lines) == 2 and "5 tests did NOT RUN: part-0, part-1, part-2, part-3, part-4" in lines[1]
 
 # --- the module of a test two modules both have (si#1373) -------------------------------------------------
 
@@ -459,7 +542,7 @@ def test_two_groups_of_one_level_are_two_lines_of_the_environment(tmp_path):
     """A properties file ends a key at the first blank, so the second group's line replaced the first one's."""
     runreport._say([runreport.Line(f"unit ({job})", runreport.PASSED, job) for job in ("ci", "lab")], tmp_path, (UNIT,))
     said = allure.read_environment(str(tmp_path / allure.ENVIRONMENT))
-    assert (said["level.unit-(ci)"], said["level.unit-(lab)"]) == ("ci", "lab")
+    assert (said["test.unit-(ci)"], said["test.unit-(lab)"]) == ("ci", "lab")
 
 
 # --- what counts as a level -----------------------------------------------------------------------------------
@@ -473,6 +556,25 @@ def test_a_command_with_arguments_of_its_own_is_partial_and_stays_out(product):
     root, rendered = product
     _typed(["test", "unit", "--tests", "X"], lambda: _write(root / "build/test-results/test/TEST-a.xml"))
     assert rendered == []
+
+
+OPTIONS = MANIFEST.replace("unit: { command: \"toolchain:run\", level: unit, type: functional, with: { image: \"x:1\", argv: [gradle, test] } }\n      s",
+                           "unit: { command: \"toolchain:run\", level: unit, type: functional, with: { argv: [gradle, test] }, "
+                           "ci: { params: { image: \"x:1\" } } }\n      s")
+assert OPTIONS != MANIFEST
+
+
+@pytest.mark.parametrize("ci, typed, whole", [
+    ("", ["--image", "x:1"], True), ("", ["--image=x:1"], True), ("", ["--image", "x:1", "--tests"], False),
+    ("", ["--tests", "X"], False), ("true", ["--image", "x:1", "--anything"], True)])
+def test_the_options_the_task_declares_leave_a_run_whole(product, monkeypatch, ci, typed, whole):
+    """In CI the line is the workflow's, and what it types is `ci: params:`."""
+    root, _ = product
+    (root / "demo.yaml").write_text(OPTIONS, encoding="utf-8")
+    context._current = ProductContext("demo", root, root / "demo.yaml")
+    monkeypatch.setenv("CI", ci)
+    _typed(["test", "unit", *typed])
+    assert (root / "build/reports/levels/test-unit" / runreport.RECORD).is_file() is whole
 
 
 def test_the_run_id_is_gone_after_the_run(product):

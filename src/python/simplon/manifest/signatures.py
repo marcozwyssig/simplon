@@ -9,7 +9,7 @@ from __future__ import annotations
 import ast
 import inspect
 import keyword
-from typing import Callable, Mapping, NamedTuple
+from typing import Callable, Mapping, NamedTuple, Sequence
 
 import click
 import yaml
@@ -378,6 +378,33 @@ def positional(param: Parameter, presentation) -> bool:
     """
     form = shape(param.name, required=param.required, presentation=presentation)
     return form.positional if form.declared else param.required
+
+
+def typed_beyond(argv: Sequence[str], params: "list[Parameter]", presentation) -> list[str]:
+    """Of `argv`, what is typed behind a command, the part none of its `params` takes: what a `passthrough_args` command hands on
+    to its tool. A positional LIST is such a part too: `toolchain:run` appends it to the tool's own line."""
+    options, places = {}, 0
+    for param in params:
+        shown = presentation.get(param.name)
+        if positional(param, shown):
+            places += not _takes_a_list(param.annotation)
+            continue
+        for decl in shape(param.name, required=param.required, presentation=shown).decls or (f"--{param.name.replace('_', '-')}",):
+            options[decl] = param
+            if is_flag(param) and decl.startswith("--"):
+                options[f"--no-{decl[2:]}"] = param
+    left, at = [], 0
+    while at < len(argv):
+        word, equals, _ = argv[at].partition("=")
+        if word in options:
+            at += 1 if equals or is_flag(options[word]) else 2
+            continue
+        if places and not argv[at].startswith("-"):
+            places -= 1
+        elif argv[at] != "--":
+            left.append(argv[at])
+        at += 1
+    return left
 
 
 def command_line(options: "list[str] | tuple[str, ...]",
