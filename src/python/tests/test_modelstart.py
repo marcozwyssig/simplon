@@ -251,6 +251,19 @@ def test_a_job_takes_the_manifest_another_job_made_and_starts_no_firn(client, ha
     assert client.lines("run") == []
 
 
+@pytest.mark.parametrize("text", ["no json", "[]", "3", "{}", '{"manifest": 3}', "\udcff"])
+def test_a_handed_file_of_another_form_is_refused_with_a_sentence(client, handed, monkeypatch, text):
+    # arrange: the checksum is the one the other job says
+    data = text.encode("utf-8", "surrogateescape")
+    (handed.root / modelstart.HANDED_FILE).write_bytes(data)
+    monkeypatch.setenv(modelstart.RESULT_ENV, modelstart.from_job("demo", "delivery-model", hashlib.sha256(data).hexdigest()))
+
+    # act / assert
+    with pytest.raises(context.ManifestUnreadable, match="is not the form a manifest is handed on in"):
+        handed.manifest_text()
+    assert client.lines("run") == []
+
+
 def test_a_windows_checkout_of_the_same_commit_takes_it_too(client, handed):
     """core.autocrlf writes CRLF there, and the model is the same."""
     model = handed.root / "src" / "firn" / "delivery" / "demo.firn"

@@ -219,7 +219,14 @@ def _from_a_job(product: str, root: Path, job: str, path: str, expected: str) ->
     if got != expected:
         _refuse(f"{root / path} is not the manifest the job '{job}' made: its sha256 is {got}, and that job says "
                 f"{expected or 'none'}. {way}")
-    said = json.loads(data)
+    try:
+        said = json.loads(data)
+        manifest = said["manifest"]
+    except (ValueError, KeyError, TypeError):
+        manifest = None
+    if not isinstance(manifest, str):
+        _refuse(f"{root / path} is what the job '{job}' made and is not the form a manifest is handed on in: a JSON object with "
+                f"the text under `manifest`. That is a defect of simplon. {way}")
     here = {"product": product, **_made_from(product, root)}
     called = {"product": "product", "commit": "commit", "model": "model (a digest of its files)",
               "kernel": "simplon (a digest of its metamodel)", "firn": "firn"}
@@ -227,7 +234,7 @@ def _from_a_job(product: str, root: Path, job: str, path: str, expected: str) ->
         if said.get(key) != mine:
             _refuse(f"the manifest of {product} from the job '{job}' was made from another {called[key]}: "
                     f"{said.get(key)}, and here it is {mine}. {way}")
-    return str(said["manifest"])
+    return manifest
 
 
 def _host_side(root: Path) -> str:
