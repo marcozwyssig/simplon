@@ -1,0 +1,71 @@
+template Frame {
+  for a : `starter.NewProduct` {
+    file "README.md" language plaintext once {
+      |# ${a.title}
+      |
+      |${a.product} of ${a.owner}, login ${a.login.name}, combination ${a.combination}, made by ${a.image}
+      if a.libraryVersion {
+        |library ${a.libraryVersion}
+      }
+    }
+    file ".gitignore" language plaintext once {
+      |/scratch/
+    }
+    file "src/text/title.txt" language plaintext once {
+      |${a.title}
+    }
+    file "src/python/orchestrator/orchestrator/note.py" language plaintext once {
+      |"""The one command of the stand-in product: it writes a file that is committed, with what the launcher handed it."""
+      |import json
+      |import os
+      |from pathlib import Path
+      |
+      |
+      |def write() -> int:
+      |    text = json.dumps(sorted(os.environ), indent=1)
+      |    Path(os.environ["LAUNCH_ROOT"], "src/text/note.json").write_text(text, encoding="utf-8")
+      |    return 0
+    }
+    file "src/firn/delivery/${a.product}.firn" language plaintext once {
+      |package product.${a.product}
+      |import simplon.catalogue.*
+      |import simplon.manifest.*
+      |import simplon.pipeline.*
+      |import simplon.vocabulary.*
+      |
+      |${a.product} typeOf Product {
+      |  ci build typeOf Group {
+      |    run library typeOf Task {
+      |      help = "Fetch the library."
+      |      command = build_fetch
+      |      output file typeOf Binding {
+      |        artifact = library
+      |      }
+      |    }
+      |    run note typeOf Task {
+      |      help = "Write the note."
+      |      command = ${a.product}.note
+      |    }
+      |  }
+      |  layout {
+      |    template = 1
+      |  }
+      |  artifacts library typeOf File {
+      |    path = "build/library/library.whl"
+      |    url = "https://library.invalid/library.whl"
+      if a.librarySha256 {
+        |    sha256 = "${a.librarySha256}"
+      }
+      if not a.librarySha256 {
+        |    sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+      |  }
+      |  commands note typeOf ProductCommand {
+      |    body = "orchestrator.note:write"
+      |    help = "Write the note"
+      |    unattended = true
+      |  }
+      |}
+    }
+  }
+}
