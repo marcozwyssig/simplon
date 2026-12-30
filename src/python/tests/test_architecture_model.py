@@ -6,6 +6,7 @@ import pytest
 import ownmanifest
 from conftest import ROOT
 from generated import architecture
+from simplon.tasks import cipipeline
 
 #: The two classes of what runs. Decided on si#1418: neither is typed per kind, because the type is in the command and in the
 #: kind of the artifact. One subclass narrows the reference to simplon's own class. Named and not counted: a reading that
@@ -93,7 +94,8 @@ def test_the_filters_stand_in_the_order_of_the_phases():
 @pytest.mark.parametrize("gate, workflow, groups", [
     ("main is green", "ci.yml", "build|test"), ("a release is published", "release.yml", "test")])
 def test_a_gate_names_every_command_its_workflow_runs(gate, workflow, groups):
-    ran = set(re.findall(rf"simplon\.sh ((?:{groups}) [\w-]+)",
+    # a job with a machine per platform names its launcher in the matrix
+    ran = set(re.findall(rf"(?:simplon\.sh|{re.escape(cipipeline.CELL_ENTRY)}) ((?:{groups}) [\w-]+)",
                          (ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")))
     ran.discard("test report")                      # it shows the verdicts of the others
     assert len(ran) > 3, "no command in the workflow - this is measuring nothing"

@@ -173,7 +173,8 @@ def _digest(files: Mapping[str, bytes]) -> str:
 
 
 def _made_from(product: str, root: Path) -> dict[str, str]:
-    """What the manifest of the checkout at `root` depends on: its commit, the model, this kernel's own files, firn."""
+    """What the manifest of the checkout at `root` depends on: its commit, the model, this kernel's own files, firn.
+    git is asked here and not through `tasks.gitops.git`, which sits above the adapters (`test_gitops` names this call)."""
     commit = run(["git", "-c", "safe.directory=*", "-C", str(root), "rev-parse", "HEAD"], timeout=limits.FIRN_START,
                  terminal=False)
     if not commit.ok:
