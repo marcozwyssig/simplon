@@ -533,6 +533,36 @@ def test_a_skipped_job_and_a_level_no_job_runs_are_not_run(tmp_path):
     assert {line.state for line in lines} == {runreport.NOT_RUN}
 
 
+@pytest.mark.parametrize("attempt, other, state, why", [
+    ("", False, runreport.NOT_RUN, "its job nightly was cancelled before it started"),
+    ("1", True, runreport.NOT_RUN, "its job nightly was cancelled before this test started"),
+    ("1", False, runreport.STARTED, "no results arrived from job nightly, which ended with 'cancelled'"),
+], ids=["the job never started", "the job left another test's", "nobody knows"])
+def test_a_test_a_cancelled_job_did_not_start_did_not_run(tmp_path, attempt, other, state, why):
+    if other:
+        _handin(tmp_path / "in/b/unit", UNIT, job="nightly", attempt="1")
+    lines, _ = _jobs(tmp_path, (UNITS[1]._replace(levels=("unit", "system")),), _needs(nightly=("cancelled", attempt)))
+    assert (lines[1].slug, lines[1].state, lines[1].said) == ("system", state, why)
+
+
+def test_the_page_says_which_red_decides_nothing(tmp_path, monkeypatch):
+    # arrange: one test whose task is advisory, and one whose task is not
+    (tmp_path / "demo.yaml").write_text(MANIFEST, encoding="utf-8")
+    ctx = ProductContext("demo", tmp_path, tmp_path / "demo.yaml")
+    monkeypatch.setattr(context, "_current", ctx)
+    monkeypatch.setattr(runreport.allure, "render_report", lambda *a, **k: runreport.allure.Render(False))
+    every = (UNIT._replace(advisory=True), SYSTEM)
+    lines = [runreport.Line(each.heading, runreport.FAILED, "failed (rc 1)", each.slug) for each in every]
+    (tmp_path / "out").mkdir()
+
+    # act
+    runreport._rendered(tmp_path, tmp_path / "out", lines, every, "", ())
+
+    # assert
+    page = next(tmp_path.glob("tests-*.html")).read_text(encoding="utf-8")
+    assert page.count("FAILED (advisory): failed (rc 1)") == 1 and page.count("FAILED: failed (rc 1)") == 1
+
+
 def test_two_cells_of_one_level_stay_two_groups(tmp_path):
     units = tuple(runreport.Unit(f"unit ({v})", "unit", f"attempt-{v}", ("unit",)) for v in ("a", "b"))
     for v, text in (("a", GREEN), ("b", RED)):

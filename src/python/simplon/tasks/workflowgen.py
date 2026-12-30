@@ -1850,6 +1850,8 @@ echo "The early upload of the results of \`$WORDS\` failed; the run went on." >>
 """
 
 
+#: How long a report is kept that no caller says anything else about.
+REPORT_DAYS = 90
 #: si#1402: the step after an upload that no job of the run reads. The upload is tolerated, so this one decides: a failed
 #: upload is a warning, and a report that was never written is red. `$NEEDED` is the pattern one file has to match, empty
 #: where a missing file is no failure of the upload.
@@ -1863,17 +1865,19 @@ echo "\`$ARCHIVE\` is missing: its upload failed, and the log of that step says 
 """
 
 
-def _upload_for_people(ident: str, lost: str, name: str, path: str, missing: str, needed: str = "") -> tuple[Step, Step]:
+def _upload_for_people(ident: str, lost: str, name: str, path: str, missing: str, needed: str = "",
+                       days: int = REPORT_DAYS) -> tuple[Step, Step]:
     """si#1402 (the maintainer, 2026-12-27): the upload of files only a person downloads, and the step that says when it
     failed. Storage that is full is no verdict about the product, so it turns no green run red."""
     upload = {"uses": UPLOAD_ACTION, "id": ident, "if": "always()", "continue-on-error": True,
-              "with": {"name": name, "path": path, "if-no-files-found": missing, "retention-days": 90}}
+              "with": {"name": name, "path": path, "if-no-files-found": missing, "retention-days": days}}
     said = {"name": lost, "if": f"${{{{ always() && steps.{ident}.outcome == 'failure' }}}}",
             "shell": "bash", "env": {"ARCHIVE": name, "NEEDED": needed}, "run": UPLOAD_LOST_SCRIPT}
     return Step(verbatim=upload), Step(verbatim=said)
 
 
-def report_upload(reports: str, name: str = RELEASE_ARCHIVE, *, required: bool = True) -> tuple[Step, Step]:
+def report_upload(reports: str, name: str = RELEASE_ARCHIVE, *, required: bool = True,
+                  days: int = REPORT_DAYS) -> tuple[Step, Step]:
     """The upload of the rendered test report under `reports` (si#509), shared by the release job and the
     derived CI (si#858): `if: always()`, and a run that rendered no report is red, so "no archive" is never green.
     `name` differs only where several jobs of one run upload a report (si#860, ci-scheduled.yml). The report is Allure's
@@ -1881,7 +1885,7 @@ def report_upload(reports: str, name: str = RELEASE_ARCHIVE, *, required: bool =
     Not `required`: the report is one nobody asked for, and a run without it is a warning."""
     of = reports.rstrip("/")
     return _upload_for_people("upload_report", REPORT_LOST_NAME, name, f"{of}/*.html", "error",
-                              needed=f"{of}/allure-*.html" if required else "")
+                              needed=f"{of}/allure-*.html" if required else "", days=days)
 
 
 def evidence_upload(name: str, paths: "Sequence[str]") -> tuple[Step, Step]:

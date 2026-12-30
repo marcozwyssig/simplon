@@ -1555,6 +1555,7 @@ jobs:
       - test-typecheck-python-python
       - test-wheel-python
     if: '${{ !cancelled() }}'
+    timeout-minutes: 20
     continue-on-error: true
     env:
       DELIVERY_TEST_ATTEMPT: ${{ format('{0}.{1}', github.run_id, github.run_attempt) }}
@@ -1810,7 +1811,7 @@ jobs:
           name: allure-report
           path: build/reports/*.html
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 14
       - name: Say that the report was not uploaded
         if: ${{ always() && steps.upload_report.outcome == 'failure' }}
         shell: bash

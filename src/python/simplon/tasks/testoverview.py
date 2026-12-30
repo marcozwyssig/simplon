@@ -43,6 +43,7 @@ class Line(NamedTuple):
     seconds: "float | None" = None
     group: str = ""
     whole: bool = True
+    advisory: bool = False      # its red decides nothing, which a page beside a green run has to say
 
 
 class Row(NamedTuple):
@@ -92,11 +93,14 @@ def _loose(lines: Sequence[Line], entries: "Sequence[Entry]") -> list[Line]:
 
 def total(lines: Sequence[Line]) -> str:
     """Each test once, whatever number of levels it stands under."""
-    ran = [line for line in lines if line.state != NOT_RUN]
+    ran = [line for line in lines if line.state in (PASSED, FAILED)]
     tests, red = sum(line.cases or 0 for line in ran), sum(line.red for line in ran)
-    count = {state: sum(line.state == state for line in ran) for state in (PASSED, FAILED, STARTED)}
-    said = ", ".join(f"{number} {_WORDS[state]}" for state, number in count.items() if number)
+    ends = (("passed", PASSED, None), ("FAILED", FAILED, False), ("FAILED (advisory)", FAILED, True))
+    count = {word: sum(line.state == state and advisory in (None, line.advisory) for line in ran) for word, state, advisory in ends}
+    said = ", ".join(f"{number} {word}" for word, number in count.items() if number)
+    lost = sum(line.state == STARTED for line in lines)
     return (f"{len(ran)} test object{'' if len(ran) == 1 else 's'} ran{f' ({said})' if said else ''}, "
+            f"{f'{lost} left NO RESULT, ' if lost else ''}"
             f"{'' if all(line.whole for line in ran) else 'at least '}{tests} test{'' if tests == 1 else 's'} in them, {red} of those red")
 
 
@@ -113,7 +117,7 @@ def _tests(line: Line) -> str:
 
 
 def _result(line: Line) -> str:
-    return _WORDS[line.state] + ("" if line.state == PASSED else f": {line.said}")
+    return _WORDS[line.state] + (" (advisory)" if line.advisory and line.state in (FAILED, STARTED) else "") + ("" if line.state == PASSED else f": {line.said}")
 
 
 def _again(row: Row) -> str:

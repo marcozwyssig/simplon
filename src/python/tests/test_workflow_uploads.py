@@ -58,7 +58,7 @@ def test_an_upload_is_red_exactly_when_a_later_job_needs_it(doc):
 def test_after_each_upload_of_a_report_a_step_says_when_it_failed(doc):
     # act
     reports = [(steps[at], steps[at + 1]) for steps, at in _steps(doc, "upload-artifact")
-               if steps[at]["with"]["retention-days"] == 90 and steps[at].get("id", "").startswith("upload_")]
+               if steps[at]["with"]["retention-days"] in (14, 90) and steps[at].get("id", "").startswith("upload_")]
 
     # assert
     assert reports

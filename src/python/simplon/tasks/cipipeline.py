@@ -911,6 +911,10 @@ def _cycle(leaves: Sequence[Leaf], before: Sequence[Mapping[int, str]], done: se
 #: The `workflows:` key the derived workflow stands in for, the file it is written to, and its one job's id.
 KEY = "ci"
 PATH = ".github/workflows/ci.yml"
+#: A check-in's report is of a commit another one soon follows, and there are many; every other workflow's is kept longer.
+CHECK_IN_REPORT_DAYS = 14
+#: A report of many results takes a few minutes, most of them to install the kernel and to fetch the image with Allure.
+REPORT_TIMEOUT_MINUTES = 20
 JOB = "ci"
 
 #: si#860: the file each `ci: cadence:` value is derived into; every cron string goes to `SCHEDULED_PATH`, one
@@ -1906,6 +1910,11 @@ def report_machine(data: Mapping[str, object], jobs: Sequence[workflowschema.Job
                                  python="" if hosted else python_of(data))
 
 
+def report_minutes(leaf: Leaf) -> int:
+    """The time limit of the last job: GitHub's own is six hours. A longer one of the product's holds."""
+    return max(REPORT_TIMEOUT_MINUTES, leaf.spec.ci.timeout_minutes or 0)
+
+
 def report_units(jobs: Sequence[workflowschema.Job], levels: Mapping[str, tuple[str, ...]]) -> tuple[runreport.Unit, ...]:
     """What the last job expects of `jobs`, cell by cell."""
     return tuple(runreport.Unit(f"{job.key} ({cell})" if cell else job.key, job.key, _output(cell), levels[job.key])
@@ -1958,6 +1967,7 @@ def _one_report(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[w
     out.append(workflowschema.Job(
         key=REPORT_JOB, permission=read_scopes((leaf.spec,)),
         needs_declared=tuple(job.key for job in jobs), condition="${{ !cancelled() }}",
+        timeout_minutes=report_minutes(leaf),
         step=(workflowschema.Step(kernel_step=RESULTS_DOWNLOAD),
               _leaf_step(leaf, f"derived workflow '{path}'", timeout_minutes=leaf.spec.ci.timeout_minutes),
               workflowschema.Step(kernel_step=REPORT_UPLOAD)),
@@ -3489,7 +3499,8 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         elif step.kernel_step == REPORT_UPLOAD:
             # One run of ci-scheduled.yml runs every job on a dispatch, and upload-artifact@v4 refuses a second
             # artifact of one name in a run, so a job other than `ci` names its report after itself (si#860).
-            steps += workflowgen.report_upload(_reports(data), archive, required=not _reports_unasked(job))
+            steps += workflowgen.report_upload(_reports(data), archive, required=not _reports_unasked(job),
+                                               days=CHECK_IN_REPORT_DAYS if key == KEY else workflowgen.REPORT_DAYS)
             # si#1114: a gate's file also archives what its run's declarations say it left beside the HTML, in an
             # upload of its own so the HTML stays required on its own.
             also = _evidence(data, leaves) if run is not None else ()
@@ -3580,6 +3591,8 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         # si#1167: a release's call queues per tagged commit, apart from the schedule's runs on the ref.
         ref = f"inputs.{CALL_INPUT} || github.ref" if job.checkout_ref == CALLED_REF else "github.ref"
         gated["concurrency"] = {"group": f"{key}-${{{{ {ref} }}}}", "cancel-in-progress": False}
+    elif job.key == REPORT_JOB and job.timeout_minutes is not None:
+        gated["timeout-minutes"] = job.timeout_minutes
     handed: dict[str, object] = {}
     if _hands_on(job):
         handed, gated["outputs"] = _handing_on(job)

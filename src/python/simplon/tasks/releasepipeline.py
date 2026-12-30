@@ -71,7 +71,6 @@ RELEASE_STAMP = "release-stamp"
 DRY_RUN_TAIL = "dry-run-tail"
 REPORT = "report"
 #: The last job of a release whose tests run in several jobs (si#450).
-REPORT_TIMEOUT_MINUTES = 20
 REPORT_JOB_NOTE = """si#450: one report for this release. Its tests run in several jobs, so each hands its results on and this
 job, after all of them and also when one is red, renders one report by level. Nothing waits for it: what is published
 was decided by the jobs before it."""
@@ -1994,7 +1993,7 @@ def _one_report(manifest: Manifest, data: Mapping[str, object],
     return (*out, workflowschema.Job(
         key=cipipeline.REPORT_JOB, runner=cipipeline.report_machine(data, jobs), checkout_ref=ref,
         needs_declared=tuple(dict.fromkeys((fixes, *(job.key for job in testing)))), condition="${{ !cancelled() }}",
-        timeout_minutes=REPORT_TIMEOUT_MINUTES,
+        timeout_minutes=cipipeline.report_minutes(leaf),
         permission=(*_permissions({"contents": "read"}), *cipipeline.read_scopes((leaf.spec,))),
         env=(workflowschema.RunnerEnv(env_name=runreport.ATTEMPT_ENV, env_value=f"${{{{ {cipipeline._ATTEMPT} }}}}"),
              workflowschema.RunnerEnv(env_name=runreport.PLAN_ENV, env_value=json.dumps([unit._asdict() for unit in units])),

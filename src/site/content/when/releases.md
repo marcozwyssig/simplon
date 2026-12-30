@@ -60,7 +60,10 @@ What the migration does not do: it names comments and Python that still say an o
 **What changes in the workflows.** All of it comes with `support github workflows`:
 
 - **`test report` is there without a line in the manifest**, in every product that has a test. In a workflow with one test job it is that job's last step. With several it is
-  a last job `test-report`, and each test job hands its results over (kept 7 days, the report 90 days). A report that cannot be made is a warning and turns no run red.
+  a last job `test-report`, and each test job hands its results over (kept 7 days). The report is kept 14 days for a check-in and 90 days for every other workflow. A report
+  that cannot be made is a warning and turns no run red.
+- **With `handoffs: cache`** the results go through the cache, and a workflow with `test-report` that had no hand-off before also gets the job `handoff-cleanup`, which deletes them at
+  the end. That job has `actions: write`, and no other job gets it for this.
 - **A product that places `test:report` itself** keeps its command word, its place and its verdict, and gets the page with the levels beside the Allure file.
 - **A product that wants none** writes `report: { ci: { skip: "why" } }` under `ci: test: tasks:`. So does one that already uses the word `test report` for something
   else: it keeps its own, and gets no second one.

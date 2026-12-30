@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from simplon.manifest import artifactsection, catalogue, load as manifest_mod
-from simplon.tasks import cipipeline, workflowgen
+from simplon.tasks import cipipeline, runreport, workflowgen
 
 HEAD = """\
 words: 2
@@ -116,6 +116,39 @@ def test_several_jobs_hand_their_results_to_a_last_one():
     # assert
     assert _runs(jobs["test-report"])[-1] == "test report" and "test report" not in _runs(jobs["ci"])
     assert set(jobs["test-report"]["needs"]) == set(jobs) - {"test-report"}
+
+
+def test_the_last_job_has_a_time_limit_which_a_longer_one_of_the_products_raises():
+    several = ONE.replace("price: { command: ship,", "price: { command: ship, ci: { python: ['3.12'] },")
+    asked = several + '      report: { command: "test:report", ci: { timeout_minutes: 45 } }\n'
+    assert [_workflows(text)["ci"]["test-report"]["timeout-minutes"] for text in (several, asked)] == [20, 45]
+
+
+def test_the_report_of_a_check_in_is_kept_two_weeks_and_every_other_one_longer():
+    body = ONE + "      shop: { command: ship, level: system, type: functional, ci: { cadence: nightly } }"
+    kept = {key: step["with"]["retention-days"] for key, jobs in _workflows(body + RELEASE).items() for job in jobs.values()
+            for step in job["steps"] if step.get("id") == "upload_report"}
+    assert kept == {"ci": 14, "ci-nightly": 90, "release": 90}
+
+
+def test_a_test_knows_whether_its_red_decides_anything():
+    loaded = _load(ONE + "      shop: { command: ship, level: system, type: functional, advisory: true }\n")
+    assert {entry.heading: entry.advisory for entry in runreport.entries(loaded, None)} == {"price": False, "shop": True}
+
+
+@pytest.mark.parametrize("second, said", [("true", True), ("false", False)])
+def test_a_suite_is_advisory_when_every_task_that_runs_it_is(second, said):
+    body = f"""\
+suites:
+  runs: [{{ name: app, suite: t, level: unit, type: functional, junit: j.xml, results: clear }}]
+ci:
+  test:
+    tasks:
+      app: {{ command: "test:suite", advisory: true }}
+      again: {{ command: "test:suite", with: {{ name: app }}, advisory: {second} }}
+"""
+    data = yaml.safe_load(HEAD + body)
+    assert [entry.advisory for entry in runreport.entries(_load(body), runreport.suites_of(data))] == [said]
 
 
 def test_a_nightly_of_its_own_ends_with_its_own_report():

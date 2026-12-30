@@ -78,6 +78,27 @@ def test_the_table_of_a_runs_page():
     assert "FAILED: failed (rc 1) (5 tests, 2 red) | 5, 2 red | 1 min 35 s |" in said
 
 
+def test_an_advisory_test_that_failed_says_so_wherever_it_stands():
+    # arrange
+    lines = [RAN[0], RAN[1]._replace(advisory=True), Line("image", FAILED, "failed (rc 1)", "test-image"),
+             Line("gone", STARTED, "started, and did not end", "gone", advisory=True)]
+
+    # act
+    said, page = testoverview.markdown(lines, (PRICE, SHOP, IMAGE)), testoverview.html(lines, (PRICE, SHOP, IMAGE), title="T")
+
+    # assert: a test whose red stops the run says nothing of it, and one that passed neither
+    for text in (said, page):
+        assert "FAILED (advisory): failed (rc 1) (5 tests, 2 red)" in text and "FAILED: failed (rc 1)" in text
+        assert "NO RESULT (advisory): started, and did not end" in text
+        assert "3 test objects ran (1 passed, 1 FAILED, 1 FAILED (advisory)), 1 left NO RESULT, 17 tests in them" in text
+    assert "passed (advisory)" not in testoverview.markdown([RAN[0]._replace(advisory=True)], (PRICE,))
+
+
+def test_a_test_without_a_result_is_not_counted_as_one_that_ran():
+    line = Line("price", STARTED, "no results arrived", "price")
+    assert testoverview.total([line]) == "0 test objects ran, 1 left NO RESULT, 0 tests in them, 0 of those red"
+
+
 def test_a_pipe_in_a_name_stays_in_its_cell():
     assert "| a/b |" in testoverview.markdown([Line("a|b", PASSED, "passed", "price", 1, 0, 1.0)], (PRICE,))
 

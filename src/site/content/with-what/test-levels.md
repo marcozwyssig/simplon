@@ -791,7 +791,10 @@ another workflow runs is named with "not in this workflow".
   job waits for it.
 - **Re-running one failed job** runs `test-report` again, with that job's new results and the other jobs' old ones. A job
   whose results did not arrive is named, and its earlier attempt's results are not used instead. The results are kept
-  7 days; after that a re-run names the other jobs as missing. The report itself is kept 90 days.
+  7 days; after that a re-run names the other jobs as missing. The report itself is kept 14 days for a check-in (`ci.yml`)
+  and 90 days for every other workflow.
+- **A test whose task is `advisory: true`** and that failed reads "FAILED (advisory)": its red did not stop the run.
+- **A job that was cancelled before it started** ran none of its tests, and they are named as not run.
 - **A red report:** the one the kernel places never turns a run red. It is a warning. A product that wants a missing
   report to be red places the command itself, `report: { command: "test:report" }` under `ci: test: tasks:`. A product
   that did so keeps its name for it, its place and its verdict.

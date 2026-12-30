@@ -126,6 +126,7 @@ class Entry(NamedTuple):
     type: tuple[str, ...] = ()
     words: tuple[str, ...] = ()
     counts: bool = True
+    advisory: bool = False      # every task that runs it is one whose red decides nothing
 
     @property
     def finds(self) -> bool:
@@ -137,6 +138,10 @@ class Entry(NamedTuple):
 RUNS_A_RUNNER = frozenset({testlevels.SUITE, "test:host-gradle"})
 
 
+def _advisory(leaf: testlevels.Leaf) -> bool:
+    return bool(getattr(leaf.spec, "advisory", False))
+
+
 def entries(mf: "Manifest", cfg: "Suites | None") -> tuple[Entry, ...]:
     """Every test the manifest declares (`testlevels.is_test`), the suites first and in their order."""
     runs = [testlevels.Run(run.name, run.command, testlevels.Kind(run.level, run.type)) for run in (cfg.runs if cfg else ())]
@@ -145,14 +150,15 @@ def entries(mf: "Manifest", cfg: "Suites | None") -> tuple[Entry, ...]:
     out: list[Entry] = []
     taken: set[str] = set()
     for run in runs:
-        words = tuple(leaf.words for leaf in leaves if leaf.stands_for(run))
+        by = [leaf for leaf in leaves if leaf.stands_for(run)]
+        words = tuple(leaf.words for leaf in by)
         taken.update(words)
-        out.append(Entry(run.name, run.name, *kinds.runs[run.name], words))
+        out.append(Entry(run.name, run.name, *kinds.runs[run.name], words, advisory=bool(by) and all(_advisory(leaf) for leaf in by)))
     for leaf in leaves:
         if leaf.words in kinds.tasks and leaf.words not in taken:
             counts = not leaf.spec.command.startswith("test:") or leaf.spec.command in RUNS_A_RUNNER
             out.append(Entry(re.sub(r"[^A-Za-z0-9._-]", "-", leaf.words), leaf.name, *kinds.tasks[leaf.words],
-                             (leaf.words,), counts))
+                             (leaf.words,), counts, _advisory(leaf)))
     # Two tasks of one name are two entries and need two names in the report: a suite or the `test` group keeps it.
     plain: dict[str, str] = {}
     for entry in sorted(out, key=lambda entry: entry.slug.startswith("build-")):
@@ -644,7 +650,8 @@ def assemble_jobs(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, objec
         body = need if isinstance(need, Mapping) else {}
         result = str(body.get("result") or "unknown")
         given = body.get("outputs")
-        attempt = str((given if isinstance(given, Mapping) else {}).get(unit.output) or first)
+        attempt_said = str((given if isinstance(given, Mapping) else {}).get(unit.output) or "")
+        attempt = attempt_said or first
         of_job = [(path, record) for path, record in handins if record.get("job") == unit.name]
         mine = {str(record.get("slug")): (path, record) for path, record in of_job
                 if attempt and record.get("attempt") == attempt}
@@ -658,6 +665,11 @@ def assemble_jobs(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, objec
                 lines += [line] if heading else []
             elif result == "skipped":
                 said = f"its job {unit.name} was skipped"
+                _statement(dst, f"{heading}: NOT RUN", "skipped", said)
+                lines.append(Line(heading, NOT_RUN, said, slug))
+            elif result == "cancelled" and (mine or not attempt_said):
+                # A test writes its record before it starts, and a job that was never started says no attempt.
+                said = f"its job {unit.name} was cancelled before {'this test' if mine else 'it'} started"
                 _statement(dst, f"{heading}: NOT RUN", "skipped", said)
                 lines.append(Line(heading, NOT_RUN, said, slug))
             else:
@@ -741,6 +753,8 @@ def render(cfg: "Suites | None", *, run: str = "", since: "float | None" = None)
 
 def _rendered(reports: Path, dst: Path, lines: Sequence[Line], every: Sequence[Entry], run: str,
               slugs: Sequence[str]) -> allure.Render:
+    advisory = {entry.slug for entry in every if entry.advisory}
+    lines = [line._replace(advisory=line.slug in advisory) for line in lines]
     _say(lines, dst, every)
     got = allure.render_report(str(reports), str(dst))
     with _guarded("the report has no page with the levels of test"):
