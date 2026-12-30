@@ -61,7 +61,7 @@ jobs:
   # `test homebrew-formula` - needs a tagged commit: the formula refuses a wheel with a local
   #   version (si#543), measured on ghr-8 in PR #890; the release checks the formula
   ci:
-    runs-on: ghr-8
+    runs-on: simplon
     outputs:
       attempt: ${{ format('{0}.{1}', github.run_id, github.run_attempt) }}
     env:
