@@ -1,11 +1,14 @@
 """The one-line installer of the website (si#1458): `install.sh`, `install.ps1` and the lock they install by.
 
-ONE CHECKSUM COVERS ALL OF IT. The scripts name one version of simplon and the sha256 of its wheel, and that wheel
+ONE CHECKSUM COVERS THE PYTHON WAY. The scripts name one version of simplon and the sha256 of its wheel, and that wheel
 carries `install.lock`: every package simplon needs to run, with version and sha256. So the website holds no second file
-that could be older or newer than the script.
+that could be older or newer than the script. THE DOCKER WAY is one image by the digest of its index, which `build image`
+records beside the archive the release pushes as it is, so it is known before the push (v0.100.0: the recorded and the
+served one are the same).
 """
 from __future__ import annotations
 
+import json
 import re
 from importlib import metadata
 from pathlib import Path
@@ -15,18 +18,23 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
-from simplon.adapters import pyvenv
 from simplon.cli.bootstrap import released_pin
 from simplon.kernel import log
 from simplon.manifest import context
 from simplon.manifest.context import TaskRefused
-from simplon.tasks import homebrewformula, site
+from simplon.tasks import homebrewformula, image as image_task, site
 
 from . import paths
 
 #: The orchestrator's own lock, which `support launchers` writes, and the part of it a running simplon needs.
 FULL_LOCK = "src/python/orchestrator/requirements.lock"
 INSTALL_LOCK = "src/python/simplon/install.lock"
+
+#: pip for a python3 that brings none, as Debian's does (3.9 and newer of every system: `py3-none-any`). Bump both together.
+PIP_URL = ("https://files.pythonhosted.org/packages/81/58/267b69da183283de67d6f1567dca30b7725f556a5a96451a096e426097e4/"
+           "pip-26.3.1-py3-none-any.whl")
+PIP_SHA256 = "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"  # 2026-12-10
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 _PACKAGE = re.compile(r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)==")
 _EXTRA = re.compile(r"""extra == ["'](?P<name>[^"']+)""")
@@ -89,17 +97,29 @@ def build_lock() -> int:
     return 0
 
 
-def render(script: str, *, version: str, sha256: str, image: str, url: str) -> str:
+def render(script: str, *, version: str, sha256: str, image: str, url: str, pip_url: str = PIP_URL,
+           pip_sha256: str = PIP_SHA256) -> str:
     """One of the two scripts, for one wheel."""
     env = Environment(loader=FileSystemLoader(Path(__file__).parent / "templates"), undefined=StrictUndefined,
                       keep_trailing_newline=True, autoescape=False)
     return env.get_template(f"{script}.j2").render(
-        version=version, sha256=sha256, image=image, url=url,
-        get_pip_url=pyvenv.GET_PIP_URL, get_pip_sha256=pyvenv.GET_PIP_SHA256)
+        version=version, sha256=sha256, image=image, url=url, pip_url=pip_url, pip_sha256=pip_sha256)
 
 
-def build(wheel: str = "", shell: str = "", powershell: str = "") -> int:
-    """Write the installer of the website for the wheel in the `wheel` artifact."""
+def index_digest(archive: Path, name: str) -> str:
+    """The digest of the image's index that `build image` recorded in `archive`, or "" when it built none there, as it does
+    for one platform. A record that names none is refused."""
+    record = archive / image_task.DIGESTS.format(name=name)
+    if not record.is_file():
+        return ""
+    digest = json.loads(record.read_text(encoding="utf-8")).get("index")
+    if not isinstance(digest, str) or not _DIGEST.fullmatch(digest):
+        raise TaskRefused(f"{record} names no index digest; run `./simplon.sh build image` again")
+    return digest
+
+
+def build(wheel: str = "", image: str = "", shell: str = "", powershell: str = "") -> int:
+    """Write the installer of the website for the wheel in the `wheel` artifact and the image in the `image` one."""
     ctx = context.current()
     section = ctx.manifest_data()["artifacts"]
     outs = [ctx.root / section[artifact]["path"] for artifact in (shell, powershell)]
@@ -112,9 +132,13 @@ def build(wheel: str = "", shell: str = "", powershell: str = "") -> int:
     meta = homebrewformula.wheel_meta(homebrewformula.the_wheel(dist))
     url = site.declared(ctx.manifest_data(), root=ctx.root).base_url
     released = released_pin(meta.version)
+    digest = index_digest(ctx.root / section[image]["path"], "kernel")
+    if released == meta.version and not digest:
+        raise TaskRefused(f"{meta.version} is a release, and its installer names the image by digest: run `./simplon.sh build "
+                          f"image` for all its platforms first, which records it in {section[image]['path']}/")
+    reference = f"{context.KERNEL_REPOSITORY}:v{released}" + (f"@{digest}" if digest and released == meta.version else "")
     for out in outs:
-        text = render(out.name, version=meta.version, sha256=meta.sha256, url=url,
-                      image=f"{context.KERNEL_REPOSITORY}:v{released}")
+        text = render(out.name, version=meta.version, sha256=meta.sha256, url=url, image=reference)
         out.write_text(text, encoding="ascii", newline="\n")
     log.ok(f"wrote {', '.join(out.name for out in outs)} for {meta.filename}")
     if released != meta.version:

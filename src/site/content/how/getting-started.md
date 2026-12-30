@@ -50,8 +50,12 @@ The last form for PowerShell runs what you read as text, so it needs no other ex
 **What it holds itself to.** simplon's release writes the script, with the version it released and the checksum of that wheel. With
 Python the script installs simplon into a temporary folder, which it removes at the end, and pip takes only files with
 the checksum: the script's for simplon, and for everything simplon needs the ones simplon carries. Without Python it
-runs `simplon init` in the published image of the same version, by its tag; that image stays, because the launcher runs in it. A script that arrived only
-in part does nothing.
+runs `simplon init` in the published image of the same version, by its digest, which `deploy/image/image.pin` then names too; that image stays,
+because the launcher runs in it. pip is the one Python brings; where `python3` on Linux or macOS brings none, the script loads one pip and checks it, too.
+A script that arrived only in part does nothing.
+
+**The launcher of the new product** installs simplon by version at first. `./myctl.sh support launchers` writes the
+[lock](../what-init-wrote/#the-python-packages-by-checksum), and from then on it, too, goes by checksum. Commit it with the rest.
 
 **Behind a proxy** it goes the way pip and docker go: `HTTPS_PROXY`, `PIP_INDEX_URL`, and docker's own settings.
 `DELIVERY_ROUTE=container` or `DELIVERY_ROUTE=venv` in front chooses between docker and Python, as it does for the launcher.

@@ -652,12 +652,17 @@ def apply_ignore_block(path: Path, block: str) -> bool:
     return True
 
 
-def image_pin(kernel_version: str) -> str:
-    """`deploy/image/image.pin` for a scaffolded product (si#1458): the published image of the kernel `requirements.txt`
-    pins, so a machine with docker and no Python has the container route from the first run."""
-    return ("# The kernel image the launchers run on a machine without Python. Bump it together with the simplon pin in\n"
-            "# requirements.txt: the container route refuses two versions.\n"
-            f"{context.KERNEL_REPOSITORY}:v{released_pin(kernel_version)}\n")
+def image_pin(reference: str, kernel_version: str) -> str:
+    """`deploy/image/image.pin` for a scaffolded product (si#1458), so a machine with docker and no Python has the container
+    route from the first run. `reference` is the kernel image the installer ran, by digest, and it has to be of the
+    version `requirements.txt` pins: the container route refuses two."""
+    pin = released_pin(kernel_version)
+    if not re.fullmatch(rf"[^@\s]+:v{re.escape(pin)}(@sha256:[0-9a-f]{{64}})?", reference):
+        raise ValueError(f"simplon init: --image-pin {reference!r} is no image of simplon {pin}, which the product pins; give "
+                         f"{context.KERNEL_REPOSITORY}:v{pin}, or that with its digest")
+    return ("# The kernel image the launchers run on a machine without Python. Bump it, tag and digest, together with the\n"
+            "# simplon pin in requirements.txt: the container route refuses two versions.\n"
+            f"{reference}\n")
 
 
 def model_of(name: str, target: Path) -> Path | None:
@@ -681,7 +686,7 @@ def _beside_a_model(files: dict[str, str], product: str, target: Path, orch_dir:
 
 
 def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAULT_ORCH_DIR,
-          templated: bool = True, with_image_pin: bool = False) -> list[Path]:
+          templated: bool = True, kernel_image: str = "") -> list[Path]:
     """Render the skeleton and write it under ``target``, returning the written paths (sorted). Creates parent
     dirs; sets the shim executable (0o755). Refuses to overwrite an existing file unless ``force`` - a fresh
     scaffold must never silently clobber a hand-edited manifest or shim - raising FileExistsError listing the
@@ -699,8 +704,8 @@ def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAU
     files = render(product, orch_dir=orch_dir, templated=templated, env_pass=starter_env_pass(product))
     if modelled:
         _beside_a_model(files, product, target, orch_dir)
-    if with_image_pin:
-        files[context.LAUNCHERS_IMAGE_PIN] = image_pin(simplon.__version__)
+    if kernel_image:
+        files[context.LAUNCHERS_IMAGE_PIN] = image_pin(kernel_image, simplon.__version__)
     # Taken OUT of the clobber rule and out of the write loop both, because it is the one rendered path
     # the product may already own - see `apply_ignore_block`. Leaving it in would mean a scaffold into
     # any existing repository refuses everything over a file the scaffold is not entitled to anyway.
@@ -908,9 +913,9 @@ def main(argv: list[str] | None = None) -> int:
                         help=("re-render ONLY <product>.sh and <product>.cmd, for a new kernel release, and "
                               "touch nothing else (si#407). Overwrites them without --force, so a hand edit "
                               "to a launcher is lost. The block dir is read from the existing <product>.sh"))
-    parser.add_argument("--image-pin", dest="image_pin", action="store_true",
-                        help=(f"also write {context.LAUNCHERS_IMAGE_PIN}, which names the published kernel image of this version: the "
-                              "launchers then run in docker where there is no Python"))
+    parser.add_argument("--image-pin", dest="image_pin", default="", metavar="IMAGE",
+                        help=(f"also write {context.LAUNCHERS_IMAGE_PIN}, with IMAGE, the published kernel image of this version: "
+                              "the launchers then run in docker where there is no Python"))
     parser.add_argument("--estate", nargs="?", const="", default=None, metavar="LIBRARY",
                         help=("write what an operator's repository holds instead of a product: <product>.sh, which "
                               "runs the product's published library, and estate.yaml with LIBRARY "
@@ -970,7 +975,7 @@ def main(argv: list[str] | None = None) -> int:
     # it there. A scaffolder that touches a file the product maintains has to say which of those it did.
     had_ignore = (target / GITIGNORE).exists()
     try:
-        written = write(product, target, force=args.force, orch_dir=orch_dir, with_image_pin=args.image_pin)
+        written = write(product, target, force=args.force, orch_dir=orch_dir, kernel_image=args.image_pin)
     except (FileExistsError, ValueError) as exc:
         # ValueError as well as FileExistsError, and it is not a formality: `write` -> `render` ->
         # `released_pin` raises one when this kernel's version cannot be reduced to something a

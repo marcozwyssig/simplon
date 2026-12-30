@@ -194,7 +194,7 @@ host's docker socket handed in, so the kernel can still start the toolchain cont
 made of. Which image is a fifth parameter, `LAUNCH_IMAGE_PIN`, pointing at `deploy/image/image.pin` - a
 plain line, because bash has to know the reference before any Python exists to read your manifest with. A
 checkout with no such file, or one whose file carries no reference, has no container route and is told so
-by name. `simplon init --image-pin` writes the file with the image of the version it pins, and [the one-line
+by name. `simplon init --image-pin <image>` writes the file with the image you name, which has to be of the version it pins, and [the one-line
 installer](../getting-started/#1-install) does so on a machine without Python (si#1458). From then on the two pins move together.
 
 Two things stay yours on that route. The image carries the KERNEL and nothing of any product, so your

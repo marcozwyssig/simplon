@@ -266,8 +266,9 @@ them, not a job they need that succeeded, so the rerun deploys the one artifact 
 `pages` carries `pages: write`, `id-token: write` and the `github-pages` environment; `docs` reads the
 checkout and the artifacts its commands take, and nothing more.
 
-**simplon's one-line installer goes out with its site** (si#1458). `build docs` writes `install.sh` and `install.ps1` from the wheel the
-`artifacts` job built, the same file `pypi` uploaded, so the version and the checksum in them are the released ones. They and the
+**simplon's one-line installer goes out with its site** (si#1458). `build docs` writes `install.sh` and `install.ps1` from what the
+`artifacts` job built: the wheel `pypi` uploads, and the digest of the image `release image` pushes as it is. So the version, the checksum and the
+digest in them are the released ones. They and the
 pages are one upload, after PyPI has the wheel; a release that is not the newest moves neither.
 
 A dry run therefore carries the placeholder URL `https://pypi.invalid/dry-run/<wheel>` in the formula, and

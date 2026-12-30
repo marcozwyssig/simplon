@@ -56,12 +56,16 @@ simplon typeOf Product {
         text = "Acceptance scenarios"
       }
     }
-    // The one-line installer (si#1458): install.sh and install.ps1 with the version and the checksum of the wheel in `dist`,
-    // written beside the site's static files. In the release that is the wheel PyPI got: the derived `docs` job takes it over.
+    // The one-line installer (si#1458): install.sh and install.ps1 with the version and the checksum of the wheel in `dist`
+    // and the digest of the image in `kernel-oci`, written beside the site's static files. In the release those are what PyPI and
+    // ghcr.io get: the derived `docs` job takes both over from `artifacts`, and waits for no push of the image.
     run installer typeOf Task {
       command = simplon.installer
       input wheel typeOf Binding {
         artifact = dist
+      }
+      input image typeOf Binding {
+        artifact = kernel-oci
       }
       output shell typeOf Binding {
         artifact = install-sh
@@ -146,7 +150,7 @@ simplon typeOf Product {
     plan docs typeOf AggregateTask {
       help = """Write the command reference and the installer, then build the site from them
 
-The installer names the wheel in dist/, so in a checkout `build wheel` comes first."""
+The installer names the wheel in dist/, so in a checkout `build wheel` comes first, and on a release's tag `build image`, too."""
       depends_on = reference, acceptance, build.installer, site
     }
     // The Homebrew formula (si#537), rendered by the kernel from the wheel in `dist` (si#536). Its URL and
@@ -1199,6 +1203,10 @@ Run it logged in to gh as the owner of the repositories. The table is written to
     input wheel typeOf Port {
       accepts = Directory
       param = "wheel"
+    }
+    input image typeOf Port {
+      accepts = Directory
+      param = "image"
     }
     output shell typeOf Port {
       accepts = File

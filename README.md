@@ -86,7 +86,7 @@ path derived from it -- so nothing needs a hand-edit afterwards. Pass the same
 flag on a later refresh: `--force` overwrites the launchers, so an edit made by
 hand does not survive one.
 
-It writes ten files, and with `--image-pin` (the installer's docker way)
+It writes ten files, and with `--image-pin <image>` (the installer's docker way)
 `deploy/image/image.pin`, which names the kernel's image:
 
     myctl.sh                                               the entry point (bash)

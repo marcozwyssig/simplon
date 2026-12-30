@@ -7,17 +7,20 @@ from __future__ import annotations
 
 import http.server
 import os
+import re
 import shutil
 import subprocess
 import sys
 import threading
 import uuid
+import zipfile
 from functools import partial
 from pathlib import Path
 
 import pytest
 
 from conftest import docker_is_usable
+import simplon
 from simplon.cli import bootstrap
 from simplon.manifest import context
 from simplon.tasks import homebrewformula
@@ -56,9 +59,9 @@ def images():
     """Builds a machine once, when the first test asks for it."""
     built: dict[str, str] = {}
 
-    def image(name: str, dockerfile: str = "", directory: "Path | None" = None) -> str:
+    def image(name: str, dockerfile: str = "", directory: "Path | None" = None, version: str = "latest") -> str:
         if name not in built:
-            tag = f"{RUN}-{name}"
+            tag = f"{RUN}-{name}:{version}"
             subprocess.run(["docker", "build", "-q", "-t", tag, "-f", "-", str(directory or Path(__file__).parent / "generated")],
                            input=dockerfile or MACHINES[name], text=True, check=True, capture_output=True, timeout=600)
             built[name] = tag
@@ -80,11 +83,18 @@ def served(tmp_path_factory, images):
                     ignore=shutil.ignore_patterns("__pycache__", "_version.py"))
     for name in ("pyproject.toml", "setup.py"):
         shutil.copy2(ROOT / name, source / name)
-    subprocess.run([sys.executable, "-m", "build", "--wheel", "--outdir", str(index), str(source)], check=True,
-                   capture_output=True, timeout=600)
+    # As a release: the wheel, the pin in the product and the tag of the image are one version.
+    subprocess.run([sys.executable, "-m", "build", "--wheel", "--outdir", str(index), str(source)], check=True, timeout=600,
+                   capture_output=True, env={**os.environ, "SETUPTOOLS_SCM_PRETEND_VERSION": bootstrap.released_pin(simplon.__version__)})
     wheel = homebrewformula.wheel_meta(homebrewformula.the_wheel(index))
+    def listed(directory: Path, held: "homebrewformula.WheelMeta") -> None:
+        """A page with the checksum, as PyPI's has it: pip then takes this one of two files with one version."""
+        link = f'<a href="{held.filename}#sha256={held.sha256}">{held.filename}</a>'
+        (directory / "index.html").write_text(link, encoding="utf-8")
+    listed(index, wheel)
     # The published image of the last release, with this tree's simplon in it: the release builds the real one.
-    released = f"{context.KERNEL_REPOSITORY}:v{bootstrap.released_pin(wheel.version)}"
+    version = f"v{wheel.version}"
+    released = f"{context.KERNEL_REPOSITORY}:{version}"
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), partial(_Quiet, directory=str(site)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -93,14 +103,29 @@ def served(tmp_path_factory, images):
     def write(prefix: str = "", **other: str) -> None:
         for script in ("install.sh", "install.ps1"):
             text = installer.render(script, **{"version": wheel.version, "sha256": wheel.sha256, "url": url,
-                                               "image": f"{RUN}-kernel", **other})
+                                               "image": f"{RUN}-kernel:{version}", **other})
             (site / f"{prefix}{script}").write_text(text, encoding="ascii")
     write()
     write("wrong-", sha256="0" * 64)
+    write("wrongpip-", pip_sha256="0" * 64)
+    write("wrongimage-", image=f"{released}@sha256:{'0' * 64}")
+    # The same simplon, but it names other bytes for one package it needs.
+    other = site / "other" / "simplon"
+    other.mkdir(parents=True)
+    broken = other / Path(homebrewformula.the_wheel(index)).name
+    with zipfile.ZipFile(homebrewformula.the_wheel(index)) as old, zipfile.ZipFile(broken, "w") as new:
+        for name in old.namelist():
+            data = old.read(name)
+            if name == "simplon/install.lock":
+                head, typer, rest = re.split(r"(?m)^(?=typer==|typing-extensions==)", data.decode(), maxsplit=2)
+                data = (head + re.sub("sha256:[0-9a-f]{64}", "sha256:" + "0" * 64, typer) + rest).encode()
+            new.writestr(name, data)
+    listed(other, homebrewformula.wheel_meta(broken))
+    write("wrongpackage-", sha256=homebrewformula.wheel_meta(broken).sha256)
     found = Served(site, url)
     found.kernel = lambda: images("kernel", f"FROM {released}\nUSER root\nCOPY *.whl /tmp/w/\n"
                                             "RUN pip install -q --no-deps --force-reinstall --root-user-action=ignore /tmp/w/*.whl\n",
-                                  index)
+                                  index, version)
     yield found
     server.shutdown()
 
@@ -161,7 +186,7 @@ def test_with_docker_alone_the_line_sets_up_a_product_whose_launcher_runs(on, se
 def test_an_image_that_is_not_there_yet_is_said_and_nothing_is_written(on, served, tmp_path):
     # arrange
     text = (served.directory / "install.sh").read_text(encoding="ascii")
-    (served.directory / "early.sh").write_text(text.replace(f"{RUN}-kernel", "127.0.0.1:9/simplon:v0"), encoding="ascii")
+    (served.directory / "early.sh").write_text(re.sub("(?m)^image=.*", "image=127.0.0.1:9/simplon:v0", text), encoding="ascii")
     here = ["-v", "/var/run/docker.sock:/var/run/docker.sock"]
 
     # act
@@ -184,6 +209,30 @@ def test_another_checksum_installs_nothing(on):
 
     assert done.stdout == "rc=1\n.git\n"
     assert "DO NOT MATCH THE HASHES" in done.stderr and "Nothing was written." in done.stderr
+
+
+def test_another_pip_than_the_named_one_is_not_run(on):
+    done = on("debian-python", f'{NEW} && $LINE | sh; echo "rc=$?"; ls -A; ls -A /tmp', script="wrongpip-install.sh")
+
+    assert done.stdout == "rc=1\n.git\n"
+    assert "py3-none-any.whl has another checksum than 000" in done.stderr and "Nothing was written." in done.stderr
+
+
+@pytest.mark.parametrize("machine", ["debian-python", "alpine-python"])
+def test_a_package_simplon_needs_with_another_checksum_stops_it(on, served, machine):
+    done = on(machine, f'{NEW} && $LINE | sh; echo "rc=$?"; ls -A; ls -A /tmp', "-e", f"PIP_INDEX_URL={served.url}other/",
+              script="wrongpackage-install.sh")
+
+    assert done.stdout == "rc=1\n.git\n"
+    assert "DO NOT MATCH THE HASHES" in done.stderr and "typer" in done.stderr and "Nothing was written." in done.stderr
+
+
+def test_an_image_with_another_digest_than_the_named_one_is_not_run(on):
+    done = on("alpine-docker", f'{NEW} && $LINE | sh; echo "rc=$?"; ls -A', "-v", "/var/run/docker.sock:/var/run/docker.sock",
+              script="wrongimage-install.sh")
+
+    assert done.stdout == "rc=1\n.git\n"
+    assert "docker could not run ghcr.io/" in done.stderr and "Nothing was written." in done.stderr
 
 
 def test_a_file_in_the_way_stops_it_and_stays(on):

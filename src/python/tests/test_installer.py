@@ -2,15 +2,18 @@
 what it says before it loads anything. The runs that install are in test_installer_e2e.py. AAA throughout."""
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
+import simplon
 from simplon.cli import bootstrap
 from simplon.manifest.context import TaskRefused
 
@@ -186,7 +189,7 @@ def test_a_python_that_is_too_old_is_left_for_docker_and_the_launcher_is_told_to
     # assert
     asked = (machine.repo / "asked").read_text(encoding="utf-8").splitlines()
     assert done.returncode == 0
-    assert asked[-7:] == ["example.invalid/k:v1.2.3", "simplon", "init", "--image-pin", "myctl", "--dir", "."]
+    assert asked[-7:] == ["example.invalid/k:v1.2.3", "simplon", "init", "--image-pin=example.invalid/k:v1.2.3", "myctl", "--dir", "."]
     assert "export DELIVERY_ROUTE=container" in done.stderr
 
 
@@ -207,20 +210,71 @@ def test_a_package_the_full_lock_does_not_name_is_not_invented():
     assert text.endswith("--only-binary :all:\n\nclick==1 \\\n    --hash=sha256:aa\n")
 
 
-def test_without_a_wheel_the_installer_is_refused_and_an_old_one_is_gone(tmp_path, monkeypatch):
-    # arrange
+@pytest.fixture
+def product(tmp_path, monkeypatch):
+    """A product with the artifacts `build` reads and writes, and a wheel of the version a test names."""
     class Context:
         root = tmp_path
 
         @staticmethod
         def manifest_data():
-            return {"artifacts": {"dist": {"path": "dist"}, "a": {"path": "install.sh"}, "b": {"path": "install.ps1"}}}
+            return {"artifacts": {"dist": {"path": "dist"}, "oci": {"path": "image"}, "a": {"path": "install.sh"},
+                                  "b": {"path": "install.ps1"}}, "site": {}}
     monkeypatch.setattr(installer.context, "current", lambda: Context)
+    monkeypatch.setattr(installer.site, "declared", lambda data, root: SimpleNamespace(base_url=URL))
+
+    def wheel(version):
+        (tmp_path / "dist").mkdir()
+        monkeypatch.setattr(installer.homebrewformula, "the_wheel", lambda dist: dist / "w.whl")
+        monkeypatch.setattr(installer.homebrewformula, "wheel_meta", lambda path: SimpleNamespace(
+            version=version, sha256="a" * 64, filename="w.whl"))
+    return SimpleNamespace(root=tmp_path, wheel=wheel,
+                           build=lambda: installer.build(wheel="dist", image="oci", shell="a", powershell="b"))
+
+
+def _record(root: Path, text: str) -> None:
+    (root / "image").mkdir()
+    (root / "image" / "kernel.digests.json").write_text(text, encoding="utf-8")
+
+
+def test_a_release_names_its_image_by_the_digest_the_build_recorded(product):
+    # arrange
+    product.wheel("1.2.3")
+    _record(product.root, json.dumps({"index": f"sha256:{'b' * 64}", "platforms": {}}))
+
+    # act
+    product.build()
+
+    # assert
+    for script in SCRIPTS:
+        text = (product.root / script).read_text(encoding="ascii")
+        assert f"'ghcr.io/marcozwyssig/simplon:v1.2.3@sha256:{'b' * 64}'" in text and "NOT in this build" not in text
+
+
+@pytest.mark.parametrize("record", [None, "{}", '{"index": "sha256:12"}'])
+def test_a_release_without_a_digest_gets_no_installer(product, record):
+    product.wheel("1.2.3")
+    if record:
+        _record(product.root, record)
+
+    with pytest.raises(TaskRefused, match="digest"):
+        product.build()
+    assert not (product.root / "install.sh").exists()
+
+
+def test_a_build_that_is_no_release_says_that_its_image_is_not_held_to_a_digest(product):
+    product.wheel("1.2.3.post1.dev0+g1")
+    product.build()
+    assert all("NOT in this build" in (product.root / script).read_text(encoding="ascii") for script in SCRIPTS)
+
+
+def test_without_a_wheel_the_installer_is_refused_and_an_old_one_is_gone(product, tmp_path):
+    # arrange
     (tmp_path / "install.sh").write_text("old", encoding="utf-8")
 
     # act
     with pytest.raises(TaskRefused, match="build wheel"):
-        installer.build(wheel="dist", shell="a", powershell="b")
+        product.build()
 
     # assert
     assert not (tmp_path / "install.sh").exists()
@@ -229,15 +283,25 @@ def test_without_a_wheel_the_installer_is_refused_and_an_old_one_is_gone(tmp_pat
 # --- `simplon init`, which the installer calls ------------------------------------------------------------
 
 
-def test_image_pin_names_the_image_of_the_version_the_product_pins(tmp_path, capsys):
+PINNED_IMAGE = f"ghcr.io/marcozwyssig/simplon:v{bootstrap.released_pin(simplon.__version__)}"
+
+
+@pytest.mark.parametrize("image", [PINNED_IMAGE, f"{PINNED_IMAGE}@sha256:{'c' * 64}"])
+def test_image_pin_writes_the_image_it_is_given(tmp_path, capsys, image):
     # act
-    assert bootstrap.main(["init", "myctl", "--dir", str(tmp_path), "--image-pin"]) == 0
+    assert bootstrap.main(["init", "myctl", "--dir", str(tmp_path), f"--image-pin={image}"]) == 0
 
     # assert
-    pinned = re.search(r"^simplon==(.+)$", (tmp_path / "src/python/orchestrator/requirements.txt").read_text(), re.MULTILINE)
     lines = (tmp_path / "deploy/image/image.pin").read_text(encoding="utf-8").splitlines()
-    assert pinned and [line for line in lines if not line.startswith("#")] == [f"ghcr.io/marcozwyssig/simplon:v{pinned[1]}"]
+    assert [line for line in lines if not line.startswith("#")] == [image]
     assert capsys.readouterr().out.rstrip().endswith("help"), "the last line is the command to type next"
+
+
+@pytest.mark.parametrize("image", ["ghcr.io/marcozwyssig/simplon:v0.0.1", "ghcr.io/marcozwyssig/simplon",
+                                   f"{PINNED_IMAGE}@sha256:12", f"{PINNED_IMAGE}\nmore"])
+def test_an_image_of_another_version_or_a_broken_reference_is_refused(tmp_path, capsys, image):
+    assert bootstrap.main(["init", "myctl", "--dir", str(tmp_path), f"--image-pin={image}"]) != 0
+    assert "is no image of simplon" in capsys.readouterr().err and not list(tmp_path.iterdir())
 
 
 def test_without_image_pin_there_is_none(tmp_path):
@@ -248,7 +312,7 @@ def test_without_image_pin_there_is_none(tmp_path):
 @pytest.mark.parametrize("other", [["--launchers-only"], ["--estate", "example.invalid/x"]])
 def test_image_pin_is_refused_where_nothing_would_write_it(tmp_path, other):
     with pytest.raises(SystemExit) as refused:
-        bootstrap.main(["init", "myctl", "--dir", str(tmp_path), "--image-pin", *other])
+        bootstrap.main(["init", "myctl", "--dir", str(tmp_path), f"--image-pin={PINNED_IMAGE}", *other])
     assert refused.value.code == 2 and not list(tmp_path.iterdir())
 
 
