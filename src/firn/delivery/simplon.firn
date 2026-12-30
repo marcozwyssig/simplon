@@ -544,6 +544,11 @@ The model is src/firn/architecture. Its image is private: without access to it t
       input wheel typeOf Binding {
         artifact = dist
       }
+      // A person has one of these three machines, and a container shows only the first.
+      ci typeOf CiVariant {
+        platforms = "linux-x64", "macos-arm64", "windows-x64"
+        timeout_minutes = 20
+      }
     }
     run wheel typeOf Task {
       command = test_wheel

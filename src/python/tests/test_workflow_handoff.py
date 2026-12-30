@@ -268,9 +268,10 @@ def test_a_refusal_stops_generation_and_names_the_workflow():
 
 
 def test_simplons_own_ci_renders_byte_identical_and_hands_over_only_the_wheel():
-    """The derived ci.yml hands one artifact across jobs and nothing else: the wheel, from the job `ci` to the
-    Python cell of `test wheel` (si#1119, which retired the canary that existed for it, si#639). Another
-    hand-off appearing here would be a job split nobody decided."""
+    """The derived ci.yml hands one of the product's artifacts across jobs and nothing else: the wheel, from the job `ci`
+    to the Python cell of `test wheel` (si#1119, which retired the canary that existed for it, si#639) and to the cells of
+    `test installer`, which take the manifest too (si#1458). Another hand-off appearing here would be a job split nobody
+    decided."""
     # arrange
     loaded = ownmanifest.loaded()
     data = ownmanifest.document()
@@ -284,9 +285,9 @@ def test_simplons_own_ci_renders_byte_identical_and_hands_over_only_the_wheel():
     # assert
     assert rendered == (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     # the wheel's, the allure report's, and the test results of the jobs `ci` and `test-suite-python` for that report
-    # (si#1368): nothing is kept for a release to promote (si#789)
-    assert rendered.count("actions/upload-artifact@") == 4
-    assert rendered.count("actions/download-artifact@") == 2
+    # (si#1368), and the manifest (si#1458): nothing is kept for a release to promote (si#789)
+    assert rendered.count("actions/upload-artifact@") == 5
+    assert rendered.count("actions/download-artifact@") == 4
 
 
 def _lines(doc):
