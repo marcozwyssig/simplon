@@ -442,7 +442,8 @@ def _drive(monkeypatch, tmp_path, document: dict, reader) -> str:
             reader()
         except (ValueError, SystemExit) as exc:
             raised = str(exc)
-    return f"{raised}\n{out.getvalue()}\n{err.getvalue()}"
+    # Without the folder: on GitHub's machines it is `/tmp/pytest-of-runner`, and `runner` is one of the keys.
+    return f"{raised}\n{out.getvalue()}\n{err.getvalue()}".replace(str(tmp_path), "<folder>")
 
 
 @functools.lru_cache(maxsize=None)

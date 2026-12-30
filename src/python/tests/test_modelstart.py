@@ -251,10 +251,9 @@ def test_a_job_takes_the_manifest_another_job_made_and_starts_no_firn(client, ha
     assert client.lines("run") == []
 
 
-@pytest.mark.parametrize("text", ["no json", "[]", "3", "{}", '{"manifest": 3}', "\udcff"])
-def test_a_handed_file_of_another_form_is_refused_with_a_sentence(client, handed, monkeypatch, text):
+@pytest.mark.parametrize("data", [b"no json", b"[]", b"3", b"{}", b'{"manifest": 3}', b"\xff"])
+def test_a_handed_file_of_another_form_is_refused_with_a_sentence(client, handed, monkeypatch, data):
     # arrange: the checksum is the one the other job says
-    data = text.encode("utf-8", "surrogateescape")
     (handed.root / modelstart.HANDED_FILE).write_bytes(data)
     monkeypatch.setenv(modelstart.RESULT_ENV, modelstart.from_job("demo", "delivery-model", hashlib.sha256(data).hexdigest()))
 

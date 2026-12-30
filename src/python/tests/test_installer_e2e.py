@@ -63,8 +63,15 @@ def images():
     def image(name: str, dockerfile: str = "", directory: "Path | None" = None, version: str = "latest") -> str:
         if name not in built:
             tag = f"{RUN}-{name}:{version}"
-            subprocess.run(["docker", "build", "-q", "-t", tag, "-f", "-", str(directory or Path(__file__).parent / "generated")],
-                           input=dockerfile or MACHINES[name], text=True, check=True, capture_output=True, timeout=600)
+            cmd = ["docker", "build", "-q", "-t", tag, "-f", "-", str(directory or Path(__file__).parent / "generated")]
+            # A package server that stops answering held one build for ten minutes; it takes seconds. So: asked again.
+            for last in (False, False, True):
+                try:
+                    subprocess.run(cmd, input=dockerfile or MACHINES[name], text=True, check=True, capture_output=True, timeout=200)
+                    break
+                except subprocess.TimeoutExpired:
+                    if last:
+                        raise
             built[name] = tag
         return built[name]
     yield image
