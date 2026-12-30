@@ -170,7 +170,9 @@ def test_a_product_with_a_committed_cli_module_works_after_the_commands_the_migr
     # assert: the module names the new classes, what a person has to write is one key of one test, and then each command
     # that is printed runs
     assert rc == 0, said
-    assert [line.strip() for line in said.splitlines() if line.startswith("  ") and "`type:`" in line] == ["ci: test: tasks: system: `type:`"], said
+    to_write = [line.strip() for line in said.splitlines() if line.startswith("  ") and line.rstrip(',"').endswith((":", "`run system`", "| safety"))]
+    assert [line.split(" ")[0].rstrip(":") if "|" in line else line for line in to_write] == [
+        "test: `run system`" if firn else "ci: test: tasks: system:", "type"], said
     source = tmp_path / (f"{modelfiles.PROJECT_DIR}/demo.firn" if firn else "demo.yaml")
     migrated = source.read_text(encoding="utf-8")
     source.write_text(migrated.replace(*next(pair for pair in BY_HAND.items() if pair[0] in migrated), 1), encoding="utf-8")

@@ -107,6 +107,8 @@ MANIFEST = textwrap.dedent("""\
               image: "silkeh/clang:19"
               workdir: "/src"
               argv: ["ctest", "--test-dir", "build", "--output-on-failure"]
+            level: unit
+            type: functional
             help: "ctest."
     """)
 
@@ -227,12 +229,16 @@ def _cfg(gate, reports="build/reports"):
                           runs=(gate,), merge=(), parent_suite="Cpp")
 
 
+#: `build unit` of the manifest is a test too, and no drive here runs it by its command: the report says so (si#450).
+BUILD_UNIT = "simplon: there are no results of it"
+
+
 def _assert_only_simplons_own_entry(archive: Path) -> None:
     """No test of the level, and since si#1368 the archive says so itself: an empty one looked like nothing to do."""
-    (said,) = _cases(archive)
+    (said,) = _cases(archive) - {BUILD_UNIT}
     assert said.startswith("simplon: ") and "left no results" in said, said
     counted = _embedded(archive, "widgets/summary.json")["statistic"]
-    assert (counted["total"], counted["broken"]) == (1, 1), counted
+    assert (counted["total"], counted["broken"], counted["skipped"]) == (2, 1, 1), counted
 
 
 # --- the drive ------------------------------------------------------------------------------------------
@@ -262,8 +268,9 @@ def test_a_levels_own_ctest_results_reach_the_rendered_archive(monkeypatch, tmp_
     assert gv.verdict is Verdict.PASSED, gv.line
     assert rendered == 0
     archive = _archive(root / "build" / "reports")
-    assert _cases(archive) == {"AddsTwoNumbers", "MultipliesTwoNumbers", "SubtractsTwoNumbers"}
-    assert _embedded(archive, "widgets/summary.json")["statistic"]["total"] == 3
+    assert _cases(archive) == {"AddsTwoNumbers", "MultipliesTwoNumbers", "SubtractsTwoNumbers", BUILD_UNIT}
+    counted = _embedded(archive, "widgets/summary.json")["statistic"]
+    assert (counted["passed"], counted["skipped"], counted["total"]) == (3, 1, 4), counted
 
 
 @needs_docker
