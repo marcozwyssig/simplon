@@ -546,7 +546,7 @@ the gap is three keys in one section and no Python, which leaves the claim this 
 standing in the test phase as well as in the build.
 
 What a gate is, what a level is and how a
-[command backs one](../../with-what/test-levels/#a-gate-may-name-a-command-in-your-own-tree) are all in
+[command backs one](../../with-what/test-levels/#a-suite-may-name-a-command-in-your-own-tree) are all in
 [Test levels](../../with-what/test-levels/); the five outcomes a gate can report, and which two of them
 are statements about the product, are in [the Python chapter's `test` section](../case-python/#test).
 

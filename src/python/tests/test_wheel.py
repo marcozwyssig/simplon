@@ -151,9 +151,10 @@ def test_the_wheel_carries_the_m2_packages_byte_for_byte(wheel):
     assert expected and shipped == expected, sorted(set(shipped) ^ set(expected))
 
 
-def test_the_wheel_carries_the_metamodel_a_model_is_migrated_from(wheel):
+@pytest.mark.parametrize("archive", modelwords.OLD_KERNELS)
+def test_the_wheel_carries_the_metamodel_a_model_is_migrated_from(archive, wheel):
     """si#1422: without it `support:migrate` could prove nothing in an installed kernel, and would say so there alone."""
-    name = f"simplon/templates/delivery/{modelwords.OLD_KERNEL}"
+    name = f"simplon/templates/delivery/{archive}"
     shipped = zipfile.ZipFile(wheel).read(name)
     assert shipped == (ROOT / "src" / "python" / name).read_bytes()
     with zipfile.ZipFile(io.BytesIO(shipped)) as old:

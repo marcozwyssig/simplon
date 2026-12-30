@@ -116,6 +116,45 @@ def test_where_the_key_goes(old, new):
     assert swap(old).text == new
 
 
+#: As 0.100.0 leaves a manifest, and as this kernel reads it (si#450).
+LAST = """product: demo
+words: 2
+ci:
+  test:
+    tasks:
+      # test:gate runs it
+      system: { command: "test:gate", with: { name: system } }
+      other:
+        command: test:gate   # kept
+suites:   # `gates:` in a comment
+  reports: out
+  gates:
+    - { name: system, suite: tests/system }
+"""
+NOW = LAST.replace('command: "test:gate"', 'command: "test:suite"').replace("command: test:gate", "command: test:suite").replace(
+    "\n  gates:", "\n  runs:")
+
+
+def test_a_manifest_of_the_last_release_gets_the_two_names_of_si450():
+    done = swap(LAST)
+    assert done.text == NOW != LAST
+    assert done.moved == ("suites: gates: -> runs:", "test:gate -> test:suite on 2 entries")
+    assert done.checks == ("comments that name a command by its old name are as they were, on the new line(s) 6",)
+    assert swap(NOW) == Swap(NOW)
+
+
+def test_one_run_makes_of_a_manifest_in_the_old_words_what_two_would():
+    before = LAST.replace("words: 2\n", "").replace("    tasks:", "    commands:").replace("command:", "task:")
+    done = swap(before)
+    assert yaml.safe_load(done.text) == yaml.safe_load(NOW)
+    assert done.text == NOW and "task: -> command: on 2 entries" in done.moved
+
+
+def test_gates_and_runs_side_by_side_are_not_judged():
+    with pytest.raises(Unjudged, match=r"`suites: gates:` \(line 12\) and `suites: runs:`"):
+        swap(LAST + "  runs: []\n")
+
+
 def test_an_anchored_command_is_changed_once_and_a_merged_key_with_it():
     done = swap("product: demo\nx-base: &b { task: own }\nci:\n  build: &g\n    commands: &c\n"
                 "      a: { <<: *b, help: x }\n  test:\n    commands: *c\n  release: *g\n")
@@ -165,6 +204,8 @@ def test_the_frozen_manifests_change_in_the_words_alone(path):
     changed = [(old, new) for old, new in zip(before, back) if old != new]
     for moved, to in yamlwords.COORDINATES.items():
         changed = [(re.sub(rf"(task: [\"']?){moved}\b", rf"\g<1>{to}", old), new) for old, new in changed]
+    assert changed.count(("  gates:", "  runs:")) == int("suites" in yaml.safe_load(text))
+    changed.remove(("  gates:", "  runs:")) if "suites" in yaml.safe_load(text) else None
     assert changed and all(re.sub(r"\b(tasks|commands|command|task)\b", "_", old)
                            == re.sub(r"\b(tasks|commands|command|task)\b", "_", new) for old, new in changed)
     assert yaml.safe_load(done.text)["words"] == 2
@@ -186,7 +227,8 @@ def test_every_word_that_stays_old_is_refused(path):
             if one is not left:
                 start, end = one.node.start_mark.index, one.node.end_mark.index
                 kept = kept[:start] + one.becomes + kept[end:]
-        with pytest.raises(ValueError, match="says `words: 2` and writes|is called `[a-z:-]+` since si#1422"):
+        kept = kept.replace("\n  gates:", "\n  runs:")
+        with pytest.raises(ValueError, match="says `words: 2` and writes|is called `[a-z:-]+` since si#(?:1422|450)"):
             treeform.check_words({"words": 2, **yaml.safe_load(kept)}, None)
     assert len(places) > 10
 
@@ -248,8 +290,15 @@ def test_an_old_coordinate_is_refused_with_its_new_name(old, new):
     with pytest.raises(ValueError) as refused:
         load.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
     said = str(refused.value)
-    assert f"demo.yaml runs `{old}` in `ci: build: tasks: x:`, and that command is called `{new}` since si#1422" in said
+    assert f"demo.yaml runs `{old}` in `ci: build: tasks: x:`, and that command is called `{new}` since {yamlwords.MOVED_WITH.get(old, 'si#1422')}" in said
     assert "simplon manifest migrate demo.yaml" in said
+
+
+def test_the_old_name_of_the_list_in_suites_is_refused_with_the_new_one():
+    from simplon.manifest import catalogue, load
+
+    with pytest.raises(ValueError, match="(?s)^demo.yaml writes `suites: gates:`, .*`suites: runs:` since si#450.*simplon manifest migrate demo.yaml"):
+        load.load(LAST.replace("test:gate", "test:suite"), catalogue=catalogue.load(), manifest_path="demo.yaml")
 
 
 @pytest.mark.parametrize("area, group, name, old, to, typed", [

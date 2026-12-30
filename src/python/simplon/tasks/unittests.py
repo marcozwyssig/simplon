@@ -18,7 +18,7 @@ a finished one.
 
 THE VENV LIVES IN THE KERNEL'S CACHE (si#1069), not in the product tree: `<cache root>/<product>/venvs/unit/
 <requirements path>-<checkout>-<digest>`, under the root `simplon.adapters.cachedir` resolves for the directory caches
-(si#865), made as the caller. Not beside the requirements file, which is where `test:gate` puts its suite
+(si#865), made as the caller. Not beside the requirements file, which is where `test:suite` puts its suite
 venv: a product's unit requirements are typically its orchestrator's `requirements.txt` (cleon, asbundle,
 cleon-firn), and the `.venv` beside that file is the LAUNCHER'S own venv, which a rebuild would wipe. And no
 longer under `build/`, where it was until si#1069: the gates that run before it in one CI job run gradle

@@ -144,7 +144,7 @@ ci:
   test:
     tasks:
       gate-a: { command: gate-a }
-      gate-b: { command: "test:gate" }
+      gate-b: { command: "test:suite" }
 """
 
 

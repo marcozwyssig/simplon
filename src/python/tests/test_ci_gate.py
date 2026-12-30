@@ -507,7 +507,7 @@ toolchains:
   - python
 suites:
   reports: tests/reports
-  gates:
+  runs:
     - { name: unit, command: "test unit", results: clear }
 support:
   groups:
@@ -1471,16 +1471,16 @@ _PHASE_GATES = ('''    - { name: system, suite: tests/system, junit: junit.xml }
 
 
 def _phased(text: str = "", ui: str = "", ui_task: str = "ship") -> str:
-    """The lab of `_LAB` as netctl has it: two pytest gates run by `test:gate`, and `acceptance-ui`, a gate with a
+    """The lab of `_LAB` as netctl has it: two pytest gates run by `test:suite`, and `acceptance-ui`, a gate with a
     body of its own (`ui`: more keys of that gate; `ui_task`: the task its command runs)."""
     text = text or _lab_text()
     for old, new in (
             ('    - { name: unit, command: "test unit", results: clear }\n',
              '    - { name: unit, command: "test unit", results: clear }\n' + _PHASE_GATES % ui),
             ("      system: { command: ship, unattended: true",
-             '      system: { command: "test:gate", with: { name: system }, unattended: true'),
+             '      system: { command: "test:suite", with: { name: system }, unattended: true'),
             ("      acceptance-dataplane: { command: ship, unattended: true }\n",
-             '      acceptance-dataplane: { command: "test:gate", with: { name: acceptance-dataplane }, unattended: true }\n'
+             '      acceptance-dataplane: { command: "test:suite", with: { name: acceptance-dataplane }, unattended: true }\n'
              '      acceptance-ui: { command: "%s", unattended: true }\n' % ui_task),
             ("system, acceptance-dataplane, report]", "system, acceptance-dataplane, acceptance-ui, report]")):
         assert text.count(old) == 1, old
@@ -1562,8 +1562,8 @@ def test_a_phase_whose_gate_names_no_file_is_said_in_the_job_rather_than_uploade
     assert "test acceptance-ui" not in _phase_uploads(_lab_doc(_phased()))
     assert ("right after its step, nothing is uploaded of `test acceptance-ui`: its gate names no file it leaves"
             in _phases_said(_phased()))
-    # `test:gate` leaves the record of any gate it runs, so there the phase has a file
-    ran = _phase_uploads(_lab_doc(_phased(ui_task="test:gate")))
+    # `test:suite` leaves the record of any gate it runs, so there the phase has a file
+    ran = _phase_uploads(_lab_doc(_phased(ui_task="test:suite")))
     assert ran["test acceptance-ui"]["with"]["path"].splitlines() == ["tests/reports/gate-verdict-acceptance-ui.json"]
 
 
@@ -1581,7 +1581,7 @@ def test_the_comment_says_what_is_uploaded_early_and_names_the_uploads_at_the_en
 ], ids=["same-junit", "spelt-otherwise", "results_from-over-the-junit"])
 def test_a_file_two_phases_may_write_is_uploaded_as_neithers(change):
     """A gate whose preamble is red leaves the earlier gate's junit where it was; under its own name that would be
-    another phase's verdict. Its record is its own: `test:gate` clears it first."""
+    another phase's verdict. Its record is its own: `test:suite` clears it first."""
     # act
     uploads = _phase_uploads(_lab_doc(change(_phased())))
     # assert
@@ -1594,7 +1594,7 @@ def test_a_file_two_phases_may_write_is_uploaded_as_neithers(change):
 
 
 def test_a_record_a_body_of_its_own_may_not_have_written_is_shared_like_any_file():
-    # arrange: `test acceptance-ui` is a body of its own for the gate `test:gate` also runs as `acceptance-dataplane`
+    # arrange: `test acceptance-ui` is a body of its own for the gate `test:suite` also runs as `acceptance-dataplane`
     text = _phased(ui=", results_from: ui").replace("with: { name: acceptance-dataplane }", "with: { name: acceptance-ui }")
     uploads = _phase_uploads(_lab_doc(text))
     # assert: only the one that clears the record has it
@@ -1628,7 +1628,7 @@ def test_one_phase_before_a_test_that_is_no_gate_uploads_and_that_test_is_named(
 def test_the_comment_gives_one_reason_once_with_every_member_it_holds_for():
     """netctl's `test all` has eight tests that are no gate; a paragraph each would hide the one that is one."""
     said = _phases_said(_phased().replace("name: system, suite", "name: system-x, suite").replace(
-        "with: { name: system }", "with: { name: system-x }").replace('command: "test:gate", with: { name: system-x }',
+        "with: { name: system }", "with: { name: system-x }").replace('command: "test:suite", with: { name: system-x }',
                                                                       "command: ship").replace(
         "      acceptance-ui: {", "      lint: { command: ship, unattended: true }\n      acceptance-ui: {").replace(
         "acceptance-ui, report]", "acceptance-ui, lint, report]"))

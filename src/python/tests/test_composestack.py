@@ -135,7 +135,7 @@ commands:
   ship: { impl: "simplon.test_impls:nullary", help: "Ship." }
 suites:
   reports: tests/reports
-  gates:
+  runs:
     - { name: system, suite: tests, results: clear, junit: system.xml }
 cd:
   deploy:
@@ -151,7 +151,7 @@ ci:
   test:
     tasks:
       unit: { command: ship, unattended: true }
-      system: { command: "test:gate", with: { name: system } }
+      system: { command: "test:suite", with: { name: system } }
       report: { command: "test:report" }
       nightly:
         depends_on: [testlab-up, system, report, testlab-down]

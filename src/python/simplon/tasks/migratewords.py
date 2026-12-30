@@ -1,6 +1,6 @@
 """The last pass of `support manifest migrate` (si#1422): a manifest that says `tasks:`, `commands:` and `task:` the old
-way round says them the new way, and carries `words: 2`. And each coordinate of `docs:` becomes the one it moved to, also
-in a manifest that is in the new words already.
+way round says them the new way, and carries `words: 2`. And each coordinate that moved becomes the one it moved to, and
+`suites: gates:` becomes `suites: runs:` (si#450), also in a manifest that is in the new words already.
 
 BY POSITION. Each key is found in the parsed document, by where it stands, and only that word is replaced. So comments,
 order, quotes, anchors, flow style, line endings and a missing last newline stay, and a `task:` in a product's own
@@ -34,7 +34,9 @@ KEY, VERSION = "words", 2
 _TOP = {"tasks": "commands"}
 _GROUP = {"commands": "tasks"}
 _ENTRY = {"task": "command"}
-_ALL = _TOP | _GROUP | _ENTRY
+#: In `suites:` (si#450). Apart from the three above: it says nothing about which words a manifest is in.
+_SUITES = {"gates": "runs"}
+_ALL = _TOP | _GROUP | _ENTRY | _SUITES
 #: The key of an entry that names what it runs, in either words.
 _RUNS = ("task", "command")
 
@@ -128,6 +130,8 @@ def _expected(data: dict) -> dict:
     def top(key: Any, held: object) -> tuple[object, object]:
         if key in DATA_KEYS:
             return key, _mapped(held, lambda name, node: (name, node) if name in DATA_KEYS[key] else group(name, node))
+        if key == "suites":
+            return key, _mapped(held, lambda name, node: (_SUITES.get(name, name), node))
         return group(key, held) if key == "support" else (_TOP.get(key, key), held)
 
     return {KEY: VERSION, **dict(top(key, held) for key, held in data.items())}
@@ -178,6 +182,16 @@ def _counted(places: list[_Found]) -> tuple[str, ...]:
     return (*dict.fromkeys(keys), *([f"task: -> command: on {entries} entr{'y' if entries == 1 else 'ies'}"] if entries else []))
 
 
+def _suites(root: MappingNode) -> list[_Found]:
+    """The old name of the list in `suites:`. `Unjudged` where the new one stands beside it."""
+    found = [one for key, value in _pairs(root) if key.value == "suites" for one in _words(value, _SUITES, "suites: ")]
+    old = [one for one in found if one.becomes]
+    if old and len(found) > len(old):
+        raise Unjudged(f"it writes `suites: gates:` (line {old[0].node.start_mark.line + 1}) and `suites: runs:`, which are "
+                       f"one list by its old and its new name. Make one of them, and run again")
+    return old
+
+
 def _coordinates(found: list[_Found]) -> list[ScalarNode]:
     """The values of the entries that name a coordinate which moved."""
     return [one.value for one in found
@@ -200,7 +214,7 @@ def swap(text: str) -> Swap:
     try:
         found = _found(root)
         old, new = [one for one in found if one.becomes], [one for one in found if not one.becomes]
-        moved = _coordinates(found)
+        moved, suites = _coordinates(found), _suites(root)
         if KEY in data:
             if type(data[KEY]) is not int:
                 raise Unjudged(f"it says `{KEY}: {data[KEY]!r}`, which is no whole number. Write `{KEY}: {VERSION}` if it is in "
@@ -212,7 +226,7 @@ def swap(text: str) -> Swap:
                 raise Unjudged(f"it says `{KEY}: {VERSION}` and still writes `{old[0].where}` "
                                f"(line {old[0].node.start_mark.line + 1}), which is `{old[0].becomes}:` in those words. "
                                f"Write that, or take `{KEY}:` out if the whole manifest is in the old words, and run again")
-            if not moved:
+            if not moved and not suites:
                 return Swap(text)
         if old and new:
             raise Unjudged(f"it is written in both words: `{old[0].where}` (line {old[0].node.start_mark.line + 1}) is an "
@@ -224,7 +238,7 @@ def swap(text: str) -> Swap:
                            f"`{KEY}: {VERSION}` below `product:` by hand; if it is a section of your own, rename it")
         expected = _expected(data)
         edits = {} if KEY in data else {(at, at): line for at, line in [_with_the_key(text, root)]}
-        for node, becomes in [*((one.node, one.becomes) for one in old), *((node, COORDINATES[node.value]) for node in moved)]:
+        for node, becomes in [*((one.node, one.becomes) for one in [*old, *suites]), *((node, COORDINATES[node.value]) for node in moved)]:
             start, end = node.start_mark.index, node.end_mark.index
             if node.value not in text[start:end]:
                 raise Unjudged(f"line {node.start_mark.line + 1} writes `{node.value}` with an escape, {text[start:end]}. Write the "
@@ -247,4 +261,4 @@ def swap(text: str) -> Swap:
             checks.append(f"comments that name {says} are as they were, on the new line(s) {', '.join(said)}")
     checks += misplaced(got).values()
     added = () if KEY in data else (f"{KEY}: {VERSION} added",)
-    return Swap(out, (*added, *_counted(old), *_renamed(moved)), tuple(checks))
+    return Swap(out, (*added, *_counted([*old, *suites]), *_renamed(moved)), tuple(checks))

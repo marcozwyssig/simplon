@@ -474,7 +474,7 @@ def test_report_honours_an_explicit_suites_reports(monkeypatch, tmp_path, capsys
     # arrange
     _write(tmp_path, "qa/out/r.xml")
     data = {"layout": {"template": 1, "tests": "qa"},
-            "suites": {"reports": "qa/out", "gates": [{"name": "unit", "suite": "x", "junit": "u.xml"}]}}
+            "suites": {"reports": "qa/out", "runs": [{"name": "unit", "suite": "x", "junit": "u.xml"}]}}
 
     # act
     rc = _run_report(monkeypatch, tmp_path, data)
@@ -491,7 +491,7 @@ def test_report_warns_on_malformed_suites_and_still_honours_the_explicit_reports
     # arrange
     _write(tmp_path, "qa/out/r.xml")
     data = {"layout": {"template": 1, "tests": "qa"},
-            "suites": {"reports": "qa/out", "gates": [{"name": "unit", "suite": "x"}]}}
+            "suites": {"reports": "qa/out", "runs": [{"name": "unit", "suite": "x"}]}}
 
     # act
     rc = _run_report(monkeypatch, tmp_path, data)

@@ -71,9 +71,9 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 757 | nothing - the declaration had no working meaning |
+| diagnosis | 758 | nothing - the declaration had no working meaning |
 | expression rule | 110 | something it could otherwise have said |
-| **all load-time refusals** | **867** | |
+| **all load-time refusals** | **868** | |
 
 si#1451 added four diagnoses and one expression rule for `token_reads:`, what the run's token reads for a task. The
 expression rule: **a write is refused there**. GitHub would grant it, but a job that may write is derived from a command of

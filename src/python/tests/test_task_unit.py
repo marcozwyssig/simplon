@@ -7,7 +7,7 @@ task is about live in what those two tools really do: pip half-installing a requ
 keeping packages its requirements file no longer names, pytest exiting 5 on an empty collection.
 
 WHAT THIS MODULE NEEDS FROM THE MACHINE: `python3` with venv support on PATH (what `ensure_venv` needs
-for `test:gate` too), and a package index pip can reach, because pytest itself and the packages named
+for `test:suite` too), and a package index pip can reach, because pytest itself and the packages named
 below are installed from it. The suite has no offline-index convention to follow; pip's own cache keeps
 the repeat cost low.
 

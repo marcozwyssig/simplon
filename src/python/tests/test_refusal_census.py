@@ -1440,6 +1440,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("treeform", "check_words", "`{yamlwords.OLD_RUNS}:` on "): DIAGNOSIS,
     # si#1422: no kernel body has the old name, so it would be refused as unknown anyway; this one says the new one
     ("treeform", "check_words", "and that command is called `"): DIAGNOSIS,
+    # si#450: `gates:` would be a key nothing reads, and the product's suites would not run
+    ("treeform", "check_words", "and that list is called `"): DIAGNOSIS,
     ("treeform", "check_no_pre_si344_form", "A manifest maps its top-level keys"): DIAGNOSIS,
     # si#388. An empty document used to load as `{}` - a product with no name and only the catalogue's
     # commands, rc 0 for a file that says nothing.
@@ -1502,10 +1504,10 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # only test runner is its own, which is every Java product - impossible to write at all, so a Java
     # product shipped a Python test asserting nothing in order to get a report.
     #
-    #   - "exactly one gate must declare results: clear": still here, still diagnosis. Nothing but a
+    #   - "exactly one suite must declare results: clear": still here, still diagnosis. Nothing but a
     #     clearing gate ever clears the shared results dir - `report()` merges into whatever is already
     #     there - so a taxonomy with no clearing gate merges this run into the last one's forever.
-    #   - "an 'impl' gate cannot declare 'results'": GONE (si#61). It was diagnosis on a true reading -
+    #   - "an 'impl' suite cannot declare 'results'": GONE (si#61). It was diagnosis on a true reading -
     #     `Gate.clears` said True while `assess_gate` returned on the impl branch before the clear was
     #     reached, so the declaration counted and did nothing - and the repair was aimed at the wrong
     #     half. A key that is accepted and inert should be MADE to work where it can be; refusing it was
@@ -1520,7 +1522,7 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # separate question, and this census does not answer it.
     ("testrun", "_str", "is required"): DIAGNOSIS,
     ("testrun", "_str", "must be a non-empty string"): DIAGNOSIS,
-    ("testrun", "_gate", "each gate must be a mapping"): DIAGNOSIS,
+    ("testrun", "_gate", "each suite must be a mapping"): DIAGNOSIS,
     # Both of these WIDENED with si#106's third gate kind and neither is a new refusal: a gate still
     # declares exactly one kind - `command:` is now one of the three it may be - and the opacity lock
     # still refuses the keys that do nothing on a gate the kernel runs for an rc alone. The one thing
@@ -1528,21 +1530,21 @@ CENSUS: dict[tuple[str, str, str], str] = {
     # one (the build that must succeed before the test command may run), so it is refused only where it
     # is still inert. The census key follows the message rather than the other way round.
     ("testrun", "_gate", "declare exactly one of 'suite'"): DIAGNOSIS,
-    ("testrun", "_gate", "gate cannot declare"): DIAGNOSIS,
+    ("testrun", "_gate", "suite cannot declare"): DIAGNOSIS,
     ("testrun", "_gate", "'results' must be"): DIAGNOSIS,
     # A pytest gate with no `junit:` is not refused for tidiness: the name is spliced into the argv, and
     # an empty one leaves `--junit-xml=` pointing at the reports DIRECTORY. Measured beside the two above.
     ("testrun", "_gate", "must declare its own 'junit' file name"): DIAGNOSIS,
     ("testrun", "declared", "section is missing or is not a mapping"): DIAGNOSIS,
     ("testrun", "declared", "must be a non-empty list"): DIAGNOSIS,
-    ("testrun", "declared", "declares a duplicate gate name"): DIAGNOSIS,
+    ("testrun", "declared", "names a suite twice"): DIAGNOSIS,
     # The one refusal in this section that costs a product something. Two gates each taking the same
     # passthrough `-k` is a coherent thing to declare and the manifest would load and run; what the
     # kernel refuses is the RESULT - an expression written for one suite filters the other down to
     # nothing and still reports green. Same shape as the `stop_on_failure` disagreement above.
-    ("testrun", "declared", "at most one gate may declare args: true"): EXPRESSION,
-    ("testrun", "declared", "exactly one gate must declare results:"): DIAGNOSIS,
-    ("testrun", "declared", "is not the FIRST gate"): DIAGNOSIS,
+    ("testrun", "declared", "at most one suite may declare args: true"): EXPRESSION,
+    ("testrun", "declared", "exactly one suite must declare results:"): DIAGNOSIS,
+    ("testrun", "declared", "is not the FIRST suite"): DIAGNOSIS,
     ("testrun", "declared", "'{SECTION}.report' must be a mapping"): DIAGNOSIS,
     ("testrun", "declared", "must be a list of result dirs"): DIAGNOSIS,
     ("testrun", "declared", "holds a non-path entry"): DIAGNOSIS,
@@ -2697,7 +2699,7 @@ REACH: dict[tuple[str, str, str], str] = {
     # The `suites:` section is not part of the merged tree at all - it is product data end to end - so
     # "the kernel too" is a real statement here rather than an empty one: a kernel manifest declaring
     # `suites:` goes through the same `declared()` with no exemption path.
-    ("testrun", "declared", "at most one gate may declare args: true"): REACH_MERGED,
+    ("testrun", "declared", "at most one suite may declare args: true"): REACH_MERGED,
     # The six modules si#53 brought into the population. All REACH_MERGED, and none of it is a coincidence
     # of wording: each of these sections is product-owned data the kernel reads through the SAME function
     # for its own manifest - simplon declares `site:` and `workflows:` and goes through `site.declared`,

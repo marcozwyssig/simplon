@@ -244,7 +244,7 @@ def test_an_after_all_member_stays_in_the_main_job():
     text = _text(_CELLS, tail="""
         suites:
           reports: tests/reports
-          gates:
+          runs:
             - { name: unit, command: "test unit", results: clear }
         """).replace("depends_on: [fetch, compile, package]", "depends_on: [fetch, compile, package, report]") \
         .replace("      unit: { command: ship, unattended: true }\n",

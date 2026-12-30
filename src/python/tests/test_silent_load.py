@@ -43,7 +43,7 @@ def test_a_misspelt_cd_with_its_matrix_is_refused():
 def test_a_data_section_without_commands_still_loads():
     # #159: a top-level key the kernel does not read is product data, and stays so - even one with
     # `impl:` inside it, which netctl's and swi's `suites:` gates carry.
-    text = ownmanifest.TEXT + "\npacker:\n  default: dev\n  build: { cpus: 2 }\n  gates:\n    - { impl: \"x.y:z\" }\n"
+    text = ownmanifest.TEXT + "\npacker:\n  default: dev\n  build: { cpus: 2 }\n  runs:\n    - { impl: \"x.y:z\" }\n"
     manifest.load(text, catalogue=catalogue.load())
 
 

@@ -37,7 +37,7 @@ artifacts:
   baked: { kind: image, registry: localhost/si964, repository: baked, dockerfile: Dockerfile, context: .,
            platforms: [linux/amd64] }
 suites:
-  gates:
+  runs:
     - { name: unit, command: unit-tests, results: clear, results_from: tests/allure-results }
     - { name: integration, command: it-tests, results_from: 'tests/run*1' }
 """

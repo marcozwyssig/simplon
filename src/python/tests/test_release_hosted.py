@@ -798,7 +798,7 @@ def test_a_level_a_host_job_ran_is_named_for_the_releases_report(tmp_path, key, 
         "depends_on: [native-macos-bin, native-macos-version]", "depends_on: [native-macos-bin, native-macos-version, acceptance]").replace(
         "native-windows, attach,", "native-windows, test report, attach,").replace("\nci:\n", """
 suites:
-  gates: [{ name: system, suite: tests/system, results: clear, junit: system.xml }]
+  runs: [{ name: system, suite: tests/system, results: clear, junit: system.xml }]
 ci:
 """, 1)
     job = _rendered(text, tmp_path)["release.yml"]["jobs"]["release"]

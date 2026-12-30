@@ -92,7 +92,7 @@ def _q(text: str) -> str:
 
 
 def spelled(path: Path) -> str:
-    """A path as a reader finds it: `ci.build.commands.wheel`, `suites.gates[2]`."""
+    """A path as a reader finds it: `ci.build.commands.wheel`, `suites.runs[2]`."""
     out = ""
     for step in path:
         out += f"[{step}]" if isinstance(step, int) else f".{step}" if out else step

@@ -79,7 +79,14 @@ these is refused with the new name:
 | `docs:render` | `build:documents` | `ci: build:` |
 | `docs:workflows-census` | `support:workflows-census` | `support:` |
 
-The `command:` of a gate, of a workflow step and `logs_command:` are the words a person types, and did not change.
+And 0.101.0 gave the suites their own word, because a gate holds criteria and runs nothing (si#450):
+
+| until 0.100.0 | since 0.101.0 |
+|---|---|
+| `test:gate` | `test:suite` |
+| `suites: gates:` | `suites: runs:` |
+
+The `command:` of a suite, of a workflow step and `logs_command:` are the words a person types, and did not change.
 
 **`words: 2` says that a file is written in these words**, directly below `product:`. A file without it is refused, and the
 message names the command that migrates it. The old and the new words are the same ones at other places, so without the
@@ -90,10 +97,10 @@ copy, `simplon manifest migrate`, for the venv and for the container. Run before
 which finds nothing to migrate and ends with 0. The migration rewrites a manifest in place. It loads none, so it also works on the one
 that is refused:
 
-- **YAML**: the three words, the five names and the new line change, and nothing else: comments, order, quotes and line endings stay. An
+- **YAML**: the words and names of these tables and the new line change, and nothing else: comments, order, quotes and line endings stay. An
   older form (`groups:`, `images:`) is brought up in the same run.
 - **a firn model**: the words change in every file below `src/firn/delivery/`, and firn has to prove it first. The old model, read
-  with the metamodel of 0.99.0, and the new one have to say the same, or nothing is written. So this needs docker, and the
+  with the metamodel of the release it was written for, and the new one have to say the same, or nothing is written. So this needs docker, and the
   container route needs the host's docker socket, as the printed command has it.
 
 The names are changed in the same run, also in a manifest that says `words: 2` already. **A task that stands in another
@@ -240,8 +247,8 @@ The same body, placed twice, with different data:
 ci:
   test:
     tasks:
-      unit:   { command: "test:gate", with: { name: "unit" },   help: "Run the unit suite." }
-      system: { command: "test:gate", with: { name: "system" }, help: "Run the system suite." }
+      unit:   { command: "test:suite", with: { name: "unit" },   help: "Run the unit suite." }
+      system: { command: "test:suite", with: { name: "system" }, help: "Run the system suite." }
 ```
 
 A pinned parameter is removed from the generated signature and supplied at call time, so it is absent
@@ -1917,7 +1924,7 @@ ci:
 - **Red is red.** A toolchain that fails, does not finish within `timeout:` or cannot be started; a green
   toolchain that left no file at `path:`; and a file whose ELF, Mach-O or PE header names another platform:
   each fails the command. A green run names the file's size and sha256.
-- **A test level runs against it.** `test:gate` takes an optional `binary` input port: a gate command with
+- **A test level runs against it.** `test:suite` takes an optional `binary` input port: a gate command with
   `consumes: { binary: <entry> }` hands its suite the binary's absolute path in `SIMPLON_BINARY` and its
   platform in `SIMPLON_BINARY_PLATFORM`, and the suite starts it from there. Before any test runs, the gate
   refuses a binary declared for another platform than the host's, one that is not at its `path:` yet, and a
@@ -3191,7 +3198,7 @@ holds only [`gate:`](#gate-an-aggregate-that-runs-only-when-it-is-asked-for), wi
 ci:
   test:
     tasks:
-      lab: { command: "test:gate", ci: { skip: "needs a running lab; run by hand before a release" } }
+      lab: { command: "test:suite", ci: { skip: "needs a running lab; run by hand before a release" } }
 ```
 
 **`cadence: tag` beside the skip runs the leaf on the tag alone** (si#1098). No ci file runs it, as for any
@@ -3573,15 +3580,15 @@ read at load, and a value of the wrong shape is refused with the form it should 
 ci:
   test:
     tasks:
-      compose:  { command: "test:gate", ci: { cadence: nightly } }
-      weekly:   { command: "test:gate", ci: { cadence: "17 3 * * 1" } }
-      cells:    { command: "test:gate", ci: { platforms: [linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64] } }
-      newest:   { command: "test:gate", ci: { python: ["3.14"] } }
-      routed:   { command: "test:gate", ci: { routes: [venv, container] } }
-      lab:      { command: "test:gate", ci: { timeout_minutes: 95 } }
-      foreign:  { command: "test:gate", ci: { emulates: [linux/arm64] } }
-      system:   { command: "test:gate", ci: { params: { name: system } } }
-      slow:     { command: "test:gate", ci: { env: { COCKPIT_TESTLAB_READY_MINUTES: "35" } } }
+      compose:  { command: "test:suite", ci: { cadence: nightly } }
+      weekly:   { command: "test:suite", ci: { cadence: "17 3 * * 1" } }
+      cells:    { command: "test:suite", ci: { platforms: [linux-x64, linux-arm64, macos-x64, macos-arm64, windows-x64] } }
+      newest:   { command: "test:suite", ci: { python: ["3.14"] } }
+      routed:   { command: "test:suite", ci: { routes: [venv, container] } }
+      lab:      { command: "test:suite", ci: { timeout_minutes: 95 } }
+      foreign:  { command: "test:suite", ci: { emulates: [linux/arm64] } }
+      system:   { command: "test:suite", ci: { params: { name: system } } }
+      slow:     { command: "test:suite", ci: { env: { COCKPIT_TESTLAB_READY_MINUTES: "35" } } }
 ```
 
 `platforms:`, `python:` and `routes:` are the three matrix axes, one per leaf; each gives the leaf a job of
@@ -3828,9 +3835,9 @@ dispatch, never on a push or a pull request:
 ci:
   test:
     tasks:
-      unit:       { command: "test:gate", with: { name: "unit" } }
-      system:     { command: "test:gate", with: { name: "system" } }
-      acceptance: { command: "test:gate", with: { name: "acceptance" } }
+      unit:       { command: "test:suite", with: { name: "unit" } }
+      system:     { command: "test:suite", with: { name: "system" } }
+      acceptance: { command: "test:suite", with: { name: "acceptance" } }
       report:     { command: "test:report" }
       nightly:
         help: "The complete test: system and acceptance."
@@ -4009,7 +4016,7 @@ ci:
   that step was skipped, as `<report name>-<command>` (`allure-report-test-lab-test-system`), with the gate's `junit:`,
   the JUnit XML of its `results_from:` and its own record. A job that meets its time limit in a step the runner does not
   end starts no later step, `always()` or not, so what is uploaded only at the end is lost. A member's gate is the one
-  its `test:gate` runs, the one whose `command:` it is, or the one it is named after as `test <gate>`. A member that ran
+  its `test:suite` runs, the one whose `command:` it is, or the one it is named after as `test <gate>`. A member that ran
   and left no file is a warning at the step named after it. A failed early upload is a warning too and decides nothing
   about the steps after it. The job's comment names every test member with
   no early upload, or only part of one, and why: it is no gate, it is `test:accept` (every gate in one step), its gate

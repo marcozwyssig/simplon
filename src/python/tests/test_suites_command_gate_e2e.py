@@ -7,7 +7,7 @@ That proves the sequencing and it cannot prove the seam, because the coordinate 
 actually names is `toolchain:run`, whose body takes a CLI context. Measured on 0.10.0 the gate refused
 it outright:
 
-    ValueError: 'suites.gates.unit.command': 'build unit' takes a CLI context, which a gate has none of
+    ValueError: 'suites.runs.unit.command': 'build unit' takes a CLI context, which a gate has none of
     to give it - only a command the kernel can call with its pinned `with:` alone can back a gate
 
 So the feature was green over a case it could not do, both case chapters promised the shape, and neither
@@ -113,7 +113,7 @@ MANIFEST = textwrap.dedent("""\
       reports: "build/reports"
       report:
         parent_suite: "Cpp"
-      gates:
+      runs:
         - name: "unit"
           command: "build unit"
           preamble: "build compile"
@@ -263,7 +263,7 @@ def test_the_body_a_gate_backs_may_read_only_the_command_path(monkeypatch, tmp_p
     three frames down inside somebody else's body and not an invented empty list.
     """
     # arrange
-    ctx = testrun.GateContext(command_path="build unit", where="'suites.gates.unit.command'")
+    ctx = testrun.GateContext(command_path="build unit", where="'suites.runs.unit.command'")
 
     # act
     with pytest.raises(ValueError) as refused:
@@ -273,4 +273,4 @@ def test_the_body_a_gate_backs_may_read_only_the_command_path(monkeypatch, tmp_p
     said = str(refused.value)
     assert ctx.command_path == "build unit", "the one true attribute stopped answering"
     assert "'build unit' reads 'ctx.args'" in said, said
-    assert "suites.gates.unit.command" in said, said
+    assert "suites.runs.unit.command" in said, said

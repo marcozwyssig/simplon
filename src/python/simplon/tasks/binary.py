@@ -1,5 +1,5 @@
 """The `binary` kind's reader (si#447): an entry's `path:` and `platform:`, the host's platform, and the platform a
-file's header names. `build:compile` (`hostnative.build`, si#1233) writes the entry; `test:gate` reads it.
+file's header names. `build:compile` (`hostnative.build`, si#1233) writes the entry; `test:suite` reads it.
 
 WHY ONE TASK AND NOT ONE PER LANGUAGE. The catalogue decides the ports and the toolchain decides how (Marco,
 si#447, 2026-10-15): the port is the same shape for Java, C++ and .NET - source in, a `binary` out - and what
@@ -49,7 +49,7 @@ def declared(document: Mapping[str, object], name: str, coordinate: str = COORDI
              param: str = "name") -> tuple[artifactschema.BinaryEntry, str]:
     """The binary entry `name` and its `path`, validated - everything that can be judged on the manifest,
     with nothing running - for `coordinate`, whose port binds the parameter `param` (`build:compile`'s
-    output, `test:gate`'s input). Handed the DOCUMENT, so the refusal census walks it (si#928)."""
+    output, `test:suite`'s input). Handed the DOCUMENT, so the refusal census walks it (si#928)."""
     if not name:
         raise ValueError(f"which binary? bind one with `produces: {{ binary: ... }}` from the `{SECTION}:` "
                          f"section, or pass --name")

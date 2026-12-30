@@ -70,7 +70,7 @@ def test_a_name_that_is_not_a_level_claims_none(name):
 @pytest.mark.parametrize("name", ["delivery", "acceptance-ui"])
 def test_a_gate_is_read_in_silence_whatever_its_name_says(name, capsys):
     """si#1427: `suites:` is read many times in one command, and the warning that stood here was 55 of 93 lines of one."""
-    gate = testrun._gate({"name": name, "suite": "deploy/tests", "junit": "x.xml"}, "suites.gates[1]")
+    gate = testrun._gate({"name": name, "suite": "deploy/tests", "junit": "x.xml"}, "suites.runs[1]")
     said = capsys.readouterr()
 
     assert gate.name == name and said.out + said.err == ""
@@ -82,7 +82,7 @@ def test_a_gate_is_read_in_silence_whatever_its_name_says(name, capsys):
 def test_the_page_names_every_verdict_a_gate_can_carry():
     """THE ANSWER si#290 ASKED FOR, held against the enum rather than against a memory of it.
 
-    Four of eight products in this family declare no `suites: gates:`, and the one that was asked said
+    Four of eight products in this family declare no `suites: runs:`, and the one that was asked said
     nobody had ever named the benefit - *"Arbeit ohne erkennbaren Gewinn"*. The benefit is that a gate has
     five verdicts where an aggregate step has two, and the three extra ones are exactly the "nothing to
     do" cases this project separates from "failed".

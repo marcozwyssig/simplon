@@ -1,6 +1,6 @@
 """si#106: a gate whose runner is a COMMAND in the product's own tree, and the wrong green it removes.
 
-THE CASE, measured on a containerised toolchain rather than argued. `simplon.tasks.testrun.Gate` took a
+THE CASE, measured on a containerised toolchain rather than argued. `simplon.tasks.testrun.SuiteRun` took a
 pytest root (`suite:`) or a product callable (`impl:`). A `toolchain:run` command is neither - it is a
 COMMAND in the tree - so a product whose test runner is `ctest`, `dotnet test` or `gradle test` got an
 exit code and no verdict at all: no `setup-failed`, no `SIMPLON_SETUP_FAILED` marker, no allure results,
@@ -105,7 +105,7 @@ def _product(monkeypatch, tmp_path, *, compile_rc=0, unit_rc=0, marker=""):
 def _section(*gates, **overrides):
     """An otherwise complete `suites:` section around the given gates, so a refusal can only be about
     the gates - every other key it needs is present and valid."""
-    section = {"reports": "build/reports", "gates": list(gates),
+    section = {"reports": "build/reports", "runs": list(gates),
                "report": {"parent_suite": "Cpp", "merge": ["build/test-results"]}}
     section.update(overrides)
     return {"suites": section}
@@ -138,7 +138,7 @@ def reads_the_command_path(ctx, rc: int = 0):
 
 def _cfg(*gates, merge=()):
     return testrun.Suites(reports="build/reports", filtered_results=f"{RESULTS}-filtered",
-                          gates=gates, merge=tuple(merge), parent_suite="Cpp")
+                          runs=gates, merge=tuple(merge), parent_suite="Cpp")
 
 
 def _ran():
@@ -155,7 +155,7 @@ def test_a_gate_whose_build_command_failed_never_reports_the_test_command_as_pas
     let alone report green off the binaries the failed compile left standing."""
     # arrange: the compile fails, the test command would pass
     _product(monkeypatch, tmp_path, compile_rc=2, unit_rc=0)
-    gate = testrun.Gate(name="unit", command="build unit", preamble="build compile", results="clear")
+    gate = testrun.SuiteRun(name="unit", command="build unit", preamble="build compile", results="clear")
 
     # act
     gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
@@ -173,7 +173,7 @@ def test_the_setup_that_succeeded_lets_the_body_run_and_the_gate_reports_it(monk
     test command needed, and what the gate reports is what the test command found."""
     # arrange: both commands green
     _product(monkeypatch, tmp_path, compile_rc=0, unit_rc=0)
-    gate = testrun.Gate(name="unit", command="build unit", preamble="build compile", results="clear")
+    gate = testrun.SuiteRun(name="unit", command="build unit", preamble="build compile", results="clear")
 
     # act
     gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
@@ -189,7 +189,7 @@ def test_a_red_command_gate_names_the_command_and_claims_nothing_about_a_suite(m
     something nobody here observed."""
     # arrange: the test command itself is red
     _product(monkeypatch, tmp_path, unit_rc=1)
-    gate = testrun.Gate(name="unit", command="build unit", results="clear")
+    gate = testrun.SuiteRun(name="unit", command="build unit", results="clear")
 
     # act
     gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
@@ -206,7 +206,7 @@ def test_the_gate_runs_the_command_with_the_with_block_the_manifest_pinned(monke
     and the two cannot drift into meaning different things."""
     # arrange: the manifest pins a different rc and tag per command over ONE body
     _product(monkeypatch, tmp_path, compile_rc=0, unit_rc=3)
-    gate = testrun.Gate(name="unit", command="build unit", preamble="build compile", results="clear")
+    gate = testrun.SuiteRun(name="unit", command="build unit", preamble="build compile", results="clear")
 
     # act
     gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
@@ -221,7 +221,7 @@ def test_a_command_gate_reaches_the_setup_marker_like_every_other_gate(monkeypat
     file, and its claim wins over the rc it returned - including over a green one."""
     # arrange: the command exits 0 and drops the marker anyway
     _product(monkeypatch, tmp_path, unit_rc=0, marker="the container never started")
-    gate = testrun.Gate(name="unit", command="build unit", results="clear")
+    gate = testrun.SuiteRun(name="unit", command="build unit", results="clear")
 
     # act
     gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
@@ -240,7 +240,7 @@ def test_a_command_precondition_stops_the_gate_and_clears_nothing(monkeypatch, t
     _product(monkeypatch, tmp_path, compile_rc=1)
     _results_dir(tmp_path).mkdir(parents=True)
     (_results_dir(tmp_path) / "from-the-last-run.json").write_text("{}", encoding="utf-8")
-    gate = testrun.Gate(name="unit", command="build unit", precondition="build compile",
+    gate = testrun.SuiteRun(name="unit", command="build unit", precondition="build compile",
                         results="clear")
 
     # act
@@ -260,7 +260,7 @@ def test_a_command_gate_may_own_the_results_dir_and_still_writes_nothing_into_it
     _product(monkeypatch, tmp_path)
     _results_dir(tmp_path).mkdir(parents=True)
     (_results_dir(tmp_path) / "from-the-last-run.json").write_text("{}", encoding="utf-8")
-    gate = testrun.Gate(name="unit", command="build unit", results="clear")
+    gate = testrun.SuiteRun(name="unit", command="build unit", results="clear")
 
     # act
     gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
@@ -278,7 +278,7 @@ def test_a_command_the_tree_does_not_hold_is_refused_by_name(monkeypatch, tmp_pa
     and which ones exist."""
     # arrange
     _product(monkeypatch, tmp_path)
-    gate = testrun.Gate(name="unit", command="build ctest", results="clear")
+    gate = testrun.SuiteRun(name="unit", command="build ctest", results="clear")
 
     # act
     with pytest.raises(ValueError) as refused:
@@ -297,7 +297,7 @@ def test_a_gate_that_cannot_start_does_not_clear_the_last_runs_archive(monkeypat
     _product(monkeypatch, tmp_path)
     _results_dir(tmp_path).mkdir(parents=True)
     (_results_dir(tmp_path) / "from-the-last-run.json").write_text("{}", encoding="utf-8")
-    gate = testrun.Gate(name="unit", command="build ctest", results="clear")
+    gate = testrun.SuiteRun(name="unit", command="build ctest", results="clear")
 
     # act
     with pytest.raises(ValueError):
@@ -312,7 +312,7 @@ def test_an_aggregate_cannot_back_a_gate(monkeypatch, tmp_path):
     gate to report. Refused with the way out, not with a TypeError three frames down."""
     # arrange
     _product(monkeypatch, tmp_path)
-    gate = testrun.Gate(name="unit", command="build all", results="clear")
+    gate = testrun.SuiteRun(name="unit", command="build all", results="clear")
 
     # act
     with pytest.raises(ValueError) as refused:
@@ -328,7 +328,7 @@ def test_a_leaf_that_plans_cannot_back_a_gate(monkeypatch, tmp_path):
     is called."""
     # arrange
     _product(monkeypatch, tmp_path)
-    gate = testrun.Gate(name="unit", command="build planned", results="clear")
+    gate = testrun.SuiteRun(name="unit", command="build planned", results="clear")
 
     # act
     with pytest.raises(ValueError) as refused:
@@ -346,11 +346,11 @@ def test_a_gate_cannot_name_the_command_that_runs_the_gates(path, monkeypatch, t
     It used to ride on "the body takes a CLI context", which is a different statement and was never even
     a complete guard: a product body taking NO context and calling `testrun.accept()` passed that check
     and recursed until the interpreter stopped it (measured on 0.10.0). Both commands the kernel has that
-    run gates are ruled on here, because `test:gate` is not the only way back in.
+    run gates are ruled on here, because `test:suite` is not the only way back in.
     """
     # arrange
     _product(monkeypatch, tmp_path)
-    gate = testrun.Gate(name="unit", command=path, results="clear")
+    gate = testrun.SuiteRun(name="unit", command=path, results="clear")
 
     # act
     with pytest.raises(ValueError) as refused:
@@ -358,7 +358,7 @@ def test_a_gate_cannot_name_the_command_that_runs_the_gates(path, monkeypatch, t
 
     # assert: it names the recursion and the way out, not a parameter shape
     said = str(refused.value)
-    assert f"'{path}' is the command that RUNS the gates" in said, said
+    assert f"'{path}' is the command that RUNS the suites" in said, said
     assert "name the command whose rc this level is about" in said, said
 
 
@@ -368,7 +368,7 @@ def test_a_body_that_takes_a_cli_context_is_run_and_told_which_command_it_is(mon
     named - instead of refusing every context-taking body and leaving `toolchain:run` unreachable."""
     # arrange
     _product(monkeypatch, tmp_path)
-    gate = testrun.Gate(name="unit", command="test ctx", results="clear")
+    gate = testrun.SuiteRun(name="unit", command="test ctx", results="clear")
 
     # act
     gv = testrun.assess_gate(gate, _cfg(), [], filtered=False)
@@ -383,7 +383,7 @@ def test_a_parameter_the_command_does_not_pin_is_refused_pointing_at_with(monkey
     own `with:`. Refused by NAME, so the manifest edit is obvious."""
     # arrange: a body whose parameter is required, instantiated by a command that pins nothing
     _product(monkeypatch, tmp_path)
-    gate = testrun.Gate(name="unit", command="build loose", results="clear")
+    gate = testrun.SuiteRun(name="unit", command="build loose", results="clear")
 
     # act
     with pytest.raises(ValueError) as refused:
@@ -409,9 +409,9 @@ def test_a_command_only_taxonomy_loads_and_its_gate_owns_the_results_dir():
     cfg = testrun.declared(data, source="cppdemo.yaml")
 
     # assert
-    assert cfg.gates[0].command == "build unit" and not cfg.gates[0].suite and not cfg.gates[0].impl
-    assert cfg.gates[0].preamble == "build compile"
-    assert cfg.gates[0].clears
+    assert cfg.runs[0].command == "build unit" and not cfg.runs[0].suite and not cfg.runs[0].impl
+    assert cfg.runs[0].preamble == "build compile"
+    assert cfg.runs[0].clears
 
 
 def test_declaring_two_kinds_is_refused_and_the_refusal_names_all_three():
@@ -443,7 +443,7 @@ def test_a_command_gate_is_opaque_in_the_same_two_ways_an_impl_gate_is(key, valu
         testrun.declared(data, source="cppdemo.yaml")
 
     # assert
-    assert f"a 'command' gate cannot declare '{key}'" in str(refused.value)
+    assert f"a 'command' suite cannot declare '{key}'" in str(refused.value)
 
 
 def test_the_preamble_is_the_one_key_that_parts_the_two_opaque_kinds():
@@ -461,8 +461,8 @@ def test_the_preamble_is_the_one_key_that_parts_the_two_opaque_kinds():
     loaded = testrun.declared(command_gate, source="cppdemo.yaml")
 
     # assert
-    assert "an 'impl' gate cannot declare 'preamble'" in str(refused.value)
-    assert loaded.gates[0].preamble == "build compile"
+    assert "an 'impl' suite cannot declare 'preamble'" in str(refused.value)
+    assert loaded.runs[0].preamble == "build compile"
 
 
 def test_a_typer_declaration_standing_in_for_a_default_is_refused_rather_than_passed(monkeypatch,
@@ -472,7 +472,7 @@ def test_a_typer_declaration_standing_in_for_a_default_is_refused_rather_than_pa
     OBJECT. A wrong value passed quietly is worse than a refusal, so the parameter counts as unpinned."""
     # arrange
     _product(monkeypatch, tmp_path)
-    gate = testrun.Gate(name="unit", command="build framed", results="clear")
+    gate = testrun.SuiteRun(name="unit", command="build framed", results="clear")
 
     # act
     with pytest.raises(ValueError) as refused:
@@ -489,7 +489,7 @@ def test_a_with_key_that_names_no_parameter_is_refused_the_way_the_cli_refuses_i
     writes no Python, and it must not arrive as a TypeError from three frames down."""
     # arrange: `tagg:` for `tag:`
     _product(monkeypatch, tmp_path)
-    gate = testrun.Gate(name="unit", command="build typo", results="clear")
+    gate = testrun.SuiteRun(name="unit", command="build typo", results="clear")
 
     # act
     with pytest.raises(ValueError) as refused:
@@ -505,7 +505,7 @@ def test_a_with_key_that_names_no_parameter_is_refused_the_way_the_cli_refuses_i
 def test_a_with_value_whose_type_the_body_does_not_take_is_refused_before_it_runs(monkeypatch, tmp_path):
     # arrange: `tag: true` for `tag: str` - si#578, measured by cleon-firn as a traceback in the body
     _product(monkeypatch, tmp_path)
-    gate = testrun.Gate(name="unit", command="build mistyped", results="clear")
+    gate = testrun.SuiteRun(name="unit", command="build mistyped", results="clear")
 
     # act
     with pytest.raises(ValueError) as refused:

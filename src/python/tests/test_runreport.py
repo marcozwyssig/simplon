@@ -27,7 +27,7 @@ MANIFEST = textwrap.dedent("""\
     words: 2
     layout: { template: 1 }
     suites:
-      gates:
+      runs:
         - { name: system, suite: tests/system, results: clear, junit: system.xml }
     ci:
       build:
@@ -37,7 +37,7 @@ MANIFEST = textwrap.dedent("""\
       test:
         tasks:
           unit: { command: "toolchain:run", with: { image: "x:1", argv: [gradle, test] } }
-          system: { command: "test:gate", with: { name: system } }
+          system: { command: "test:suite", with: { name: system } }
           report: { command: "test:report" }
     """)
 
@@ -183,7 +183,7 @@ def test_a_level_that_was_killed_is_not_green(product):
 
 def test_the_products_own_directory_wins_and_no_test_is_there_twice(product):
     root, rendered = product
-    (root / "demo.yaml").write_text(MANIFEST.replace("  gates:", "  report: { merge: [mine] }\n  gates:"))
+    (root / "demo.yaml").write_text(MANIFEST.replace("  runs:", "  report: { merge: [mine] }\n  runs:"))
     context._current = ProductContext("demo", root, root / "demo.yaml")
     raw = json.dumps({"uuid": "1", "name": "adds", "status": "passed", "historyId": "h",
                       "labels": [{"name": "suite", "value": "old"}]})
@@ -238,7 +238,7 @@ def test_two_modules_allure_results_of_one_test_do_not_hide_each_other(product):
     # arrange: one history id is one test to allure, so the red one would be a retry of the green one
     root, rendered = product
     dirs = [f"{module}/build/allure-results" for module in ("core", "app")]
-    (root / "demo.yaml").write_text(MANIFEST.replace("  gates:", f"  report: {{ merge: {json.dumps(dirs)} }}\n  gates:"))
+    (root / "demo.yaml").write_text(MANIFEST.replace("  runs:", f"  report: {{ merge: {json.dumps(dirs)} }}\n  runs:"))
     context._current = ProductContext("demo", root, root / "demo.yaml")
 
     # act
@@ -283,7 +283,7 @@ def test_one_history_id_twice_is_a_retry_only_where_the_level_is_green(product, 
     # arrange: allure shows the last result of a history id. A runner that retried says green; a red level has a red
     # test somewhere, which must not be the hidden one
     root, rendered = product
-    (root / "demo.yaml").write_text(MANIFEST.replace("  gates:", "  report: { merge: [mine] }\n  gates:"))
+    (root / "demo.yaml").write_text(MANIFEST.replace("  runs:", "  report: { merge: [mine] }\n  runs:"))
     context._current = ProductContext("demo", root, root / "demo.yaml")
 
     # act
@@ -416,7 +416,7 @@ def test_collecting_many_result_files_does_not_compare_each_with_every_other(tmp
     (handins / "system" / runreport.RECORD).write_text(json.dumps(
         {"slug": "system", "claims": [runreport._stamp(path) for path in files[:150]]}), encoding="utf-8")
     handin = runreport.HandIn(UNIT, handins / "unit", tmp_path, SimpleNamespace(
-        merge=("shared",), gates=(), parent_suite=""), 0.0)
+        merge=("shared",), runs=(), parent_suite=""), 0.0)
     handin.open()
     compared = 0
     equal = runreport.Path.__eq__

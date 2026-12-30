@@ -32,7 +32,7 @@ gates = [{"name": "unit", "suite": "slow", "results": "clear", "junit": "junit.x
 if mode == "accept":
     gates = [{"name": "first", "suite": "fast", "results": "clear", "junit": "junit-first.xml"},
              {"name": "unit", "suite": "slow", "results": "append", "junit": "junit.xml"}]
-data = {"suites": {"reports": "reports", "gates": gates}}
+data = {"suites": {"reports": "reports", "runs": gates}}
 context._current = ProductContext("sample", root, root / "sample.yaml")
 ProductContext.manifest_data = lambda self: data
 testrun.keep_awake = contextlib.nullcontext

@@ -91,7 +91,7 @@ def _recorded(tmp_path, gate: str, rc: int = 0) -> None:
 
 def _product(monkeypatch, tmp_path, gates: str):
     (tmp_path / "demo.yaml").write_text(
-        f"words: 2\nsuites:\n  reports: {REPORTS}\n  gates:\n{textwrap.indent(gates, '    ')}", encoding="utf-8")
+        f"words: 2\nsuites:\n  reports: {REPORTS}\n  runs:\n{textwrap.indent(gates, '    ')}", encoding="utf-8")
     monkeypatch.setattr(context, "_current", ProductContext("demo", tmp_path, tmp_path / "demo.yaml"))
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     # si#1112: a derived workflow's step sets it; a test that wants check runs sets it itself.

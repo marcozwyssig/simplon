@@ -1154,7 +1154,7 @@ def _platform_lines(platforms: Mapping[str, tuple[str, str]]) -> str:
 def build(name: str = "", tag: str = "", platform: str = "", archive: str = "", part: bool = False) -> int:
     """Build the container image `name` declares, tagged with the reference it will be published under.
 
-    `name` is normally pinned per command with `with: { name: ... }`, the shape `test:gate` and
+    `name` is normally pinned per command with `with: { name: ... }`, the shape `test:suite` and
     `release:artifact` both use - a product with two images declares two commands rather than making the
     caller remember a string.
 

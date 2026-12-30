@@ -20,7 +20,7 @@ MANIFEST = textwrap.dedent("""\
     words: 2
     layout: { template: 1 }
     suites:
-      gates:
+      runs:
         - { name: system, suite: tests/system, results: clear, junit: system.xml }
         - { name: acceptance, suite: tests/acceptance, junit: acceptance.xml }
     ci:

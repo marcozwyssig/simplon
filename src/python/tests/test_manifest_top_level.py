@@ -212,7 +212,7 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.completion": (),          # hands the document to `completiongen.environments_of`
     "tasks.conan": ("artifacts",),   # the same `artifacts:` section as tasks.artifact (si#127)
     "tasks.fetchfile": ("artifacts",),   # a `kind: file` entry (si#343)
-    "tasks.binary": ("artifacts",),      # a `kind: binary` entry, for build:compile and test:gate (si#447)
+    "tasks.binary": ("artifacts",),      # a `kind: binary` entry, for build:compile and test:suite (si#447)
     "tasks.hostnative": ("artifacts",),  # si#686, si#1233: the binary entry and its toolchains' `kind: file` entries
     "tasks.msi": ("artifacts",),         # si#547: the msi entry, the binary it carries and the WiX `kind: file` entry
     "tasks.choco": ("artifacts",),       # si#530: the nuget package entry and the msi entry it carries
@@ -318,7 +318,7 @@ SILENT_ON_ABSENCE = {
 DRIVERS: dict[str, tuple[dict, object]] = {
     "website": ({"website": {"image": "x"}},
                 lambda: site.declared(context.current().manifest_data())),
-    "suites": ({"suites": {"gates": []}},
+    "suites": ({"suites": {"runs": []}},
                lambda: testrun.declared(context.current().manifest_data())),
     "claude": ({"toolchains": ["claude"], "claude": {"plugins": ["kotlin-lsp@claude-plugins-official"]}},
                lambda: claudeplugins.effective(context.current().manifest_data())),

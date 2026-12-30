@@ -168,7 +168,7 @@ def test_two_elements_in_another_order_are_a_difference(tmp_path, monkeypatch, c
     rc = _migrate()
 
     # assert
-    assert rc == 1 and "first at suites.gates[0]" in "".join(capfd.readouterr()) and source.exists()
+    assert rc == 1 and "first at suites.runs[0]" in "".join(capfd.readouterr()) and source.exists()
 
 
 def test_a_product_with_a_model_is_not_migrated_again(tmp_path, monkeypatch, capfd):

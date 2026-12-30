@@ -1135,6 +1135,12 @@ def check_words(data: object, manifest_path: str | None) -> None:
         raise ValueError(
             f"{name} says `{key}: {version}` and writes `{yamlwords.OLD_BODIES}:` at the top level, where nothing reads "
             f"it: in these words it is `{yamlwords.BODIES}:`")
+    suites = data.get(yamlwords.SUITES)
+    if isinstance(suites, dict) and yamlwords.OLD_SUITE_RUNS in suites:
+        raise ValueError(
+            f"{name} writes `{yamlwords.SUITES}: {yamlwords.OLD_SUITE_RUNS}:`, and that list is called "
+            f"`{yamlwords.SUITES}: {yamlwords.SUITE_RUNS}:` since si#450: what it names runs tests, and a gate holds "
+            f"criteria.\n{how}")
     for path, node in _group_nodes(data):
         if yamlwords.OLD_MEMBERS in node:
             raise ValueError(
@@ -1151,7 +1157,7 @@ def check_words(data: object, manifest_path: str | None) -> None:
             if isinstance(ran, str) and ran in yamlwords.COORDINATES:
                 raise ValueError(
                     f"{name} runs `{ran}` in `{written_at(path)} {yamlwords.MEMBERS}: {entry}:`, and that command is "
-                    f"called `{yamlwords.COORDINATES[ran]}` since si#1422.\n{how}")
+                    f"called `{yamlwords.COORDINATES[ran]}` since {yamlwords.MOVED_WITH.get(ran, 'si#1422')}.\n{how}")
 
 
 def check_no_pre_si344_form(data: dict, manifest_path: str | None) -> None:

@@ -101,7 +101,7 @@ Value typeOf firn.core.Class extends simplon.pipeline.Keyed {
   }
 }
 
-// An element of a list rather than of a mapping (`suites: gates:`). Its `name:` is the resource's name, or `name`
+// An element of a list rather than of a mapping (`suites: runs:`). Its `name:` is the resource's name, or `name`
 // where firn cannot spell it; an anonymous element without `name` has no `name:` key.
 ListEntry typeOf firn.core.Class extends simplon.pipeline.Keyed {
   modifier = firn.core.InheritanceModifier.Abstract

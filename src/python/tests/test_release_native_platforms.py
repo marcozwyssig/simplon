@@ -555,7 +555,7 @@ def test_a_preparation_on_the_native_machine_pulls_a_private_image_logged_in():
 
 REPORTED = (PLANNED.replace("\nci:\n", """
 suites:
-  gates: [{ name: system, suite: tests/system, results: clear, junit: system.xml }]
+  runs: [{ name: system, suite: tests/system, results: clear, junit: system.xml }]
 ci:
 """, 1).replace("      probe-arm64:", """      acceptance: { command: probe, with: { platform: linux/arm64 }, ci: { skip: "the release" } }
       report: { command: "test:report" }

@@ -1127,7 +1127,7 @@ Run it logged in to gh as the owner of the repositories. The table is written to
   // one gate there is no choice to make - but the rule is what stops the second gate, when there is one,
   // from silently appending onto last week's run forever.
   suites typeOf Suites {
-    gates unit typeOf SuiteGate {
+    runs unit typeOf SuiteRun {
       command = "test suite"
       results = "clear"
       // Where `test suite`'s own pytest wrote its raw results - the product's runner put them there, and
@@ -1139,7 +1139,7 @@ Run it logged in to gh as the owner of the repositories. The table is written to
     }
     // WHAT THE REPORT STEP MERGES, and the gate's `results_from:` above is NOT it - measured on
     // 2026-09-14, because the first draft declared only the gate and shipped a 2.5 MB archive of nothing
-    // with an `OK` beside it. `results_from:` is merged when the KERNEL runs that gate (`test:gate`);
+    // with an `OK` beside it. `results_from:` is merged when the KERNEL runs that gate (`test:suite`);
     // simplon's workflows run its own `test suite` and then `test report`, so the report step arrives with
     // no run behind it and merges what this list names. One path, declared in both places, because the two
     // routes to the archive are real and a product may take either.

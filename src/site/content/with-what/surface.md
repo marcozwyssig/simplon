@@ -166,7 +166,7 @@ root has reason to. A module in there that **no** coordinate names is innards (`
 `changepr` brings a change in through a pull request (si#1190); `pinpr`, the body of `release:pin-pr`, and `mavenpin`, the body of `vcs:maven-pin`, call it.
 `buildcopy` gives a container build a throwaway copy of the product tree in a job that can publish, and brings its declared output back (si#1311); the bodies that start such a build call it, and `workflowgen` for the rule that goes with it.
 `uptodate` says what a `toolchain:run` command need not do again and what has to be there first (si#672); only `toolchain` calls it.
-`binary` reads a `kind: binary` entry and the platform a file's header names (si#447); `hostnative`, the body of `build:compile` since si#1233, and `testrun`, the body of `test:gate`, call it.
+`binary` reads a `kind: binary` entry and the platform a file's header names (si#447); `hostnative`, the body of `build:compile` since si#1233, and `testrun`, the body of `test:suite`, call it.
 `librarycode` finds the files `build:library` packs: those git tracks, and of the code the modules a command imports (si#1149);
 only `library` calls it.
 `migratewords` is the pass of `support:migrate` that swaps the words `tasks:`, `commands:` and `task:` in a YAML
@@ -353,11 +353,12 @@ after with the other meaning, they stand in a new module, and the two old ones n
 | `simplon.tasks.docs_acceptance.DocsAcceptance` | `simplon.tasks.build_acceptance_page.BuildAcceptancePage` |
 | `simplon.tasks.docs_render.DocsRender` | `simplon.tasks.build_documents.BuildDocuments` |
 | `simplon.tasks.docs_workflows_census.DocsWorkflowsCensus` | `simplon.tasks.support_workflows_census.SupportWorkflowsCensus` |
+| `simplon.tasks.test_gate.TestGate` | `simplon.tasks.test_suite.TestSuite` |
 | `simplon.kernel.plan.CommandDecl` | `simplon.kernel.plan.TaskDecl` |
 | `Manifest.commands` | `Manifest.tasks` |
 | `TaskCommand.task`, `TaskCommand.task_class()` | `Task.command`, `Task.command_class()` |
 
-An import of an old module, of `CommandDecl` or of a class from the loader fails and says the new name; `simplon.kernel.moved.GONE` holds the
+`test_gate` went in 0.101.0, everything else here in 0.100.0. An import of an old module, of `CommandDecl` or of a class from the loader fails and says the new name; `simplon.kernel.moved.GONE` holds the
 notices, and `GONE_DUE_AFTER` there says how long they stand. The attributes in the last two rows are simply
 missing, so a read of one is an `AttributeError`.
 

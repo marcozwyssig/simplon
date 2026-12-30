@@ -224,7 +224,7 @@ def _cases(archive: Path) -> set:
 
 def _cfg(gate, reports="build/reports"):
     return testrun.Suites(reports=reports, filtered_results=f"{testrun.RESULTS}-filtered",
-                          gates=(gate,), merge=(), parent_suite="Cpp")
+                          runs=(gate,), merge=(), parent_suite="Cpp")
 
 
 def _assert_only_simplons_own_entry(archive: Path) -> None:
@@ -250,7 +250,7 @@ def test_a_levels_own_ctest_results_reach_the_rendered_archive(monkeypatch, tmp_
     # arrange: a compiled C++ product, and a gate that names where ctest will write
     root = _product(monkeypatch, tmp_path)
     assert compile_it() == 0, "the fixture project did not compile, so nothing below is evidence"
-    gate = testrun.Gate(name="unit", impl="test_suites_results_from_e2e:ctest_writing_junit",
+    gate = testrun.SuiteRun(name="unit", impl="test_suites_results_from_e2e:ctest_writing_junit",
                         results="clear", results_from=WROTE_INTO)
     cfg = _cfg(gate)
 
@@ -278,7 +278,7 @@ def test_a_level_whose_runner_wrote_no_results_is_red_and_the_archive_is_empty(m
     # arrange
     root = _product(monkeypatch, tmp_path)
     assert compile_it() == 0
-    gate = testrun.Gate(name="unit", impl="test_suites_results_from_e2e:ctest_without_a_results_file",
+    gate = testrun.SuiteRun(name="unit", impl="test_suites_results_from_e2e:ctest_without_a_results_file",
                         results="clear", results_from=WROTE_INTO)
     cfg = _cfg(gate)
 
@@ -311,7 +311,7 @@ def test_a_command_gate_can_name_the_toolchain_run_command_this_product_declares
     """
     # arrange: the manifest a real C++ product writes, and a gate that names its test command
     _product(monkeypatch, tmp_path)
-    gate = testrun.Gate(name="unit", command="build unit", results="clear")
+    gate = testrun.SuiteRun(name="unit", command="build unit", results="clear")
 
     # act
     runner = testrun._command(gate.command, f"gates.{gate.name}.command")
@@ -333,7 +333,7 @@ def test_a_level_whose_runner_selected_nothing_is_red_even_though_it_wrote_a_fil
     # arrange
     root = _product(monkeypatch, tmp_path)
     assert compile_it() == 0
-    gate = testrun.Gate(name="unit",
+    gate = testrun.SuiteRun(name="unit",
                         impl="test_suites_results_from_e2e:ctest_selecting_a_label_nothing_carries",
                         results="clear", results_from=WROTE_INTO)
     cfg = _cfg(gate)

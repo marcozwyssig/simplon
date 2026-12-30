@@ -34,9 +34,18 @@ OLD_BODIES = "tasks"
 OLD_MEMBERS = "commands"
 OLD_RUNS = "task"
 
-#: The coordinates si#1422 moved, old -> new. `docs:` named no group; four of the five build something and the fifth measures
-#: repositories. No alias: the old name is refused with the new one, and the migration writes it.
+#: The coordinates that moved, old -> new. `docs:` named no group (si#1422); four of the five build something and the fifth
+#: measures repositories. `test:gate` runs a suite, and a gate holds criteria and runs nothing (si#450). No alias: the old
+#: name is refused with the new one, and the migration writes it.
 COORDINATES = {
     "docs:site": "build:site", "docs:reference": "build:cli-reference", "docs:acceptance": "build:acceptance-page",
     "docs:render": "build:documents", "docs:workflows-census": "support:workflows-census",
+    "test:gate": "test:suite",
 }
+#: The ticket a coordinate moved with, where it is not si#1422.
+MOVED_WITH = {"test:gate": "si#450"}
+
+#: The list of `suites:`, and its name before si#450.
+SUITES = "suites"
+SUITE_RUNS = "runs"
+OLD_SUITE_RUNS = "gates"

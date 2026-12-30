@@ -80,9 +80,9 @@ def test_the_manifest_declares_a_gate_the_kernels_own_loader_accepts():
     cfg = _suites()
 
     # assert
-    assert [gate.name for gate in cfg.gates] == ["unit"], (
+    assert [gate.name for gate in cfg.runs] == ["unit"], (
         "this kernel has one suite; a second gate arriving is a manifest that has to say which one clears")
-    assert cfg.gates[0].command == "test suite", (
+    assert cfg.runs[0].command == "test suite", (
         "the gate names the product's own command rather than handing the pytest root to the kernel - "
         "this suite runs from INSIDE tests/ so its conftest applies")
 
@@ -101,10 +101,10 @@ def test_the_results_directory_is_the_same_one_on_both_sides_of_the_manifest():
     written = pathlib.Path(cli.ALLURE_RESULTS).resolve()
 
     # assert
-    assert written == (ROOT / cfg.gates[0].results_from).resolve(), (
+    assert written == (ROOT / cfg.runs[0].results_from).resolve(), (
         f"the gate's `results_from:` must name the directory the suite really writes: "
-        f"{cfg.gates[0].results_from} against {written}")
-    assert list(cfg.merge) == [cfg.gates[0].results_from], (
+        f"{cfg.runs[0].results_from} against {written}")
+    assert list(cfg.merge) == [cfg.runs[0].results_from], (
         f"and the report step must merge that same directory - simplon's workflows run its own `test "
         f"suite` and then `test report`, so the report arrives with no gate run behind it and merges "
         f"only what `report: merge:` names. Got {list(cfg.merge)}")

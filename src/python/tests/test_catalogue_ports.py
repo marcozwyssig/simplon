@@ -30,7 +30,7 @@ def test_the_ports_are_the_ones_measured_from_the_bodies():
         # si#530: the package takes the msi by `installer` and writes the nuget entry by `name`
         "build:choco-pack": (P("msi", "input", "msi", "installer", ("path", "platform")),
                              P("nuget", "output", "nuget", "name", ("path",))),
-        "test:gate": (P("binary", "input", "binary", "binary", ("path", "platform")),),
+        "test:suite": (P("binary", "input", "binary", "binary", ("path", "platform")),),
         # si#1094: the directory the run mounts, an edge with no parameter
         "test:image": (P("image", "input", "image", "name", IMAGE_NEEDS),
                        P("source", "input", "directory", "", ("path",)),

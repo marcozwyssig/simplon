@@ -186,9 +186,9 @@ This is the payoff, and it is the reason the split earns its keep:
 ci:
   test:
     tasks:
-      unit:   { command: "test:gate", with: { name: "unit" },   help: "Run the unit suite." }
-      system: { command: "test:gate", with: { name: "system" }, help: "Run the system suite." }
-      smoke:  { command: "test:gate", with: { name: "smoke" },  help: "Run the smoke suite." }
+      unit:   { command: "test:suite", with: { name: "unit" },   help: "Run the unit suite." }
+      system: { command: "test:suite", with: { name: "system" }, help: "Run the system suite." }
+      smoke:  { command: "test:suite", with: { name: "smoke" },  help: "Run the smoke suite." }
 ```
 
 Three tasks. One body. The only difference between them is a value the manifest pinned.
@@ -297,7 +297,7 @@ to have its own.
 A catalogue command can reach a product two ways, and the difference decides who chooses.
 
 **Offered** is the default. The command exists at its coordinate, and a product that wants it declares a
-task pointing at it. Most commands are here: `build:site`, `release:artifact`, `test:gate` and the rest
+task pointing at it. Most commands are here: `build:site`, `release:artifact`, `test:suite` and the rest
 all need a section in the product's manifest, so a task placed for everyone would die on its first
 line in a product that declared nothing.
 
@@ -386,7 +386,7 @@ test:
 ```
 
 Both are right, and no rule should have to pick. That is exactly what the two alternatives on the table
-would have cost. Making every coordinate thematic (`image:build`, `pytest:gate`) would have renamed every
+would have cost. Making every coordinate thematic (`image:build`, `pytest:suite`) would have renamed every
 product manifest to say something they already said. Making every coordinate a group name would have
 deleted the second axis outright - and would have broken on `vcs:commit` first, because committing
 belongs to no single phase.

@@ -337,7 +337,7 @@ verdict vocabulary (the five outcomes are [the Python chapter's table](../case-p
 does end with [a test report](../../with-what/test-levels/#one-report-per-run); the verdict is still the number.)
 
 The Java product paid one command body and got all three -
-[an `impl:` gate is opaque, and says so](../../with-what/test-levels/#an-impl-gate-is-opaque-and-says-so)
+[an `impl:` gate is opaque, and says so](../../with-what/test-levels/#an-impl-suite-is-opaque-and-says-so)
 is where that trade is written down. **This product pays nothing and gets the same, by naming the
 command it already has** ([simplon#106](https://github.com/marcozwyssig/simplon/issues/106)). A gate
 declares `command:` - a command in this product's own tree, `build unit` as it is typed - and
@@ -355,7 +355,7 @@ and every test behind simplon#106 used a Python stub instead).
 **This product declares no `suites:` section**, and the runs above are what it does without one: the
 measurement is what two commands do when nobody pairs them. Closing it costs one manifest section and no
 Python, so the design's claim that a product writes no body of its own reaches the test phase too -
-[Test levels](../../with-what/test-levels/#a-gate-may-name-a-command-in-your-own-tree) carries the block
+[Test levels](../../with-what/test-levels/#a-suite-may-name-a-command-in-your-own-tree) carries the block
 and the rules.
 
 ### analyse, and the one rule it obeys

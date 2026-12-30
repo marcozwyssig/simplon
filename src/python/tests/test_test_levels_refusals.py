@@ -3,7 +3,7 @@
 WHY THIS FILE EXISTS AT ALL, and it is the shortest measured argument in this repository. The page
 carried this, word for word, as what a gate says about a toolchain command:
 
-    'suites.gates.unit.command': 'build unit' pins imag with `with:`, which
+    'suites.runs.unit.command': 'build unit' pins imag with `with:`, which
     simplon.tasks.toolchain:run_toolchain does not take (it takes: argv, env, image, network, workdir)
 
 Two things were wrong with it and nothing could see either. The parameter list is not `run_toolchain`'s -
@@ -109,7 +109,7 @@ def test_the_with_typo_refusal_the_page_quotes_is_the_gates_own_message(monkeypa
 
     # act
     with pytest.raises(ValueError) as refused:
-        testrun._command("build unit", "gates.unit.command")
+        testrun._command("build unit", "runs.unit.command")
 
     # assert
     assert _flat(str(refused.value)) in _page(), (
@@ -131,7 +131,7 @@ def test_the_unpinned_image_refusal_the_page_quotes_is_the_toolchains_own(monkey
     monkeypatch.setattr(toolchain.log, "die", lambda message, *a, **k: said.append(str(message)))
 
     # act: resolution succeeds - the refusal is the body's, at call time
-    runner = testrun._command("build unit", "gates.unit.command")
+    runner = testrun._command("build unit", "runs.unit.command")
     with pytest.raises(SystemExit) as exited:
         runner()
 
@@ -153,7 +153,7 @@ def test_the_loop_refusal_the_page_quotes_is_the_one_a_gate_really_makes(monkeyp
 
     # act
     with pytest.raises(ValueError) as refused:
-        testrun._command("test accept", "gates.unit.command")
+        testrun._command("test accept", "runs.unit.command")
 
     # assert
     assert _flat(str(refused.value)) in _page(), (
@@ -210,7 +210,7 @@ def _example_section() -> dict:
 
 def _gates() -> list[dict]:
     """The example's gate list, which every case below mutates one key of."""
-    return list(_example_section()[testrun.SECTION]["gates"])
+    return list(_example_section()[testrun.SECTION]["runs"])
 
 
 def _refused(data: dict) -> str:
@@ -232,7 +232,7 @@ def test_the_opaque_gate_refusal_the_page_quotes_names_the_page_s_own_third_leve
     section = _example_section()
     gates = _gates()
     gates[2] = {**gates[2], "junit": "junit-acceptance.xml", "args": True}
-    section[testrun.SECTION]["gates"] = gates
+    section[testrun.SECTION]["runs"] = gates
 
     # act
     message = _refused(section)
@@ -255,7 +255,7 @@ def test_the_two_args_gates_refusal_the_page_quotes_lists_the_page_s_own_level_n
     gates = _gates()
     gates[2] = {"name": gates[2]["name"], "suite": "test/acceptance/python",
                 "junit": "junit-acceptance.xml", "args": True}
-    section[testrun.SECTION]["gates"] = gates
+    section[testrun.SECTION]["runs"] = gates
 
     # act
     message = _refused(section)
@@ -291,5 +291,5 @@ def test_the_example_section_the_page_prints_is_one_the_kernel_would_accept():
     cfg = testrun.declared(_example_section(), source=SOURCE)
 
     # assert: three levels, and the third is the opaque one the page's prose is about
-    assert [gate.name for gate in cfg.gates] == ["unit", "system", "acceptance"]
-    assert cfg.gates[2].impl and not cfg.gates[2].suite
+    assert [gate.name for gate in cfg.runs] == ["unit", "system", "acceptance"]
+    assert cfg.runs[2].impl and not cfg.runs[2].suite

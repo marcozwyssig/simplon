@@ -33,7 +33,7 @@
 // general tasks" true rather than a convention every product has to keep by hand. It places only what
 // needs no product data: the git verbs, the command verbs and the commands under `support` below. `support:nexus` reads a `nexus:`
 // section, `support:environments` an `environments:` one, and
-// `test:gate`/`test:accept` need a running lab - placed here, each would be a command that dies on its
+// `test:suite`/`test:accept` need a running lab - placed here, each would be a command that dies on its
 // first line in a product that has none of that. They stay commands, and a product declares a task for
 // one the day it has the data.
 //
@@ -41,7 +41,7 @@
 // one it answers is decided by whether it is one of the GROUP NAMES declared below (the groups the areas hold,
 // and `support`).
 //
-//   `build:image`, `test:gate`, `release:tag`, `support:install` name a group, and so they name a
+//   `build:image`, `test:suite`, `release:tag`, `support:install` name a group, and so they name a
 //   PLACEMENT: a product may only place them under that group. `treeform.check_coordinate_placement`
 //   rejects `build:image` under `test`, naming both coordinates and the group that is allowed. It reads
 //   the MERGED tree, so the placements THIS file makes are held to the rule too.

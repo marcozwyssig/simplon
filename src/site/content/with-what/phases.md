@@ -208,7 +208,7 @@ This is also the rib where families land most, and simplon's own `build` is the 
 Its commands: [`test`](../coordinates/#test).
 
 **What a product brings itself.** A `suites:` section naming its levels, and a `mypy.ini` if it wants
-the type gate. `test:gate` is the clearest case in the catalogue of one body under several names: a
+the type gate. `test:suite` is the clearest case in the catalogue of one body under several names: a
 product declares one command per level and pins the level with `with:`, so `test unit` and `test system`
 are two commands over one template. That mechanism is in [Test levels](../test-levels/).
 
@@ -1086,7 +1086,7 @@ si#95 design's own command table had put at `test unit` and `test analyse`. The 
 not build-versus-test by subject matter but **rc versus verdict**: a `toolchain:run` command runs a
 pinned image over the tree and hands back the container's exit code, and that is all it does, while a
 gate under `test` turns one of those commands into a verdict with a setup marker and an archive
-([Test levels](../test-levels/#a-gate-may-name-a-command-in-your-own-tree)). Filing the bare `ctest` at
+([Test levels](../test-levels/#a-suite-may-name-a-command-in-your-own-tree)). Filing the bare `ctest` at
 `test unit` would stand a number with no verdict beside a verdict under one group, and the number is
 exactly the one that reports last week's binaries as a full green suite. `toolchain:run` remains a
 family for the reason above and not for this one: a product may file it anywhere it needs, and the C++

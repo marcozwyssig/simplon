@@ -27,7 +27,7 @@ _CATALOGUE = """
 commands:
   vcs:commit: { impl: "simplon.test_impls:no_context", help: "Commit." }
   vcs:push:   { impl: "simplon.test_impls:nullary",    help: "Push." }
-  test:gate:  { impl: "simplon.test_impls:gradle",     help: "Run a suite.", passthrough_args: true }
+  test:suite:  { impl: "simplon.test_impls:gradle",     help: "Run a suite.", passthrough_args: true }
 """
 
 
@@ -320,7 +320,7 @@ words: 2
 ci:
   test:
     tasks:
-      gate: { command: "test:gate", help: "SYSTEM gate." }
+      gate: { command: "test:suite", help: "SYSTEM gate." }
 """
 
     # act
@@ -752,7 +752,7 @@ def test_the_shipped_catalogue_places_the_general_commands_and_nothing_that_need
 
     # act: walk the WHOLE tree, not just support.git and tasks - the mistake this guards against would
     # realistically place a product-data task under a group this narrower walk never inspected (e.g.
-    # `test:gate` under `test:`), and a two-branch walk would stay green while that happened
+    # `test:suite` under `test:`), and a two-branch walk would stay green while that happened
     git = cat.groups["support"]["groups"]["git"]["tasks"]
     tasks = cat.groups["support"]["groups"]["tasks"]["tasks"]
     placed = _placed_tasks(cat.groups)
@@ -817,7 +817,7 @@ def test_the_shipped_catalogue_places_the_general_commands_and_nothing_that_need
 
 
 def test_the_shipped_gate_task_documents_name_while_every_real_instantiation_pins_it():
-    # arrange: catalogue.yaml's `test:gate` declares `params: { name: ... }` to document the option for a
+    # arrange: catalogue.yaml's `test:suite` declares `params: { name: ... }` to document the option for a
     # caller that leaves it unpinned, while netctl's two real commands each pin `name` with `with:`. The
     # question this proves an answer to (netctl#1469 vocabulary review, item F5): `treeform.resolve` only
     # rejects a COMMAND's OWN `params:` for a key it also pins - never the TEMPLATE's - so a task
@@ -828,8 +828,8 @@ words: 2
 ci:
   test:
     tasks:
-      system:              { command: "test:gate", with: { name: system } }
-      acceptance-dataplane: { command: "test:gate", with: { name: acceptance-dataplane } }
+      system:              { command: "test:suite", with: { name: system } }
+      acceptance-dataplane: { command: "test:suite", with: { name: acceptance-dataplane } }
 """
 
     # act

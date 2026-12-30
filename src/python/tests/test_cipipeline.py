@@ -269,7 +269,7 @@ def test_a_leaf_that_consumes_what_it_produces_is_a_one_leaf_cycle():
 _SUITES = """
 suites:
   reports: tests/reports
-  gates:
+  runs:
     - { name: unit, command: "test one", results: clear }
 """
 
@@ -1132,7 +1132,7 @@ def test_a_templated_manifest_uploads_its_report_from_the_output_root():
     """si#936: the derived CI's `report_upload` follows the templated reports default, `build/reports`."""
     # arrange
     data = {"layout": {"template": 1},
-            "suites": {"gates": [{"name": "unit", "command": "test one", "results": "clear"}]}}
+            "suites": {"runs": [{"name": "unit", "command": "test one", "results": "clear"}]}}
 
     # act
     upload, _ = workflowgen.report_upload(workflowgen.report_dir(data))

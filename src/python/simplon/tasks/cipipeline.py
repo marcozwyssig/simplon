@@ -1273,10 +1273,10 @@ def _evidence(data: Mapping[str, object], leaves: Sequence[Leaf]) -> tuple[str, 
     from simplon.tasks import junitsummary, testrun  # lazy, as `workflowgen.report_dir`: only an archive needs them
     cfg = testrun.declared(data)
     reports = cfg.reports.rstrip("/")
-    paths = [*(f"{reports}/{gate.junit}" for gate in cfg.gates if gate.suite),
-             *(f"{gate.results_from.rstrip('/')}/*.xml" for gate in cfg.gates if gate.results_from),
+    paths = [*(f"{reports}/{gate.junit}" for gate in cfg.runs if gate.suite),
+             *(f"{gate.results_from.rstrip('/')}/*.xml" for gate in cfg.runs if gate.results_from),
              *(f"{reports}/{verdict.GATE_RECORD.format(gate=gate.name)}"
-               for gate in cfg.gates if gate.suite or gate.results_from)]
+               for gate in cfg.runs if gate.suite or gate.results_from)]
     if any(leaf.spec.command == FAILURES_COMMAND for leaf in leaves):
         paths.append(f"{reports}/{junitsummary.OUT}")
     if cfg.logs:
@@ -1301,31 +1301,31 @@ def _phases(manifest: Manifest, data: Mapping[str, object], leaves: Sequence[Lea
     """si#1279: the test members among a lab or cadence job's `leaves`, by command words. Empty for a job with fewer
     than two: the uploads at its end come after its one test member and before no other.
 
-    A member's gate is the one its `test:gate` runs, the one whose `command:` it is, or the one it is named after as
+    A member's gate is the one its `test:suite` runs, the one whose `command:` it is, or the one it is named after as
     `test <gate>` (netctl's `test acceptance-ui`, a body of its own). Its files are the gate's `junit:`, the JUnit XML
-    of its `results_from:` and its record. Only `test:gate` writes the record of a gate that names no other file.
+    of its `results_from:` and its record. Only `test:suite` writes the record of a gate that names no other file.
 
     A file two members may write is uploaded for neither: a gate that stops before its suite leaves the earlier
-    member's file where it was. The record alone is a `test:gate` member's own whatever else the job runs, since the
+    member's file where it was. The record alone is a `test:suite` member's own whatever else the job runs, since the
     gate clears it first (`testrun.assess_gate`)."""
     from simplon.kernel import verdict  # lazy with the next, as in `_evidence`
     from simplon.tasks import testrun
     cfg = testrun.declared(data) if data.get("suites") else None
-    declared = cfg.gates if cfg else ()
+    declared = cfg.runs if cfg else ()
 
-    def record(gate: "testrun.Gate") -> str:
+    def record(gate: "testrun.SuiteRun") -> str:
         assert cfg is not None
         return f"{cfg.reports.rstrip('/')}/{verdict.GATE_RECORD.format(gate=gate.name)}"
 
-    def files(gate: "testrun.Gate") -> tuple[str, ...]:
+    def files(gate: "testrun.SuiteRun") -> tuple[str, ...]:
         assert cfg is not None
         return (*((f"{cfg.reports.rstrip('/')}/{gate.junit}",) if gate.suite else ()),
                 *((f"{gate.results_from.rstrip('/')}/*.xml",) if gate.results_from else ()))
 
     tests = {_words(group, name) for group in _ci_groups(manifest) if group.split(".", 1)[0] == "test"
              for name in manifest.tasks[group]}
-    gates_of: dict[str, tuple[testrun.Gate, ...]] = {}
-    own: dict[str, tuple[str, ...]] = {}  # the record a `test:gate` member clears itself
+    gates_of: dict[str, tuple[testrun.SuiteRun, ...]] = {}
+    own: dict[str, tuple[str, ...]] = {}  # the record a `test:suite` member clears itself
     for leaf in leaves:
         if cfg and leaf.words == cfg.logs_command:
             continue  # si#1324: it collects what the phases left, wherever it stands
@@ -1343,8 +1343,8 @@ def _phases(manifest: Manifest, data: Mapping[str, object], leaves: Sequence[Lea
     accepts = {leaf.words for leaf in leaves if leaf.spec.command == ACCEPT_COMMAND}
     for words, found in gates_of.items():
         if words in accepts or not found:
-            out[words] = Phase((), why="it runs every gate in one step" if words in accepts else
-                               "no gate of `suites:`, so the manifest does not say what it leaves")
+            out[words] = Phase((), why="it runs every suite in one step" if words in accepts else
+                               "no suite of `suites:`, so the manifest does not say what it leaves")
             continue
         gate = found[0]
         left = (*files(gate), *((record(gate),) if own[words] or files(gate) else ()))
@@ -1352,7 +1352,7 @@ def _phases(manifest: Manifest, data: Mapping[str, object], leaves: Sequence[Lea
                   for one in theirs for path in (*files(one), record(one))]
         shared = tuple(path for path in left if path not in own[words] and any(_overlap(path, o) for o in others))
         paths = tuple(path for path in left if path not in shared)
-        out[words] = Phase(paths, shared, "" if left else "its gate names no file it leaves; `results_from:` does")
+        out[words] = Phase(paths, shared, "" if left else "its suite names no file it leaves; `results_from:` does")
     return out
 
 
@@ -1421,7 +1421,7 @@ def _phases_note(phases: Mapping[str, Phase], ends: bool) -> str:
     late: dict[tuple[str, str], list[str]] = {}  # by what is said of them, so one reason is one paragraph
     for words, phase in phases.items():
         why = phase.why or (f"another test member of this job may write {', '.join(f'`{p}`' for p in phase.shared)} too "
-                            f"(`{ACCEPT_COMMAND}`, or one whose gate has the same path under `suites:`)" if phase.shared else "")
+                            f"(`{ACCEPT_COMMAND}`, or one whose suite has the same path under `suites:`)" if phase.shared else "")
         if why:
             late.setdefault(("only part of the results" if phase.paths else "nothing", why), []).append(f"`{words}`")
     parts += [f"si#1279: right after its step, {what} is uploaded of {', '.join(members)}: {why}."
@@ -1864,7 +1864,7 @@ def _levels_of(manifest: Manifest, data: Mapping[str, object], words: Collection
     cfg = runreport.suites_of(data)
     everything = any(isinstance(spec, Task) and spec.command == ACCEPT_COMMAND and _words(group, name) in words
                      for group, members in manifest.tasks.items() for name, spec in members.items())
-    gates = {gate.name for gate in cfg.gates} if cfg and everything else set()
+    gates = {gate.name for gate in cfg.runs} if cfg and everything else set()
     return tuple(entry.slug for entry in runreport.entries(manifest, cfg)
                  if entry.slug in gates or set(entry.words) & set(words))
 

@@ -3,8 +3,8 @@ files, and the names of the catalogue's commands that moved with it.
 
 PROVED BEFORE ANYTHING IS WRITTEN, by two starts of firn:
 
-1. The model as it is gives a manifest, with the metamodel and the template of the last release that had the old words
-   (`modelwords.kernel_before`: with today's and the old names, where the model is in the new words already).
+1. The model as it is gives a manifest, with the metamodel and the template of the last release that read it
+   (`modelwords.kernel_before`).
 2. That manifest goes through the pass a hand-written YAML goes through (`migratewords.swap`).
 3. The rewritten model gives a manifest, with the metamodel and the template of this kernel.
 4. The two say the same, in the same order. If they do not, nothing is written, and the first difference is named.
@@ -37,7 +37,7 @@ from simplon.tasks import migratewords
 #: Directories that hold no source of the product: what is built, fetched, or a tool's own.
 _NOT_SOURCE = {"build", "dist", "node_modules", "target", "out"}
 
-_GONE = "|".join([*modelwords.CLASSES, "CommandDecl"])
+_GONE = "|".join([*modelwords.CLASSES, *modelwords.SUITES, "CommandDecl"])
 #: `Task` and `Command` of `simplon.pipeline` are there before and after, over other instances, so a selector that names
 #: one answers and is wrong. In a template both are words of its text too, so there they count where a type stands.
 _IN_FIRN = re.compile(rf"\b(?:{_GONE})\b|\bsimplon\.pipeline\.(?:Task|Command)\b|"
@@ -228,7 +228,7 @@ def say_leftovers(root: Path, manifest: str = "", misplaced: Iterable[str] = ())
         log.warn(f"look at by hand, another manifest that does not say its words (`{yamlwords.KEY}:`): {place}. "
                  f"`{treeform.MIGRATE_COMMAND} {place}` migrates it if it parses; in a template for one, change it by hand")
     for place in names:
-        log.warn(f"{_to_do(root, place)}; it says words that si#1422 changed: {place}")
+        log.warn(f"{_to_do(root, place)}; it says words that changed: {place}")
     for place in keys:
         log.warn(f"{_to_do(root, place)}; it reads the keys `{yamlwords.OLD_BODIES}` or `{yamlwords.BODIES}` of a manifest: {place}")
     if keys:
@@ -278,7 +278,7 @@ def migrate(root: Path) -> int:
         return 1
     changed = {path: content for path, content in new.items() if content != model[path]}
     if not changed:
-        log.ok(f"{where}: the model is already in the current words (si#1422) - nothing to migrate")
+        log.ok(f"{where}: the model is already in the current words - nothing to migrate")
         if not _outdated_modules(root):
             return 0
         try:
@@ -293,7 +293,7 @@ def migrate(root: Path) -> int:
             before = modelstart.rendered(name, root, modelwords.kernel_before(model), model)
         except modelstart.ModelWrong as wrong:
             log.error(f"{where}: not migrated, nothing written - as it stands it gives no manifest in the words of "
-                      f"simplon {modelwords.OLD_RELEASE} or of this one, so there is nothing to compare with. Take back what was "
+                      f"simplon {modelwords.OLD_RELEASE} or {modelwords.LAST_RELEASE}, so there is nothing to compare with. Take back what was "
                       f"changed by hand, or move to that release first where the product comes from an older one, and run "
                       f"again. {str(wrong).removeprefix('simplon: ')}")
             return 1
@@ -327,5 +327,5 @@ def migrate(root: Path) -> int:
         return 1
     rc = renew_modules(root, data)
     say_leftovers(root, misplaced=misplaced)
-    log.ok(f"{where}: migrated to the words of si#1422 ({len(changed)} file(s)), and the model gives the same manifest")
+    log.ok(f"{where}: migrated to the current words ({len(changed)} file(s)), and the model gives the same manifest")
     return rc

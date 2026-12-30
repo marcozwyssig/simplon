@@ -299,14 +299,14 @@ def _rendered(product: str, root: Path, kernel: modelfiles.KernelFiles, files: M
 
 def _old_words(product: str, root: Path, kernel: modelfiles.KernelFiles, files: Mapping[str, bytes],
                said: str) -> str:
-    """What is said of a model that is still in the words of before si#1422: firn's first error alone, and the way out
+    """What is said of a model that is still in the words of an earlier release: firn's first error alone, and the way out
     last. firn names each word it cannot resolve, some hundred lines that one command answers."""
     old = modelwords.first_old(files) if kernel == modelfiles.kernel_files() else ""
     if not old:
         return ""
     how = context.ProductContext(product, root, root / modelfiles.PROJECT_DIR).with_the_launchers_paths(
         treeform.MIGRATE_MODEL)
-    return (f"the model of {product} is written in the words of before si#1422, first on {old}\n"
+    return (f"the model of {product} is written in the words of an earlier simplon, first on {old}\n"
             f"firn's first error of it: {_first_error(said)}\n{how}")
 
 

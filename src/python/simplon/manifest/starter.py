@@ -80,7 +80,7 @@ layout:
 # to run. Each fails and says so. Replace them, in one of two ways:
 #
 #   - a body the KERNEL has: drop the command here and let the task below name a catalogue coordinate
-#     (`command: "test:gate"`). `./@@PRODUCT@@.sh support tasks catalogue` lists them.
+#     (`command: "test:suite"`). `./@@PRODUCT@@.sh support tasks catalogue` lists them.
 #   - a body of YOUR OWN: write a function that returns an exit code into a module under
 #     @@PKG_DIR@@/, e.g. `build` in tasks.py there, and name it: `impl: "orchestrator.tasks:build"`.
 #     That module is also where a deployment backend of your own is registered (`simplon.adapters.backend`).
@@ -112,7 +112,7 @@ ci:
   test:
     tasks:
       # WHAT YOU CHECK, and one task per level rather than one that runs everything: `test unit`,
-      # `test system`, `test typecheck-python`. The kernel's `test:gate` runs a declared pytest suite,
+      # `test system`, `test typecheck-python`. The kernel's `test:suite` runs a declared pytest suite,
       # `test:typecheck-python` runs mypy - declare a task for either the day you have its config.
       check: { command: check }
       # THREE WORKFLOWS, DERIVED (si#1167): `ci` runs on every check-in, `release` cuts a version, tests it

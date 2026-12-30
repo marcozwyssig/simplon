@@ -63,7 +63,13 @@ def _refused_untouched(old: Path, capsys, said: str) -> str:
     ("command x typeOf simplon.pipeline.AggregateCommand {", "task x typeOf simplon.pipeline.AggregateTask {"),
     ("run x typeOf ReleaseCommand {", "run x typeOf ReleaseTask {"),
     ("import simplon.pipeline.TaskCommand", "import simplon.pipeline.Task"),
-    ("task = simplon.catalogue.test_gate", "command = simplon.catalogue.test_gate"),
+    ("task = simplon.catalogue.test_image", "command = simplon.catalogue.test_image"),
+    ("task = simplon.catalogue.test_gate", "command = simplon.catalogue.test_suite"),
+    ("command = test_gate", "command = test_suite"),
+    ("gates unit typeOf SuiteGate {", "runs unit typeOf SuiteRun {"),
+    ("gates unit typeOf simplon.manifest.SuiteGate {", "runs unit typeOf simplon.manifest.SuiteRun {"),
+    ("  suites {\n    gates {", "  suites {\n    runs {"),
+    ("Own typeOf Class extends simplon.manifest.SuiteGate {", "Own typeOf Class extends simplon.manifest.SuiteRun {"),
     ("tasks pack {", "commands pack {"),
     ("tasks t typeOf ProductTask { params p typeOf TaskParam {", "commands t typeOf ProductCommand { params p typeOf CommandParam {"),
 ])
@@ -78,7 +84,7 @@ def test_an_old_word_becomes_the_new_one_of_its_place(before, after):
     '// command x typeOf TaskCommand { task = y',
     '"""\ntasks pack {\n  task = x\n"""',
     "group tasks typeOf Group {", "group tasks {",                 # the kernel's group of that name
-    "command {", "x.task = y", "sub-task = y",
+    "command {", "x.task = y", "sub-task = y", "gates = 3", "group gates {", "test_gate typeOf Task {",
 ])
 def test_what_is_no_word_of_the_model_stays(kept):
     assert modelwords.swap(kept) == kept
@@ -309,17 +315,21 @@ def test_what_types_a_word_that_would_change_is_listed_and_a_generated_file_with
     said = " ".join((out.out + out.err).split())
     assert "generated, so run `./demo.sh support github workflows` once the manifest is right; if the task moves" in said
     assert "look at by hand; if the task moves, it types the old word (`support site`): .github/workflows/own.yml: 1 line(s)" in said
-    assert "generated, so run `./demo.sh support tasks generate` once the manifest is right; it says words that si#1422 changed: orchestrator/cli.py" in said
+    assert "generated, so run `./demo.sh support tasks generate` once the manifest is right; it says words that changed: orchestrator/cli.py" in said
     assert migratefirn.typed(tmp_path, []) == []
 
 
 # --- the frozen metamodel ------------------------------------------------------------------------------------------
 
 
-def test_the_frozen_metamodel_is_the_released_one():
-    """Compared once with `modelfiles.kernel_files()` of the tag v0.99.0, file by file; the digest keeps it so."""
-    old = modelwords.old_kernel()
-    digest = hashlib.sha256(b"".join(name.encode() + b"\0" + data + b"\0" for name, data in old.files.items())).hexdigest()
-    assert digest == "3bfc4b516840941eb5b7e66f2e575ad2bfede5042c909a32b73c3bbd5b8e37e5"
+@pytest.mark.parametrize("release, digest, holds", [
+    ("0.99.0", "3bfc4b516840941eb5b7e66f2e575ad2bfede5042c909a32b73c3bbd5b8e37e5", b"TaskCommand typeOf"),
+    ("0.100.0", "0b5ca38134fcbcb11a1d58f0e64f54f5b582e51ca812429784e8ac3a6819771c", b"SuiteGate typeOf"),
+])
+def test_the_frozen_metamodel_is_the_released_one(release, digest, holds):
+    """Compared once with `modelfiles.kernel_files()` of the tag, file by file; the digest keeps it so. 0.100.0's was taken
+    from the commit it is released from."""
+    old = modelwords.frozen(release)
+    assert hashlib.sha256(b"".join(name.encode() + b"\0" + data + b"\0" for name, data in old.files.items())).hexdigest() == digest
     assert old.output == modelfiles.OUTPUT
-    assert b"TaskCommand typeOf" in b"".join(old.files.values())
+    assert holds in b"".join(old.files.values())

@@ -709,10 +709,10 @@ Runner typeOf firn.core.Class extends simplon.manifest.KernelSection {
 // `sources:`: read whole by `manifest.sources`, no key below it by key.
 Sources typeOf firn.core.Class extends simplon.manifest.KernelSection {}
 
-// `suites:`: the test gates and where their reports go.
+// `suites:`: what runs the tests and where their reports go.
 Suites typeOf firn.core.Class extends simplon.manifest.KernelSection {
-  property gates typeOf firn.core.Composition {
-    range = simplon.manifest.SuiteGate
+  property runs typeOf firn.core.Composition {
+    range = simplon.manifest.SuiteRun
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }
@@ -737,8 +737,8 @@ Suites typeOf firn.core.Class extends simplon.manifest.KernelSection {
   }
 }
 
-// One `suites: gates:` entry, a list element: a kind of test, the suite or command behind it and its report.
-SuiteGate typeOf firn.core.Class extends simplon.pipeline.ListEntry {
+// One `suites: runs:` entry, a list element: a kind of test, the suite or command behind it and its report.
+SuiteRun typeOf firn.core.Class extends simplon.pipeline.ListEntry {
   property suite typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
     subjectCardinality = 0..1

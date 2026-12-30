@@ -80,7 +80,7 @@ def test_the_report_of_a_nightly_does_not_wait_for_it(generate):
     body = textwrap.dedent("""
         suites:
           reports: build/reports
-          gates: [{ name: suite, command: "test suite", results: clear }]
+          runs: [{ name: suite, command: "test suite", results: clear }]
         ci:
           test:
             tasks:

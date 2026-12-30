@@ -4491,7 +4491,7 @@ def test_a_platform_probe_past_its_limit_is_no_verdict_and_its_container_is_remo
 _SUITES = """
 suites:
   reports: tests/reports
-  gates:
+  runs:
     - { name: unit, command: unit-tests, results: clear, results_from: tests/allure-results }
   report: { merge: [tests/allure-results, services/worker/coverage] }
 """

@@ -184,12 +184,15 @@ OLD_COORDINATES = re.compile(r"(?<![\w.])(?:" + "|".join(
 
 SAYS_AN_OLD_COORDINATE = {
     "src/python/simplon/manifest/yamlwords.py": "the table",
+    "src/python/simplon/manifest/modelwords.py": "which release was the last with one",
     "src/python/simplon/tasks/carrier.py": "a sentence quoted from a ticket",
     "src/python/simplon/tasks/migrate.py": "the name of a variable",
     "src/python/tests/realmanifests.py": "the edits of frozen manifests",
     "src/python/tests/test_migratewords.py": "the migration", "src/python/tests/test_migratefirn.py": "the migration",
+    "src/python/tests/test_migrategenerated_e2e.py": "the migration", "src/python/tests/test_migrate.py": "the migration",
     "src/python/tests/test_surface.py": "the notices of the old modules",
     "src/site/content/how/manifest.md": "the table for a reader who migrates",
+    "src/site/content/with-what/surface.md": "where a class of the kernel went",
     "src/site/content/with-what/rules.md": "what is refused", "src/site/content/when/releases.md": "past releases",
 }
 
@@ -197,7 +200,7 @@ SAYS_AN_OLD_COORDINATE = {
 def test_the_old_coordinates_are_gone():
     found = _files_with_an_old_name(sitepages.ROOT, OLD_COORDINATES)
     assert found == set(SAYS_AN_OLD_COORDINATE), (
-        f"an old coordinate (si#1422): {sorted(found - set(SAYS_AN_OLD_COORDINATE))}; "
+        f"an old coordinate: {sorted(found - set(SAYS_AN_OLD_COORDINATE))}; "
         f"says none any more: {sorted(set(SAYS_AN_OLD_COORDINATE) - found)}")
 
 

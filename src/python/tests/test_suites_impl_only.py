@@ -51,7 +51,7 @@ IMPL_ONLY_GATE = {"name": "unit", "impl": "orchestrator.gradle:test"}
 def _section(*gates, **overrides):
     """An otherwise complete `suites:` section around the given gates, so a refusal below can only be
     about the gates - every other key it needs is present and valid."""
-    section = {"reports": "build/reports", "gates": list(gates),
+    section = {"reports": "build/reports", "runs": list(gates),
                "report": {"parent_suite": "Java", "merge": ["build/junit-xml"]}}
     section.update(overrides)
     return {"suites": section}
@@ -72,7 +72,7 @@ def _results_dir(tmp_path):
 
 def _cfg(*gates, merge=()):
     return testrun.Suites(reports="build/reports", filtered_results=f"{RESULTS}-filtered",
-                          gates=gates, merge=tuple(merge), parent_suite="Java")
+                          runs=gates, merge=tuple(merge), parent_suite="Java")
 
 
 # --- what an impl-only taxonomy may now say, and what it still may not -----------------------------
@@ -81,7 +81,7 @@ def _cfg(*gates, merge=()):
 def test_an_impl_only_taxonomy_loads_once_its_own_gate_owns_the_results_dir():
     """THE FIX, at the load path: the section si#26 asks for, with the clear on the product's own gate.
 
-    Before si#61 this was refused - "an 'impl' gate cannot declare 'results'" - and the spelling without
+    Before si#61 this was refused - "an 'impl' suite cannot declare 'results'" - and the spelling without
     it was refused too, which between them left an impl-only product no loadable section at all.
     """
     # arrange: one gate, the product's own runner, no pytest anywhere
@@ -91,9 +91,9 @@ def test_an_impl_only_taxonomy_loads_once_its_own_gate_owns_the_results_dir():
     cfg = testrun.declared(data, source="javademo.yaml")
 
     # assert: it loads, and the gate that owns the run's results dir is the product's own
-    assert [gate.name for gate in cfg.gates] == ["unit"]
-    assert cfg.gates[0].impl == "orchestrator.gradle:test" and not cfg.gates[0].suite
-    assert cfg.gates[0].clears
+    assert [gate.name for gate in cfg.runs] == ["unit"]
+    assert cfg.runs[0].impl == "orchestrator.gradle:test" and not cfg.runs[0].suite
+    assert cfg.runs[0].clears
 
 
 def test_an_impl_only_taxonomy_that_declares_no_clear_is_still_refused():
@@ -107,7 +107,7 @@ def test_an_impl_only_taxonomy_that_declares_no_clear_is_still_refused():
     with pytest.raises(ValueError) as refused:
         testrun.declared(data, source="javademo.yaml")
 
-    assert "exactly one gate must declare results: clear" in str(refused.value), (
+    assert "exactly one suite must declare results: clear" in str(refused.value), (
         f"the refusal no longer names the missing clear: {refused.value}")
     assert "got none" in str(refused.value), (
         f"the refusal no longer says WHICH gates clear (none): {refused.value}")
@@ -140,7 +140,7 @@ def test_an_impl_gate_still_may_not_declare_the_three_keys_that_do_nothing_on_it
         with pytest.raises(ValueError) as refused:
             testrun.declared(_section({**IMPL_ONLY_GATE, "results": "clear", key: value}),
                              source="javademo.yaml")
-        assert f"an 'impl' gate cannot declare '{key}'" in str(refused.value), (
+        assert f"an 'impl' suite cannot declare '{key}'" in str(refused.value), (
             f"the refusal no longer names the offending key '{key}': {refused.value}")
         assert "only calls its runner for the rc" in str(refused.value), (
             f"the refusal no longer gives its reason: {refused.value}")
@@ -173,7 +173,7 @@ def test_only_a_clearing_gate_clears_the_shared_results_dir(monkeypatch, tmp_pat
                         lambda *a, **kw: testrun.allure.Render(report="archive.html", tool="allure"))
 
     # act: the report step of an impl-only run - the only step such a run has that touches the dir
-    rc = testrun.report(_cfg(testrun.Gate(name="unit", suite="", impl="orchestrator.gradle:test"),
+    rc = testrun.report(_cfg(testrun.SuiteRun(name="unit", suite="", impl="orchestrator.gradle:test"),
                              merge=["build/junit-xml"]),
                         run=RunVerdict((GateVerdict("unit", Verdict.PASSED, 0),)))
 
@@ -204,7 +204,7 @@ def test_results_clear_on_an_impl_gate_now_actually_clears(monkeypatch, tmp_path
     scratch = tmp_path / "build" / "reports" / testrun.SCRATCH
     scratch.mkdir(parents=True)
     (scratch / "index.html").write_text("last run's render", encoding="utf-8")
-    gate = testrun.Gate(name="unit", suite="", impl="orchestrator.gradle:test", results=testrun.CLEAR)
+    gate = testrun.SuiteRun(name="unit", suite="", impl="orchestrator.gradle:test", results=testrun.CLEAR)
 
     # act
     assert gate.clears, "the taxonomy would not even have counted this gate as the clearing one"
@@ -229,7 +229,7 @@ def test_an_appending_impl_gate_clears_nothing(monkeypatch, tmp_path):
     results = _results_dir(tmp_path)
     results.mkdir(parents=True)
     (results / "EARLIER-GATE-of-this-run-result.json").write_text("{}", encoding="utf-8")
-    gate = testrun.Gate(name="acceptance", suite="", impl="orchestrator.journeys:run")
+    gate = testrun.SuiteRun(name="acceptance", suite="", impl="orchestrator.journeys:run")
 
     # act
     assert not gate.clears
@@ -256,7 +256,7 @@ def test_a_clearing_impl_gate_of_an_exploratory_run_clears_the_quarantine_and_no
     quarantine = tmp_path / "build" / "reports" / f"{RESULTS}-filtered"
     quarantine.mkdir(parents=True)
     (quarantine / "LAST-HUNT-result.json").write_text("{}", encoding="utf-8")
-    gate = testrun.Gate(name="unit", suite="", impl="orchestrator.gradle:test", results=testrun.CLEAR)
+    gate = testrun.SuiteRun(name="unit", suite="", impl="orchestrator.gradle:test", results=testrun.CLEAR)
 
     # act
     testrun.assess_gate(gate, _cfg(gate), ["-k", "adds"], filtered=True)
@@ -284,7 +284,7 @@ def test_an_impl_gate_writes_nothing_into_the_shared_results_dir(monkeypatch, tm
     results = _results_dir(tmp_path)
     results.mkdir(parents=True)
     for spelling in (testrun.APPEND, testrun.CLEAR):
-        gate = testrun.Gate(name="unit", suite="", impl="orchestrator.gradle:test", results=spelling)
+        gate = testrun.SuiteRun(name="unit", suite="", impl="orchestrator.gradle:test", results=spelling)
 
         # act
         gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
@@ -313,7 +313,7 @@ def test_a_run_of_only_impl_gates_does_not_claim_an_archive_it_never_filled(monk
     monkeypatch.setattr(testrun, "resolve_ref", lambda ref, where: (lambda: 0))
     results = _results_dir(tmp_path)
     results.mkdir(parents=True)
-    appending = testrun.Gate(name="acceptance", suite="", impl="orchestrator.journeys:run")
+    appending = testrun.SuiteRun(name="acceptance", suite="", impl="orchestrator.journeys:run")
     gv = testrun.assess_gate(appending, _cfg(appending), [], filtered=False)
 
     # act
@@ -340,7 +340,7 @@ def test_a_clearing_impl_gate_owns_the_dir_it_emptied_but_still_wrote_nothing(mo
     results = _results_dir(tmp_path)
     results.mkdir(parents=True)
     (results / "STALE-from-an-earlier-run-result.json").write_text("{}", encoding="utf-8")
-    gate = testrun.Gate(name="unit", suite="", impl="orchestrator.gradle:test", results=testrun.CLEAR)
+    gate = testrun.SuiteRun(name="unit", suite="", impl="orchestrator.gradle:test", results=testrun.CLEAR)
 
     # act
     gv = testrun.assess_gate(gate, _cfg(gate), [], filtered=False)
@@ -371,9 +371,9 @@ def test_a_pytest_gate_may_still_own_the_dir_for_an_impl_gate_behind_it():
     cfg = testrun.declared(data, source="javademo.yaml")
 
     # assert: unchanged - it loads, and the Python gate still owns the dir
-    assert [gate.name for gate in cfg.gates] == ["bootstrap", "unit"]
-    assert cfg.gates[0].suite == "tests/bootstrap" and cfg.gates[0].clears
-    assert cfg.gates[1].impl and not cfg.gates[1].clears
+    assert [gate.name for gate in cfg.runs] == ["bootstrap", "unit"]
+    assert cfg.runs[0].suite == "tests/bootstrap" and cfg.runs[0].clears
+    assert cfg.runs[1].impl and not cfg.runs[1].clears
 
 
 def test_a_clearing_impl_gate_must_still_be_the_first_one():
@@ -387,7 +387,7 @@ def test_a_clearing_impl_gate_must_still_be_the_first_one():
     # act / assert
     with pytest.raises(ValueError) as refused:
         testrun.declared(data, source="javademo.yaml")
-    assert "is not the FIRST gate" in str(refused.value), (
+    assert "is not the FIRST suite" in str(refused.value), (
         f"a clearing impl gate was allowed to run second: {refused.value}")
 
 

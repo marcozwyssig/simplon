@@ -254,7 +254,7 @@ def read(cfg: testrun.Suites, root: Path, *, filtered: bool, mark: str = NOT_STA
     each gate's own record (`_witnessed`); `mark` is the skip reason that says a test was not started."""
     suites = []
     reports = root / cfg.reports
-    for gate in cfg.gates:
+    for gate in cfg.runs:
         if gate.suite:
             name = f"{os.path.splitext(gate.junit)[0]}-filtered.xml" if filtered else gate.junit
             shown = f"{cfg.reports}/{name}"

@@ -75,7 +75,7 @@ Every such row carries the ticket where the decision is still open.
 | 4 | Build the container image | `./agile-cockpit.sh build` (`build:image`) | run | agile-cockpit CI, every push; green 2026-09-06 |
 | 5 | Run every unit suite | `./simplon.sh test all` | run | this checkout, 2026-09-07, green |
 | 6 | Run the type gate | `./simplon.sh test typecheck-python` | run | this checkout, 2026-09-07, green |
-| 7 | Run a system gate against a real service | `./agile-cockpit.sh test system` (`test:gate`) | run | agile-cockpit nightly workflow, 2026-09-07 02:36 UTC, green |
+| 7 | Run a system gate against a real service | `./agile-cockpit.sh test system` (`test:suite`) | run | agile-cockpit nightly workflow, 2026-09-07 02:36 UTC, green |
 | 8 | Refuse a tag on a commit `main` does not carry | `./simplon.sh release tag v9.9.9` | run | this checkout, on a throwaway commit, 2026-09-07; refused before `create_tag`, `git tag -l 'v9*'` empty afterwards |
 | 9 | Tag, then workflow, then PyPI | `./simplon.sh release tag v0.4.0` | run | simplon's release workflow, 2026-09-06 19:21 UTC; PyPI carries 0.4.0 |
 | 10 | Push the image and read it back off the registry | `./agile-cockpit.sh release image` (`release:image`) | run | agile-cockpit CI on master, 2026-09-06 |
@@ -171,7 +171,7 @@ bug**, and the three outcomes with `ran == False` are the whole of what that rul
 ### The containerised toolchain, and why this product does not use it
 
 Everything above runs Python in a **host venv**, and that is a decision rather than an accident. The
-kernel's own `test:gate` and `test:typecheck-python` run where the product's dependencies are installed,
+kernel's own `test:suite` and `test:typecheck-python` run where the product's dependencies are installed,
 because a type checker that cannot import what the code imports reports missing stubs instead of type
 errors - `typecheck.py` says so in as many words.
 

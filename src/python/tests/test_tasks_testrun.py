@@ -35,7 +35,7 @@ def _data(**overrides):
     section = {
         "reports": "test/reports",
         "precondition": "product.health:check",
-        "gates": [
+        "runs": [
             {"name": "system", "suite": "test/system/python", "results": "clear",
              "junit": "junit.xml", "args": True, "precondition": "product.health:check",
              "preamble": "product.lab:ready", "announce": "system gate"},
@@ -85,46 +85,46 @@ def test_declared_readsTheGatesInManifestOrder_withTheirClearVersusAppendRule(mo
     cfg = testrun.config()
 
     # assert: order is the manifest's, and exactly the first gate clears the shared results
-    assert [g.name for g in cfg.gates] == ["system", "acceptance-dataplane"]
-    assert cfg.gates[0].clears and not cfg.gates[1].clears
+    assert [g.name for g in cfg.runs] == ["system", "acceptance-dataplane"]
+    assert cfg.runs[0].clears and not cfg.runs[1].clears
     assert cfg.merge == ("a/build/allure-results", "b/build/allure-results")
 
 
 def test_declared_rejectsASecondClearingGate_becauseItWouldDeleteTheFirstGatesResults(monkeypatch, tmp_path):
     # arrange: both gates claim the clear
     data = _data()
-    data["suites"]["gates"][1]["results"] = "clear"
+    data["suites"]["runs"][1]["results"] = "clear"
 
     # act / assert
-    with pytest.raises(ValueError, match="exactly one gate must declare results: clear"):
+    with pytest.raises(ValueError, match="exactly one suite must declare results: clear"):
         testrun.declared(data, source="sample.yaml")
 
 
 def test_declared_rejectsATaxonomyWhereNoGateClears_becauseEveryRunWouldAppendForever():
     # arrange: every gate appends
     data = _data()
-    data["suites"]["gates"][0]["results"] = "append"
+    data["suites"]["runs"][0]["results"] = "append"
 
     # act / assert
-    with pytest.raises(ValueError, match="exactly one gate must declare results: clear"):
+    with pytest.raises(ValueError, match="exactly one suite must declare results: clear"):
         testrun.declared(data, source="sample.yaml")
 
 
 def test_declared_rejectsAClearingGateThatIsNotTheFirstToRun():
     # arrange: the clearing gate sits second, so it would wipe what the gate before it wrote
     data = _data()
-    data["suites"]["gates"][0]["results"] = "append"
-    data["suites"]["gates"][1]["results"] = "clear"
+    data["suites"]["runs"][0]["results"] = "append"
+    data["suites"]["runs"][1]["results"] = "clear"
 
     # act / assert
-    with pytest.raises(ValueError, match="is not the FIRST gate"):
+    with pytest.raises(ValueError, match="is not the FIRST suite"):
         testrun.declared(data, source="sample.yaml")
 
 
 def test_declared_rejectsAGateDeclaringBothASuiteAndAnImpl():
     # arrange: suite XOR impl is the lock that keeps a level's runner unambiguous
     data = _data()
-    data["suites"]["gates"][0]["impl"] = "product.tooling:ui"
+    data["suites"]["runs"][0]["impl"] = "product.tooling:ui"
 
     # act / assert
     with pytest.raises(ValueError, match="exactly one of 'suite'"):
@@ -138,21 +138,21 @@ def test_declared_acceptsAnImplGateThatClaimsTheClear_becauseItNowActuallyClears
     # could write no loadable section at all (si#61). The branch honours it now - see
     # tests/test_suites_impl_only.py, which measures the clearing - so the declaration is no longer inert
     data = _data()
-    data["suites"]["gates"] = [{"name": "acceptance", "impl": "product.tooling:ui", "results": "clear"},
-                               data["suites"]["gates"][1]]
+    data["suites"]["runs"] = [{"name": "acceptance", "impl": "product.tooling:ui", "results": "clear"},
+                               data["suites"]["runs"][1]]
 
     # act
     cfg = testrun.declared(data, source="sample.yaml")
 
     # assert: it loads, and the gate that owns the run's results dir is the product's own
-    assert cfg.gates[0].impl == "product.tooling:ui" and cfg.gates[0].clears
-    assert not cfg.gates[1].clears
+    assert cfg.runs[0].impl == "product.tooling:ui" and cfg.runs[0].clears
+    assert not cfg.runs[1].clears
 
 
 def test_declared_rejectsAnImplGateThatDeclaresPytestOnlyKeys():
     # arrange: the same reasoning for the other three keys the impl branch never reads
     data = _data()
-    data["suites"]["gates"].append({"name": "acceptance", "impl": "product.tooling:ui", "args": True,
+    data["suites"]["runs"].append({"name": "acceptance", "impl": "product.tooling:ui", "args": True,
                                     "preamble": "product.lab:ready"})
 
     # act / assert: both are named, so the author sees every offending key at once
@@ -164,10 +164,10 @@ def test_declared_rejectsASecondGateTakingThePassthroughArgs():
     # arrange: two gates claiming the args would each get the same -k verbatim, and an expression written
     # for one suite filters the other down to nothing while still reporting green
     data = _data()
-    data["suites"]["gates"][1]["args"] = True
+    data["suites"]["runs"][1]["args"] = True
 
     # act / assert
-    with pytest.raises(ValueError, match="at most one gate may declare args"):
+    with pytest.raises(ValueError, match="at most one suite may declare args"):
         testrun.declared(data, source="sample.yaml")
 
 
@@ -270,7 +270,7 @@ def test_gate_lookup_failsLoudly_forACommandNameTheTaxonomyDoesNotDeclare(monkey
     cfg = testrun.config()
 
     # act / assert: a command bound to the runner with no matching gate is a manifest typo
-    with pytest.raises(ValueError, match="declares no gate 'integration'"):
+    with pytest.raises(ValueError, match="declares no suite 'integration'"):
         cfg.gate("integration")
 
 
@@ -328,7 +328,7 @@ def test_run_gate_clearsTheSharedResults_forTheFirstGateOnly(monkeypatch, tmp_pa
     (tmp_path / "test/reports/allure-report").mkdir()
 
     # act
-    testrun.run_gate(cfg.gates[0], cfg, [], filtered=False)
+    testrun.run_gate(cfg.runs[0], cfg, [], filtered=False)
 
     # assert: the shared dir holds nothing of the earlier run - only this run's own verdict (#30) - and
     # the transient render dir is gone
@@ -345,13 +345,13 @@ def test_assess_gate_everyPytestGateReportsThatItTookTheResultsDir(monkeypatch, 
     cfg = testrun.config()
 
     # act / assert
-    for gate in cfg.gates[:2]:
+    for gate in cfg.runs[:2]:
         gv = testrun.assess_gate(gate, cfg, [], filtered=False)
         assert gv.owned_results is True, (
             f"the pytest gate '{gate.name}' does not report taking the results dir it just filled, so "
             f"the run cannot state its verdict in the archive it wrote")
     assert RunVerdict(tuple(testrun.assess_gate(g, cfg, [], filtered=False)
-                            for g in cfg.gates[:2])).owns_results
+                            for g in cfg.runs[:2])).owns_results
 
 
 def test_run_gate_appendsIntoTheSharedResults_forALaterGate(monkeypatch, tmp_path, runner):
@@ -363,7 +363,7 @@ def test_run_gate_appendsIntoTheSharedResults_forALaterGate(monkeypatch, tmp_pat
     (results / "system-result.json").write_text("{}", encoding="utf-8")
 
     # act
-    testrun.run_gate(cfg.gates[1], cfg, [], filtered=False)
+    testrun.run_gate(cfg.runs[1], cfg, [], filtered=False)
 
     # assert: the appending gate left the earlier gate's results in place
     assert "system-result.json" in os.listdir(results)
@@ -376,7 +376,7 @@ def test_run_gate_runsPytestFromTheSuiteRoot_intoTheSharedResultsAndItsOwnJunitF
     cfg = testrun.config()
 
     # act
-    rc = testrun.run_gate(cfg.gates[1], cfg, [], filtered=False)
+    rc = testrun.run_gate(cfg.runs[1], cfg, [], filtered=False)
 
     # assert: cwd is the level's python root (so its conftest loads) and the two output flags are the
     # taxonomy's - notably NOT the system suite's junit.xml, which CI publishes as a separate check
@@ -390,13 +390,13 @@ def test_a_templated_gate_builds_its_venv_under_the_output_root(monkeypatch, tmp
     """si#936: behind the marker the suite venv leaves the source tree for `<output>/venvs/suites/`."""
     # arrange
     data = _data()
-    data["suites"]["gates"][0]["suite"] = "tests/system/python"
+    data["suites"]["runs"][0]["suite"] = "tests/system/python"
     data["layout"] = {"template": 1}
     _register(monkeypatch, tmp_path, data)
     cfg = testrun.config()
 
     # act
-    testrun.run_gate(cfg.gates[0], cfg, [], filtered=False)
+    testrun.run_gate(cfg.runs[0], cfg, [], filtered=False)
 
     # assert
     assert runner["venv"] == tmp_path / "build" / "venvs" / "suites" / "tests--system--python", \
@@ -410,7 +410,7 @@ def test_an_untemplated_gate_leaves_its_venv_beside_its_requirements(monkeypatch
     cfg = testrun.config()
 
     # act
-    testrun.run_gate(cfg.gates[0], cfg, [], filtered=False)
+    testrun.run_gate(cfg.runs[0], cfg, [], filtered=False)
 
     # assert
     assert runner["venv"] is None, "an untemplated gate must not pass a venv location"
@@ -422,7 +422,7 @@ def test_run_gate_runsThePreconditionBeforeThePreamble_andThePreambleBeforePytes
     cfg = testrun.config()
 
     # act
-    testrun.run_gate(cfg.gates[0], cfg, [], filtered=False)
+    testrun.run_gate(cfg.runs[0], cfg, [], filtered=False)
 
     # assert: both product hooks ran, in that order, and the suite ran after them
     assert runner["hooks"] == ["product.health:check", "product.lab:ready"]
@@ -439,7 +439,7 @@ def test_run_gate_abortsWithoutClearingAnything_whenThePreconditionIsRed(monkeyp
     (results / "stale-result.json").write_text("{}", encoding="utf-8")
 
     # act
-    rc = testrun.run_gate(cfg.gates[0], cfg, [], filtered=False)
+    rc = testrun.run_gate(cfg.runs[0], cfg, [], filtered=False)
 
     # assert: the precondition's code propagates, no suite ran, and nothing was cleared
     assert rc == 7
@@ -464,7 +464,7 @@ def test_aPreconditionThatReturnsNothingIsNotAFailure_soTheSuiteStillRuns(monkey
                         lambda ref, where: (lambda: runner["hooks"].append(ref)))
 
     # act
-    rc = testrun.run_gate(cfg.gates[0], cfg, [], filtered=False)
+    rc = testrun.run_gate(cfg.runs[0], cfg, [], filtered=False)
 
     # assert: the gate ran its suite and reported the suite's verdict, not the hook's missing one
     assert rc == 0
@@ -478,7 +478,7 @@ def test_aPreconditionThatReturnsSomethingOtherThanAnRcIsNotAFailure(monkeypatch
     monkeypatch.setattr(testrun, "resolve_ref",
                         lambda ref, where: (lambda: SimpleNamespace(healthy=True)))
 
-    rc = testrun.run_gate(cfg.gates[0], cfg, [], filtered=False)
+    rc = testrun.run_gate(cfg.runs[0], cfg, [], filtered=False)
 
     assert rc == 0
     assert runner["argv"] is not None
@@ -487,7 +487,7 @@ def test_aPreconditionThatReturnsSomethingOtherThanAnRcIsNotAFailure(monkeypatch
 def test_aGateDeclaredAsAnImplThatReturnsNothingReportsGreen_ratherThanNone(monkeypatch, tmp_path, runner):
     # arrange: the product's own runner for a level, returning nothing
     data = _data()
-    data["suites"]["gates"].append({"name": "acceptance-ui", "impl": "product.tooling:ui"})
+    data["suites"]["runs"].append({"name": "acceptance-ui", "impl": "product.tooling:ui"})
     _register(monkeypatch, tmp_path, data)
     cfg = testrun.config()
     monkeypatch.setattr(testrun, "resolve_ref", lambda ref, where: (lambda: None))
@@ -529,14 +529,14 @@ def test_run_gate_stillPropagatesARealNonZeroVerdict(monkeypatch, tmp_path, runn
     cfg = testrun.config()
     runner["rc:product.health:check"] = 7
 
-    assert testrun.run_gate(cfg.gates[0], cfg, [], filtered=False) == 7
+    assert testrun.run_gate(cfg.runs[0], cfg, [], filtered=False) == 7
     assert runner["argv"] is None
 
 
 def test_run_gate_callsTheProductsOwnRunner_forAGateDeclaredAsAnImpl(monkeypatch, tmp_path, runner):
     # arrange: a level whose runner is the product's (a browser journey suite, say)
     data = _data()
-    data["suites"]["gates"].append({"name": "acceptance-ui", "impl": "product.tooling:ui"})
+    data["suites"]["runs"].append({"name": "acceptance-ui", "impl": "product.tooling:ui"})
     _register(monkeypatch, tmp_path, data)
     cfg = testrun.config()
     runner["rc:product.tooling:ui"] = 3
@@ -560,7 +560,7 @@ def _impl_gate(monkeypatch, tmp_path, body):
     body has to be able to write the marker file, and a fixture that only records the ref cannot.
     """
     data = _data()
-    data["suites"]["gates"].append({"name": "acceptance-ui", "impl": "product.tooling:ui"})
+    data["suites"]["runs"].append({"name": "acceptance-ui", "impl": "product.tooling:ui"})
     _register(monkeypatch, tmp_path, data)
     monkeypatch.setattr(testrun, "resolve_ref", lambda ref, where: body)
     cfg = testrun.config()
@@ -711,7 +711,7 @@ def test_run_gate_passesExtraArgsThroughToPytestVerbatim(monkeypatch, tmp_path, 
     cfg = testrun.config()
 
     # act
-    testrun.run_gate(cfg.gates[0], cfg, ["-k", "peer_loopback"], filtered=True)
+    testrun.run_gate(cfg.runs[0], cfg, ["-k", "peer_loopback"], filtered=True)
 
     # assert: appended last, unchanged
     assert runner["argv"][-2:] == ["-k", "peer_loopback"]
@@ -726,7 +726,7 @@ def test_run_gate_quarantinesAFilteredRun_leavingTheSharedArchiveUntouched(monke
     (shared / "full-run-result.json").write_text("{}", encoding="utf-8")
 
     # act: the CLEARING gate, filtered
-    testrun.run_gate(cfg.gates[0], cfg, ["-k", "one"], filtered=True)
+    testrun.run_gate(cfg.runs[0], cfg, ["-k", "one"], filtered=True)
 
     # assert: the shared archive survived intact and the run wrote into its own dir instead
     assert os.listdir(shared) == ["full-run-result.json"]  # not even a verdict: this run never touched it
@@ -744,7 +744,7 @@ def test_run_gate_clearsTheQuarantineDir_soAFilteredRunIsNeverMixedWithTheLastOn
     (quarantine / "earlier-result.json").write_text("{}", encoding="utf-8")
 
     # act
-    testrun.run_gate(cfg.gates[0], cfg, ["-k", "one"], filtered=True)
+    testrun.run_gate(cfg.runs[0], cfg, ["-k", "one"], filtered=True)
 
     # assert: the quarantine dir holds only this run - its verdict and nothing of the earlier one
     assert os.listdir(quarantine) == [allure.ENVIRONMENT]
@@ -1101,7 +1101,7 @@ def test_aSabotagedPreambleIsSetupFailed_andTheSuiteNeverRuns(monkeypatch, tmp_p
     runner["rc:product.lab:ready"] = 1
 
     # act
-    gv = testrun.assess_gate(cfg.gates[0], cfg, [], filtered=False)
+    gv = testrun.assess_gate(cfg.runs[0], cfg, [], filtered=False)
 
     # assert: the verdict says the SETUP broke, names the stage, and pytest was never invoked - the fix
     # that matters, because the old code dropped the preamble's rc and ran the suite against a lab that
@@ -1116,16 +1116,16 @@ def test_aRedSuiteAndABrokenSetupCarryTheSameRc_soTheDistinctionCannotLiveInIt(m
     _register(monkeypatch, tmp_path, _data())
     cfg = testrun.config()
     runner["rc"] = 1
-    red_suite = testrun.assess_gate(cfg.gates[0], cfg, [], filtered=False)
+    red_suite = testrun.assess_gate(cfg.runs[0], cfg, [], filtered=False)
     runner["rc"], runner["rc:product.lab:ready"] = 0, 1
 
     # act
-    broken_setup = testrun.assess_gate(cfg.gates[0], cfg, [], filtered=False)
+    broken_setup = testrun.assess_gate(cfg.runs[0], cfg, [], filtered=False)
 
     # assert: indistinguishable by exit code - which is why the ticket forbids putting it there - and
     # distinguishable in every written form
     assert red_suite.rc == broken_setup.rc == 1
-    assert testrun.run_gate(cfg.gates[0], cfg, [], filtered=False) == 1
+    assert testrun.run_gate(cfg.runs[0], cfg, [], filtered=False) == 1
     assert red_suite.verdict is Verdict.FAILED and broken_setup.verdict is Verdict.SETUP_FAILED
     assert "the suite ran" in red_suite.line and "never ran" in broken_setup.line
 
@@ -1137,7 +1137,7 @@ def test_aBrokenSetupWritesSetupFailedIntoTheArchiveItself_notOnlyRed(monkeypatc
     runner["rc:product.lab:ready"] = 1
 
     # act
-    testrun.assess_gate(cfg.gates[0], cfg, [], filtered=False)
+    testrun.assess_gate(cfg.runs[0], cfg, [], filtered=False)
 
     # assert: allure's own Environment widget - the one thing a reader handed only the HTML still sees
     written = (tmp_path / "test/reports/allure-results" / allure.ENVIRONMENT).read_text(encoding="utf-8")
@@ -1182,7 +1182,7 @@ def test_aSuiteThatReportsItsOwnBrokenSetupIsBelieved_evenThoughTheKernelCannotS
     monkeypatch.setattr(testrun, "run", fake_pytest)
 
     # act
-    gv = testrun.assess_gate(cfg.gates[0], cfg, [], filtered=False)
+    gv = testrun.assess_gate(cfg.runs[0], cfg, [], filtered=False)
 
     # assert: the suite's own claim, in the suite's own words, and the rc it really had
     assert gv.verdict is Verdict.SETUP_FAILED
@@ -1198,7 +1198,7 @@ def test_aMarkerLeftByAnEarlierRunCannotBeReadAsThisRunsVerdict(monkeypatch, tmp
     (reports / testrun.SETUP_MARKER).write_text("provision\n", encoding="utf-8")
 
     # act: this run's suite prepares fine and passes
-    gv = testrun.assess_gate(cfg.gates[0], cfg, [], filtered=False)
+    gv = testrun.assess_gate(cfg.runs[0], cfg, [], filtered=False)
 
     # assert
     assert gv.verdict is Verdict.PASSED
@@ -1217,8 +1217,8 @@ def test_aSuiteThatClaimsABrokenSetupAndStillExitsZeroIsNotGreen(monkeypatch, tm
     monkeypatch.setattr(testrun, "run", fake_pytest)
 
     # act
-    gv = testrun.assess_gate(cfg.gates[0], cfg, [], filtered=False)
-    rc = testrun.run_gate(cfg.gates[0], cfg, [], filtered=False)
+    gv = testrun.assess_gate(cfg.runs[0], cfg, [], filtered=False)
+    rc = testrun.run_gate(cfg.runs[0], cfg, [], filtered=False)
 
     # assert: an empty marker still counts, and gets the generic wording rather than being dropped
     assert gv.verdict is Verdict.SETUP_FAILED
@@ -1240,7 +1240,7 @@ def test_theMarkerPathIsHandedToTheSuiteAndRestoredAfterwards(monkeypatch, tmp_p
                         or SimpleNamespace(rc=0))
 
     # act
-    testrun.assess_gate(cfg.gates[0], cfg, [], filtered=False)
+    testrun.assess_gate(cfg.runs[0], cfg, [], filtered=False)
 
     # assert
     assert seen["path"] == str(tmp_path / "test/reports" / testrun.SETUP_MARKER)
@@ -1612,7 +1612,7 @@ def test_aLaterGreenGateCannotOverwriteAnEarlierGatesSetupFailureInTheArchive(mo
     broke = GateVerdict("system", Verdict.SETUP_FAILED, 1, "preamble")
 
     # act
-    testrun.assess_gate(cfg.gates[1], cfg, [], filtered=False, earlier=(broke,))
+    testrun.assess_gate(cfg.runs[1], cfg, [], filtered=False, earlier=(broke,))
 
     # assert: the archive states the RUN's weakest claim, not the last gate's own - the environment write
     # is a last-wins merge, so a gate stating a run verdict from its own knowledge would defeat the
@@ -1694,7 +1694,7 @@ def _shot_gate(monkeypatch, tmp_path, signum):
     venv - because neither is what is under test. The subprocess call is not.
     """
     data = _data()
-    data["suites"]["gates"] = [{"name": "unit", "suite": "test/unit/python", "results": "clear",
+    data["suites"]["runs"] = [{"name": "unit", "suite": "test/unit/python", "results": "clear",
                                 "junit": "junit.xml"}]
     _register(monkeypatch, tmp_path, data)
     (tmp_path / "test/unit/python").mkdir(parents=True)
@@ -1711,7 +1711,7 @@ def test_aSuiteThatWasShotDoesNotClaimToHaveRunAndReportedFailures(monkeypatch, 
     cfg = _shot_gate(monkeypatch, tmp_path, 15)
 
     # act
-    gv = testrun.assess_gate(cfg.gates[0], cfg, [], filtered=False)
+    gv = testrun.assess_gate(cfg.runs[0], cfg, [], filtered=False)
 
     # assert: the rc the operating system produced, and a sentence that is about the RUN and not about the
     # product - the old one said "the suite ran and reported failures" about an empty output
@@ -1727,7 +1727,7 @@ def test_everySignalGetsItsOwnNameFromARealChild_notOneNegativeNumberForAllOfThe
     lines = {}
     for signum in (9, 6, 11):
         cfg = _shot_gate(monkeypatch, tmp_path / str(signum), signum)
-        lines[signum] = testrun.assess_gate(cfg.gates[0], cfg, [], filtered=False).line
+        lines[signum] = testrun.assess_gate(cfg.runs[0], cfg, [], filtered=False).line
 
     # assert: three different sentences where the kernel used to produce one
     assert lines[9].startswith("killed (SIGKILL)")
@@ -1761,14 +1761,14 @@ def test_aShotGateExitsWithTheNumberAShellWritesForThatSignal_ratherThanTheModul
     ctx = SimpleNamespace(info_name="unit", args=[])
 
     # act
-    from_run_gate = testrun.run_gate(cfg.gates[0], cfg, [], filtered=False)
+    from_run_gate = testrun.run_gate(cfg.runs[0], cfg, [], filtered=False)
     from_callback = testrun.gate(ctx, name="unit")
 
     # assert: 143, which is what `sh` reported for the identical child in tests/test_verdict.py - and NOT
     # the 241 `sys.exit(-15)` would have manufactured. The record keeps the wait status either way.
     assert from_run_gate == from_callback == verdict_module.exit_code(-15)
     assert from_run_gate != 241 and from_run_gate != 0
-    assert testrun.assess_gate(cfg.gates[0], cfg, [], filtered=False).rc == -15
+    assert testrun.assess_gate(cfg.runs[0], cfg, [], filtered=False).rc == -15
 
 
 def test_aRunThatWasShotOutranksAGateWhoseSetupMerelyBroke(monkeypatch, tmp_path, runner):
@@ -1793,12 +1793,12 @@ def test_aGateThatMerelyExitsNonZeroIsStillARedSuite_soTheSignalReadingDidNotSwa
                         lambda py, results, junit, extra: [py, "-c", "import sys; sys.exit(1)"])
 
     # act
-    gv = testrun.assess_gate(cfg.gates[0], cfg, [], filtered=False)
+    gv = testrun.assess_gate(cfg.runs[0], cfg, [], filtered=False)
 
     # assert: unchanged wording and an unchanged exit code for the case that was never broken
     assert gv.verdict is Verdict.FAILED
     assert gv.line == "failed (rc 1) - the suite ran and reported failures"
-    assert testrun.run_gate(cfg.gates[0], cfg, [], filtered=False) == 1
+    assert testrun.run_gate(cfg.runs[0], cfg, [], filtered=False) == 1
 
 
 # --- what the gate command hands the process (si#71) -----------------------------------------------------
@@ -1809,7 +1809,7 @@ def test_gate_handsOnAnImplRunnersNegativeReturnValueWithoutCallingItASignal(mon
     # arrange: an `impl:` gate whose body answers -1 - "could not read", which is what
     # `simplon.kernel.waits.device_count` means by it in this repository - not a child killed by SIGHUP
     data = _data()
-    data["suites"]["gates"] = [data["suites"]["gates"][0],
+    data["suites"]["runs"] = [data["suites"]["runs"][0],
                                {"name": "acceptance", "impl": "product.tooling:ui"}]
     _register(monkeypatch, tmp_path, data)
     monkeypatch.setattr(testrun, "resolve_ref", lambda ref, where: (lambda: -1))
@@ -1830,7 +1830,7 @@ def test_run_gate_stillTranslatesTheWaitStatusOfASuiteASignalKilled(monkeypatch,
     monkeypatch.setattr(testrun, "run", lambda *a, **k: SimpleNamespace(rc=-15))
 
     # act
-    rc = testrun.run_gate(cfg.gates[1], cfg, [], filtered=False)
+    rc = testrun.run_gate(cfg.runs[1], cfg, [], filtered=False)
 
     # assert
     assert rc == 143
@@ -1864,7 +1864,7 @@ _PYTEST_CASES = {
 def _real_pytest_gate(monkeypatch, tmp_path, files):
     """A one-gate taxonomy whose suite is a real pytest session over `files`, run by the kernel's own `run`."""
     data = _data()
-    data["suites"]["gates"] = [{"name": "unit", "suite": "test/unit/python", "results": "clear",
+    data["suites"]["runs"] = [{"name": "unit", "suite": "test/unit/python", "results": "clear",
                                 "junit": "junit.xml", "args": True}]
     _register(monkeypatch, tmp_path, data)
     suite = tmp_path / "test/unit/python"
@@ -1887,7 +1887,7 @@ def test_aRealPytestExitsWithTheCodeUnderTest_soEveryCaseBelowIsMeasuredNotTyped
     cfg = _real_pytest_gate(monkeypatch, tmp_path, files)
 
     # act
-    gv = testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=False)
+    gv = testrun.assess_gate(cfg.runs[0], cfg, extra, filtered=False)
 
     # assert: the rc the real pytest produced is the one the case is named for, and it is carried as it was
     assert gv.rc == rc
@@ -1906,7 +1906,7 @@ def test_aPytestThatNeverRanTheSuiteDoesNotSayItRanAndReportedFailures(monkeypat
     cfg = _real_pytest_gate(monkeypatch, tmp_path, files)
 
     # act
-    gv = testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=False)
+    gv = testrun.assess_gate(cfg.runs[0], cfg, extra, filtered=False)
     out = capsys.readouterr()
 
     # assert: red, not evidence about the product, and the line names what pytest said happened
@@ -1925,11 +1925,11 @@ def test_anEmptySuiteIsNeitherGreenNorAFailureReport(monkeypatch, tmp_path):
     cfg = _real_pytest_gate(monkeypatch, tmp_path, files)
 
     # act
-    gv = testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=False)
+    gv = testrun.assess_gate(cfg.runs[0], cfg, extra, filtered=False)
 
     # assert
     assert gv.verdict is not Verdict.PASSED and gv.verdict is not Verdict.FAILED
-    assert testrun.run_gate(cfg.gates[0], cfg, extra, filtered=False) == 5
+    assert testrun.run_gate(cfg.runs[0], cfg, extra, filtered=False) == 5
     assert gv.line.startswith("setup failed (no tests collected, rc 5)")
 
 
@@ -1944,7 +1944,7 @@ def test_aPytestThatRanTheSuiteIsAVerdictAboutTheProduct_withTheResultsLine(monk
     cfg = _real_pytest_gate(monkeypatch, tmp_path, files)
 
     # act
-    gv = testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=False)
+    gv = testrun.assess_gate(cfg.runs[0], cfg, extra, filtered=False)
 
     # assert: the suite ran, so the outcome is FAILED, its results line is there, and it says which red it is
     assert gv.verdict is Verdict.FAILED
@@ -1959,7 +1959,7 @@ def test_aPytestCodeNobodyDefinesIsNotReadAsARanSuite_soItsLabelMatchesItsSenten
     cfg = _real_pytest_gate(monkeypatch, tmp_path, files)
 
     # act
-    gv = testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=False)
+    gv = testrun.assess_gate(cfg.runs[0], cfg, extra, filtered=False)
     out = capsys.readouterr()
 
     # assert: the kernel cannot say the suite ran, so the outcome does not claim it did - not evidence, no
@@ -1980,7 +1980,7 @@ def test_aGateLeavesItsOwnRecordBesideItsJunit_soAnAllGreenReportCannotOutvoteAR
     cfg = _real_pytest_gate(monkeypatch, tmp_path, files)
 
     # act
-    testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=False)
+    testrun.assess_gate(cfg.runs[0], cfg, extra, filtered=False)
 
     # assert: beside the junit, the gate's verdict, its rc and its line
     reports = str(tmp_path / "test/reports")
@@ -2005,7 +2005,7 @@ def test_aGateThatRaisesLeavesNoRecord_notThePreviousRunsStanding(monkeypatch, t
 
     # act
     with pytest.raises(RuntimeError):
-        testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=False)
+        testrun.assess_gate(cfg.runs[0], cfg, extra, filtered=False)
 
     # assert
     assert verdict_module.read_gate_record(reports, "unit") is None
@@ -2019,7 +2019,7 @@ def test_anExploratoryRunWritesItsOwnRecord_andLeavesTheCanonicalOneAlone(monkey
     verdict_module.write_gate_record(reports, GateVerdict("unit", Verdict.PASSED))
 
     # act
-    testrun.assess_gate(cfg.gates[0], cfg, extra, filtered=True)
+    testrun.assess_gate(cfg.runs[0], cfg, extra, filtered=True)
 
     # assert
     assert verdict_module.read_gate_record(reports, "unit")["verdict"] == "passed"

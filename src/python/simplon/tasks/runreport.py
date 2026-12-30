@@ -128,7 +128,7 @@ def entries(mf: "Manifest", cfg: "Suites | None") -> tuple[Entry, ...]:
               if isinstance(spec, Task)]
     out: list[Entry] = []
     taken: set[str] = set()
-    for gate in cfg.gates if cfg else ():
+    for gate in cfg.runs if cfg else ():
         words = tuple(said for top, name, said, spec in leaves if said == gate.command
                       or (spec.command == testrun.GATE_COORDINATE and (spec.with_ or {}).get("name", name) == gate.name)
                       or (top == "test" and name == gate.name))
@@ -208,7 +208,7 @@ def _named_dirs(cfg: "Suites | None", root: Path) -> list[Path]:
     """The directories the product itself names as holding results."""
     if cfg is None:
         return []
-    named = [*cfg.merge, *(gate.results_from for gate in cfg.gates if gate.results_from)]
+    named = [*cfg.merge, *(gate.results_from for gate in cfg.runs if gate.results_from)]
     return [root / name for name in dict.fromkeys(named)]
 
 

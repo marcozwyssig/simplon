@@ -304,7 +304,7 @@ support_disk_guard typeOf simplon.pipeline.Command {
 // kernel's own pytest - so it is a `command:` gate naming a `toolchain:run` command, with
 // `results_from:` (si#133) harvesting what the container wrote. Driven green in si#197 with the
 // scenario and its steps intact in the archive, and it needed no kernel change at all. Making
-// `test:gate` a second containerised runner would be a second way to one verdict, which is the shape
+// `test:suite` a second containerised runner would be a second way to one verdict, which is the shape
 // si#8 already cost this repository.
 //
 // That is also the answer for a product whose suite is Java or .NET: it was never this command's, and
@@ -315,8 +315,8 @@ support_disk_guard typeOf simplon.pipeline.Command {
 // an absolute path); with the venv gone it ended in a rendered `FileNotFoundError` naming neither the
 // tool nor the way out, having first wiped the venv it might have reused. Both refusals now live in
 // `simplon.adapters.pyvenv`, with the measurement.
-test_gate typeOf simplon.pipeline.Command {
-  key = "test:gate"
+test_suite typeOf simplon.pipeline.Command {
+  key = "test:suite"
   body = "simplon.tasks.testrun:gate"
   help = "Run a declared pytest suite against the running lab"
   unattended = true
@@ -373,7 +373,7 @@ test_typecheck_python typeOf simplon.pipeline.Command {
 // directory in a venv needs no product knowledge, so it is the kernel's; WHICH directories, WHICH
 // requirements and WHICH configuration are the product's data, and arrive as parameters.
 //
-// NOT `test:gate`: that one runs a declared suite level against the RUNNING LAB, reads its requirements
+// NOT `test:suite`: that one runs a declared suite level against the RUNNING LAB, reads its requirements
 // from `<suite>/requirements.txt` and writes allure results. A unit suite needs none of the three, and
 // folding it in would make every product write a `suites:` taxonomy to run plain unit tests.
 //

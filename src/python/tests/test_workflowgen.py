@@ -3181,7 +3181,7 @@ _REPORTING_PRODUCT = (_RELEASE_PRODUCT
                                "                    with: { tag: \"\" } }\n"
                                "      report: { command: \"test:report\" }\n")
                       .replace("publish, tag, gh-publish]", "publish, tag, gh-publish, report]")
-                      + "suites:\n  reports: build/reports\n  gates:\n    - { name: unit, command: test test-image,"
+                      + "suites:\n  reports: build/reports\n  runs:\n    - { name: unit, command: test test-image,"
                         " results: clear }\n")
 
 

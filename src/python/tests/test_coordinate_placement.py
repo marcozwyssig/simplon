@@ -416,8 +416,8 @@ AGILE_COCKPIT = textwrap.dedent("""
       test:
         tasks:
           typecheck-python: { command: "test:typecheck-python" }
-          unit:   { command: "test:gate", with: { name: unit } }
-          system: { command: "test:gate", with: { name: system } }
+          unit:   { command: "test:suite", with: { name: unit } }
+          system: { command: "test:suite", with: { name: system } }
           report: { command: "test:report" }
           image:  { command: "test:image", consumes: { image: app }, produces: { test-result: app-checked } }
       release:
