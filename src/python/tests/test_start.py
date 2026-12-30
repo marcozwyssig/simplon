@@ -3,7 +3,11 @@ person's folder holds afterwards, or does not. The new product's commands are st
 runs both. AAA throughout."""
 import hashlib
 import os
+import signal
+import stat
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -43,7 +47,7 @@ class Commands:
 
     def __call__(self, argv, *, cwd, env, inherit, input_text, timeout, terminal):
         command, folder = " ".join(argv[1:]), Path(cwd)
-        assert Path(argv[0]).parent == folder and inherit is False and input_text == "" and timeout
+        assert Path(argv[0]).parent == folder and inherit is False and input_text == "" and timeout == start.STEP
         self.calls.append((command, dict(env)))
         (folder / "build").mkdir(exist_ok=True)
         (folder / "build" / "log").write_text(command, encoding="utf-8")
@@ -58,7 +62,7 @@ def commands(monkeypatch):
     monkeypatch.setattr(start, "run", staged)
     monkeypatch.setenv(modelstart.RESULT_ENV, "")
     monkeypatch.setenv(modelstart.SAID_ENV, "")
-    monkeypatch.setattr(modelstart, "_remove_at_the_end", lambda: None)
+    monkeypatch.setattr(modelstart, "remove_at_the_end", lambda: None)
     monkeypatch.setattr(modelstart, "_written", [])
     monkeypatch.setattr(modelstart, "_generated", lambda product, root: (MANIFEST, ""))
     return staged
@@ -122,6 +126,7 @@ def test_the_commands_do_not_see_what_belongs_to_the_caller(commands, tmp_path, 
     seen = dict(commands.calls)
     assert [command for command in COMMANDS if "LIBRARY_TOKEN" in seen[command]] == list(FINISH)
     env = seen["build note"]
+    assert start.STEP >= 600, "a command that loads images takes minutes"
     assert not [name for name in env if name.startswith(("LAUNCH_", "DELIVERY_", "SIMPLON_"))
                 or name in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "GIT_LITERAL_PATHSPECS")]
     assert env["PIP_INDEX_URL"] == "https://index.invalid/" and env["LIBRARY_TOKEN"] == "t" and env["PATH"] == os.environ["PATH"]
@@ -163,6 +168,78 @@ def test_an_ignore_file_of_this_machine_takes_nothing_away(commands, tmp_path, m
     assert "src/text/title.txt" in _make(tmp_path / "ledger")
 
 
+def test_a_template_of_this_machine_takes_nothing_away(commands, tmp_path, monkeypatch):
+    # arrange
+    (tmp_path / "template" / "info").mkdir(parents=True)
+    (tmp_path / "template" / "info" / "exclude").write_text("*.cmd\nbuild-note\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_TEMPLATE_DIR", str(tmp_path / "template"))
+
+    # act / assert
+    assert {"ledger.cmd", "deploy/build-note"} < set(_make(tmp_path / "ledger"))
+
+
+def test_what_a_person_sets_for_the_machine_reaches_the_commands(commands, tmp_path, monkeypatch):
+    # arrange
+    settings = {"DELIVERY_NEXUS_URL": "https://packages.invalid", "DELIVERY_REGISTRY_CONFIG": "/r", "DELIVERY_DIST_CACHE": "off",
+                "DELIVERY_DIR_CACHE": "/c", "DELIVERY_DOCKER_BOOTSTRAP": "1", "DELIVERY_FIRN_DEPENDENCIES": "show"}
+    for name, value in {**settings, "DELIVERY_ESTATE": "other", "DELIVERY_ENV_PASS": "X", "DELIVERY_HOST_ROOT": "/h"}.items():
+        monkeypatch.setenv(name, value)
+
+    # act
+    _make(tmp_path / "ledger")
+
+    # assert
+    for _, env in commands.calls:
+        assert {name: value for name, value in env.items() if name.startswith("DELIVERY_")} == settings
+
+
+def test_the_variables_of_a_git_hook_do_not_lead_to_another_repository(commands, tmp_path, monkeypatch):
+    # arrange
+    _git(tmp_path, "init", "-q", "other")
+
+    # act
+    with monkeypatch.context() as hook:
+        hook.setenv("GIT_DIR", str(tmp_path / "other" / ".git"))
+        hook.setenv("GIT_INDEX_FILE", str(tmp_path / "other" / ".git" / "index"))
+        made = _make(tmp_path / "ledger")
+
+    # assert
+    assert _git(tmp_path / "other", "ls-files") == "" and sorted(_git(tmp_path / "ledger", "ls-files").split()) == sorted(made)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows holds neither")
+def test_a_link_stays_a_link_and_a_name_git_reads_as_a_pattern_is_a_name(commands, tmp_path):
+    # arrange
+    def note(folder):
+        (folder / "link").symlink_to("README.md")
+        (folder / ":(top)x").write_text("", encoding="utf-8")
+    commands.does["build note"] = note
+
+    # act
+    made = _make(tmp_path / "ledger")
+
+    # assert
+    assert {"link", ":(top)x"} < set(made) and os.readlink(tmp_path / "ledger" / "link") == "README.md"
+    assert ":(top)x" in _git(tmp_path / "ledger", "ls-files").splitlines()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows has no such modes")
+def test_another_user_may_read_the_folder_a_command_runs_in(commands, tmp_path):
+    # arrange
+    modes = []
+    commands.does["build note"] = lambda folder: modes.extend(stat.S_IMODE(each.stat().st_mode) for each in (folder, folder.parent))
+
+    # act
+    before = os.umask(0o077)
+    try:
+        _make(tmp_path / "ledger")
+    finally:
+        os.umask(before)
+
+    # assert
+    assert modes == [0o755, 0o755]
+
+
 # ---- what is refused ----------------------------------------------------------------------------------------
 
 
@@ -181,6 +258,19 @@ def test_a_file_in_the_way_is_named_before_anything_runs(commands, tmp_path, the
     # assert
     assert f"already under {tmp_path}: {named}. Move them aside" in said
     assert commands.calls == [] and starterimage.files(tmp_path) == before
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a link needs a right on Windows")
+def test_a_link_in_place_of_a_folder_is_named_before_anything_runs(commands, tmp_path):
+    # arrange
+    target = tmp_path / "ledger"
+    target.mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    (target / "src").symlink_to(tmp_path / "elsewhere")
+
+    # act / assert
+    assert f"already under {target}: src. Move them aside" in _refusal(target)
+    assert commands.calls == [] and list((tmp_path / "elsewhere").iterdir()) == []
 
 
 def test_a_link_that_leads_nowhere_is_in_the_way_too(commands, tmp_path):
@@ -229,8 +319,26 @@ def test_a_command_the_product_does_not_have_is_refused_before_one_runs(commands
 
 
 def test_a_file_the_products_own_ignore_file_leaves_out_is_named(commands, tmp_path):
-    assert "the image made scratch/x, and the .gitignore of the product leaves that out" in _refusal(
+    assert "the .gitignore of the new product leaves out what belongs to it: scratch/x" in _refusal(
         tmp_path / "ledger", {**FILES, "scratch/x": b""})
+    assert not (tmp_path / "ledger").exists()
+
+
+def test_a_file_simplon_or_a_command_wrote_and_the_ignore_file_leaves_out_is_named(commands, tmp_path):
+    # arrange
+    def workflows(folder):
+        for rel in (".github/workflows/ci.yml", "deploy/completions/ledger.bash", "src/python/orchestrator/requirements.lock", "scratch/log"):
+            (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+            (folder / rel).write_text("", encoding="utf-8")
+    commands.does["support github workflows"] = workflows
+    ignore = b"*.sh\n*.lock\n/src/python/orchestrator/requirements.txt\n.github/\ncompletions/\n/scratch/\n"
+
+    # act
+    said = _refusal(tmp_path / "ledger", {**FILES, ".gitignore": ignore})
+
+    # assert
+    assert said.endswith("leaves out what belongs to it: .github/workflows/ci.yml, deploy/completions/ledger.bash, ledger.sh, "
+                         "src/python/orchestrator/requirements.lock, src/python/orchestrator/requirements.txt")
     assert not (tmp_path / "ledger").exists()
 
 
@@ -279,6 +387,68 @@ def test_a_ctrl_c_leaves_nothing_and_says_where_it_came(commands, tmp_path):
 
     # assert
     assert stop.value.__notes__ == ["build note"] and list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows ends a process without a signal")
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP, signal.SIGKILL])
+def test_a_signal_ends_the_run_and_the_git_of_the_person_goes_on(tmp_path, signum):
+    # arrange: a process of its own, in the middle of a command that takes long
+    target = tmp_path / "mine"
+    _git(tmp_path, "init", "-q", str(target))
+    (target / "mine.txt").write_text("", encoding="utf-8")
+    script = ("import os, sys, test_start as t; from pathlib import Path\n"
+              "from simplon.adapters import modelstart; from simplon.cli import start; from simplon.kernel.run import run\n"
+              "staged = t.Commands(); staged.does['build note'] = lambda folder: run(['sh', '-c', 'echo $$ > ' + sys.argv[2] + '; exec sleep 60'], "
+              "terminal=False)\n"
+              "modelstart._generated = lambda product, root: (t.MANIFEST, ''); start.run = staged\n"
+              "t._make(Path(sys.argv[1]))\n")
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path), modelstart.RESULT_ENV: "", modelstart.SAID_ENV: ""}
+    process = subprocess.Popen([sys.executable, "-c", script, str(target), str(tmp_path / "pid")], env=env, stderr=subprocess.PIPE, text=True)
+    limit = time.monotonic() + 60
+    while not (tmp_path / "pid").exists() or not (tmp_path / "pid").read_text().strip():
+        assert process.poll() is None and time.monotonic() < limit, process.stderr.read()
+        time.sleep(0.05)
+    sleeper = int((tmp_path / "pid").read_text())
+
+    # act
+    process.send_signal(signum)
+    process.communicate(timeout=30)
+
+    # assert: a killed one leaves its folder, which git does not see
+    left = [path.name for path in target.iterdir() if path.name not in (".git", "mine.txt")]
+    assert process.returncode == -signum and len(left) == (signum == signal.SIGKILL)
+    _git(target, "add", "--all")
+    assert _git(target, "ls-files") == "mine.txt\n"
+    if signum == signal.SIGKILL:
+        os.kill(sleeper, signal.SIGKILL)
+    else:
+        with pytest.raises(ProcessLookupError):
+            os.kill(sleeper, 0)
+
+
+@pytest.mark.parametrize("mine", ["", "mine.txt\n"])
+def test_a_ctrl_c_after_the_staging_takes_it_back(commands, tmp_path, monkeypatch, mine):
+    # arrange
+    _git(tmp_path, "init", "-q")
+    (tmp_path / "mine.txt").write_text("", encoding="utf-8")
+    if mine:
+        _git(tmp_path, "add", "mine.txt")
+    real = start._git
+
+    def staged(root, *args):
+        said = real(root, *args)
+        if "--force" in args:
+            raise KeyboardInterrupt
+        return said
+
+    # act
+    with monkeypatch.context() as patched:
+        patched.setattr(start, "_git", staged)
+        with pytest.raises(KeyboardInterrupt):
+            _make(tmp_path)
+
+    # assert
+    assert _git(tmp_path, "ls-files") == mine and sorted(path.name for path in tmp_path.iterdir()) == [".git", "mine.txt"]
 
 
 @pytest.mark.parametrize("stop", [OSError(28, "No space left on device"), KeyboardInterrupt()])
@@ -357,6 +527,21 @@ def test_a_package_of_this_machine_lies_where_the_product_fetches_it_with_its_re
     # assert
     assert seen == {"library.whl": LIBRARY, "library.whl.url": b"https://library.invalid/library.whl\n"}
     assert not (tmp_path / "ledger" / "build").exists()
+
+
+def test_the_record_of_a_package_has_the_version_its_url_reads_elsewhere(commands, tmp_path, monkeypatch):
+    # arrange
+    (tmp_path / "local.whl").write_bytes(LIBRARY)
+    manifest = MANIFEST.replace("/library.whl\"", "/{version}/library.whl\", version_from: { file: versions.toml, key: library }")
+    monkeypatch.setattr(modelstart, "_generated", lambda product, root: (manifest, ""))
+    seen = []
+    commands.does["support launchers"] = lambda folder: seen.append((folder / "build/library/library.whl.url").read_text(encoding="utf-8"))
+
+    # act
+    _make(tmp_path / "ledger", {**FILES, "versions.toml": b'library = "1.4"\n'}, packages={"library": tmp_path / "local.whl"})
+
+    # assert
+    assert seen == ["https://library.invalid/1.4/library.whl\n"]
 
 
 @pytest.mark.parametrize("artifact, data, says", [

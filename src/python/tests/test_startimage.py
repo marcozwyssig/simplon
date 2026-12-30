@@ -3,6 +3,7 @@ words. The real run is `test_startimage_e2e.py`. AAA throughout."""
 import base64
 import io
 import os
+import subprocess
 import tarfile
 
 import pytest
@@ -72,11 +73,46 @@ def test_plain_files_and_folders_come_through_by_their_path():
     (("SRC/a.txt", b""), "'SRC' and 'src' are one name on macOS and Windows"),
     (("src/firn/delivery/Ledger.firn", b""), "are one name on macOS and Windows"),
     (("src/firn", b""), "'src/firn' is a file and a folder"),
+    *((((name, b"")), "is no name on every system") for name in (
+        "CON", "con.txt", "src/Aux/x", "com1", "a?b", "a*b", "a<b", "a>b", "a|b", 'a"b', "trail.", "trail ", "git~1/hooks/x", ".git./config",
+        "src/.g\u200cit/config")),
+    (("\u202eabc", b""), "is no path inside the product"),
 ])
 def test_what_no_product_may_begin_with_is_refused_by_its_name(entry, says):
     with pytest.raises(StartRefused) as refused:
         startimage.checked(_tar(entry), "ledger")
     assert says in str(refused.value)
+
+
+def test_a_name_that_only_looks_like_a_device_is_one():
+    assert set(startimage.checked(_tar(("console.txt", b""), ("src/com10", b""), ("a.con", b""), ("git~x", b"")), "ledger")) == {
+        MODEL, "console.txt", "src/com10", "a.con", "git~x"}
+
+
+def test_a_tar_that_was_cut_off_is_refused_wherever_the_cut_is():
+    # arrange
+    whole = _tar(*[(f"f{n}.txt", b"x" * 300) for n in range(4)])
+
+    # act
+    passed = []
+    for cut in range(1024, 5 * 1024 + 1024):
+        try:
+            passed.append((cut, len(startimage.checked(whole[:cut], "ledger"))))
+        except StartRefused:
+            pass
+
+    # assert
+    assert passed == [] and len(startimage.checked(whole, "ledger")) == 5
+
+
+def test_a_tar_with_a_broken_header_in_the_middle_is_refused():
+    # arrange
+    damaged = bytearray(_tar(("a", b"x"), ("b", b"x")))
+    damaged[1024 + 124] ^= 0xff
+
+    # act / assert
+    with pytest.raises(StartRefused, match="its tar was cut off or is damaged"):
+        startimage.checked(bytes(damaged), "ledger")
 
 
 def test_a_product_without_a_delivery_model_is_refused():
@@ -184,6 +220,7 @@ def test_the_container_sees_nothing_of_this_machine(client):
     ("echo 'exec: \"/bin/sh\": not found' >&2; exit 127", "starter:1 cannot start a product"),
     ("echo 'No such image' >&2; exit 125", r"the container ended with exit code 125 \(starter:1\):\nNo such image"),
     ("printf %s /w==", "are not UTF-8"),
+    ("printf abcde", "what starter:1 gave back is no base64"),
     (f"head -c {64 * 1024 + 1} /dev/zero | base64", "longer than 64 KB"),
 ])
 def test_choices_that_cannot_be_had_are_refused(client, script, says):
@@ -199,7 +236,13 @@ def test_choices_that_cannot_be_had_are_refused(client, script, says):
     ("echo 'error[E025]: a name has one hyphen' >&2; exit 101",
      r"^starter:1 does not take these answers:\nerror\[E025\]: a name has one hyphen$"),
     ("echo boom >&2; exit 103", r"firn ended with exit code 3 \(starter:1\):\nboom"),
-    ("exit 98", "the container ended with exit code 98"),
+    ("exit 98", "starter:1 is not usable: its /opt/start/boot could not be copied"),
+    ("exit 99", "starter:1 is not usable: firn ended well and there is no folder `product`"),
+    ("printf abcde", "what starter:1 gave back is no base64"),
+    ("printf 'YWJj!'", "what starter:1 gave back is no base64"),
+    ("printf 'a\\303\\274'", "what starter:1 gave back is no base64"),
+    ("printf 'made \\033[2J\\033]0;evil\\007\\n care' >&2; exit 101", r"these answers:\nmade \\x1b\[2J\\x1b\]0;evil\\x07\n care$"),
+    ("printf 'x\\033[2J' >&2; exit 103", r":\nx\\x1b\[2J$"),
     ("exit 96", "is larger than 20 MB"),
     ("exit 0", "what the image made cannot be a product"),
 ])
@@ -222,6 +265,35 @@ def test_a_run_that_hangs_is_stopped_and_its_container_removed(client, monkeypat
     with pytest.raises(StartRefused, match="gave no answer after 0.5 s and was stopped"):
         startimage.product("starter:1", "", "ledger")
     assert client.lines("rm")[0].startswith("rm -f simplon-init-")
+
+
+def test_a_ctrl_c_removes_the_container(client, monkeypatch):
+    # arrange
+    def stopped(*args, **more):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(startimage, "run", stopped)
+
+    # act / assert
+    with pytest.raises(KeyboardInterrupt):
+        startimage.product("starter:1", "", "ledger")
+    assert client.lines("rm")[0].startswith("rm -f simplon-init-")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="it is a script for /bin/sh")
+@pytest.mark.parametrize("over, rc", [(-20 * 512, 0), (1, 96)])
+def test_the_container_itself_stops_a_product_that_is_too_large(tmp_path, over, rc):
+    # arrange: the script of the container, on folders of this test
+    (tmp_path / "boot").mkdir()
+    (tmp_path / "tmp").mkdir()
+    size = startimage._MOST_TAR + over
+    script = startimage._START.replace("/tmp/", f"{tmp_path}/tmp/").replace(startimage.BOOT, str(tmp_path / "boot")).replace(
+        "/firn gen", f"(mkdir product && truncate -s {size} product/x)")
+
+    # act
+    ended = subprocess.run(["sh", "-c", script], input=base64.b64encode(_tar()), capture_output=True)
+
+    # assert
+    assert ended.returncode == rc, ended.stderr
 
 
 def test_a_warning_of_firn_is_shown_and_a_remark_is_not(client, capsys):

@@ -1026,6 +1026,8 @@ def main(argv: list[str] | None = None) -> int:
             args.start = start.chosen(product, target, asked=args.ask)
         except KeyboardInterrupt as stop:
             return start.stopped(stop)
+        except start.StartRefused as why:
+            return start.refused(why)
     if args.start is not None:
         return start.command(product, target, start.Options(args.start, args.directory, tuple(args.answer), args.answers,
                                                             tuple(args.replace), tuple(args.package)))

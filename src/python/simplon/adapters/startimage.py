@@ -14,7 +14,9 @@ Both texts and the tar cross in base64, because `run` hands on text and turns a 
 from __future__ import annotations
 
 import base64
+import binascii
 import io
+import re
 import shutil
 import sys
 import tarfile
@@ -26,7 +28,7 @@ from simplon.adapters import docker, hostpath
 from simplon.kernel import limits
 from simplon.kernel.run import Result, run
 from simplon.manifest import modelfiles
-from simplon.manifest.startchoices import StartRefused, unshown
+from simplon.manifest.startchoices import StartRefused, printable, unshown
 from simplon.model import layouttemplate
 
 CHOICES = "/opt/start/choices.json"
@@ -49,6 +51,10 @@ _START = (f"cp -r {BOOT} /tmp/w && mkdir /tmp/w/model && cd /tmp/w && base64 -d 
 
 #: Where simplon writes itself: the workflows, the completion, Claude Code's settings.
 _OWN_FOLDERS = (".claude/", ".github/workflows/", "deploy/completions/")
+
+
+#: What Windows cannot hold, takes for a device, or reads as another name: `git~1` is `.git` there.
+_NOT_ON_WINDOWS = re.compile(r"""[<>"|?*]|[. ]$|^(con|prn|aux|nul|com[0-9]|lpt[0-9]|conin\$|conout\$)\s*(\.|$)|^git~[0-9]+$""", re.IGNORECASE)
 
 
 def get_ready(image: str) -> None:
@@ -78,7 +84,7 @@ def choices(image: str) -> str:
         raise StartRefused(f"{image} cannot start a product: it has no {CHOICES} and {BOOT}/firn.toml. Take a newer version of it")
     if not result.ok:
         _ended(image, result)
-    data = base64.b64decode(result.out)
+    data = _decoded(image, result)
     if len(data) > MOST_CHOICES:
         raise StartRefused(f"the choices of {image} are longer than {MOST_CHOICES // 1024} KB")
     try:
@@ -96,23 +102,34 @@ def product(image: str, answers: str, name: str) -> dict[str, bytes]:
         entry.size = len(data)
         tar.addfile(entry, io.BytesIO(data))
     result = _run(image, _START, base64.b64encode(packed.getvalue()).decode("ascii"))
-    said = result.err.strip()
+    said = printable(result.err.strip())
     if result.rc == _FIRN + 1:
         raise StartRefused(f"{image} does not take these answers:\n{said}")
     if result.rc == _TOO_MUCH:
         raise StartRefused(f"what {image} made is larger than {MOST_BYTES // 1024 ** 2} MB")
+    if result.rc == _NOT_UNPACKED:
+        raise StartRefused(f"{image} is not usable: its {BOOT} could not be copied, or the answers not be laid into it:\n{said}")
+    if result.rc == _NO_PRODUCT:
+        raise StartRefused(f"{image} is not usable: firn ended well and there is no folder `product`, which its {BOOT}/firn.toml has to name:\n{said}")
     if not result.ok:
         _ended(image, result)
     if "warning[" in said:
         print(f"simplon: {image} takes these answers and says:\n{said}", file=sys.stderr)
-    return checked(base64.b64decode(result.out), name)
+    return checked(_decoded(image, result), name)
+
+
+def _decoded(image: str, result: Result) -> bytes:
+    try:
+        return base64.b64decode("".join(result.out.split()), validate=True)
+    except (binascii.Error, ValueError) as broken:
+        raise StartRefused(f"what {image} gave back is no base64 ({broken})") from None
 
 
 def _ended(image: str, result: Result) -> NoReturn:
     if result.timed_out:
         raise StartRefused(f"{image} gave no answer after {limits.FIRN_START:g} s and was stopped")
     what = f"firn ended with exit code {result.rc - _FIRN}" if _FIRN < result.rc < 125 else f"the container ended with exit code {result.rc}"
-    raise StartRefused(f"{what} ({image}):\n{result.err.strip()}")
+    raise StartRefused(f"{what} ({image}):\n{printable(result.err.strip())}")
 
 
 def _run(image: str, script: str, stdin: str = "") -> Result:
@@ -157,6 +174,10 @@ def checked(data: bytes, name: str) -> dict[str, bytes]:
                     files[path].decode("utf-8")
                 except UnicodeDecodeError:
                     _unusable(f"{path!r} is no UTF-8 text")
+            # `tarfile` takes a broken header after the first one for the end, and a tar that was cut off for a whole one.
+            end = data[tar.offset:]
+            if len(end) < 2 * tarfile.BLOCKSIZE or any(end):
+                _unusable("its tar was cut off or is damaged")
     except tarfile.TarError as broken:
         _unusable(f"it is no tar ({broken})")
     if folder := next((path for path in files if any(other.startswith(f"{path}/") for other in files)), None):
@@ -178,6 +199,9 @@ def _fault(member: tarfile.TarInfo, path: str, name: str) -> str:
     # A backslash and a colon lead elsewhere on Windows.
     if any(each in ("", ".", "..") for each in parts) or "\\" in path or ":" in path or unshown(path):
         return "is no path inside the product"
+    # macOS passes over a character nobody sees, so `.git` could be written with one.
+    if any(_NOT_ON_WINDOWS.search(each) for each in parts) or any(unicodedata.category(each) == "Cf" for each in path):
+        return "is no name on every system"
     folded = _folded(path)
     if ".git" in folded.split("/"):
         return "belongs to git"

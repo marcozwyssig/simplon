@@ -27,9 +27,11 @@ _RESOURCE = re.compile(r"[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z][A-Za-z0-9_-]*)*")
 _VARIABLE = re.compile(r"[A-Z_][A-Z0-9_]*")
 _REPOSITORY = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
 _OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
-_VERSION = re.compile(r"(\d+(?:\.\d+)*)((?:a|b|rc)\d+)?")
+_VERSION = re.compile(r"(\d{1,9}(?:\.\d{1,9}){0,9})((?:a|b|rc)\d{1,9})?")
 #: Control characters, half characters, and the two line breaks that are neither.
 _UNSHOWN = ("Cc", "Cs", "Zl", "Zp")
+#: What turns the direction of the text around it, so that a line reads as another one.
+_TURNING = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 
 
 class StartRefused(ValueError):
@@ -89,8 +91,13 @@ class Answers(NamedTuple):
 
 
 def unshown(text: str) -> bool:
-    """Whether `text` holds a character that is a line break, moves the cursor or is none at all."""
-    return any(unicodedata.category(each) in _UNSHOWN for each in text)
+    """Whether `text` holds a character that is a line break, moves the cursor, turns the text around or is none at all."""
+    return any(each in _TURNING or unicodedata.category(each) in _UNSHOWN for each in text)
+
+
+def printable(text: str) -> str:
+    """What somebody else's program said, for a terminal: its lines, and every other such character by its number."""
+    return "".join(ascii(each)[1:-1] if each not in "\n\t" and unshown(each) else each for each in text.replace("\r\n", "\n"))
 
 
 # --- choices.json --------------------------------------------------------------------------------------------------

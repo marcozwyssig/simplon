@@ -284,6 +284,34 @@ def test_where_a_product_is_there_nobody_is_asked(types, named, tmp_path, capsys
     assert said.out == "" and "refusing to overwrite" in said.err
 
 
+@pytest.mark.parametrize("args", [(), ("--ask",), ("--start", IMAGE)])
+def test_inside_a_repository_it_is_refused_before_the_first_question(types, named, tmp_path, capsys, args):
+    # arrange
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+
+    # act
+    types("1")
+    rc = _init("ledger", *args)
+
+    # assert
+    said = capsys.readouterr()
+    assert rc == 2 and f"{tmp_path / 'ledger'} is inside the git repository {tmp_path}, " in said.err and said.out == ""
+    assert types.left() == "1\n" and types.image.asked == [] and [path.name for path in tmp_path.iterdir()] == [".git"]
+
+
+@pytest.mark.parametrize("is_named", [True, False])
+def test_a_plain_init_that_asks_nothing_makes_the_empty_product_inside_a_repository(types, tmp_path, monkeypatch, is_named):
+    # arrange
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    types()
+    if is_named:
+        monkeypatch.setattr(start, "APPLICATION", start.APPLICATION._replace(image=NAMED))
+        monkeypatch.setattr(startdialog, "at_a_terminal", lambda: False)
+
+    # act / assert: it makes no repository, so the one around it holds the product
+    assert _init("ledger") == 0 and not (tmp_path / "ledger" / ".git").exists()
+
+
 def test_without_a_terminal_a_plain_init_asks_nothing_though_an_image_is_named(types, named, tmp_path, capsys, monkeypatch):
     # arrange
     types()

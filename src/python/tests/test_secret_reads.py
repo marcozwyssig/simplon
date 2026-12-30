@@ -661,6 +661,7 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.cli.start", "_extend"): _GENERATED,
     ("simplon.cli.start", "_hand_over"): _GENERATED,
     ("simplon.cli.start", "_write"): _GENERATED,
+    ("simplon.cli.start", "make"): "one `*`, the ignore file of the folder a run happens in",
     ("simplon.tasks.launchers", "write_launchers"): _GENERATED,
     ("simplon.kernel.degraded", "add"):
         "kernel-authored notes handed between the processes of one run; `items` prints them through the "

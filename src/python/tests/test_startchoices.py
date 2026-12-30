@@ -174,6 +174,16 @@ def test_a_simplon_older_than_the_image_needs_is_refused(version, fits):
             startchoices.held_against(choices, version)
 
 
+def test_a_version_nobody_writes_is_no_version():
+    with pytest.raises(StartRefused):
+        startchoices.read(TEXT.replace("0.100.0", "9" * 5000))
+
+
+def test_what_somebody_else_says_does_not_move_the_cursor_or_turn_the_line():
+    assert startchoices.printable("a\tü\r\nb\x1b[2J\r\u202ec\x07") == "a\tü\nb\\x1b[2J\\r\\u202ec\\x07"
+    assert startchoices.unshown("x\u202eevil") and startchoices.unshown("\u2067") and not startchoices.unshown("Kassenbüch")
+
+
 def test_a_simplon_newer_than_the_image_was_tried_with_is_said_and_goes_on():
     # arrange
     choices = startchoices.read(TEXT)

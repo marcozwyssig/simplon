@@ -93,7 +93,7 @@ def fresh(monkeypatch):
     monkeypatch.setenv(modelstart.SAID_ENV, "")
     for name in ("DELIVERY_HOST_ROOT", "DELIVERY_MOUNT_ROOT", context.ROOT_ENV, context.MANIFEST_ENV):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(modelstart, "_remove_at_the_end", lambda: None)
+    monkeypatch.setattr(modelstart, "remove_at_the_end", lambda: None)
     monkeypatch.setattr(modelstart, "_texts", {})
     monkeypatch.setattr(modelstart, "_refusals", {})
     monkeypatch.setattr(modelstart, "_written", [])

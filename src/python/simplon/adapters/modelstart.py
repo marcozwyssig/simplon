@@ -150,7 +150,7 @@ def hand_over(product: str, root: Path, manifest: str) -> None:
         handle, name = tempfile.mkstemp(prefix=f"{product}.", suffix=".yaml", dir=directory)
         with os.fdopen(handle, "wb") as stream:
             _written.append((os.getpid(), Path(name)))
-            _remove_at_the_end()
+            remove_at_the_end()
             stream.write(data)
     except OSError as failed:
         print(f"simplon: the manifest of this run could not be written below {directory} ({failed}), so every "
@@ -456,7 +456,7 @@ def _remove_written() -> None:
 _armed = False
 
 
-def _remove_at_the_end() -> None:
+def remove_at_the_end() -> None:
     """Have the file removed when this process ends: at its exit, and on a stop signal whose default action would
     end it without one. A signal somebody else handles is left to them, and so is one from another thread."""
     global _armed

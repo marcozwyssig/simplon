@@ -11,6 +11,7 @@ from simplon.adapters import github, githubpackages, startimage
 from simplon.cli import bootstrap, start
 from simplon.kernel import secrets
 from simplon.kernel.run import Result
+from simplon.manifest.startchoices import Need
 from test_start import FILES, LIBRARY, commands  # noqa: F401 - the fixture
 
 IMAGE = "registry.example/starter:1"
@@ -260,6 +261,59 @@ def test_a_product_that_is_there_is_refused_before_docker_is_asked(image, tmp_pa
     # act / assert
     assert _init("ledger", "--dir", ".", "--start", IMAGE, *ANSWERS) == 2
     assert "is a product already: it has ledger.sh" in capsys.readouterr().err and image.asked == []
+
+
+@pytest.mark.parametrize("rel", sorted(rel for rel in bootstrap.render("ledger", orch_dir=bootstrap.TEMPLATE_ORCH_DIR)
+                                       if rel not in (".gitignore", "ledger.yaml")))
+def test_a_file_simplon_writes_itself_is_in_the_way_before_docker_is_asked(image, tmp_path, capsys, rel):
+    # arrange
+    (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / rel).write_text("mine", encoding="utf-8")
+
+    # act / assert
+    assert _init("ledger", "--dir", ".", "--start", IMAGE, *ANSWERS) == 2
+    assert rel in capsys.readouterr().err and image.asked == [] and image.commands.calls == []
+
+
+@pytest.mark.parametrize("kept", ["old.sh", "old.cmd"])
+def test_a_product_of_another_name_is_recognised_by_its_launcher(image, tmp_path, capsys, kept):
+    # arrange: a script that is no launcher is not one
+    (tmp_path / "tool.sh").write_text("echo LAUNCH_PRODUCT=\n", encoding="utf-8")
+    (tmp_path / kept).write_text(bootstrap.render("old", orch_dir=bootstrap.TEMPLATE_ORCH_DIR)[kept], encoding="utf-8")
+
+    # act / assert
+    assert _init("ledger", "--dir", ".", "--start", IMAGE, *ANSWERS) == 2
+    assert f"{tmp_path} is a product already: it has {kept}. " in capsys.readouterr().err and image.asked == []
+
+
+@pytest.mark.parametrize("args, folder", [((), "ledger"), (("--dir", "a/b"), "a/b"), (("--dir", "there"), "there")])
+def test_a_folder_inside_a_repository_is_refused_before_docker_is_asked(image, tmp_path, capsys, args, folder):
+    # arrange
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "there").mkdir()
+
+    # act / assert
+    assert _init("ledger", *args, "--start", IMAGE, *ANSWERS) == 2
+    said = capsys.readouterr().err
+    assert f"{tmp_path / folder} is inside the git repository {tmp_path}, " in said
+    assert "Start outside of it, or name another folder with --dir\nNothing was written." in said
+    assert image.asked == [] and sorted(path.name for path in tmp_path.iterdir()) == [".git", "there"]
+
+
+def test_a_repository_git_does_not_answer_for_is_no_free_place(image, tmp_path, capsys):
+    # arrange
+    (tmp_path / ".git").write_text("gitdir: nowhere\n", encoding="utf-8")
+
+    # act / assert
+    assert _init("ledger", "--start", IMAGE, *ANSWERS) == 2 and image.asked == []
+
+
+def test_a_need_without_an_artifact_is_asked_for_whatever_packages_are_given(image, tmp_path):
+    # act
+    found = start.access([Need("LIBRARY_TOKEN", "acme/library", (), "it reads the issues")], {"library": tmp_path / "local.whl"})
+
+    # assert
+    assert found == {"LIBRARY_TOKEN": "t0ken-of-gh"} and image.asked == [("login",), ("github", "acme/library", "t0ken-of-gh")]
 
 
 def test_a_target_that_is_a_file_is_refused(image, tmp_path, capsys):
