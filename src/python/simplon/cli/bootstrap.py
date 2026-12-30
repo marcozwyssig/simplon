@@ -1018,8 +1018,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except OSError as exc:
         # A tree nobody may write to, or on the container route a --dir outside the mounted repository (si#1458).
-        left = "".join(f", {note}" for note in getattr(exc, "__notes__", [])) or ". Nothing of it stays"
-        print(f"simplon init: cannot write the skeleton under {target}: {exc}{left}", file=sys.stderr)
+        unremoved = "".join(f", {note}" for note in getattr(exc, "__notes__", [])) or ". Nothing of it stays"
+        print(f"simplon init: cannot write the skeleton under {target}: {exc}{unremoved}", file=sys.stderr)
         return 2
 
     if not had_ignore:
