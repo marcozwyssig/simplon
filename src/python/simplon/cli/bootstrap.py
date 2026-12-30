@@ -67,9 +67,11 @@ Design / scope (best-effort MINIMAL slice; netctl#651 strand 4 is under-specifie
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
 import sys
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -685,6 +687,30 @@ def _beside_a_model(files: dict[str, str], product: str, target: Path, orch_dir:
         files[rel] = encoded.decode("utf-8").replace("\r\n", "\n")
 
 
+@contextlib.contextmanager
+def _whole_or_nothing(target: Path, files: Iterable[str]) -> Iterator[None]:
+    """What the body writes of `files` under `target` is there whole, or not at all (si#1458): a disk that fills up, or a
+    Ctrl-C, would leave a part of a product, which the next run takes for one that exists. Files that were there stay,
+    and an ignore file that was there gets its old length back, since the body only appends to it."""
+    new = [target / rel for rel in files if not (target / rel).exists()]
+    places = {place for path in new for place in [path.parent, *path.parent.parents] if not place.exists()}
+    ignore = target / GITIGNORE
+    length = ignore.stat().st_size if ignore.is_file() else None
+    try:
+        yield
+    except (OSError, KeyboardInterrupt) as stopped:
+        try:
+            for path in new:
+                path.unlink(missing_ok=True)
+            for place in sorted((place for place in places if place.is_dir()), reverse=True):
+                place.rmdir()
+            if length is not None and ignore.stat().st_size > length:
+                os.truncate(ignore, length)
+        except OSError as left:
+            stopped.add_note(f"and this could not be removed again: {left}")
+        raise
+
+
 def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAULT_ORCH_DIR,
           templated: bool = True, kernel_image: str = "") -> list[Path]:
     """Render the skeleton and write it under ``target``, returning the written paths (sorted). Creates parent
@@ -730,16 +756,18 @@ def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAU
             f"only the two launchers; to re-scaffold one of these files, move it aside first")
 
     written: list[Path] = []
-    for rel, content in files.items():
-        path = target / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8", newline=newline_for(rel))
-        path.chmod(0o755 if rel == shim else 0o644)
-        written.append(path)
-    # After the loop: the target directory exists by now even on a scaffold into a fresh `./<product>/`.
-    # No chmod either - on a file that was already there it would change a mode nobody asked about.
-    if apply_ignore_block(target / GITIGNORE, ignore_block):
-        written.append(target / GITIGNORE)
+    with _whole_or_nothing(target, [*files, GITIGNORE]):
+        for rel, content in files.items():
+            path = target / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if rel not in existing:  # what is there already holds these very bytes
+                path.write_text(content, encoding="utf-8", newline=newline_for(rel))
+            path.chmod(0o755 if rel == shim else 0o644)
+            written.append(path)
+        # After the loop: the target directory exists by now even on a scaffold into a fresh `./<product>/`.
+        # No chmod either - on a file that was already there it would change a mode nobody asked about.
+        if apply_ignore_block(target / GITIGNORE, ignore_block):
+            written.append(target / GITIGNORE)
     return sorted(written)
 
 
@@ -990,7 +1018,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except OSError as exc:
         # A tree nobody may write to, or on the container route a --dir outside the mounted repository (si#1458).
-        print(f"simplon init: cannot write the skeleton under {target}: {exc}", file=sys.stderr)
+        left = "".join(f", {note}" for note in getattr(exc, "__notes__", [])) or ". Nothing of it stays"
+        print(f"simplon init: cannot write the skeleton under {target}: {exc}{left}", file=sys.stderr)
         return 2
 
     if not had_ignore:
