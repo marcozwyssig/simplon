@@ -56,12 +56,6 @@ simplon typeOf Product {
         text = "Acceptance scenarios"
       }
     }
-    run site typeOf Task {
-      command = build_site
-      input pages typeOf Binding {
-        artifact = command-reference, acceptance-page
-      }
-    }
     // The kernel's own container image (si#200). simplon has carried `build:image` and `release:image`
     // in the catalogue since #31 and had never placed either for itself - the same gap si#8 found in
     // the type gate and si#89 in the notes guard, and the same repair: a step never run in its own
@@ -104,6 +98,34 @@ simplon typeOf Product {
         }
       }
     }
+    // The one-line installer (si#1458): install.sh and install.ps1 with the version and the checksum of the wheel in `dist`
+    // and the digest of the image in `kernel-oci`, written beside the site's static files. In the release those are what PyPI and
+    // ghcr.io get: the derived `docs` job takes both over from `artifacts`, and waits for no push of the image.
+    run installer typeOf Task {
+      command = simplon.installer
+      input wheel typeOf Binding {
+        artifact = dist
+      }
+      input image typeOf Binding {
+        artifact = kernel-oci
+      }
+      output shell typeOf Binding {
+        artifact = install-sh
+      }
+      output powershell typeOf Binding {
+        artifact = install-ps1
+      }
+    }
+    // The packages simplon needs to run, out of the orchestrator's lock; the wheel carries it and the installer goes by it.
+    run install-lock typeOf Task {
+      command = simplon.install-lock
+    }
+    run site typeOf Task {
+      command = build_site
+      input pages typeOf Binding {
+        artifact = command-reference, acceptance-page, install-sh, install-ps1
+      }
+    }
     // The documentation website, as ONE command, and an impl-less AGGREGATE rather than a leaf (#2, task
     // 3). `reference` writes src/site/content/with-what/commands.md by reading the assembled CLI; `site`
     // runs Hugo over src/site/ and publishes into build/site/ (si#314: `<output>/site`). The first WRITES a page the second READS, so
@@ -126,8 +148,10 @@ simplon typeOf Product {
     // own verdict is still worth seeing - the site simply renders without that one page - and the
     // aggregate takes the worst rc either way, so nothing is hidden by letting the second step run.
     plan docs typeOf AggregateTask {
-      help = "Write the command reference, then build the site from it"
-      depends_on = reference, acceptance, site
+      help = """Write the command reference and the installer, then build the site from them
+
+The installer names the wheel in dist/, so in a checkout `build wheel` comes first."""
+      depends_on = reference, acceptance, build.installer, site
     }
     // The Homebrew formula (si#537), rendered by the kernel from the wheel in `dist` (si#536). Its URL and
     // sha256 are not here: `source` says where they come from, PyPI on a real run and the local wheel on a
@@ -517,6 +541,21 @@ The model is src/firn/architecture. Its image is private: without access to it t
     // on the push, not on release day; on the tag it runs in the `artifacts` job with the wheel it tests.
     // `python: ["3.14"]` (si#1119): the wheel also installs on the interpreter the Homebrew formula uses, in a job of
     // its own, so `dist` crosses from the job `ci` to that one: the hand-off of a derived workflow, on every push.
+    // The one-line installer on the machine this runs on (si#1458), from the wheel in `dist`: the line of the website, and then
+    // the new product's launcher. The containers of test_installer_e2e.py hold everything else about it.
+    run installer typeOf Task {
+      command = installer-check
+      level = "system"
+      type = "portability"
+      input wheel typeOf Binding {
+        artifact = dist
+      }
+      // A person has one of these three machines, and a container shows only the first.
+      ci typeOf CiVariant {
+        platforms = "linux-x64", "macos-arm64", "windows-x64"
+        timeout_minutes = 20
+      }
+    }
     run wheel typeOf Task {
       command = test_wheel
       level = "system"
@@ -889,6 +928,12 @@ Run it logged in to gh as the owner of the repositories. The table is written to
   artifacts acceptance-page typeOf File {
     path = "src/site/content/with-what/acceptance.md"
   }
+  artifacts install-sh typeOf File {
+    path = "src/site/static/install.sh"
+  }
+  artifacts install-ps1 typeOf File {
+    path = "src/site/static/install.ps1"
+  }
   artifacts dist typeOf Directory {
     path = "dist"
   }
@@ -928,6 +973,10 @@ Run it logged in to gh as the owner of the repositories. The table is written to
     entry python-lock typeOf GeneratedEntry {
       path = "src/python/orchestrator/requirements.lock"
       by = "support launchers"
+    }
+    entry install-lock typeOf GeneratedEntry {
+      path = "src/python/simplon/install.lock"
+      by = "build install-lock"
     }
     entry ci-workflow typeOf GeneratedEntry {
       path = ".github/workflows/ci.yml"
@@ -1174,6 +1223,41 @@ Run it logged in to gh as the owner of the repositories. The table is written to
       accepts = Directory
     }
     help = "Build the wheel"
+    unattended = true
+  }
+  commands installer typeOf ProductCommand {
+    body = "orchestrator.installer:build"
+    input wheel typeOf Port {
+      accepts = Directory
+      param = "wheel"
+    }
+    input image typeOf Port {
+      accepts = Directory
+      param = "image"
+    }
+    output shell typeOf Port {
+      accepts = File
+      param = "shell"
+    }
+    output powershell typeOf Port {
+      accepts = File
+      param = "powershell"
+    }
+    help = "Write the website's one-line installer for the wheel in dist/"
+    unattended = true
+  }
+  commands installer-check typeOf ProductCommand {
+    body = "orchestrator.installer:check"
+    input wheel typeOf Port {
+      accepts = Directory
+      param = "wheel"
+    }
+    help = "Install simplon with the website's one line on this machine, from the wheel in dist/, and run the new product's launcher"
+    unattended = true
+  }
+  commands install-lock typeOf ProductCommand {
+    body = "orchestrator.installer:build_lock"
+    help = "Write the packages simplon needs to run, with their checksums, into the package"
     unattended = true
   }
   // This body is the pytest run and nothing else. Its task was `all` until si#156, then `suite`, and is `simplon`, what it

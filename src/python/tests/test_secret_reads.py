@@ -646,6 +646,8 @@ UNREDACTED: dict[tuple[str, str], str] = {
     ("simplon.adapters.modelstart", "hand_over"):
         "the manifest of this run, which its children compare with a sha256: the committed model as firn renders it "
         "(si#1333)",
+    ("simplon.adapters.modelstart", "for_another_job"):
+        "that same manifest for another job of the run, with a commit and digests (si#1458)",
     ("simplon.tasks.workflowscensus", "_from_model"):
         "another product's committed model as GitHub serves it, in a temporary directory firn reads and the call "
         "removes (si#1346)",

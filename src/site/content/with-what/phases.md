@@ -836,7 +836,8 @@ E537 and the lines are moved by hand.
 `support:model-show` (`support model show`, si#1333) prints the manifest a start works with as YAML on stdout: the
 file, or what firn makes of the product's model
 ([The manifest as a firn model](../../how/manifest/#the-manifest-as-a-firn-model)). Two commits compare by
-redirecting it.
+redirecting it. With `--hand-on` it writes it to `build/firn/handed/manifest.json` instead, with the commit and the digests
+of what it was made from: the workflows the kernel writes call it so for their macOS and Windows jobs (si#1458).
 
 `support:model-migrate` (`support model migrate`, si#1219) replaces `<product>.yaml` with the firn model the product
 writes from then on, `src/firn/delivery/<product>.firn`

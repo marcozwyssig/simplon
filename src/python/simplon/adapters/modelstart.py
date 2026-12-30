@@ -19,6 +19,11 @@ WHAT FIRN SAYS ABOUT A MODEL IT ACCEPTS, a warning above all, goes to stderr and
 Everything but firn's own tally is shown, not only what looks like a warning, so another firn's wording cannot hide
 one. `SAID_ENV` tells the children what was shown, so a child that runs firn again repeats nothing.
 
+A JOB ON GITHUB'S macOS OR WINDOWS CANNOT RUN THE IMAGE (si#456, si#1458), so another job of its run hands the manifest on:
+`for_another_job` writes it, with the commit and the digests of what it was made from, and the generated workflow gives
+the job `RESULT_ENV` with that file's place and sha256 (`from_job`). Each start there compares all of them with its own
+checkout and its own kernel (`_from_a_job`). Whatever differs or is missing is refused, and firn is never started instead.
+
 A TEST SUITE hands a ready result over with `hand_over`, by the same variable and checksum, and starts no firn.
 """
 from __future__ import annotations
@@ -54,6 +59,12 @@ FIRN_IMAGE = pins.image("firn")
 
 #: What a parent hands its children: JSON with `product`, `root` (the host's side), `path` below it, `sha256`.
 RESULT_ENV = "DELIVERY_MODEL_RESULT"
+
+#: Where the manifest of another job of the run lies (`for_another_job`). Below `build/` whatever the product's `output:`
+#: is, because that is read from the manifest, and in a folder that ignores itself in git: a tree with a new file in it
+#: would stamp a build as changed.
+HANDED_DIR = "build/firn/handed"
+HANDED_FILE = f"{HANDED_DIR}/manifest.json"
 
 #: The digest of what this process tree has shown of firn's words about an accepted model.
 SAID_ENV = "DELIVERY_MODEL_SAID"
@@ -151,6 +162,74 @@ def hand_over(product: str, root: Path, manifest: str) -> None:
     _texts[(product, str(root))] = manifest
 
 
+def _digest(files: Mapping[str, bytes]) -> str:
+    """One sha256 over `files` and their paths. A Windows checkout has CRLF where the others have LF, and firn reads the
+    same model from both."""
+    whole = hashlib.sha256()
+    for path, data in sorted(files.items()):
+        for part in (path.encode("utf-8"), data.replace(b"\r\n", b"\n")):
+            whole.update(hashlib.sha256(part).digest())
+    return whole.hexdigest()
+
+
+def _made_from(product: str, root: Path) -> dict[str, str]:
+    """What the manifest of the checkout at `root` depends on: its commit, the model, this kernel's own files, firn.
+    git is asked here and not through `tasks.gitops.git`, which sits above the adapters (`test_gitops` names this call)."""
+    commit = run(["git", "-c", "safe.directory=*", "-C", str(root), "rev-parse", "HEAD"], timeout=limits.FIRN_START,
+                 terminal=False)
+    if not commit.ok:
+        _refuse(f"which commit {root} is at is not known, and the manifest of {product} goes from one job to another "
+                f"with its commit. git says: {(commit.err or '').strip()}")
+    try:
+        return {"commit": commit.out.strip(), "model": _digest(modelfiles.model_files(root)),
+                "kernel": _digest(modelfiles.kernel_files().files), "firn": image(root)}
+    except OSError as failed:
+        _refuse(f"cannot read the model of {product}: {failed}")
+    except context.ManifestUnreadable:
+        raise
+    except RuntimeError as missing:
+        _refuse(str(missing))
+
+
+def for_another_job(product: str, root: Path) -> Path:
+    """Write the manifest of `product` for a job of the same run whose machine cannot run firn."""
+    path = root / HANDED_FILE
+    body = {"product": product, **_made_from(product, root), "manifest": text(product, root)}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    (path.parent / ".gitignore").write_text("*\n", encoding="utf-8", newline="\n")
+    path.write_text(json.dumps(body), encoding="utf-8", newline="\n")
+    return path
+
+
+def from_job(product: str, job: str, sha256: str) -> str:
+    """The `RESULT_ENV` of a job that takes the manifest from `job`; `sha256` is what `job` says of `HANDED_FILE`."""
+    return json.dumps({"product": product, "job": job, "path": HANDED_FILE, "sha256": sha256})
+
+
+def _from_a_job(product: str, root: Path, job: str, path: str, expected: str) -> str:
+    """The manifest the job `job` of this run handed on, once it is the one of this checkout and this kernel."""
+    way = f"This job takes it from the job '{job}' of its run: run that one again, and this one after it"
+    try:
+        data = (root / path).read_bytes()
+    except FileNotFoundError:
+        _refuse(f"the manifest of {product} is not at {root / path}. {way}")
+    except OSError as failed:
+        _refuse(f"cannot read the manifest of {product}: {failed}. {way}")
+    got = hashlib.sha256(data).hexdigest()
+    if got != expected:
+        _refuse(f"{root / path} is not the manifest the job '{job}' made: its sha256 is {got}, and that job says "
+                f"{expected or 'none'}. {way}")
+    said = json.loads(data)
+    here = {"product": product, **_made_from(product, root)}
+    called = {"product": "product", "commit": "commit", "model": "model (a digest of its files)",
+              "kernel": "simplon (a digest of its metamodel)", "firn": "firn"}
+    for key, mine in here.items():
+        if said.get(key) != mine:
+            _refuse(f"the manifest of {product} from the job '{job}' was made from another {called[key]}: "
+                    f"{said.get(key)}, and here it is {mine}. {way}")
+    return str(said["manifest"])
+
+
 def _host_side(root: Path) -> str:
     """`root` as the host names it, so a parent on the venv route and a child in the kernel's container agree."""
     host, mount = hostpath.declared_mount()
@@ -169,9 +248,12 @@ def _handed(product: str, root: Path) -> str | None:
         return None
     try:
         said = json.loads(raw)
-        named, where, path, expected = (str(said[key]) for key in ("product", "root", "path", "sha256"))
+        origin = "job" if "job" in said else "root"
+        named, where, path, expected = (str(said[key]) for key in ("product", origin, "path", "sha256"))
     except (ValueError, KeyError, TypeError):
         _refuse(f"{RESULT_ENV} is set and is not what a kernel hands its children; unset it")
+    if origin == "job":
+        return _from_a_job(product, root, where, path, expected) if named == product else None
     if (named, where) != (product, _host_side(root)):
         return None
     try:

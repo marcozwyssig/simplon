@@ -168,10 +168,20 @@ with `latest`, is refused.
 | the model is wrong | firn's own message follows, with the file and the line in the checkout |
 | firn gave no answer in time | the container was stopped; start again |
 | the file is not the manifest this run began with | start the command again |
+| the manifest another job made is missing, or was made from another commit, model, simplon or firn | run the job it names again, and this one after it |
 | firn accepts the model and says something, a warning above all | nothing has to be done for this run: the text is on stderr, once per run, and no exit code changes (si#1346) |
 
 A start that fails is an error, and no earlier result is used in its place. A model changed while a run is going on
 does not change that run: it keeps the manifest it began with.
+
+**On GitHub's macOS and Windows** (si#1458) the firn image cannot run. In the workflows the kernel writes, a Linux job of
+the same run, `delivery-model`, makes the manifest and hands it on, and each job with such a machine takes it before its
+first command: a `ci: platforms:` cell, an aggregate on `github-macos-arm64` or `github-windows-x64`, in a file of its own or
+in release.yml, a release per platform, and a job of your own under `workflows:`. The file carries the commit and the digests of
+the model and of simplon's metamodel, and the firn version. Every start in that job compares its checksum with the one the Linux job
+gave, and each of the others with its own checkout. One that differs or is missing is an error, and firn is not started
+instead. You write nothing for it. A job of yours that says `checkout: false` cannot take it and is refused when the workflows
+are written. A product on YAML gets no such job.
 
 **The model is a firn project of its own** (si#1365), so it can use another firn version than the product's other
 models. `firn.toml` beside it is for firn's editor, and for `firn fmt` or `firn validate` by hand; no start reads it,

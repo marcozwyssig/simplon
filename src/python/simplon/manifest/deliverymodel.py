@@ -29,7 +29,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
@@ -521,8 +521,9 @@ class Comment(NamedTuple):
 
 def yaml_comments(text: str) -> list[Comment]:
     """Every comment of the YAML text. A `#` inside a scalar is none, and the scanner says where the scalars are."""
-    inside = [(token.start_mark.index, token.end_mark.index) for token in yaml.scan(text, Loader=yaml.SafeLoader)
-              if isinstance(token, yaml.ScalarToken)]
+    marks: list[tuple[Any, Any]] = [(token.start_mark, token.end_mark) for token in yaml.scan(text, Loader=yaml.SafeLoader)
+                                    if isinstance(token, yaml.ScalarToken)]     # a scanned one has both, whatever its type says
+    inside = [(start.index, end.index) for start, end in marks]
     found: list[Comment] = []
     at = 0
     for number, line in enumerate(text.split("\n")):

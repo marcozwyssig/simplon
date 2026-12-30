@@ -3168,6 +3168,7 @@ jobs:
     needs:
       - release
       - pypi
+      - artifacts
     if: needs.release.outputs.newest == 'true'
     outputs:
       newest: ${{ steps.newest.outputs.newest }}
@@ -3450,6 +3451,144 @@ jobs:
           done
           echo "the login is gone with $config: no later step of this job holds the run's token"
           exit "$refused"
+      # si#344 C.4: 'dist' is produced in one job of this workflow and consumed in another, and every
+      # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
+      #
+      # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
+      # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
+      # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
+      #
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: ${{ runner.temp }}/simplon-received-dist
+      # si#1311: what crosses is a file another job wrote, after that job ran a build. So it is downloaded into a
+      # directory of its own, and only the one archive expected there is taken from it. The archive is unpacked in an empty directory, and only the declared path goes on into this checkout;
+      # whatever else it holds stays behind. The step is red when the download holds anything but that archive, when a part
+      # of the declared path is a link, when the path holds anything but files, directories and links, or when a link
+      # in it leads out of it. This says nothing about what the files contain: that is the consuming step's to check,
+      # against the test record it reads.
+      - name: Take dist into the checkout
+        shell: bash
+        env:
+          HANDOFF_FROM: simplon-received-dist
+          HANDOFF_ARCHIVE: simplon-handoff-dist.tar
+          HANDOFF_PATH: dist
+        run: |
+          temp="$(cd -- "${RUNNER_TEMP:?}" && pwd -P)"
+          into="$(mktemp -d "$temp/simplon-unpack.XXXXXX")"
+          trap 'rm -rf -- "$into"' EXIT
+          refuse() {
+            # One line whatever a name in the archive holds: the runner reads a line that starts with :: as a command.
+            echo "::error::the hand-off $HANDOFF_ARCHIVE is not taken into this checkout: $(printf '%s' "$1" | tr '\n\r' '  ')"
+            exit 1
+          }
+          from="$temp/$HANDOFF_FROM"
+          if [ -L "$from" ] || [ -L "$from/$HANDOFF_ARCHIVE" ] || [ ! -f "$from/$HANDOFF_ARCHIVE" ]; then
+            refuse "the download holds no such file"
+          fi
+          if [ "$(find "$from" -mindepth 1 -print0 | tr -dc '\0' | wc -c)" -ne 1 ]; then
+            refuse "the download holds more than that one file"
+          fi
+          (cd -- "$into" && tar -xf -) < "$from/$HANDOFF_ARCHIVE" || refuse "tar could not unpack it, and says why above"
+          at="$into"
+          rest="$HANDOFF_PATH/"
+          while [ -n "$rest" ]; do
+            at="$at/${rest%%/*}"
+            rest="${rest#*/}"
+            if [ -L "$at" ]; then refuse "$HANDOFF_PATH leads through a link, ${at#"$into"/}"; fi
+            if [ ! -e "$at" ]; then refuse "it holds no $HANDOFF_PATH"; fi
+          done
+          other="$(find "$at" ! -type f ! -type d ! -type l -print)"
+          if [ -n "$other" ]; then refuse "it holds something that is no file, directory or link: ${other#"$into"/}"; fi
+          if [ -d "$at" ]; then
+            while IFS= read -r -d '' link; do
+              to="$(readlink "$link")"
+              # A directory is entered; anything else is judged by the directory it would lie in, so a link to nothing is too.
+              if [ ! -d "$link" ]; then to="$(dirname -- "$to")"; fi
+              case "$to" in
+                /*) real="" ;;
+                *) real="$(cd -P -- "$(dirname -- "$link")/$to" 2>/dev/null && pwd -P)" || real="" ;;
+              esac
+              case "$real/" in
+                "$at"/*) ;;
+                *) refuse "the link ${link#"$into"/} leads out of $HANDOFF_PATH, or nowhere" ;;
+              esac
+            done < <(find "$at" -type l -print0)
+          fi
+          # A file runs as whoever starts it, never as its owner.
+          find "$at" ! -type l \( -perm -4000 -o -perm -2000 \) -exec chmod u-s,g-s {} +
+          tar -cf - -C "$into" "./$HANDOFF_PATH" | tar -xf -
+          echo "unpacked $HANDOFF_PATH"
+      # si#344 C.4: 'kernel-oci' is produced in one job of this workflow and consumed in another, and every
+      # job starts on a fresh machine. So the kernel writes its hand-off: an archive after the producing step, uploaded
+      # and downloaded under the artifact's name, taken into the checkout before the consuming step. The consuming job `needs:` this one.
+      #
+      # An archive and not the bare path: upload-artifact drops file permissions (its README says so and recommends
+      # tar), and where it roots one path depends on whether the path is a file or a directory. The archive keeps the
+      # path relative to the checkout and the mode bits, so the next job finds exactly what this one wrote.
+      #
+      # The archive is kept for its upload's `retention-days` (si#944), so a red job rerun alone still finds it; `overwrite`
+      # lets a re-run upload it again (one producer is guaranteed, so nothing else writes that name).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kernel-oci
+          path: ${{ runner.temp }}/simplon-received-kernel-oci
+      - name: Take kernel-oci into the checkout
+        shell: bash
+        env:
+          HANDOFF_FROM: simplon-received-kernel-oci
+          HANDOFF_ARCHIVE: simplon-handoff-kernel-oci.tar
+          HANDOFF_PATH: build/image
+        run: |
+          temp="$(cd -- "${RUNNER_TEMP:?}" && pwd -P)"
+          into="$(mktemp -d "$temp/simplon-unpack.XXXXXX")"
+          trap 'rm -rf -- "$into"' EXIT
+          refuse() {
+            # One line whatever a name in the archive holds: the runner reads a line that starts with :: as a command.
+            echo "::error::the hand-off $HANDOFF_ARCHIVE is not taken into this checkout: $(printf '%s' "$1" | tr '\n\r' '  ')"
+            exit 1
+          }
+          from="$temp/$HANDOFF_FROM"
+          if [ -L "$from" ] || [ -L "$from/$HANDOFF_ARCHIVE" ] || [ ! -f "$from/$HANDOFF_ARCHIVE" ]; then
+            refuse "the download holds no such file"
+          fi
+          if [ "$(find "$from" -mindepth 1 -print0 | tr -dc '\0' | wc -c)" -ne 1 ]; then
+            refuse "the download holds more than that one file"
+          fi
+          (cd -- "$into" && tar -xf -) < "$from/$HANDOFF_ARCHIVE" || refuse "tar could not unpack it, and says why above"
+          at="$into"
+          rest="$HANDOFF_PATH/"
+          while [ -n "$rest" ]; do
+            at="$at/${rest%%/*}"
+            rest="${rest#*/}"
+            if [ -L "$at" ]; then refuse "$HANDOFF_PATH leads through a link, ${at#"$into"/}"; fi
+            if [ ! -e "$at" ]; then refuse "it holds no $HANDOFF_PATH"; fi
+          done
+          other="$(find "$at" ! -type f ! -type d ! -type l -print)"
+          if [ -n "$other" ]; then refuse "it holds something that is no file, directory or link: ${other#"$into"/}"; fi
+          if [ -d "$at" ]; then
+            while IFS= read -r -d '' link; do
+              to="$(readlink "$link")"
+              # A directory is entered; anything else is judged by the directory it would lie in, so a link to nothing is too.
+              if [ ! -d "$link" ]; then to="$(dirname -- "$to")"; fi
+              case "$to" in
+                /*) real="" ;;
+                *) real="$(cd -P -- "$(dirname -- "$link")/$to" 2>/dev/null && pwd -P)" || real="" ;;
+              esac
+              case "$real/" in
+                "$at"/*) ;;
+                *) refuse "the link ${link#"$into"/} leads out of $HANDOFF_PATH, or nowhere" ;;
+              esac
+            done < <(find "$at" -type l -print0)
+          fi
+          # A file runs as whoever starts it, never as its owner.
+          find "$at" ! -type l \( -perm -4000 -o -perm -2000 \) -exec chmod u-s,g-s {} +
+          tar -cf - -C "$into" "./$HANDOFF_PATH" | tar -xf -
+          echo "unpacked $HANDOFF_PATH"
       # si#491 decision 5, on a REHEARSAL only: the release job's own cut. A dry run pushes no
       # tag, and without it the site would be built for a version the checkout does not carry.
       - name: Cut the tag in this checkout

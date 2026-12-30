@@ -23,10 +23,22 @@ def current() -> tuple[str, str]:
     return name, manifestmodel.export(mf, document, name, manifestmodel.KERNEL_SECTIONS)
 
 
-def show() -> int:
+def show(hand_on: bool = False) -> int:
     """`support model show` (si#1333): the manifest as YAML on stdout and nothing else, so two commits can be
-    compared by redirecting it. A product on YAML gets its file, one on a firn model what firn makes of it."""
-    text = context.current().manifest_text()
+    compared by redirecting it. A product on YAML gets its file, one on a firn model what firn makes of it.
+
+    `hand_on` (si#1458): written to `modelstart.HANDED_FILE` instead, for the jobs of a workflow run whose machine cannot
+    run firn. The generated workflows call it so."""
+    ctx = context.current()
+    if hand_on:
+        from simplon.adapters import modelstart  # a product on YAML has no use for it
+
+        if not ctx.from_model():
+            log.error(f"{ctx.name} has a YAML manifest, which every machine reads: there is nothing to hand on")
+            return 1
+        log.ok(f"wrote {modelstart.for_another_job(ctx.name, ctx.root).relative_to(ctx.root).as_posix()}")
+        return 0
+    text = ctx.manifest_text()
     sys.stdout.write(text if text.endswith("\n") else f"{text}\n")
     return 0
 

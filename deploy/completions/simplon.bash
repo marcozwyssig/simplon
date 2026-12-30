@@ -21,8 +21,8 @@ _simplon_nodes() {
     _simplon_reply=()
     case "$1" in
         '') _simplon_reply=('build' 'test' 'release' 'support') ;;
-        'build') _simplon_reply=('wheel' 'reference' 'acceptance' 'site' 'image' 'docs' 'homebrew-formula' 'model' 'architecture' 'architecture-decorate' 'm2-library' 'maven-pack') ;;
-        'test') _simplon_reply=('simplon' 'typecheck-python' 'release-notes' 'report' 'model-output' 'architecture' 'generated' 'simplon-acceptance' 'image' 'wheel' 'maven-m2' 'homebrew-formula' 'all' 'model' 'manifest-model') ;;
+        'build') _simplon_reply=('wheel' 'reference' 'acceptance' 'image' 'installer' 'install-lock' 'site' 'docs' 'homebrew-formula' 'model' 'architecture' 'architecture-decorate' 'm2-library' 'maven-pack') ;;
+        'test') _simplon_reply=('simplon' 'typecheck-python' 'release-notes' 'report' 'model-output' 'architecture' 'generated' 'simplon-acceptance' 'image' 'installer' 'wheel' 'maven-m2' 'homebrew-formula' 'all' 'model' 'manifest-model') ;;
         'release') _simplon_reply=('check' 'notes' 'tag' 'maven' 'pypi' 'push-image' 'pin-pr' 'homebrew-tap' 'all') ;;
         'support') _simplon_reply=('claude' 'firn' 'github' 'runner' 'git' 'tasks' 'manifest' 'model' 'install' 'sources' 'layout' 'toolchain' 'completion' 'launchers' 'doctor' 'workflows-census' 'pins') ;;
         'support.claude') _simplon_reply=('plugins' 'md') ;;

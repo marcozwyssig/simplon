@@ -24,6 +24,10 @@ class PyPIError(RuntimeError):
     pass
 
 
+class NotListed(PyPIError):
+    """The index answered, and it has no such version."""
+
+
 class File(NamedTuple):
     filename: str
     url: str
@@ -43,7 +47,7 @@ def files(name: str, version: str, *, index: str = "https://pypi.org", timeout: 
         body = patience.ask_urllib(url, question)
     except urllib.error.HTTPError as e:
         if e.code == 404:
-            raise PyPIError(f"{name} {version} is not listed on {index} (GET {url} answered 404). PyPI can lag "
+            raise NotListed(f"{name} {version} is not listed on {index} (GET {url} answered 404). PyPI can lag "
                             "a minute behind an upload; if the release was just published, rerun is safe.") from e
         raise PyPIError(f"GET {url} answered {e.code} {e.reason}{patience.tried}; nothing was read. Rerun once PyPI is back.") from e
     except (TimeoutError, socket.timeout) as e:

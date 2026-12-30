@@ -209,6 +209,15 @@ Simplon typeOf NamedSoftwareArc42Document {
     pipes $xfbc8cd4a5f1a4fc2997eb0feabc83bc4 typeOf ArtifactPipe {
       artifact = product.simplon.simplon.kernel-release
     }
+    pipes $xe860806e38514389b4f92279c64deb13 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.install-sh
+    }
+    pipes $x2c5efe3e774c462caf2db901847406d7 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.install-ps1
+    }
+    filters $x5b6d1541fe58433a9ab3535927368e2b typeOf TaskFilter {
+      task = product.simplon.simplon.build.installer
+    }
     filters $x8c6d96601fa340fdac5e0b394404bcad typeOf TaskFilter {
       task = product.simplon.simplon.build.site
     }
@@ -235,6 +244,9 @@ Simplon typeOf NamedSoftwareArc42Document {
     }
     filters $x87c65c2c4cad4a2b83e989b7481e284d typeOf TaskFilter {
       task = product.simplon.simplon.test.image
+    }
+    filters $x5cb6d4e88aee45a884b40557879c4e43 typeOf TaskFilter {
+      task = product.simplon.simplon.test.installer
     }
     filters $xcd4bd687e1504fce9cd66d33493410e5 typeOf TaskFilter {
       task = product.simplon.simplon.test.wheel
@@ -338,6 +350,12 @@ Simplon typeOf NamedSoftwareArc42Document {
         type = type.portability
         task = product.simplon.simplon.test.wheel
       }
+      tests Installer typeOf TaskTest {
+        descriptions = "The one line of the website sets up a product, and that product's launcher runs."
+        level = level.system
+        type = type.portability
+        task = product.simplon.simplon.test.installer
+      }
       tests Image typeOf TaskTest {
         descriptions = "The kernel image, started once."
         level = level.system
@@ -377,11 +395,11 @@ Simplon typeOf NamedSoftwareArc42Document {
         }
         criteria $x5be27d903f6a4188a9c4e10b76fd83c2 typeOf QualityGateCriterion {
           text = "What is shipped installs and starts."
-          tests = Wheel, Image
+          tests = Wheel, Installer, Image
         }
         criteria $xc81e5f0294b74a6db3270d9ae4861f57 typeOf TaskCriterion {
           text = "What is shipped can be built."
-          succeeds = product.simplon.simplon.build.wheel, product.simplon.simplon.build.image, product.simplon.simplon.build.m2-library, product.simplon.simplon.build.reference, product.simplon.simplon.build.acceptance, product.simplon.simplon.build.site
+          succeeds = product.simplon.simplon.build.wheel, product.simplon.simplon.build.image, product.simplon.simplon.build.m2-library, product.simplon.simplon.build.reference, product.simplon.simplon.build.acceptance, product.simplon.simplon.build.installer, product.simplon.simplon.build.site
         }
       }
       qualityGates ReleaseIsPublished typeOf QualityGate {

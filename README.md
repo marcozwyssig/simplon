@@ -29,8 +29,25 @@ command does not need it.
 
 ## Starting a product
 
-The very first launcher has a chicken-and-egg: a fresh product has no venv,
-so it has no Simplon to write its launcher with. Break it once by hand:
+In the git repository of the product, on Linux and macOS:
+
+    curl -fsSL https://marcozwyssig.github.io/simplon/install.sh | sh
+
+and in PowerShell on Windows:
+
+    irm https://marcozwyssig.github.io/simplon/install.ps1 | iex
+
+It needs git, and Python 3.11 or newer or docker, asks nothing, and changes
+nothing outside the repository, except that without Python simplon's image
+stays in docker. To read the script first, load it with
+`curl -fsSL https://marcozwyssig.github.io/simplon/install.sh -o install.sh`,
+read it, and run `sh install.sh`. [Getting
+started](https://marcozwyssig.github.io/simplon/how/getting-started/) has the
+rest: options, PowerShell, and what the script holds itself to.
+
+The line is there because the very first launcher has a chicken-and-egg: a
+fresh product has no venv, so it has no Simplon to write its launcher with. By
+hand, that is:
 
     pipx run simplon init myctl --dir .
 
@@ -70,7 +87,8 @@ path derived from it -- so nothing needs a hand-edit afterwards. Pass the same
 flag on a later refresh: `--force` overwrites the launchers, so an edit made by
 hand does not survive one.
 
-It writes ten files:
+It writes ten files, and with `--image-pin <image>` (the installer's docker way)
+`deploy/image/image.pin`, which names the kernel's image:
 
     myctl.sh                                               the entry point (bash)
     myctl.cmd                                              the same entry point for cmd.exe

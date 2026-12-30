@@ -16,6 +16,7 @@ import textwrap
 import pytest
 import yaml
 
+from simplon.adapters import modelstart
 from simplon.manifest import artifactsection, catalogue
 from simplon.manifest import load as manifest
 from simplon.tasks import cipipeline, workflowgen
@@ -67,12 +68,12 @@ def _text(cells: str = _CELLS, later: str = _LATER, tail: str = "") -> str:
     return _TEXT % {"cells": cells, "later": later} + textwrap.dedent(tail)
 
 
-def _files(text: str) -> dict[str, dict]:
+def _files(text: str, start_image: str | None = None) -> dict[str, dict]:
     loaded = manifest.load(text, catalogue=catalogue.load(), manifest_path="demo.yaml")
     data = yaml.safe_load(text)
     return {workflow.path: yaml.safe_load(workflowgen.render(workflow, manifest=loaded, product="demo", source="demo.yaml",
                                                              artifacts=artifactsection.declared(data)))
-            for workflow in cipipeline.workflows(loaded, data, product="demo")}
+            for workflow in cipipeline.workflows(loaded, data, product="demo", start_image=start_image)}
 
 
 def _release(text: str) -> dict:
@@ -110,6 +111,18 @@ def test_the_cells_run_the_members_in_order_on_the_rows_the_plan_chose():
     assert cells["runs-on"] == "${{ matrix.os }}"
     assert [run for run in _runs(cells) if run.startswith("${{ matrix.entry }}")] == [
         f"${{{{ matrix.entry }}}} {words}" for words in ("help", "build make", "test check", "release dist", "release asset")]
+
+
+def test_cells_whose_rows_the_plan_chooses_take_the_manifest_of_a_firn_model_too():
+    """si#1458: the rows are an expression, so what the matrix can hold is read from the entry's `platforms:`."""
+    # act
+    jobs = _files(_text(), "ghcr.io/o/firn:v1")[_RELEASE]["jobs"]
+    linux_only = _files(_text("platforms: [linux-x64, linux-arm64], timeout_minutes: 45"), "ghcr.io/o/firn:v1")[_RELEASE]["jobs"]
+
+    # assert
+    assert jobs["cells"]["needs"] == ["plan", "delivery-model"]
+    assert json.loads(jobs["cells"]["env"][modelstart.RESULT_ENV])["job"] == "delivery-model"
+    assert "delivery-model" not in linux_only
 
 
 def test_a_publishing_member_is_skipped_on_a_dry_run_and_nothing_else_is():

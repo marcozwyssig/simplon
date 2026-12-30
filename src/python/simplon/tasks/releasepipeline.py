@@ -3420,7 +3420,8 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         extras.update(strategy=cipipeline._matrix(job.matrix, product), defaults=cipipeline.CELL_DEFAULTS)
         return workflowgen.Job(
             name=job.key, runs_on=cipipeline.CELL_MACHINE, steps=tuple(steps), runner=runner, extras=extras,
-            entry=cipipeline.CELL_ENTRY, windows_cells=cipipeline.windows_among(job.matrix))
+            entry=cipipeline.CELL_ENTRY, windows_cells=cipipeline.windows_among(job.matrix),
+            cells=job.matrix.platform if job.matrix.rows_from else ())
     return workflowgen.on_host(workflowgen.Job(
         name=job.key, runs_on=labels[0] if len(labels) == 1 else labels, steps=tuple(steps),
         python="" if job.no_checkout else job.runner.python, runner=runner, note=said, checkout=not job.no_checkout,

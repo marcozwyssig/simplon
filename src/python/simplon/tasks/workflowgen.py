@@ -74,7 +74,7 @@ import yaml
 
 from simplon.manifest import artifactsection, context, launcherenv, results, runners, signatures, sources, treeform, yamlwords
 from simplon.model import work, workflowschema
-from simplon.adapters import disk, docker, estates, pins
+from simplon.adapters import disk, docker, estates, modelstart, pins
 from simplon.model.work import EnvValue, Task, param_value
 from simplon.manifest.load import Manifest
 from simplon.tasks import buildcopy, cachehandoff, handoff, takeover
@@ -685,6 +685,8 @@ class Job:
     calls: str = ""
     #: si#1250: a platform matrix job with a Windows cell, whose checkout is configured on that cell alone.
     windows_cells: bool = False
+    #: si#1458: the platform cells of a matrix job whose rows only the run knows, all it can have.
+    cells: tuple[str, ...] = ()
     #: si#1286: the platform cells of the matrix job this one needs whose files it takes (`handoff.Run.takes`).
     takes_cells: tuple[str, ...] = ()
     #: si#1321: one of the jobs that run a release's producers, each for its platforms (`handoff.Run.part`).
@@ -2289,6 +2291,16 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
     lines.append("jobs:")
     jobs = (*_rollout(workflow, environments), *workflow.jobs)
     expanded = {job.name: _expanded(job, manifest, f"workflow '{workflow.key}', job '{job.name}'") for job in jobs}
+    handed: dict[str, Handed] = {}
+    if workflow.start_image:
+        takers = [job for job in jobs if job.checkout and not job.calls and without_linux_containers(job)
+                  and _starts_the_launcher(job, expanded[job.name], [
+                      leaf for at, step in enumerate(expanded[job.name]) for _, leaf in _leaves(
+                          manifest, step, f"workflow '{workflow.key}', job '{job.name}', step {at + 1}")],
+                      manifest, product, workflow.sources)]
+        made, handed = _model_jobs(jobs, takers, workflow)
+        jobs = (*jobs, *made)
+        expanded |= {job.name: list(job.steps) for job in made}
     if workflow.release:
         # si#1286: a release per platform has no job `release`; its first job decides what runs, so it asks this too.
         checked = RELEASE_JOB if RELEASE_JOB in expanded else jobs[0].name
@@ -2315,6 +2327,7 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
     handoffs = handoff.plan(workflow.key, runs, artifacts or {})
     conditions = _crossing_conditions(runs, expanded)
     feeding = _feeding(jobs, expanded, handoffs, manifest, workflow)
+    feeding |= {source.job for source in handed.values()}
     makers = _makers(handoffs)
     cleanup = cachehandoff.cleanup_step(workflow.key)
     estate = _CiEstate(environments)
@@ -2326,7 +2339,7 @@ def render(workflow: Workflow, *, manifest: Manifest, product: str, source: str,
                              pull_request=pull_request_starts(workflow.on), toolchains=toolchained[job.name],
                              conditions=conditions, start_image=workflow.start_image,
                              rehearsing=rehearses(workflow.on), feeds=job.name in feeding, cached=workflow.cached,
-                             makers=makers)
+                             makers=makers, handed=handed.get(job.name))
     if workflow.cached and _saves(jobs, handoffs):
         lines += _render_job(_cleanup_job(jobs, workflow.key), expanded=(Step(verbatim=cleanup.body),),
                              crossing=handoff.Handoff((), {}, {}, {}), artifacts={}, manifest=manifest,
@@ -2758,10 +2771,7 @@ def _cleanup_job(jobs: Sequence[Job], workflow: str) -> Job:
     if cachehandoff.CLEANUP_JOB in {job.name for job in jobs}:
         raise ValueError(f"workflow '{workflow}' has a job '{cachehandoff.CLEANUP_JOB}', the name of the job "
                          f"`handoffs: cache` adds to remove the run's hand-offs from the Actions cache - rename yours")
-    plain = [job for job in jobs if not job.calls and "strategy" not in job.extras and host_cell(job.runner) is None
-             and not str(job.runs_on).startswith(("macos-", "windows-"))]
-    hosted = [job for job in plain if str(job.runs_on).startswith("ubuntu-")]
-    machine = (hosted or plain or [Job(name="", runs_on="ubuntu-latest", steps=())])[0].runs_on
+    machine = (_linux_job(jobs) or Job(name="", runs_on="ubuntu-latest", steps=())).runs_on
     return Job(name=cachehandoff.CLEANUP_JOB, runs_on=machine, steps=(), checkout=False, reap=False, prepared=True,
                note=cachehandoff.CLEANUP_NOTE,
                on_takeover=takeover.SKIPPED if any(job.on_takeover for job in jobs) else "",
@@ -2852,6 +2862,8 @@ def _starts_the_launcher(job: Job, steps: Sequence[Step], specs: Sequence[object
 
 def _machines(job: Job) -> tuple[str, ...]:
     """The runner labels of `job`; for a `runs-on:` read from its matrix, that axis's values."""
+    if job.cells:
+        return tuple(workflowschema.PLATFORMS[cell].label for cell in job.cells)
     named = job.runs_on.get("labels", ()) if isinstance(job.runs_on, Mapping) else job.runs_on
     labels = [named] if isinstance(named, str) else [str(label) for label in cast("Sequence[object]", named)]
     axis = re.search(r"\bmatrix\.([\w-]+)", " ".join(labels))
@@ -2866,17 +2878,112 @@ def _machines(job: Job) -> tuple[str, ...]:
           if isinstance(row, Mapping) and axis[1] in row)))
 
 
+#: How the labels of GitHub's machines begin that run no Linux container.
+WITHOUT_LINUX_CONTAINERS = ("macos-", "windows-")
+
+
+def without_linux_containers(job: Job) -> list[str]:
+    """The labels of `job`'s machines that run no Linux container, so no start there can read a firn model: GitHub's macOS
+    and Windows."""
+    return list(dict.fromkeys(label for label in _machines(job) if label.startswith(WITHOUT_LINUX_CONTAINERS)))
+
+
+#: si#1458: the job that hands the manifest on, and what it crosses as. The artifacts of a run are one set, also over the
+#: workflows it calls, so the workflow's key is in the name.
+MODEL_JOB = "delivery-model"
+MODEL_ARTIFACT = "simplon-delivery-model-{workflow}"
+MODEL_COMMAND = "support model show"
+MODEL_SUM = "handed"
+MODEL_SUM_NAME = "Say what the manifest's checksum is"
+MODEL_TIMEOUT_MINUTES = 20
+MODEL_JOB_NOTE = """si#1458: this product's manifest is a firn model, which a start reads by running the firn image. GitHub's macOS and
+Windows cannot run it, so this job does it once for {jobs} and hands the manifest on, with the
+commit and the digests of what it was made from. A job that takes it compares all of them with its own checkout and is red
+when one differs."""
+MODEL_ENV_NOTE = """si#1458: the manifest comes from the job `{job}`, so no start here runs firn. Each one checks it against this checkout."""
+MODEL_SUM_SCRIPT = """sum="$(sha256sum {file})"
+echo "sha256=${{sum%% *}}" >> "$GITHUB_OUTPUT"
+"""
+
+#: The jobs an expression of a job names.
+_NEEDS = re.compile(r"\bneeds\.([\w-]+)\.")
+
+
+class Handed(NamedTuple):
+    """si#1458: where a job takes the manifest from: the job, and what it crosses as."""
+
+    job: str
+    artifact: str
+
+
 def _refuse_a_machine_without_the_start(job: Job, where: str) -> None:
     """si#1334: a product with a firn model and a job that starts the launcher on GitHub's macOS or Windows, which
-    runs no Linux container, so no start there could read the model. A DIAGNOSIS until such a cell is handed the
-    manifest by a Linux job of its run (si#456, M2.4)."""
-    without = [label for label in _machines(job) if label.startswith(("macos-", "windows-"))]
-    if without:
+    runs no Linux container, so no start there could read the model. A DIAGNOSIS. si#1458: such a job is handed the
+    manifest by a Linux job of its run, in the checkout the kernel makes; what stays is a job that makes its own."""
+    if without := without_linux_containers(job):
         raise ValueError(
             f"{where}: this product has a firn model, which every start of the launcher reads by running the firn "
-            f"image, and {', '.join(dict.fromkeys(without))} cannot run a Linux container. A later kernel release "
-            f"hands such a cell the manifest (si#456, M2.4). Until then keep this product on its YAML manifest, or "
-            f"take the macOS and Windows cells out")
+            f"image, and {', '.join(without)} cannot run a Linux container. Such a job takes the manifest from a Linux "
+            f"job of its run, into the checkout the kernel makes, and this one says `checkout: false`. Leave that out, or "
+            f"take the macOS and Windows machines out")
+
+
+def _linux_job(jobs: Sequence[Job]) -> Job | None:
+    """A job of this workflow whose machine another job of the kernel's can run on: a GitHub-hosted Linux one where there
+    is one, so that the product's own is not kept for it; else the first of the product's."""
+    plain = [job for job in jobs if not job.calls and "strategy" not in job.extras and host_cell(job.runner) is None
+             and not str(job.runs_on).startswith(WITHOUT_LINUX_CONTAINERS)]
+    hosted = [job for job in plain if str(job.runs_on).startswith("ubuntu-")]
+    return next(iter(hosted or plain), None)
+
+
+def _model_jobs(jobs: Sequence[Job], takers: Sequence[Job], workflow: Workflow) -> tuple[list[Job], dict[str, Handed]]:
+    """si#1458: the jobs that hand the manifest on to `takers`, one per commit they check out, and each taker's source.
+
+    It waits for nothing but what names that commit, so a taker loses little time. Where all its takers run under one
+    condition it has the same one and runs only when they do."""
+    made: list[Job] = []
+    handed: dict[str, Handed] = {}
+    names = {job.name for job in jobs}
+    linux = _linux_job(jobs) or Job(name="", runs_on="ubuntu-latest", steps=())
+    for ref in dict.fromkeys(job.checkout_ref for job in takers):
+        group = [job for job in takers if job.checkout_ref == ref]
+        name = next(each for each in (MODEL_JOB, *(f"{MODEL_JOB}-{n}" for n in range(2, len(names) + 3)))
+                    if each not in names)
+        names.add(name)
+        source = Handed(name, name.replace(MODEL_JOB, MODEL_ARTIFACT.format(workflow=workflow.key), 1))
+        handed |= {job.name: source for job in group}
+        conditions = {str(job.extras.get("if") or "") for job in group}
+        condition = conditions.pop() if len(conditions) == 1 else ""
+        if "needs.*" in condition or not set(_NEEDS.findall(condition)) <= set(_declared_needs(group[0].extras)):
+            condition = ""
+        needs = dict.fromkeys(_NEEDS.findall(f"{ref} {condition}"))
+        extras: dict[str, object] = _with_runner_env(linux.runner, {}, name) if linux.runner is not None else {}
+        extras |= {**({"needs": next(iter(needs)) if len(needs) == 1 else list(needs)} if needs else {}),
+                   **({"if": condition} if condition else {}),
+                   "permissions": {"contents": "read"}, "timeout-minutes": MODEL_TIMEOUT_MINUTES,
+                   "outputs": {"sha256": f"${{{{ steps.{MODEL_SUM}.outputs.sha256 }}}}"}}
+        path = modelstart.HANDED_DIR
+        crossing = (_send_cached(source.artifact, path, "", (), workflow.key) if workflow.cached else
+                    list(_send(source.artifact, path, rehearsing=rehearses(workflow.on))))
+        if workflow.cached:
+            extras = cachehandoff.handed_over(extras, cachehandoff.outputs(source.artifact))
+        said = ", ".join(f"`{job.name}`" for job in group)
+        made.append(Job(
+            name=name, runs_on=linux.runs_on, runner=linux.runner, python=linux.python, checkout_ref=ref,
+            note=MODEL_JOB_NOTE.format(jobs=said), extras=extras,
+            on_takeover=takeover.SKIPPED if all(job.on_takeover == takeover.SKIPPED for job in group) else "",
+            steps=(Step(command=MODEL_COMMAND, params={"hand_on": "true"}),
+                   Step(verbatim={"name": MODEL_SUM_NAME, "id": MODEL_SUM, "shell": "bash",
+                                  "run": MODEL_SUM_SCRIPT.format(file=modelstart.HANDED_FILE)}), *crossing)))
+    return made, handed
+
+
+def _taking_the_model(source: Handed, *, cached: bool, first: bool) -> list[Step]:
+    """si#1458: the steps ahead of a job's first launcher start that put the manifest into its checkout."""
+    path = modelstart.HANDED_DIR
+    return (_receive_cached(source.artifact, path, "", (), source.job, first=first) if cached else
+            list(_receive(source.artifact, path, first=first)))
 
 
 def _with_the_start_image(steps: Sequence[Step], image: str, product: str) -> list[Step]:
@@ -2913,7 +3020,8 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
                 estate: "_CiEstate | None" = None, pull_request: bool = False,
                 toolchains: "Sequence[str]" = (),
                 conditions: "Mapping[str, str]", start_image: str = "", rehearsing: bool = False,
-                feeds: bool = False, cached: bool = False, makers: "Mapping[str, str] | None" = None) -> list[str]:
+                feeds: bool = False, cached: bool = False, makers: "Mapping[str, str] | None" = None,
+                handed: Handed | None = None) -> list[str]:
     where = f"workflow '{workflow}', job '{job.name}'"
     if job.calls:
         # si#1167: a job that runs another workflow file has no machine and no step of its own.
@@ -2925,13 +3033,14 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
               for each in _leaves(manifest, step, f"{where}, step {at + 1}")]
     publishing = _can_publish(job, workflow_extras, expanded, [leaf for _, leaf in leaves])
     # si#1334: only for a product with a firn model, and only for a job that starts its launcher.
-    starts = bool(start_image) and _starts_the_launcher(job, expanded, [leaf for _, leaf in leaves], manifest,
+    starts = bool(start_image) and handed is None and _starts_the_launcher(job, expanded, [leaf for _, leaf in leaves], manifest,
                                                           product, declared_sources)
     if starts:
         from simplon.tasks import cipipeline  # it builds on this module
         _refuse_a_machine_without_the_start(job, where)
         starts = cipipeline.on_registry_host(start_image)
-    extras = dict(_with_needs(_reading_packages(job, workflow_extras) if starts else job.extras, crossing.needs))
+    extras = dict(_with_needs(_reading_packages(job, workflow_extras) if starts else job.extras,
+                             (*crossing.needs, *((handed.job,) if handed else ()))))
     if job.on_takeover:
         extras = takeover.behind(extras, job.on_takeover)
     copies = publishing and job.reap  # a job that starts no container (si#874) builds nothing in one
@@ -2940,6 +3049,10 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
         # Whether or not a leaf is named here: a verbatim step may run the launcher too. The kernel's value last, so a
         # job's own `env:` naming it does not switch the copy off. A step's `env:` still could: GitHub reads it later.
         extras["env"] = {**cast("Mapping[str, object]", extras.get("env") or {}), buildcopy.ENV: buildcopy.ON}
+    if handed:
+        # The kernel's value last, as above: a job's own `env:` cannot put another manifest in its place.
+        extras["env"] = {**cast("Mapping[str, object]", extras.get("env") or {}), modelstart.RESULT_ENV:
+                         modelstart.from_job(product, handed.job, f"${{{{ needs.{handed.job}.outputs.sha256 }}}}")}
     steps: list[Step] = []
     pending: list[str] = []
     for at, step in enumerate(expanded):
@@ -2989,6 +3102,8 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
     for key, value in extras.items():
         if key == "env" and copies:
             lines += _comment(BUILD_COPY_NOTE.format(variable=buildcopy.ENV), "    ", manifest)
+        if key == "env" and handed:
+            lines += _comment(MODEL_ENV_NOTE.format(job=handed.job), "    ", manifest)
         lines += _key_and_value(key, value, "    ")
     lines.append("    steps:")
 
@@ -3085,6 +3200,9 @@ def _render_job(job: Job, *, expanded: Sequence[Step], crossing: "handoff.Handof
     # si#1334: before every start of the launcher, the three above included.
     if starts:
         steps = _with_the_start_image(steps, start_image, product)
+    if handed:
+        # si#1458: in the same place, and for the same reason.
+        steps[0:0] = _taking_the_model(handed, cached=cached, first=not any(UNPACK_NOTE == each.note for each in steps))
 
     for index, step in enumerate(steps):
         lines += _comment(step.note, "      ", manifest)

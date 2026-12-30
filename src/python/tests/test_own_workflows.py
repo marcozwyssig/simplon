@@ -25,8 +25,10 @@ generated file does what the hand-written file did, measured by assertions writt
 existed and by somebody who was not trying to make it pass.
 """
 
+import json
 import yaml
 
+from simplon.adapters import modelstart
 from simplon.manifest import artifactsection
 from simplon.tasks import cipipeline, workflowgen, workflows
 
@@ -190,7 +192,10 @@ def test_the_generated_workflow_runs_only_commands_the_manifest_declares():
                 if "run" in step and HANDOFF_PREFIX not in step["run"]
                 and step["run"] != workflowgen.UNPACK_SCRIPT + "\n"
                 and step.get("name") not in workflowgen.KERNEL_STEP_NAMES
-                and step.get("name") not in (cipipeline.REGISTRY_LOGIN_NAME, cipipeline.REGISTRY_PULL_NAME)]
+                and step.get("name") not in (cipipeline.REGISTRY_LOGIN_NAME, cipipeline.REGISTRY_PULL_NAME,
+                                             cipipeline.ARCH_CHECK_NAME, workflowgen.MODEL_SUM_NAME)]
+        # a platform cell's launcher is its row's (si#860)
+        runs = [run.replace(f"{cipipeline.CELL_ENTRY} ", f"exec ./{PRODUCT}.sh ", 1) for run in runs]
 
         # Assert
         assert runs, f"{name} runs no product command at all"
@@ -277,10 +282,10 @@ def test_the_derived_pipeline_over_this_manifest_is_the_unattended_build_and_tes
     derived = workflowgen.derive(_loaded(), ["build", "test"], where="measurement")
 
     assert [step.command for step in derived.steps] == [
-        "build wheel", "build reference", "build acceptance", "build site", "build image",
+        "build wheel", "build reference", "build acceptance", "build image", "build installer", "build install-lock", "build site",
         "build homebrew-formula", "build model", "build architecture", "build architecture-decorate", "build m2-library", "build maven-pack", "test simplon", "test typecheck-python",
         "test release-notes",
-        "test report", "test model-output", "test architecture", "test generated", "test image", "test wheel", "test maven-m2", "test homebrew-formula",
+        "test report", "test model-output", "test architecture", "test generated", "test image", "test installer", "test wheel", "test maven-m2", "test homebrew-formula",
         "test model", "test manifest-model"]
 
 
@@ -292,17 +297,19 @@ def test_ci_runs_every_unattended_leaf_but_the_stated_ones():
     with manifest order, and the job `ci` now runs every unattended leaf of `ci build` and `ci test`.
 
     The differences left are choices, and each is stated where it is made.
-    `build model` and `build architecture` stay out for the next test's reason (si#886), and both homebrew
+    `build model`, `build architecture` and `build install-lock` stay out for the next test's reason (si#886), and both homebrew
     leaves say `ci: { skip: }`, for the reason of test_ci_leaves_the_homebrew_leaves_out. So do the two that stage and
     check the metamodel for Maven (si#1272), which refuse without a release tag, and `build architecture-decorate`, which writes the model.
     """
     derived = [step.command for step in workflowgen.derive(_loaded(), ["build", "test"],
                                                            where="measurement").steps]
     # si#1368: `test report` runs in the last job, over the results of this one and of the suite's python cell.
-    ran = {step.command for job in _ci_workflow().jobs if job.name in (cipipeline.KEY, cipipeline.REPORT_JOB)
+    # si#1458: `test installer` runs on the three machines a person can have, one of them Linux, and not here.
+    ran = {step.command for job in _ci_workflow().jobs
+           if job.name in (cipipeline.KEY, cipipeline.REPORT_JOB, "test-installer-platforms")
            for step in job.steps if step.command.split(" ", 1)[0] in cipipeline.CI_PHASES}
 
-    assert ran == set(derived) - {"build model", "build architecture", "build architecture-decorate", "build homebrew-formula",
+    assert ran == set(derived) - {"build model", "build architecture", "build architecture-decorate", "build install-lock", "build homebrew-formula",
                                    "test homebrew-formula", "build maven-pack", "test maven-m2"}
 
 
@@ -461,7 +468,8 @@ def test_simplon_without_its_ci_entry_derives_every_leaf_report_last():
     ran = [words_of(step["run"]) for step in job["steps"] if step.get("run", "").startswith(launcher)]
     leaves = [words for words in ran if words.split(" ", 1)[0] in cipipeline.CI_PHASES]
     selection = cipipeline.select(manifest, artifacts=artifactsection.declared(data), data=data)
-    expected = [leaf.words for leaf in selection.leaves if not leaf.spec.after_all]
+    # si#1458: a leaf with `ci: platforms:` runs in its cells alone.
+    expected = [leaf.words for leaf in selection.leaves if not leaf.spec.after_all and not leaf.spec.ci.platforms]
     # The manifest's own order, walked here rather than read off `select`, so a sort that reshuffles what no
     # port forces turns this red too: no leaf of this manifest consumes from a later one, so the two agree.
     walked = [f"{group.replace('.', ' ')} {name}" for group, members in manifest.tasks.items()
@@ -527,7 +535,7 @@ def test_every_committed_job_has_the_firn_image_before_its_first_launcher_start(
     """si#1345: simplon's manifest is a firn model, so a job that starts the launcher before the image is there fails
     on a private package, and only a release would show it for release.yml."""
     # Arrange
-    rows = []
+    rows, takers = [], []
     for path in WORKFLOW_PATHS:
         for name, job in yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))["jobs"].items():
             steps = job["steps"]
@@ -536,6 +544,12 @@ def test_every_committed_job_has_the_firn_image_before_its_first_launcher_start(
                 for line in str(step.get("run", "")).splitlines())]
             asks = [at for at, step in enumerate(steps)
                     if ownmanifest.START_IMAGE in str((step.get("env") or {}).get("IMAGES", "")).split()]
+            if handed := (job.get("env") or {}).get(modelstart.RESULT_ENV):
+                # si#1458: a job with a macOS or Windows cell takes the manifest from this one, and starts no firn.
+                asks = [at for at, step in enumerate(steps)
+                        if str(step.get("name", "")).startswith("Take simplon-delivery-model-")]
+                starts = [at for at, step in enumerate(steps) if cipipeline.CELL_ENTRY in str(step.get("run", ""))]
+                takers.append((name, json.loads(handed)["job"]))
             rows.append((path, name, starts, asks))
 
     # Act
@@ -544,3 +558,26 @@ def test_every_committed_job_has_the_firn_image_before_its_first_launcher_start(
     # Assert: a population, and the one job that starts nothing
     assert late == []
     assert [name for _, name, starts, _ in rows if not starts] == ["pages"]
+    assert takers == [("test-installer-platforms", workflowgen.MODEL_JOB)]
+
+
+def test_the_report_of_a_check_in_names_each_machine_of_the_installer():
+    # act
+    plan = json.loads(_committed("ci.yml")["jobs"]["test-report"]["env"]["DELIVERY_TEST_PLAN"])
+    outputs = _committed("ci.yml")["jobs"]["test-installer-platforms"]["outputs"]
+
+    # assert: a job of a matrix has one result for all its cells, so each cell's results are asked for by its own attempt
+    cells = [unit for unit in plan if unit["levels"] == ["test-installer"]]
+    assert [unit["name"] for unit in cells] == [f"test-installer-platforms ({cell})" for cell in ("linux-x64", "macos-arm64", "windows-x64")]
+    assert [unit["output"] for unit in cells] == list(outputs)
+
+
+def test_no_job_of_a_workflow_waits_for_itself_over_the_others():
+    """The last job waits for every job that runs a test, some of those for the one that hands the manifest on (si#1458)."""
+    for name in ("ci.yml", "release.yml"):
+        needs = {job: {body["needs"]} if isinstance(body.get("needs"), str) else set(body.get("needs") or ())
+                 for job, body in _committed(name)["jobs"].items()}
+        assert "delivery-model" not in needs["test-report"]
+        while free := {job for job, of in needs.items() if not of}:
+            needs = {job: of - free for job, of in needs.items() if job not in free}
+        assert needs == {}, name

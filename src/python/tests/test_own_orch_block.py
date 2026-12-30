@@ -179,8 +179,8 @@ def test_the_kernels_block_is_what_its_scaffolder_would_have_written_there(tmp_p
     # act: every path the scaffolder places under the block, relative to the block
     block = tmp_path / OWN_ORCH_DIR
     # the kernel keeps a package of its own (it has bodies and gates there), which a scaffold does not write (si#671)
-    package = {rel for rel in (f"orchestrator/{p.name}" for p in
-                               (ROOT / OWN_ORCH_DIR / "orchestrator").glob("*.py"))}
+    package = {rel for rel in (p.relative_to(ROOT / OWN_ORCH_DIR).as_posix() for p in
+                               (ROOT / OWN_ORCH_DIR / "orchestrator").rglob("*"))}
     # the kernel's own tests stand beside it in src/python/tests, not in the block
     scaffolded = sorted(p.relative_to(block).as_posix() for p in block.rglob("*")
                         if p.is_file() and p.name != ".gitkeep")

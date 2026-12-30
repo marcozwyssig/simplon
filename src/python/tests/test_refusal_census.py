@@ -1858,7 +1858,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("workflowgen", "_check_path", "must end in .yml or .yaml"): DIAGNOSIS,
     ("workflowgen", "_reject_duplicate_paths", "one file has one owner"): DIAGNOSIS,
     # si#1334: the job would be red at its first start, since the machine runs no Linux container and the launcher
-    # reads the model with one. Goes when such a cell is handed the manifest (si#456, M2.4).
+    # reads the model with one. si#1458: left for a job that says `checkout: false`, since the manifest a Linux job of the
+    # run hands on goes into the checkout the kernel makes.
     ("workflowgen", "_refuse_a_machine_without_the_start", "cannot run a Linux container"): DIAGNOSIS,
     # si#292. `ref: '#v1'` has no reading: the `#` is the CLI's separator between repo and ref, so a
     # value carrying it would reach `marketplace add` as `o/r##v1`. Refused rather than stripped,

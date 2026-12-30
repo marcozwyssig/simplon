@@ -58,6 +58,18 @@ The names that changed, with no alias:
 
 What the migration does not do: it names comments and Python that still say an old name, and leaves them. It renames no task.
 
+**simplon installs with one line** (si#1458). In the git repository of a new product, `curl -fsSL https://marcozwyssig.github.io/simplon/install.sh | sh` on Linux and
+macOS, or `irm https://marcozwyssig.github.io/simplon/install.ps1 | iex` on Windows, sets the repository up as `simplon init` does and ends with the command to type next. It
+needs git, and Python 3.11 or newer or docker; it installs none of them, asks nothing and changes nothing outside the repository, except that without Python simplon's image
+stays in docker. With Python, simplon and every package it needs are held to a checksum; with docker, the image is held to its digest. It is tested with Python on Linux, macOS
+and Windows (PowerShell 5.1 and 7), and with docker on Linux. pipx and Homebrew work as before ([how](../../how/getting-started/#1-install)). New for this: `simplon init
+--image-pin <image>` writes `deploy/image/image.pin`, so a new product runs on a machine with docker and no Python, and `simplon init` writes a whole product or none. A
+product that exists has nothing to do.
+
+**A product with a firn model can use macOS and Windows machines in CI** (si#1458). A Linux job of the run, `delivery-model`, makes the manifest and hands it on; each job on
+GitHub's macOS or Windows checks that it belongs to its own checkout and starts without firn. Run `support github workflows` once; a product on YAML has nothing to do.
+`support model show --hand-on` is new for this.
+
 **What changes in the workflows.** All of it comes with `support github workflows`:
 
 - **`test report` is there without a line in the manifest**, in every product that has a test. In a workflow with one test job it is that job's last step. With several it is

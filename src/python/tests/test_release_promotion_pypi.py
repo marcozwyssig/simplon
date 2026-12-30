@@ -210,8 +210,8 @@ def test_simplons_docs_job_waits_for_pypi_and_for_no_other_promotion():
     # act
     jobs = _simplons_release()
 
-    # assert: si#638 - a red image push, pin or tap does not skip the site
-    assert jobs["docs"]["needs"] == ["release", "pypi"]
+    # assert: si#638 - a red image push, pin or tap does not skip the site. si#1458: `artifacts` hands it the wheel and the digest
+    assert jobs["docs"]["needs"] == ["release", "pypi", "artifacts"]
 
 
 # --- simplon's own release: nothing hand-written is left ---------------------------------------------------------
