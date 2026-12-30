@@ -201,6 +201,17 @@ Bias toward caution over speed; for trivial tasks, use judgement.
 - Generated contracts and generated files: regenerate, fix what breaks, and
   commit the regenerated artefact with the change that caused it.
 
+## Milestones, tickets and releases
+
+- **One topic per milestone,** named `M<number> - <topic>`. With more than 7
+  tickets it may be split into sub-milestones (M1.1, M1.2).
+- **A release always follows a milestone or a sub-milestone,** when no ticket
+  of it is open any more. Both carry the same number: `M0.18` is version 0.18.
+- **No milestone for a single ticket:** put it together with others. Something
+  urgent is the exception: it gets a sub-milestone with the next free number,
+  and a release of its own.
+- **First the ticket, then the branch and the pull request.**
+
 ## Working with the maintainer
 
 - Lead with the answer. No preamble, no motivational padding, no closing
@@ -222,6 +233,9 @@ Bias toward caution over speed; for trivial tasks, use judgement.
 
 The central part above holds for every product. What follows is simplon's alone: the kernel that ships
 the refusals, and the measurements its rules were argued from.
+
+**Milestones keep their own numbers until 1.0.0** (si#1463): M5.4 is version 0.102.0. The other rules on
+milestones hold here as they stand above.
 
 **Rule creep is weighed here** (si#48): every refusal had a measured cause, and the total was never
 weighed until then.
