@@ -972,9 +972,9 @@ converge ran the suite anyway and whatever came back was recorded as a verdict a
 
 ### And the rest, which is bookkeeping rather than judgement
 
-* **results ownership** — `results: clear` names the one suite that empties the shared archive, and
+* **results ownership**: `results: clear` names the one suite that empties the shared archive, and
   `results_from` says where a runner left its own. A suite that never started clears nothing.
-* **one report across levels** — the [report step](#the-report-step) merges what every suite wrote.
+* **one report across levels**: the [report step](#the-report-step) merges what every suite wrote.
 * **quarantine** — an exploratory run writes to `filtered_results` instead of the real archive.
 * **hooks whose verdicts are honoured** — `precondition:` and `preamble:`, with the rcs above.
 * **JUnit placement, argument forwarding, the announce line**, and a keep-awake window around a long
