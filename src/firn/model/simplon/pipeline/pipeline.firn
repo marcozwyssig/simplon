@@ -467,6 +467,11 @@ PlacedTask typeOf firn.core.Class extends firn.core.NamedResource {
     subjectCardinality = 0..N
     objectCardinality = 0..1
   }
+  // si#450: a placed task that a derived job runs is one nobody asked for, so its red decides nothing.
+  property advisory typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
 }
 
 // A task of the tree (si#400 4d). THE PROPERTIES ARE THE MANIFEST'S KEYS (si#1021): every key the loader reads on

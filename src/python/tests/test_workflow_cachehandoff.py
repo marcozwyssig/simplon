@@ -23,6 +23,9 @@ from test_release_hosted import _ACROSS, _rendered as _files
 from test_release_nightly import _ONE, _PRODUCT
 from test_workflow_handoff import ARTIFACTS, LOADED, SPLIT, _steps
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 RUN = "4711"
 
 

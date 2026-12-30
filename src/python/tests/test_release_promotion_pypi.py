@@ -22,6 +22,9 @@ from simplon.manifest import load as manifest_mod
 from simplon.model import artifactschema
 from simplon.tasks import cipipeline, releasepipeline, workflowgen
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 _PRODUCT = """
 product: app
 words: 2
@@ -223,7 +226,7 @@ def test_simplon_declares_no_release_job_and_every_promotion_is_derived():
 
     # assert
     assert "jobs" not in data["workflows"]["release"]
-    assert list(jobs) == ["release", "artifacts", "pypi", "push-image", "pin-pr", "homebrew-tap", "docs", "pages"]
+    assert list(jobs) == ["release", "artifacts", "pypi", "push-image", "pin-pr", "homebrew-tap", "docs", "pages", "test-report"]
     assert jobs["push-image"]["needs"] == ["release", "artifacts", "pypi"]
     assert jobs["pin-pr"]["needs"] == ["release", "push-image"]
     assert jobs["pin-pr"]["permissions"] == {"contents": "write", "pull-requests": "write", "actions": "write",

@@ -25,6 +25,9 @@ from simplon.manifest import load as manifest_mod
 from simplon.model.work import EnvValue
 from simplon.tasks import hostnative, taskgen, workflowgen, workflows
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 _PRODUCT = """
 product: app
 words: 2
@@ -228,7 +231,7 @@ def test_the_binaries_and_their_smoke_records_cross_into_the_release_and_nothing
     for host in ("test-native-macos", "test-native-windows"):
         uploaded = [step["with"]["name"] for step in release["jobs"][host]["steps"]
                     if "upload-artifact" in step.get("uses", "")]
-        assert len(uploaded) == 2
+        assert len(uploaded) == 3 and uploaded[-1].startswith(f"test-results-release-{host}-")
     attach = next(run for run in _runs(job) if "release attach" in run)
     assert attach
 
@@ -791,19 +794,15 @@ def test_one_advisory_leaf_in_two_host_aggregates_crosses_as_two_records_compare
     assert len({cell["dir"] for cell in cells}) == 2
 
 
-@pytest.mark.parametrize("key, verdict", [("", "green"), ("advisory: true, ", "advisory")])
-def test_a_level_a_host_job_ran_is_named_for_the_releases_report(tmp_path, key, verdict):
-    """si#1321: the host jobs end green before `release` starts too, so its `test:report` names them the same way."""
-    text = _PRODUCT.replace("      unit: { command: ship, level: unit, type: functional }", f"""      unit: {{ command: ship, level: unit, type: functional }}
-      acceptance: {{ {key}command: ship, level: acceptance, type: functional }}
-      report: {{ command: "test:report" }}""").replace(
-        "depends_on: [native-macos-bin, native-macos-version]", "depends_on: [native-macos-bin, native-macos-version, acceptance]").replace(
-        "native-windows, attach,", "native-windows, test report, attach,").replace("\nci:\n", """
-suites:
-  runs: [{ name: system, level: system, type: functional, suite: tests/system, results: clear, junit: system.xml }]
-ci:
-""", 1)
-    job = _rendered(text, tmp_path)["release.yml"]["jobs"]["release"]
-    assert json.loads(job["env"]["DELIVERY_TEST_ELSEWHERE"]) == {
-        "test-acceptance": {"test-native-macos": verdict}, "test-native-macos-version": {"test-native-macos": "green"},
-        "test-native-windows-version": {"test-native-windows": "green"}}
+def test_the_host_jobs_hand_their_results_to_the_releases_report(tmp_path):
+    """si#450: the host jobs run tests too, so a last job reports on all of them, whether the release started or not."""
+    text = _PRODUCT.replace("      unit: { command: ship, level: unit, type: functional }", """      unit: { command: ship, level: unit, type: functional }
+      report: { command: "test:report" }""")
+    jobs = _rendered(text, tmp_path)["release.yml"]["jobs"]
+    report = jobs["test-report"]
+    plan = {unit["name"]: unit["levels"] for unit in json.loads(report["env"]["DELIVERY_TEST_PLAN"])}
+    assert plan == {"test-native-macos": ["test-native-macos-version"], "test-native-windows": ["test-native-windows-version"]}
+    assert report["needs"] == ["commit", "test-native-macos", "test-native-windows"] and report["if"] == "${{ !cancelled() }}"
+    for host in plan:
+        assert jobs[host]["env"]["DELIVERY_TEST_JOB"] == host and jobs[host]["outputs"]["attempt"]
+    assert "continue-on-error" not in report     # the product asked for it, so a missing one is red

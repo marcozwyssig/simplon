@@ -16,6 +16,9 @@ from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
 from simplon.tasks import cipipeline, workflowgen
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 DEMO = """
 product: demo
 words: 2
@@ -562,26 +565,24 @@ ci:
       probe-arm64:""", 1).replace("attach, tag,", "test acceptance, test report, attach, tag,", 1))
 
 
-def _elsewhere(text: str) -> object:
-    said = _jobs(text)["release"]["env"].get("DELIVERY_TEST_ELSEWHERE")
-    return json.loads(said) if said else None
+def _plan(text: str) -> dict[str, list[str]]:
+    said = _jobs(text).get("test-report", {}).get("env", {}).get("DELIVERY_TEST_PLAN")
+    return {unit["name"]: unit["levels"] for unit in json.loads(said)} if said else {}
 
 
-#: The product's other tests on that machine.
-OTHERS = {f"test-{name}-arm64": {BEFORE: "green"} for name in ("runs", "probe", "bin")}
+def test_the_report_waits_for_the_tests_of_every_machine():
+    plan = _plan(REPORTED)
+    assert set(plan) == {BEFORE, "release"} and "test-acceptance" not in plan["release"]
+    assert {"test-acceptance", "test-runs-arm64", "test-probe-arm64", "test-bin-arm64"} <= set(plan[BEFORE])
 
 
-def test_the_release_job_knows_which_job_ran_a_level_that_moved():
-    assert _elsewhere(REPORTED) == {"test-acceptance": {BEFORE: "green"}, **OTHERS}
-
-
-def test_a_level_on_every_machine_is_said_to_be_planned_here_too():
+def test_a_test_on_every_machine_is_expected_of_both_jobs():
     text = REPORTED.replace("acceptance: { command: probe, level: acceptance, type: functional, with: { platform: linux/arm64 }", "acceptance: { command: probe, level: acceptance, type: functional, with: { platform: native }")
-    assert _elsewhere(text) == {"test-acceptance": {"": "", BEFORE: "green"}, **OTHERS}
+    plan = _plan(text)
+    assert "test-acceptance" in plan["release"] and "test-acceptance" in plan[BEFORE]
 
 
-@pytest.mark.parametrize("text", [
-    REPORTED.replace("test report, ", ""),                                                # nothing reports
-    REPORTED.replace("ci: { native: [linux/arm64] }", "ci: { timeout_minutes: 90 }")])    # no other job
-def test_nothing_is_said_where_there_is_nothing_to_say(text):
-    assert _elsewhere(text) is None
+def test_the_aggregate_need_not_name_the_report():
+    text = REPORTED.replace("test report, ", "")
+    assert _plan(text) == _plan(REPORTED)
+    assert "test report" not in _commands(_jobs(REPORTED)["release"])     # it moved to the job that has all results

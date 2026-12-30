@@ -54,7 +54,9 @@ def product(monkeypatch, tmp_path):
 
     def render(reports, results, prefix="allure"):
         rendered.append({p.name: p.read_text(encoding="utf-8") for p in runreport.Path(results).iterdir()})
-        return allure.Render(report="r.html", tool="allure")
+        archive = runreport.Path(reports) / f"allure-{len(rendered)}.html"
+        archive.write_text("", encoding="utf-8")
+        return allure.Render(report=str(archive), tool="allure")
 
     monkeypatch.setattr(allure, "render_report", render)
     return tmp_path, rendered
@@ -216,7 +218,7 @@ def _record(root, slug):
 
 
 def test_every_test_of_the_manifest_is_expected_under_its_levels_and_types(more):
-    said = {entry.heading: (entry.level, entry.type, entry.counts) for entry in runreport._expected()}
+    said = {entry.heading: (entry.level, entry.type, entry.counts) for entry in runreport._expected(runreport._every())}
     assert said == {"system": (("system",), ("functional",), True), "unit": (("unit",), ("functional",), True),
                     "backend": (("component", "integration"), ("functional", "security"), True),
                     "lint": (("unit",), ("maintainability",), True),
@@ -257,7 +259,7 @@ def test_a_check_that_was_stopped_is_not_shown_as_passed(more):
 def test_a_linter_does_not_take_the_files_of_the_suite_that_runs_beside_it(more, beside):
     # arrange: `parallel: true`, and the suite has written its first file
     root, _ = more
-    unit, lint = (next(e for e in runreport._expected() if e.heading == name) for name in ("unit", "lint"))
+    unit, lint = (next(e for e in runreport._expected(runreport._every()) if e.heading == name) for name in ("unit", "lint"))
     suite = runreport.begin(unit, cfg=None) if beside else None
     linter = runreport.begin(lint, cfg=None)
     _write(root / "build/test-results/test/TEST-a.xml")
@@ -270,7 +272,7 @@ def test_a_linter_does_not_take_the_files_of_the_suite_that_runs_beside_it(more,
 
 
 def _entry(name):
-    return next(entry for entry in runreport._expected() if entry.heading == name)
+    return next(entry for entry in runreport._expected(runreport._every()) if entry.heading == name)
 
 
 def _file(root, name, text=GREEN):
@@ -341,13 +343,14 @@ def test_a_test_called_like_a_level_of_another_level_has_a_line_of_its_own(tmp_p
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(page))
     entry = SYSTEM._replace(level=("acceptance",))
     # act
-    runreport._say([runreport.Line("system", runreport.FAILED, "failed: rc 1")], tmp_path, (entry,))
+    runreport._say([runreport.Line("system", runreport.FAILED, "failed: rc 1", entry.slug)], tmp_path, (entry,))
     # assert
     said = allure.read_environment(str(tmp_path / allure.ENVIRONMENT))
-    assert "failed: rc 1" in said["test.system"] and said["level.system"] == "this product declares none"
-    assert "level.acceptance" not in said and said["level.unit"] == "this product declares none"
+    assert "failed: rc 1" in said["test.system"] and said["level.system"] == "this product has no test of this level"
+    assert "level.acceptance" not in said and said["level.unit"] == "this product has no test of this level"
     text = page.read_text(encoding="utf-8")
-    assert "failed: rc 1 |" in text and "- `system`: this product declares none" in text
+    assert "| **acceptance** | functional | system | FAILED: failed: rc 1 |" in text
+    assert "| **system** | | | this product has no test of this level |" in text
 
 
 def test_the_tests_that_did_not_run_are_one_line_where_they_are_many(tmp_path, capsys):
@@ -355,7 +358,9 @@ def test_the_tests_that_did_not_run_are_one_line_where_they_are_many(tmp_path, c
     runreport._say([runreport.Line("unit", runreport.PASSED, "passed (1 tests, 0 red)"), *idle], tmp_path, (UNIT,))
     said = capsys.readouterr()
     lines = [line for line in (said.out + said.err).splitlines() if "report: " in line]
-    assert len(lines) == 2 and "5 tests did NOT RUN: part-0, part-1, part-2, part-3, part-4" in lines[1]
+    assert len(lines) == 3 and "5 tests did NOT RUN: part-0, part-1, part-2, part-3, part-4" in lines[1]
+    assert "component, integration, system, acceptance: this product has no test of this level" in lines[2]
+
 
 # --- the module of a test two modules both have (si#1373) -------------------------------------------------
 
@@ -549,7 +554,7 @@ def test_two_groups_of_one_level_are_two_lines_of_the_environment(tmp_path):
 
 
 def test_build_unit_is_not_missed_when_the_product_has_a_unit_level_elsewhere(product):
-    assert [entry.slug for entry in runreport._expected()] == ["system", "test-unit"]
+    assert [entry.slug for entry in runreport._expected(runreport._every())] == ["system", "test-unit"]
 
 
 def test_a_command_with_arguments_of_its_own_is_partial_and_stays_out(product):
@@ -618,44 +623,79 @@ def test_collecting_many_result_files_does_not_compare_each_with_every_other(tmp
     assert isinstance(runreport._claims(handins), frozenset)
 
 
-# --- si#1321: a level that ran in a job before the release job -------------------------------------------------------
+# --- the one job of a derived workflow (si#450) -----------------------------------------------------------------------
 
 
-def test_a_level_another_job_ran_names_that_job_and_one_nobody_ran_is_not_run(product, monkeypatch, capsys):
-    # arrange
+def test_a_test_of_another_workflow_is_told_from_one_that_was_stopped(product, monkeypatch, capsys):
+    # arrange: the job was to run `system`, and a step before it was red
     _, rendered = product
-    monkeypatch.setenv(runreport.ELSEWHERE_ENV, json.dumps({"system": {"release-linux-arm64": "green"}}))
-
-    # act
-    runreport.render(None)
-
-    # assert: neither passed here nor NOT RUN, and the level that ran nowhere still is
-    tree = _tree(rendered[0])
-    assert set(tree) == {"system: RAN IN release-linux-arm64", "unit: NOT RUN"}
-    assert tree["system: RAN IN release-linux-arm64"][0][1] == "unknown"
-    said = capsys.readouterr()
-    assert "RAN ELSEWHERE - ran in the job release-linux-arm64, which ended green before this job started" in said.out + said.err
-    assert "its output is in that job's log" in said.out + said.err
-
-
-@pytest.mark.parametrize("ran_here", [True, False])
-def test_a_level_planned_here_too_answers_for_both(product, monkeypatch, ran_here):
-    # arrange: `platform: native`, a run on each machine
-    root, rendered = product
-    monkeypatch.setenv(runreport.ELSEWHERE_ENV, json.dumps({"system": {"": "", "release-linux-arm64": "green"}}))
-    if ran_here:
-        _handin(root / "build/reports/levels/system", SYSTEM)
+    monkeypatch.setenv(runreport.HERE_ENV, json.dumps(["system"]))
 
     # act
     runreport.render(None)
 
     # assert
-    assert set(_tree(rendered[0])) == {"system" if ran_here else "system: NOT RUN", "system: RAN IN release-linux-arm64",
-                                       "unit: NOT RUN"}
+    tree = _tree(rendered[0])
+    assert set(tree) == {"system: NO RESULTS", "unit: NOT RUN"}
+    assert tree["system: NO RESULTS"][0][1] == "broken"
+    said = "".join(capsys.readouterr())
+    assert "system: its step did not start: one before it failed, or the job was stopped" in said
+    assert "unit: NOT RUN - not in this workflow" in said
 
 
-def test_an_advisory_level_of_another_job_is_not_said_to_be_green(product, monkeypatch, capsys):
-    monkeypatch.setenv(runreport.ELSEWHERE_ENV, json.dumps({"system": {"test-native-windows": "advisory"}}))
+def test_a_job_that_was_to_run_no_test_says_that_of_each(product, monkeypatch, capsys):
+    monkeypatch.setenv(runreport.HERE_ENV, "[]")
     runreport.render(None)
-    said = capsys.readouterr()
-    assert "as advisory, so it may have been red there" in said.out + said.err and "green" not in said.out + said.err
+    assert set(_tree(product[1][0])) == {"system: NOT RUN", "unit: NOT RUN"}
+    assert "".join(capsys.readouterr()).count("NOT RUN - not in this workflow") == 2
+
+
+def test_a_second_way_to_a_level_stands_under_it_when_it_ran(product, monkeypatch, tmp_path):
+    # arrange: `build backend-unit` beside `test unit` is not missed, and here it is the one that ran
+    root, _ = product
+    second = UNIT._replace(slug="build-backend-unit", heading="backend-unit", words=("build backend-unit",))
+    monkeypatch.setattr(runreport, "_every", lambda *_: (UNIT, second))
+    _handin(root / "build/reports/levels/backend", second)
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+
+    # act
+    runreport.render(None)
+
+    # assert
+    said = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "| **unit** | functional | backend-unit | passed |" in said
+    assert "no test of the manifest" not in next((root / "build/reports").glob("tests-*.html")).read_text(encoding="utf-8")
+
+
+def test_a_format_the_page_cannot_count_has_no_number(product, tmp_path, monkeypatch):
+    """Two tests counted beside a file that is not read would read as two in all."""
+    root, _ = product
+    page = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(page))
+    _handin(root / "build/reports/levels/unit", UNIT, cases=2, uncounted=1)
+    runreport.render(None)
+    said = page.read_text(encoding="utf-8")
+    assert "| unit | passed | not known |" in said and "at least 0 tests in them" in said
+
+
+def test_the_page_with_the_levels_is_written_beside_the_report(product, monkeypatch, tmp_path):
+    # arrange
+    root, _ = product
+    _handin(root / "build/reports/levels/unit", UNIT._replace(slug="test-unit"), ended=4.0)
+    page = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(page))
+
+    # act
+    runreport.render(None)
+
+    # assert
+    found = list((root / "build/reports").glob("tests-*.html"))
+    assert len(found) == 1 and "Tests of demo" in found[0].read_text(encoding="utf-8")
+    assert "| **unit** | functional | unit | passed | 1 | 3.0 s |" in page.read_text(encoding="utf-8")
+
+
+def test_the_page_is_written_where_no_allure_can_be_rendered(product, monkeypatch):
+    root, _ = product
+    monkeypatch.setattr(runreport.allure, "render_report", lambda *_, **__: runreport.allure.Render())
+    runreport.render(None)
+    assert "There is no Allure report beside this page" in next((root / "build/reports").glob("tests-*.html")).read_text(encoding="utf-8")

@@ -935,6 +935,10 @@ def test_a_migrated_real_manifest_assembles_the_cli_it_always_did(product):
     for group, members in NEW_IN_EVERY_PRODUCT.items():
         assert surface["groups"].pop(group) == members
         surface["commands"].pop(group)
+    # si#450: the kernel places `test report` in a product with a test that did not place it
+    if "report" not in golden["groups"].get("test", []) and "report" in surface["groups"].get("test", []):
+        surface["groups"]["test"].remove("report")
+        surface["commands"]["test"].pop("report")
     for group, member in NEW_MEMBERS_IN_EVERY_PRODUCT:
         surface["groups"][group].remove(member)
     for group, member in NEW_MEMBERS_IN_EVERY_PRODUCT:

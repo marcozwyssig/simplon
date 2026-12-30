@@ -76,7 +76,7 @@ def test_manifest_parses_and_validates_the_command_taxonomy(tmp_path):
     # assert: the CLI engine gets the parsed taxonomy - the product's own command, plus the baseline
     # commands the kernel's catalogue places in every product (`ctx.manifest()` always passes it, which
     # is exactly what makes the loop the platform's rather than each manifest's)
-    assert mf.groups["test"] == ("lint",)
+    assert mf.groups["test"] == ("report", "lint")
     assert mf.spec_for("test", "lint").help == "Lint the thing."
     assert mf.groups["support.git"][0] == "commit"
 

@@ -34,7 +34,7 @@ AMBIENT = ("DELIVERY_HOST_ROOT", "DELIVERY_MOUNT_ROOT", "DELIVERY_DIR_CACHE", "D
            "DELIVERY_ESTATES_MOUNT", "DELIVERY_ESTATES_HOST", "DELIVERY_REGISTRY_CONFIG",
            # si#1368: the run this suite is itself a level of, and the CI job it runs in
            "DELIVERY_RUN", "DELIVERY_TEST_JOB", "DELIVERY_TEST_ATTEMPT", "DELIVERY_TEST_PLAN", "DELIVERY_TEST_NEEDS",
-           "DELIVERY_TEST_ELSEWHERE",
+           "DELIVERY_TEST_HERE",
            # si#1054: what the run this suite is part of remembers of the package server; one test's dead server is not the next one's
            "DELIVERY_NEXUS_PAST")
 
@@ -274,3 +274,13 @@ def without_lifecycle(argv: list[str]) -> list[str]:
             continue
         out.append(token)
     return out
+
+
+@pytest.fixture
+def no_placed_report(monkeypatch):
+    """Load manifests without the `test report` the kernel places in a product that has a test (si#450). For tests that say
+    exactly which steps, jobs or tasks a manifest gives, where that one would be in every answer; what it adds is asserted in
+    `test_placed_report.py`."""
+    from simplon.manifest import treeform
+    yielding = treeform.yield_report
+    monkeypatch.setattr(treeform, "yield_report", lambda kernel, product, **more: yielding(kernel, {}, **more))

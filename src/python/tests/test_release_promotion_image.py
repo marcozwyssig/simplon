@@ -17,6 +17,9 @@ from simplon.manifest import catalogue as catalogue_mod
 from simplon.manifest import load as manifest_mod
 from simplon.tasks import cipipeline, workflowgen
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 #: firn's builder as it stands: `build builder` pins linux/amd64 in `with:`, the build of both platforms is
 #: `ci: { skip: }`, the test mounts what `build builder-product` writes, and nothing binds an archive.
 FIRN = """

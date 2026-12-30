@@ -364,7 +364,7 @@ PLAIN: dict[str, str] = {
     "DELIVERY_TEST_JOB": "si#1368: the name of a derived workflow's test job, a matrix cell's included",
     "DELIVERY_TEST_ATTEMPT": "si#1368: the run id and attempt GitHub gives a job",
     "DELIVERY_TEST_PLAN": "si#1368: which test levels each job of a derived workflow runs, as JSON",
-    "DELIVERY_TEST_ELSEWHERE": "si#1321: which jobs before the release job ran which test level, as JSON",
+    "DELIVERY_TEST_HERE": "si#450: which tests the one job of a derived workflow runs, as JSON",
     "DELIVERY_TEST_NEEDS": "si#1368: GitHub's `needs` context, the jobs' results and their attempts, as JSON; GitHub "
                            "drops an output that holds a secret",
     "PYTEST_ADDOPTS": "pytest's own options; the kernel only asks whether `--junit` is among them",

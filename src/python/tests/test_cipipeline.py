@@ -14,6 +14,9 @@ from simplon.model.work import CiMatrix
 from simplon.tasks import cipipeline, workflowgen
 from simplon.tasks import workflows as workflows_task
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 
 def test_no_runner_means_github_ubuntu() -> None:
     runner, labels = cipipeline.runner_of({})

@@ -747,7 +747,7 @@ On a red level a test that was retried therefore shows as two, and the number fo
 order in which they ran.
 
 **Only this run's results are in it.** A run is one start of the launcher with every step of its plan. `test report`
-typed on its own has no run behind it: it takes what each level left last and gives the time of each. A command
+typed on its own, on your machine, has no run behind it: it makes the same report from what each test left last, and gives the time of each. A command
 started with arguments for its runner (`test price --tests X`) may run a part of its tests, so it is left out, as is an
 [exploratory run](#exploratory-runs-are-quarantined). The options the task itself declares narrow nothing, and neither does what
 `ci: params:` writes into a workflow. `--collect-only` and its like run no test: the run ends 0 and says so, not "passed".
@@ -755,21 +755,60 @@ started with arguments for its runner (`test price --tests X`) may run a part of
 **A report never changes a verdict.** When it cannot be made, the run says so and keeps the exit code of the tests.
 `test:report` and `test:accept` stay red on a failed render, as below.
 
+### The page with the levels
+
+Beside the Allure file `allure-<time>.html` lies `tests-<time>.html` (si#450). It is the page to open first: it always
+shows the five levels, unit, component, integration, system and acceptance, in this order, each with its tests by type.
+
+| column | what it says |
+|---|---|
+| Type | `functional`, or the quality characteristic the test looks at |
+| Test object | the name of the task or suite, which links to its tests in the Allure file beside it |
+| Result | passed, FAILED, NO RESULT, and for the last two why |
+| Tests | how many there were and how many of them are red; "one check" for a check that counts none |
+| Time | how long the test took |
+
+**A level is never an empty place.** One without a result says why: the product has no test of this level, its tests are
+not in this workflow, they did not run in this run, they did not end, or they left no result.
+
+**A test with several levels or types** stands under each of them. It is marked there as the same test, and the totals
+count it once.
+
+The same table is on the page of a workflow run, without the links. The page is written also where no Allure can be
+rendered.
+
 ### In CI: one report per workflow run
 
-The derived workflows need a placed `test:report` command. In CI no step renders at its end; `test report` does it.
+**Every workflow the kernel derives makes one report over all its jobs**, and a product writes nothing for it (si#450). The
+kernel places the command `test report` in every product that has a test. Check-in, nightly, a gate and the release are
+runs of their own, each with its own report: it holds what ran in that workflow and nothing from another one. A test that
+another workflow runs is named with "not in this workflow".
 
-- **All test levels in one job:** `test report` is that job's last step, as before, and the artifact `allure-report`
-  now holds every level.
-- **Levels in several jobs or matrix cells:** each test job hands its results on as an artifact, also when it is red, and
+- **All tests in one job:** `test report` is that job's last step, and the artifact is `allure-report`.
+- **Tests in several jobs or matrix cells:** each test job hands its results on as an artifact, also when it is red, and
   a last job `test-report` makes the one report. It runs also when others failed, on a GitHub-hosted machine if the
-  workflow uses one already, else on the product's own. Its own failure shows as a red job and does not change the
-  run's verdict.
+  workflow uses one already, else on the product's own. In the release it waits for the jobs that run a test, and no
+  job waits for it.
 - **Re-running one failed job** runs `test-report` again, with that job's new results and the other jobs' old ones. A job
   whose results did not arrive is named, and its earlier attempt's results are not used instead. The results are kept
-  30 days; after that a re-run names the other jobs as missing.
-- **The nightly, a gate's file and the release** are runs of their own, each with its own report. The release keeps its
-  test archive as before.
+  7 days; after that a re-run names the other jobs as missing. The report itself is kept 90 days.
+- **A red report:** the one the kernel places never turns a run red. It is a warning. A product that wants a missing
+  report to be red places the command itself, `report: { command: "test:report" }` under `ci: test: tasks:`. A product
+  that did so keeps its name for it, its place and its verdict.
+- **No report at all:** `report: { ci: { skip: "why" } }` in the same place.
+
+**A workflow you write by hand** makes the report with two steps at the end of the job that runs the tests:
+
+```yaml
+- if: always()
+  run: ./myproduct.sh test report
+- if: always()
+  uses: actions/upload-artifact@v4
+  with: { name: allure-report, path: "build/reports/*.html" }
+```
+
+Such a report cannot know which tests the workflow leaves out, so a test without a result says "there are no results of
+it". With tests in several jobs, a derived workflow is the shorter way: the kernel then also writes the hand-over.
 
 ## The report step
 

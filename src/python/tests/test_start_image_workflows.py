@@ -16,6 +16,9 @@ from simplon.manifest import context
 from simplon.manifest import load as manifest_mod
 from simplon.tasks import cipipeline, workflowgen, workflows
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 START = "ghcr.io/o/firn:v1"
 
 #: A push job, a matrix cell taking a file of another job, a gate, a nightly the release calls, a release with a

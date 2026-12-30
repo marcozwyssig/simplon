@@ -390,8 +390,8 @@ def test_the_command_the_chapter_says_does_not_exist_really_does_not():
     assert "`test unit`" in _text(), (
         "the chapter no longer names the command the design promises and this product does not have")
 
-    # assert: and the assembled product really has no `test` group at all
-    assert "test" not in product.groups, (
+    # assert: and the assembled product really has nothing in `test` but the kernel's own report (si#450)
+    assert product.groups.get("test", ()) == ("report",), (
         f"dotnetdemo now assembles a `test` group ({sorted(product.groups.get('test', ()))}); the "
         f"chapter's claim that the toolchain commands land under `build` has to be rewritten")
 

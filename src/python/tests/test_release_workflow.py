@@ -37,6 +37,9 @@ from simplon.manifest import artifactsection
 import ownmanifest
 from conftest import ROOT
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 MANIFEST = ownmanifest.PATH
 
@@ -223,7 +226,11 @@ def test_simplons_release_yml_is_derived():
     old["release"]["steps"].insert(len(workflowgen.PRE_CHECKOUT_NAMES), next(
         step for step in new if step.get("name") == workflowgen.EMPTY_NAME))
     # and its container builds run in a throwaway copy
-    old["release"]["env"] = {**old["release"]["env"], "DELIVERY_BUILD_COPY": "1"}
+    old["release"]["env"] = {**old["release"]["env"], "DELIVERY_BUILD_COPY": "1", "DELIVERY_TEST_JOB": "release",
+                             "DELIVERY_TEST_ATTEMPT": "${{ format('{0}.{1}', github.run_id, github.run_attempt) }}"}
+    # si#450: it hands the result of its one test to the report of the whole release
+    old["release"]["outputs"]["attempt"] = "${{ format('{0}.{1}', github.run_id, github.run_attempt) }}"
+    old["release"]["steps"].append(next(step for step in new if step.get("name") == "Hand the test results to the report"))
     assert {name: jobs[name] for name in UNMOVED_JOBS} == {name: old[name] for name in UNMOVED_JOBS}
     assert len(expected_docs["steps"]) == len(old["docs"]["steps"]) - 1
     # si#1170: `docs` checks out the commit the release job fixed, not the run's own
@@ -622,8 +629,7 @@ def _mints_a_token(step) -> bool:
 
 def test_the_release_job_runs_no_test_leaf_ci_has_run(workflow):
     """si#789: the green `ci.yml` run on `main` (`release check` looks it up) stands in for the tests, so the
-    release aggregate runs none of them and nothing archives a report: no report upload, and the order is check,
-    notes, tag. The one test step checks what the job itself stages at the release's version (si#1272)."""
+    release aggregate runs none of them, and the order is check, notes, tag. The one test step checks what the job itself stages at the release's version (si#1272)."""
     # Arrange
     steps = workflow["jobs"]["release"]["steps"]
     runs = [str(step.get("run", "")) for step in steps]
@@ -636,7 +642,9 @@ def test_the_release_job_runs_no_test_leaf_ci_has_run(workflow):
     # Assert
     assert tests == ['exec ./simplon.sh test maven-m2 --tag "$RELEASE_VERSION"']
     assert order == sorted(order)
-    assert not any(str(step.get("uses", "")).startswith("actions/upload-artifact@") for step in steps)
+    # si#450: its result goes to the report of the whole release, and nothing else is uploaded here
+    assert [step["with"]["name"] for step in steps if str(step.get("uses", "")).startswith("actions/upload-artifact@")] == [
+        "test-results-release-release-${{ github.run_attempt }}"]
 
 
 def test_the_release_check_runs_before_anything_is_cut(workflow):

@@ -16,6 +16,9 @@ from simplon.tasks import cipipeline, workflowgen
 
 import ownmanifest
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 _HEAD = """
 product: demo
 words: 2
@@ -436,7 +439,7 @@ def test_on_a_platform_runner_neither_ci_yml_nor_release_yml_prepares(text, prod
         runs = [step["run"] for step in job["steps"] if str(step.get("run", "")).endswith(" support install")]
         if key in on_cell:
             assert runs == [], key
-        elif key not in ("pages", "rollout"):
+        elif key not in ("pages", "rollout", "test-report"):
             assert len(runs) == 1, key
     loaded = _load_as(written, product)
     workflow = cipipeline.to_workflow(cipipeline.derive(loaded, yaml.safe_load(written)), loaded,

@@ -20,6 +20,9 @@ from simplon.manifest import artifactsection, catalogue
 from simplon.manifest import load as manifest
 from simplon.tasks import cipipeline, workflowgen
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 _RELEASE = ".github/workflows/release.yml"
 
 #: asbundle-shaped: every cell builds, checks and publishes a bundle, and one image is made from the two Linux cells'.

@@ -21,6 +21,9 @@ import ownmanifest
 from conftest import ROOT
 from ghstub import calls_made, gh_on_path
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 
 def _loaded(ci: str, placement: str = "ci:\n  test:\n    tasks:\n      lab: { command: ship, level: system, type: functional }\n"
                                        "      all: { depends_on: [lab], help: \"All.\", %s }\n"):
@@ -1570,7 +1573,9 @@ def test_a_phase_whose_gate_names_no_file_is_said_in_the_job_rather_than_uploade
 def test_the_comment_says_what_is_uploaded_early_and_names_the_uploads_at_the_end_only_where_the_job_has_them():
     early = "the results of `test system`, `test acceptance-dataplane` are uploaded right after the step that made them"
     assert early in _phases_said(_phased()) and "The uploads at the end stay." in _phases_said(_phased())
-    without = _phased().replace("acceptance-ui, report]", "acceptance-ui]")
+    unnamed = _phased().replace("acceptance-ui, report]", "acceptance-ui]")
+    assert "The uploads at the end stay." in _phases_said(unnamed)     # si#450: the file reports its tests all the same
+    without = unnamed.replace('report: { command: "test:report" }', 'report: { command: "test:report", ci: { skip: "read elsewhere" } }')
     assert early in _phases_said(without) and "The uploads at the end stay." not in _phases_said(without)
 
 

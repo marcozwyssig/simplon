@@ -22,6 +22,9 @@ from simplon.model.workflowschema import PLATFORMS
 
 from conftest import ROOT
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 
 def _loaded(written: str):
     return manifest.load(textwrap.dedent("""

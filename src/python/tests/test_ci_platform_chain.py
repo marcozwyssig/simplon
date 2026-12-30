@@ -18,6 +18,9 @@ from simplon.model import workflowschema
 from simplon.tasks import cipipeline, workflowgen
 from simplon.tasks import workflows as workflows_task
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 _HEAD = """
 words: 2
 commands:

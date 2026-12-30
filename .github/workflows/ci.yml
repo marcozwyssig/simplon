@@ -1816,7 +1816,7 @@ jobs:
         shell: bash
         env:
           ARCHIVE: allure-report
-          NEEDED: build/reports/*.html
+          NEEDED: build/reports/allure-*.html
         run: |
           if [ -n "$NEEDED" ] && ! compgen -G "$NEEDED" > /dev/null; then
             echo "::error title=There is no $ARCHIVE::Nothing was there to upload: no file matches $NEEDED. The step that writes it says why."

@@ -271,7 +271,8 @@ second .NET run.
 
 ## test
 
-**There is no `test` group in this product, and that is the honest headline of the section.**
+**This product has no command of its own under `test`, and that is the honest headline of the section.** Since 0.101.0 the
+kernel places one there, `test report`, which makes the report of the tests under `build`.
 
 Two separate things put it there. The first is placement, and
 [simplon#111](https://github.com/marcozwyssig/simplon/issues/111) settled it rather than leaving it

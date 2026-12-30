@@ -75,7 +75,7 @@ def step(lab, tmp_path) -> Step:
 
 def _skipped(jobs: dict, newest: str) -> set[str]:
     """The jobs GitHub skips when the release job's output `newest` is `newest`: a job whose `if:` names the decision
-    and is false, and every job that needs a skipped one."""
+    and is false, and every job that needs a skipped one, unless its `if:` asks for a status itself (`!cancelled()`)."""
     skipped: set[str] = set()
     changed = True
     while changed:
@@ -83,7 +83,7 @@ def _skipped(jobs: dict, newest: str) -> set[str]:
         for name, job in jobs.items():
             needs = [job["needs"]] if isinstance(job.get("needs"), str) else job.get("needs", [])
             gated = releasepipeline.NEWEST_IN_JOB in str(job.get("if", ""))
-            if name not in skipped and ((gated and newest != "true") or any(n in skipped for n in needs)):
+            if name not in skipped and ((gated and newest != "true") or ("cancelled()" not in str(job.get("if", "")) and any(n in skipped for n in needs))):
                 skipped.add(name)
                 changed = True
     return skipped

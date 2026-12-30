@@ -25,6 +25,9 @@ from simplon.tasks import cipipeline, releasepipeline, workflowgen
 import ownmanifest
 from conftest import ROOT
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 MANIFEST = ownmanifest.PATH
 
 
@@ -1018,7 +1021,7 @@ def test_the_jobs_stand_in_the_order_release_artifacts_declared_website():
 
     # assert
     assert jobs[:2] == ["release", releasepipeline.ARTIFACTS_JOB]
-    assert jobs[-2:] == [releasepipeline.DOCS_JOB, releasepipeline.PAGES_JOB]
+    assert jobs[-3:] == [releasepipeline.DOCS_JOB, releasepipeline.PAGES_JOB, cipipeline.REPORT_JOB]
 
 
 def test_what_the_release_aggregate_builds_is_not_rebuilt():

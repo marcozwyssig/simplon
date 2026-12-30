@@ -36,6 +36,9 @@ from simplon.manifest import load as manifest_mod
 import ownmanifest
 from conftest import ROOT
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 #: A throwaway product whose command tree is real enough to resolve against. `stamp` under `support.git`
 #: rather than one of the catalogue's own git verbs, for the reason test_tasks_tasks.py gives: the
 #: catalogue PLACES commit/push there, and a second body under a placed name is refused by design.
@@ -3205,9 +3208,8 @@ def test_every_derived_release_job_ends_with_the_kernels_archive(tmp_path, monke
                                "if-no-files-found": "error", "retention-days": 90}}
 
 
-def test_a_report_leaf_the_aggregate_does_not_run_archives_nothing(tmp_path, monkeypatch):
-    """si#789: the archive follows the plan, not the manifest. `test:report` is placed, but `release all`
-    runs no member that produces a report, so the release job renders no report step and no upload."""
+def test_a_release_that_runs_a_test_reports_it_though_the_aggregate_names_no_report(tmp_path, monkeypatch):
+    """si#450: every derived workflow that runs a test ends with one report, and the product writes nothing for it."""
     # arrange
     from simplon.manifest import context
     product = _REPORTING_PRODUCT.replace("publish, tag, gh-publish, report]", "publish, tag, gh-publish]")
@@ -3218,8 +3220,7 @@ def test_a_report_leaf_the_aggregate_does_not_run_archives_nothing(tmp_path, mon
     steps = _release_steps(_release_text(product))
 
     # assert
-    assert not any(step.get("run") == "exec ./app.sh test report" for step in steps)
-    assert not any(step.get("uses") == workflowgen.UPLOAD_ACTION for step in steps)
+    assert [step.get("run") or step.get("uses") for step in steps[-2:]] == ["exec ./app.sh test report", workflowgen.UPLOAD_ACTION]
 
 
 def test_a_product_with_no_report_leaf_is_told_its_release_archives_nothing():

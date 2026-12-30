@@ -21,6 +21,9 @@ from simplon.manifest import load as manifest_mod
 from simplon.model import artifactschema
 from simplon.tasks import cipipeline, homebrewbinary, releasepipeline, workflowgen
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 _DIGEST = "a" * 64
 
 _HEAD = f"""

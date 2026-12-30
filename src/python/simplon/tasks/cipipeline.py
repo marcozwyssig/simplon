@@ -1270,8 +1270,10 @@ def _evidence(data: Mapping[str, object], leaves: Sequence[Leaf]) -> tuple[str, 
     and not an error - `test:failures` says NO VERDICT for its suite; the HTML keeps its own upload, where a missing
     report is red (`workflowgen.evidence_upload`)."""
     from simplon.kernel import verdict  # lazy with the two below
-    from simplon.tasks import junitsummary, testrun  # lazy, as `workflowgen.report_dir`: only an archive needs them
-    cfg = testrun.declared(data)
+    from simplon.tasks import junitsummary  # lazy, as `workflowgen.report_dir`: only an archive needs them
+    cfg = runreport.suites_of(data)
+    if cfg is None:
+        return ()
     reports = cfg.reports.rstrip("/")
     paths = [*(f"{reports}/{gate.junit}" for gate in cfg.runs if gate.suite),
              *(f"{gate.results_from.rstrip('/')}/*.xml" for gate in cfg.runs if gate.results_from),
@@ -1711,7 +1713,7 @@ def derive_gate(manifest: Manifest, data: Mapping[str, object], run: GateRun, *,
     for member in members:
         # si#887, before `_params_of` asks the same: a member's way out is its gate, not `ci: { skip: }`.
         _refuse_unbound_required(member, gate=run.words)
-    selection = Selection(tuple(members), tuple(regenerated))
+    selection = _with_its_report(manifest, data, [Selection(tuple(members), tuple(regenerated))])[0]
     runner, labels = runner_of(data)
     ci = run.ci
     gate = ci.gate
@@ -1869,6 +1871,47 @@ def _levels_of(manifest: Manifest, data: Mapping[str, object], words: Collection
                  if entry.slug in gates or set(entry.words) & set(words))
 
 
+def reporter(manifest: Manifest) -> "Leaf | None":
+    """The command that makes a run's one report: the product's `test:report`, or the one the kernel places (si#450). None
+    where there is none, and where the product keeps it out of CI (`ci: { skip: }`, `unattended: false`)."""
+    return next((Leaf(_words(group, name), spec) for group, members in manifest.tasks.items() for name, spec in members.items()
+                 if isinstance(spec, Task) and spec.command == workflowgen.REPORT_COMMAND
+                 and not spec.ci.skip and spec.unattended is True), None)
+
+
+def _with_its_report(manifest: Manifest, data: Mapping[str, object], selections: Sequence[Selection],
+                     others: Iterable[Leaf] = ()) -> list[Selection]:
+    """The selections of one workflow file with its report (si#450): every file that runs a test ends with one, also where
+    the command is a member of none of them. The one nobody asked for (`advisory`, the kernel's) is not run over nothing."""
+    leaf = reporter(manifest)
+    runs = [one for one in (*(each for selection in selections for each in selection.leaves), *others)
+            if one.spec.command != workflowgen.REPORT_COMMAND]
+    if _levels_of(manifest, data, [one.words for one in runs]):
+        if leaf is None or any(one.spec.command == workflowgen.REPORT_COMMAND for each in selections for one in each.leaves):
+            return list(selections)
+        at = next((n for n, selection in enumerate(selections) if _runs(selection)), 0)
+        return [each._replace(leaves=(*each.leaves, leaf), skipped=tuple(one for one in each.skipped if one.words != leaf.words))
+                if n == at else each for n, each in enumerate(selections)]
+    return [each._replace(leaves=tuple(one for one in each.leaves
+                                       if not (one.spec.command == workflowgen.REPORT_COMMAND and one.spec.advisory)))
+            for each in selections]
+
+
+def report_machine(data: Mapping[str, object], jobs: Sequence[workflowschema.Job]) -> workflowschema.Runner:
+    """Where the last job runs: on a GitHub-hosted machine where a job of the workflow runs on one already, so that the
+    product's own machine is not kept for it; otherwise where the product's jobs run."""
+    hosted = any(job.runner.kind.setup_python for job in jobs)
+    runner, labels = runner_of({} if hosted else data)
+    return workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels,
+                                 python="" if hosted else python_of(data))
+
+
+def report_units(jobs: Sequence[workflowschema.Job], levels: Mapping[str, tuple[str, ...]]) -> tuple[runreport.Unit, ...]:
+    """What the last job expects of `jobs`, cell by cell."""
+    return tuple(runreport.Unit(f"{job.key} ({cell})" if cell else job.key, job.key, _output(cell), levels[job.key])
+                 for job in jobs for cell in _cell_values(job)[1])
+
+
 def _output(cell: str) -> str:
     """The job output that says a cell's attempt. GitHub takes letters, digits, `-` and `_` there, and `3.14` has a dot."""
     return "attempt" + (f"-{re.sub(r'[^A-Za-z0-9_-]', '_', cell)}" if cell else "")
@@ -1888,7 +1931,7 @@ def _one_report(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[w
                 path: str) -> tuple[tuple[workflowschema.Job, ...], tuple[runreport.Unit, ...]]:
     """`jobs` with one report over all of them, and what its job is told to expect. Unchanged where one job of one
     cell runs every test level: its `test:report` step is the run's one report already, and a further job would cost
-    a repository with one machine another wait for it. Unchanged too where the product placed no `test:report`."""
+    a repository with one machine another wait for it. Unchanged too where nothing makes a report (`reporter`)."""
     leaf = next((leaf for selection in selections for leaf in _lasts(selection)
                  if leaf.spec.command == workflowgen.REPORT_COMMAND), None)
     if leaf is None:
@@ -1901,9 +1944,7 @@ def _one_report(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[w
     testing = [job for job in jobs if levels[job.key]]
     if sum(len(_cell_values(job)[1]) for job in testing) < 2 and all(job.matrix is None for job in testing):
         return tuple(jobs), ()
-    units = tuple(runreport.Unit(f"{job.key} ({cell})" if cell else job.key, job.key,
-                                 _output(cell), levels[job.key])
-                  for job in testing for cell in _cell_values(job)[1])
+    units = report_units(testing, levels)
     out: list[workflowschema.Job] = []
     for job in jobs:
         steps = [step for step in job.step if step.kernel_step != REPORT_UPLOAD
@@ -1914,19 +1955,13 @@ def _one_report(manifest: Manifest, data: Mapping[str, object], jobs: Sequence[w
             end = len(steps) - (bool(steps) and steps[-1].kernel_step == DISK_CLEANUP)
             steps.insert(end, workflowschema.Step(kernel_step=RESULTS_UPLOAD))
         out.append(dataclasses.replace(job, step=tuple(steps)))
-    # On a GitHub-hosted machine where a job of this workflow runs on one already, so that the product's own machine is
-    # not kept for it; otherwise where the product's jobs run.
-    runner, labels = own = runner_of(data)
-    if any(job.runner.kind.setup_python for job in jobs):
-        runner, labels = runner_of({})
     out.append(workflowschema.Job(
         key=REPORT_JOB, permission=read_scopes((leaf.spec,)),
         needs_declared=tuple(job.key for job in jobs), condition="${{ !cancelled() }}",
         step=(workflowschema.Step(kernel_step=RESULTS_DOWNLOAD),
               _leaf_step(leaf, f"derived workflow '{path}'", timeout_minutes=leaf.spec.ci.timeout_minutes),
               workflowschema.Step(kernel_step=REPORT_UPLOAD)),
-        runner=workflowschema.Runner(kind=workflowschema.RUNNER_KINDS[runner.kind], labels=labels,
-                                     python=python_of(data) if runner is own[0] else "")))
+        runner=report_machine(data, jobs)))
     _reports(data)  # refused here, at the decision, rather than when a step is written
     return tuple(out), units
 
@@ -2033,6 +2068,12 @@ def _take_over_job(job: workflowschema.Job) -> workflowgen.Job:
                 "outputs": {"run": f"${{{{ {took}.run }}}}"}})
 
 
+def _reports_unasked(job: workflowschema.Job) -> bool:
+    """Whether `job`'s report is one whose red decides nothing: the kernel's own (si#450), or the product's `advisory` one."""
+    return all(step.task.advisory for step in job.step
+               if isinstance(step.task, Task) and step.task.command == workflowgen.REPORT_COMMAND)
+
+
 def _hands_on(job: workflowschema.Job) -> bool:
     return any(step.kernel_step == RESULTS_UPLOAD for step in job.step)
 
@@ -2105,6 +2146,8 @@ def _derive(manifest: Manifest, data: Mapping[str, object], cadences: tuple[str,
     scheduled = path == SCHEDULED_PATH
     jobs: list[workflowschema.Job] = []
     matrices = chains(manifest)
+    selections = _with_its_report(manifest, data, selections, [
+        member for run in matrices if run.matrix.cadence in cadences for member in run.members])
     held: list[ChainRun] = []
     opening: list[workflowschema.Job] = []
     for at, (cadence, selection) in enumerate(zip(cadences, selections), 1):
@@ -3446,7 +3489,7 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
         elif step.kernel_step == REPORT_UPLOAD:
             # One run of ci-scheduled.yml runs every job on a dispatch, and upload-artifact@v4 refuses a second
             # artifact of one name in a run, so a job other than `ci` names its report after itself (si#860).
-            steps += workflowgen.report_upload(_reports(data), archive)
+            steps += workflowgen.report_upload(_reports(data), archive, required=not _reports_unasked(job))
             # si#1114: a gate's file also archives what its run's declarations say it left beside the HTML, in an
             # upload of its own so the HTML stays required on its own.
             also = _evidence(data, leaves) if run is not None else ()
@@ -3497,10 +3540,13 @@ def _to_job(job: workflowschema.Job, selection: Selection, manifest: Manifest, d
                 modifiers["if"] = gate(line)
             if step.timeout_minutes is not None:
                 modifiers["timeout-minutes"] = step.timeout_minutes
-            if step.env:
+            told = {env.env_name: env.env_value for env in step.env}
+            if spec.command == workflowgen.REPORT_COMMAND and not testing:
+                told[runreport.HERE_ENV] = json.dumps(_levels_of(manifest, data, [leaf.words for leaf in leaves]))
+            if told:
                 # si#1017: a `token: github` leaf's token and its `env: pass:` secrets; si#1018: its `ci: env:`
                 # literals - all on its own step. `_parameters` reads them too, so a `{ env: }` param may name one.
-                modifiers["env"] = {env.env_name: env.env_value for env in step.env}
+                modifiers["env"] = told
             first = False
             if step.advisory:
                 # si#1248: where it stands, its red tolerated and its outcome said by the step after it.

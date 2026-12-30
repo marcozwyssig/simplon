@@ -27,6 +27,9 @@ template Catalogue {
       for c : g.task {
         |    ${c.name.replace("_", "-")}:
         |      command: "${c.command.key}"
+        if c.advisory {
+          |      advisory: true
+        }
         if c.params {
           |      params:
           for p : c.params {

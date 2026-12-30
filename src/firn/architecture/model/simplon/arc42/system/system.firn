@@ -823,6 +823,9 @@ tasks_code typeOf ComponentCode {
   module m_tasks_runreport typeOf Module {
     path = "tasks.runreport"
   }
+  module m_tasks_testoverview typeOf Module {
+    path = "tasks.testoverview"
+  }
   module m_tasks_taskgen typeOf Module {
     path = "tasks.taskgen"
   }

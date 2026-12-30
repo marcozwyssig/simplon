@@ -2837,9 +2837,9 @@ What the kernel writes:
     own build and tests of the image, ahead of every command listed after them. What `depends_on:` lists before those, a tag
     or a package, is out before the parts can be joined, so list what publishes after the build and its tests. Where a
     promotion job pushes, `artifacts` builds on the tag, so the tag is already out. The image has to cross as an archive: `archive:` on the build and on the push.
-  - **A `test:report` in the aggregate** holds the results of its own job. A test level that ran in the native job, or in the
-    job of another host, stands there as "ran in" with that job's name: it was green, or the release job would not have
-    started, and its output is in that job's log. An `advisory: true` one may have been red there, and the report says so. A level that ran nowhere is still "NOT RUN".
+  - **The report is one over all jobs** (si#450). The native job, the job of another host and `release` hand their results
+    on, and a last job `test-report` makes [the one report](../../with-what/test-levels/#in-ci-one-report-per-workflow-run),
+    also when one of them is red. A `test:report` in the aggregate moves there.
   - **Machines and cost.** `linux/arm64` runs on `ubuntu-24.04-arm`, `linux/amd64` on `ubuntu-24.04`. They are free for a
     public repository; a private one pays for the minutes, which is why the kernel does not choose it for you. Name all
     but one platform of the image. A base image has to exist for the platform, as under emulation.
@@ -3381,8 +3381,8 @@ and the consumer's condition also asks `steps.<that id>.outcome == 'success'`: a
 its consumer skipped, not red. An artifact fetched from its `registry:` has no producer in the job and
 adds nothing to the condition.
 
-**`after_all: true` on a command puts its leaf last** and runs it `if: always()`: `test:report` says it,
-so the report is written over every verdict, red ones included. Its upload follows it, `if: always()`,
+**`after_all: true` on a command puts its leaf last** and runs it `if: always()`: `test:report`, which the kernel places
+in every product with a test, says it, so the report is written over every verdict, red ones included. Its upload follows it, `if: always()`,
 archiving the reports directory. Where the test levels run in several jobs or cells of the workflow, both move to a
 last job, `test-report` ([one report per run](../../with-what/test-levels/#in-ci-one-report-per-workflow-run)). An
 `after_all` leaf that produces what another leaf consumes is refused: last, it would run after its

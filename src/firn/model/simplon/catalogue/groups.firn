@@ -75,9 +75,17 @@ ci typeOf simplon.pipeline.CatalogueGroup {
     help = "Produce the artefacts"
     phase = true
   }
+  // `test report` (si#450): every run of tests ends with one report over all of them, and no product writes a line for it.
+  // The loader takes it back where the product placed `test:report` itself, where it has a task of that name, and where it
+  // has no test (`treeform.yield_report`). Advisory, because a machine without a tool to render with is no verdict about the
+  // product; a product that wants the red places the command itself.
   group test typeOf simplon.pipeline.CatalogueGroup {
     help = "Verify the artefacts"
     phase = true
+    task report typeOf simplon.pipeline.PlacedTask {
+      command = simplon.catalogue.test_report
+      advisory = true
+    }
   }
   // `release` holds no placed command, and that is a decision rather than an omission (#39).
   //

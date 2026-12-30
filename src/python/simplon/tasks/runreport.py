@@ -60,7 +60,7 @@ from simplon.kernel import log, secrets
 from simplon.manifest import context, outputs, signatures, testlevels
 from simplon.model import work
 from simplon.model.work import Task
-from simplon.tasks import allure
+from simplon.tasks import allure, testoverview
 
 if TYPE_CHECKING:
     from simplon.manifest.load import Manifest
@@ -74,6 +74,8 @@ RECORD = "level.json"
 JUNIT = "junit.xml"
 #: Beside the hand-ins: which run rendered a report, and from which of them.
 RENDERED = "report.json"
+#: What the name of the page with the levels begins with, beside `allure-<stamp>.html`.
+OVERVIEW = "tests"
 
 #: The id of the run this process belongs to, `<epoch second>-<random>`; the outermost start of the launcher sets it.
 RUN_ENV = "DELIVERY_RUN"
@@ -83,14 +85,14 @@ ATTEMPT_ENV = "DELIVERY_TEST_ATTEMPT"
 #: Its last job: what each job was to run (`Unit` as JSON), and GitHub's `needs` context.
 PLAN_ENV = "DELIVERY_TEST_PLAN"
 NEEDS_ENV = "DELIVERY_TEST_NEEDS"
-#: In a release job (si#1321): the levels the jobs before it ran, as JSON: hand-in -> {job: `green` or `advisory`}, with
-#: "" for this job where it runs the level too. It starts only after those jobs ended green.
-ELSEWHERE_ENV = "DELIVERY_TEST_ELSEWHERE"
+#: In a workflow whose one job runs every test: the hand-ins the job was to leave, as a JSON list. Any other test is none of
+#: this workflow, and one of these without a hand-in was stopped before it.
+HERE_ENV = "DELIVERY_TEST_HERE"
 
-STARTED, PASSED, FAILED, NOT_RUN = "started", "passed", "failed", "not-run"
-#: What a line says of a level another job ran: it is no result of this job's, and not a level nobody ran either.
-RAN_ELSEWHERE = "ran-elsewhere"
-_SAID_FIRST = {NOT_RUN: "NOT RUN - ", RAN_ELSEWHERE: "RAN ELSEWHERE - "}
+STARTED, PASSED, FAILED, NOT_RUN = testoverview.STARTED, testoverview.PASSED, testoverview.FAILED, testoverview.NOT_RUN
+Line = testoverview.Line
+#: Why a test has no result in the report of a workflow that does not run it.
+NOT_IN_THIS_WORKFLOW = "not in this workflow"
 
 #: Directories no runner leaves its results in, and where a search would cost the most or find another tool's files.
 _NOT_SEARCHED = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", "site-packages", ".gradle"})
@@ -418,14 +420,6 @@ class Unit(NamedTuple):
     levels: tuple[str, ...]
 
 
-class Line(NamedTuple):
-    """What the report says about one level: its name there, how it ended, and the sentence."""
-
-    heading: str
-    state: str
-    said: str
-
-
 def _junit_name(element: ElementTree.Element) -> str:
     owner, name = element.get("classname", ""), element.get("name", "")
     return name if not owner or name.startswith(owner) else f"{owner}.{name}"
@@ -551,9 +545,14 @@ def _place(directory: Path, record: Mapping[str, object], dst: Path, heading: st
     if dated:
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(str(record.get("started") or 0))))
         line = f"{line}, at {when}"
+    uncounted = bool(record.get("uncounted"))
+    ended, began = record.get("ended"), record.get("started")
+    base = Line(heading, state, line, slug=str(record.get("slug")), group=heading, red=int(str(record.get("red") or 0)),
+                cases=int(str(record["cases"])) if record.get("cases") and not uncounted else None,
+                seconds=float(str(ended)) - float(str(began)) if ended and began else None, whole=not uncounted)
     if state == NOT_RUN:
         _statement(dst, f"{heading}: NOT RUN", "skipped", line)
-        return Line(heading, NOT_RUN, line)
+        return base
     said = record.get("modules")
     modules = {str(name): str(module) for name, module in said.items()} if isinstance(said, dict) else {}
     several = _in_several(directory, modules)
@@ -564,10 +563,10 @@ def _place(directory: Path, record: Mapping[str, object], dst: Path, heading: st
             _grouped(path, dst, heading, str(record.get("parent") or ""), seen, module, several if module else frozenset(),
                      retries=state == PASSED)
     if not heading:  # `merge:` files of a command that is no level: they come under their own names
-        return Line("", state, line)
+        return base
     if not record.get("counts", True) and state in (PASSED, FAILED) and not (record.get("cases") or record.get("uncounted")):
         _statement(dst, heading, "passed" if state == PASSED else "broken", f"{line}; one check, with no tests to count")
-        return Line(heading, state, line)
+        return base
     if not (record.get("cases") or record.get("uncounted")):
         why = line if state == STARTED else f"{line}, and left no results"
         if record.get("beside"):
@@ -577,20 +576,21 @@ def _place(directory: Path, record: Mapping[str, object], dst: Path, heading: st
         _statement(dst, f"{heading}: NO RESULTS", "unknown" if state == PASSED else "broken", why, hint)
         if hint:
             log.info(f"{heading}: {hint.strip()}")
-        return Line(heading, FAILED if state == FAILED else STARTED, why)
+        return base._replace(state=FAILED if state == FAILED else STARTED, said=why, group=f"{heading}: NO RESULTS")
     if state != PASSED and not record.get("red"):
         # Every test that reported is green and the level is not: killed half way, or red for another reason.
         _statement(dst, heading, "broken", line)
     if state == PASSED and record.get("red"):
-        return Line(heading, FAILED, f"ended green with {record.get('red')} red of {record.get('cases')} tests: one that was run "
-                                     f"again, or one its runner does not count")
-    return Line(heading, state, f"{line} ({record.get('cases')} tests, {record.get('red')} red)")
+        return base._replace(state=FAILED, said=f"ended green with {record.get('red')} red of {record.get('cases')} tests: one that "
+                                                f"was run again, or one its runner does not count")
+    return base._replace(said=f"{line} ({record.get('cases')} tests, {record.get('red')} red)")
 
 
 def assemble(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, object]]], expected: Sequence[Entry],
              run: str = "", since: "float | None" = None) -> list[Line]:
     """The report's input from local hand-ins: those of `run`, without one those started since `since`, and without
-    either all of them, each with its time. A level the jobs before a release job ran (`ELSEWHERE_ENV`) names them."""
+    either all of them, each with its time. In a derived workflow the job's own list (`HERE_ENV`) tells a test that was
+    stopped before it began from one the workflow does not run."""
     shutil.rmtree(dst, ignore_errors=True)
     dst.mkdir(parents=True)
     seen: set[tuple[str, str, str]] = set()
@@ -599,19 +599,20 @@ def assemble(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, object]]],
               for path, record in taken]
     lines = [line for line in placed if line.heading]
     there = {record.get("slug") for _, record in taken}
-    elsewhere = json.loads(os.environ.get(ELSEWHERE_ENV) or "{}")
+    said_here = os.environ.get(HERE_ENV)
+    here = json.loads(said_here) if said_here else None
     for entry in expected:
-        jobs = elsewhere.get(entry.slug, {})
-        for job in filter(None, jobs):
-            how = ("as advisory, so it may have been red there" if jobs[job] == "advisory" else
-                   "which ended green before this job started")
-            said = f"ran in the job {job}, {how}; its output is in that job's log"
-            _statement(dst, f"{entry.heading}: RAN IN {job}", "unknown", said)
-            lines.append(Line(f"{entry.heading} ({job})", RAN_ELSEWHERE, said))
-        if entry.slug not in there and (not jobs or "" in jobs):
-            said = "not run in this run" if run or since is not None else "there are no results of it"
-            _statement(dst, f"{entry.heading}: NOT RUN", "skipped", said)
-            lines.append(Line(entry.heading, NOT_RUN, said))
+        if entry.slug in there:
+            continue
+        if here is not None and entry.slug in here:
+            said = "its step did not start: one before it failed, or the job was stopped"
+            _statement(dst, f"{entry.heading}: NO RESULTS", "broken", said)
+            lines.append(Line(entry.heading, STARTED, said, entry.slug, group=f"{entry.heading}: NO RESULTS"))
+            continue
+        said = (NOT_IN_THIS_WORKFLOW if here is not None else "not run in this run" if run or since is not None else
+                "there are no results of it")
+        _statement(dst, f"{entry.heading}: NOT RUN", "skipped", said)
+        lines.append(Line(entry.heading, NOT_RUN, said, entry.slug))
     return lines
 
 
@@ -654,7 +655,7 @@ def assemble_jobs(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, objec
             elif result == "skipped":
                 said = f"its job {unit.name} was skipped"
                 _statement(dst, f"{heading}: NOT RUN", "skipped", said)
-                lines.append(Line(heading, NOT_RUN, said))
+                lines.append(Line(heading, NOT_RUN, said, slug))
             else:
                 old = sorted({str(record.get("attempt")).rsplit(".", 1)[-1] for _, record in of_job if record.get("slug") == slug})
                 said = (f"no results arrived from job {unit.name}, which ended with '{result}'"
@@ -662,26 +663,27 @@ def assemble_jobs(dst: Path, *, handins: Sequence[tuple[Path, Mapping[str, objec
                         if not mine else
                         f"job {unit.name} ended with '{result}' without starting it")
                 _statement(dst, f"{heading}: NO RESULTS", "broken", said)
-                lines.append(Line(heading, STARTED, said))
+                lines.append(Line(heading, STARTED, said, slug, group=f"{heading}: NO RESULTS"))
     for entry in expected:
         if entry.slug not in often:
-            said = "no job of this workflow runs it"
-            _statement(dst, f"{entry.heading}: NOT RUN", "skipped", said)
-            lines.append(Line(entry.heading, NOT_RUN, said))
+            _statement(dst, f"{entry.heading}: NOT RUN", "skipped", NOT_IN_THIS_WORKFLOW)
+            lines.append(Line(entry.heading, NOT_RUN, NOT_IN_THIS_WORKFLOW, entry.slug))
     return lines
 
 
 def _say(lines: Sequence[Line], dst: Path, expected: Sequence[Entry]) -> None:
     """The same sentences in the report's Environment, on the terminal and on the workflow run's page."""
     held = {level for entry in expected for level in entry.level}
-    said = {line.heading: _SAID_FIRST.get(line.state, "") + line.said for line in lines}
-    none = {level: "this product declares none" for level in testlevels.LEVELS if level not in held}
+    said = {line.heading: ("NOT RUN - " if line.state == NOT_RUN else "") + line.said for line in lines}
+    none = {level: testoverview.NO_TEST for level in testlevels.LEVELS if level not in held}
     idle = [line for line in lines if line.state == NOT_RUN]
     for line in lines:
         if line.state != NOT_RUN or len(idle) < 3:
             (log.ok if line.state == PASSED else log.warn)(f"report: {line.heading}: {said[line.heading]}")
     if len(idle) > 2:   # one test alone, in a product with many
         log.warn(f"report: {len(idle)} tests did NOT RUN: {', '.join(line.heading for line in idle)}")
+    if none:
+        log.info(f"report: {', '.join(none)}: {testoverview.NO_TEST}")
     # A test may be called like a level, so each has a key of its own. A properties file ends a key at the first blank, so
     # `unit (ci)` and `unit (nightly)` would be one line.
     allure.write_environment(str(dst), {
@@ -690,16 +692,17 @@ def _say(lines: Sequence[Line], dst: Path, expected: Sequence[Entry]) -> None:
     page = os.environ.get("GITHUB_STEP_SUMMARY")
     if page:
         with _guarded("the run's summary page has no list of the test levels"), open(page, "a", encoding="utf-8") as stream:
-            stream.write(secrets.redact("## Tests\n\n| test object | result |\n|---|---|\n" + "".join(
-                f"| {name} | {text.replace('|', '/')} |\n" for name, text in said.items()) + "\n" + "".join(
-                f"- `{level}`: {text}\n" for level, text in none.items()) + "\n"))
+            stream.write(secrets.redact(testoverview.markdown(lines, expected)))
 
 
-def _expected(cfg: "Suites | None" = None) -> tuple[Entry, ...]:
+def _every(cfg: "Suites | None" = None) -> tuple[Entry, ...]:
+    ctx = context.current()
+    return entries(ctx.manifest(), cfg or suites_of(ctx.manifest_data(), str(ctx.manifest_path)))
+
+
+def _expected(every: Sequence[Entry]) -> tuple[Entry, ...]:
     """The tests a report answers for. One of the `build` group beside a test of its level elsewhere is a second way to
     the same tests, so it is not missed when the other one ran."""
-    ctx = context.current()
-    every = entries(ctx.manifest(), cfg or suites_of(ctx.manifest_data(), str(ctx.manifest_path)))
     second = [entry for entry in every if entry.words and entry.slug.startswith("build-")
               and any(other.level == entry.level and not other.slug.startswith("build-") for other in every)]
     return tuple(entry for entry in every if entry not in second)
@@ -711,7 +714,8 @@ def render(cfg: "Suites | None", *, run: str = "", since: "float | None" = None)
     root = context.current().root
     reports = _reports(cfg)
     dst = reports / ASSEMBLED
-    expected = _expected(cfg)
+    every = _every(cfg)
+    expected = _expected(every)
     handins = _read(reports / HANDINS)
     lines = assemble(dst, handins=handins, expected=expected, run=run, since=since)
     shared = reports / "allure-results"
@@ -727,19 +731,32 @@ def render(cfg: "Suites | None", *, run: str = "", since: "float | None" = None)
         environment = shared / allure.ENVIRONMENT
         if environment.is_file() and (since is None or environment.stat().st_mtime >= since):
             allure.write_environment(str(dst), allure.read_environment(str(environment)))
-    return _rendered(reports, dst, lines, expected, run,
+    return _rendered(reports, dst, lines, every, run,
                      [str(record.get("slug")) for _, record in handins if record.get("run") == run])
 
 
-def _rendered(reports: Path, dst: Path, lines: Sequence[Line], expected: Sequence[Entry], run: str,
+def _rendered(reports: Path, dst: Path, lines: Sequence[Line], every: Sequence[Entry], run: str,
               slugs: Sequence[str]) -> allure.Render:
-    _say(lines, dst, expected)
+    _say(lines, dst, every)
     got = allure.render_report(str(reports), str(dst))
+    with _guarded("the report has no page with the levels of test"):
+        _overview(reports, got, lines, every)
     if got.ok:
         shutil.rmtree(dst, ignore_errors=True)
         (reports / HANDINS).mkdir(parents=True, exist_ok=True)
         (reports / HANDINS / RENDERED).write_text(json.dumps({"run": run, "levels": sorted(slugs)}), encoding="utf-8")
     return got
+
+
+def _overview(reports: Path, got: allure.Render, lines: Sequence[Line], expected: Sequence[Entry]) -> None:
+    """The page in front (`testoverview`), written whether or not there is an Allure file to link to."""
+    file = Path(got.report) if got.report else None
+    page = reports / (f"{OVERVIEW}{file.name.removeprefix('allure')}" if file else allure.report_filename(prefix=OVERVIEW))
+    groups = testoverview.groups_of(file.read_text(encoding="utf-8", errors="replace")) if file else {}
+    page.write_text(secrets.redact(testoverview.html(
+        lines, expected, title=f"Tests of {context.current().name}", allure=file.name if file else "", groups=groups)),
+        encoding="utf-8")
+    log.ok(f"tests by level: {page}")
 
 
 def of_jobs() -> bool:
@@ -754,9 +771,10 @@ def render_jobs() -> allure.Render:
              for body in json.loads(os.environ[PLAN_ENV])]
     needs = json.loads(os.environ.get(NEEDS_ENV) or "{}")
     dst = reports / ASSEMBLED
-    expected = _expected()
+    every = _every()
+    expected = _expected(every)
     lines = assemble_jobs(dst, handins=_read(reports / JOBS), expected=expected, units=units, needs=needs)
-    return _rendered(reports, dst, lines, expected, "", ())
+    return _rendered(reports, dst, lines, every, "", ())
 
 
 # --- a run -------------------------------------------------------------------------------------------------------

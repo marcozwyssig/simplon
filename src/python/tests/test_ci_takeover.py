@@ -23,6 +23,9 @@ from simplon.model import artifactschema
 from simplon.tasks import cipipeline
 from simplon.tasks import workflows as workflows_task
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 _CI = ".github/workflows/ci.yml"
 
 _HEAD = """

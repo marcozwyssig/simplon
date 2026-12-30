@@ -15,6 +15,9 @@ from simplon.manifest import load as manifest
 
 from conftest import ROOT
 
+#: Which steps a manifest gives is said exactly here; the report the kernel adds has `test_placed_report.py`.
+pytestmark = pytest.mark.usefixtures("no_placed_report")
+
 #: netctl-shaped: a self-hosted machine, a push leaf, and a gate on `test lab` with a label.
 _NETCTL = """
 words: 2

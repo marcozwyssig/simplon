@@ -1828,7 +1828,7 @@ def _release_archive(manifest: Manifest, reports: "str | None" = None) -> "tuple
     when there is a report leaf to archive - so rendering stays independent of whichever context the
     process last registered.
     """
-    leaves = [(group, name) for group, members in manifest.tasks.items()
+    leaves = [(group, name, spec) for group, members in manifest.tasks.items()
               for name, spec in members.items() if isinstance(spec, Task) and spec.command == REPORT_COMMAND]
     if not leaves:
         return (), textwrap.fill(
@@ -1836,10 +1836,10 @@ def _release_archive(manifest: Manifest, reports: "str | None" = None) -> "tuple
             f"(`report: {{ {yamlwords.RUNS}: \"{REPORT_COMMAND}\" }}` under `test`) and the job archives them.", width=95)
     if reports is None:
         reports = report_dir(context.current().manifest_data())
-    group, name = leaves[0]
-    return (Step(command=f"{group.replace('.', ' ')} {name}", modifiers={"if": "always()"},
-                 note=RELEASE_ARCHIVE_NOTE),
-            *report_upload(reports)), ""
+    group, name, leaf = leaves[0]
+    return (Step(command=f"{group.replace('.', ' ')} {name}", note=RELEASE_ARCHIVE_NOTE,
+                 modifiers={"if": "always()", **({"continue-on-error": True} if leaf.advisory else {})}),
+            *report_upload(reports, required=not leaf.advisory)), ""
 
 
 #: si#1279: the step that uploads one test phase's results, where a job runs several.
@@ -1873,12 +1873,15 @@ def _upload_for_people(ident: str, lost: str, name: str, path: str, missing: str
     return Step(verbatim=upload), Step(verbatim=said)
 
 
-def report_upload(reports: str, name: str = RELEASE_ARCHIVE) -> tuple[Step, Step]:
+def report_upload(reports: str, name: str = RELEASE_ARCHIVE, *, required: bool = True) -> tuple[Step, Step]:
     """The upload of the rendered test report under `reports` (si#509), shared by the release job and the
     derived CI (si#858): `if: always()`, and a run that rendered no report is red, so "no archive" is never green.
-    `name` differs only where several jobs of one run upload a report (si#860, ci-scheduled.yml)."""
-    path = f"{reports.rstrip('/')}/*.html"
-    return _upload_for_people("upload_report", REPORT_LOST_NAME, name, path, "error", needed=path)
+    `name` differs only where several jobs of one run upload a report (si#860, ci-scheduled.yml). The report is Allure's
+    file; the page with the levels beside it (si#450) is there without a renderer too, so it does not stand for it.
+    Not `required`: the report is one nobody asked for, and a run without it is a warning."""
+    of = reports.rstrip("/")
+    return _upload_for_people("upload_report", REPORT_LOST_NAME, name, f"{of}/*.html", "error",
+                              needed=f"{of}/allure-*.html" if required else "")
 
 
 def evidence_upload(name: str, paths: "Sequence[str]") -> tuple[Step, Step]:
@@ -1947,9 +1950,10 @@ def phase_logs(words: str, name: str, logs: str, phase: str, collect: Step, gath
 
 
 def report_dir(data: Mapping[str, object]) -> str:
-    """The `suites: reports:` directory of a manifest's raw data - what `render`'s `reports=` takes."""
-    from simplon.tasks import testrun  # lazy: the archive is the only reason a workflow needs the test kernel
-    return testrun.declared(data).reports
+    """The reports directory of a manifest's raw data (`suites: reports:`, or the one a product without `suites:` has) - what
+    `render`'s `reports=` takes."""
+    from simplon.tasks import runreport  # lazy: the archive is the only reason a workflow needs the test kernel
+    return runreport.reports_of(data)
 
 
 def _rollout_note(stage: "Stage", env: object) -> str:
@@ -2050,6 +2054,10 @@ def derive(manifest: Manifest, groups: Sequence[str], *, where: str) -> Derived:
             require_unattended(spec, f"{group} {name}", where)
             if not spec.unattended:
                 skipped.append(name)
+                continue
+            if spec.command == REPORT_COMMAND and spec.advisory:
+                # si#450: the kernel's own, which a workflow the kernel derives whole ends with. In a job the product writes,
+                # the step and its upload are the product's (with-what/test-levels.md): here it would stand among the tests.
                 continue
             steps.append(Step(command=f"{group} {name}"))
         notes.append(_derived_note(group, skipped))
