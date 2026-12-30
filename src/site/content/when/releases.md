@@ -23,6 +23,87 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.101.0
+
+This is M5.3.
+
+**Every test says what it looks at and for what** (si#450): `level:` is `unit`, `component`, `integration`, `system` or `acceptance`, `type:` is `functional` or a
+quality characteristic of ISO/IEC 25010. Most `test:` commands of the catalogue say both themselves. A manifest with a test that lacks one is refused.
+Every workflow run that simplon derives then ends with one report over all its tests, grouped by the five levels.
+
+**What a product has to do**, in this order:
+
+1. Set the new pin and run `./<product>.sh help`. It installs the new version, refuses the manifest if there is something to do, and prints the line to
+   copy. Without this step the old simplon answers, and it finds nothing to migrate.
+2. Run that line. It works for a YAML manifest in the venv or the container, from 0.100.0 and from any release before. **A firn model** needs docker, and one of
+   a release before 0.99.0 moves to 0.99.0 first.
+3. **Write the levels and types it lists**, before anything else: until then every command is refused, with the same list. Each line is there
+   to paste, with the words to choose from. The migration writes the level only where the name of a test said it (`system`, `acceptance-ui`).
+   ([What each word means](../../with-what/test-levels/#level-and-type).)
+4. **Look at the tasks it names as `component`.** A check of one package, image or file is that by default. Where the package is the whole product, write
+   `level: system`.
+5. Run `support launchers`, and what your repository has of these: `support tasks generate` if it holds a generated CLI module, `support github workflows` if
+   simplon writes its workflows, `support completion` if the file is committed. Commit everything.
+
+Do not write `level:` or `type:` before the new pin is set: 0.100.0 ignores both without a word.
+
+The names that changed, with no alias:
+
+| Until 0.100.0 | Since 0.101.0 |
+|---|---|
+| `test:gate` | `test:suite` |
+| `test:unit` | `test:suite`, with `level: unit` and `type: functional` |
+| `suites: gates:` | `suites: runs:` |
+
+What the migration does not do: it names comments and Python that still say an old name, and leaves them. It renames no task.
+
+**What changes in the workflows.** All of it comes with `support github workflows`:
+
+- **`test report` is there without a line in the manifest**, in every product that has a test. In a workflow with one test job it is that job's last step. With several it is
+  a last job `test-report`, and each test job hands its results over (kept 7 days, the report 90 days). A report that cannot be made is a warning and turns no run red.
+- **A product that places `test:report` itself** keeps its command word, its place and its verdict, and gets the page with the levels beside the Allure file.
+- **A product that wants none** writes `report: { ci: { skip: "why" } }` under `ci: test: tasks:`. So does one that already uses the word `test report` for something
+  else: it keeps its own, and gets no second one.
+- **A workflow written by hand** gets no report by itself. [Two steps](../../with-what/test-levels/#in-ci-one-report-per-workflow-run) at the end of the test job make it.
+
+**What a product can use now:**
+
+- **One report per workflow run** (si#450), `build/reports/tests-<time>.html` in the artifact `allure-report`: the five levels in their order, each with its tests, their
+  result, number of tests, time and a link to their details. A level without a result says why: no such test, not in this workflow, did not run, did not end,
+  or left no result. Check-in, nightly and release each have their own, and it holds only what ran there. The same table is on the page of the run.
+  `./<product>.sh test report` makes it from the last results on your own machine.
+- **Every test leaves a result** (si#450), also a linter or a check of an image that writes no result file. A test that ended green and wrote none where it should have
+  is "NO RESULTS" and never reads as passed.
+- **`test:denylist` reads what is shipped** (si#1296): bound to an artifact (`consumes: { artifact: app }`) it reads an image with all its layers and settings, or the file or
+  directory at the artifact's path, and every zip, tar, gzip, bzip2 and xz inside, in UTF-8 and UTF-16. What it cannot open, such as an MSI, is red and never a count of 0.
+  Without an artifact it reads the tracked files as before ([how](../../how/manifest/#a-value-the-manifest-must-not-spell-testdenylist)).
+- **A suite with a name of its own is read without a warning** (si#1427). It stood many times in one run for a suite not called like a level.
+- **The directory template has a place for the tests of every level and for packaging** (si#450): unit and component tests beside their component, the others in `tests/<level>`,
+  a package's recipe in `pkg/<kind>/`. `support layout` reports and refuses nothing.
+
+**The kernel runs firn v0.32.0** (si#1456), until now v0.30.0. A product with a `firn.pin` keeps its version, and so does every command that names its `image:`. A product with a firn
+model and no `firn.pin` generates once more and commits the result: the order in a generated file can change where a model leaves the `typeOf` of a child out.
+firn's release notes of v0.31.0 and v0.32.0 have the rest; a few points there can turn a model red that passed before. The frozen models of 0.99.0 and
+0.100.0 are read by it, so the migration works as before.
+
+**`support toolchain firn` calls its check `model-output` now** (si#450), until now `model-verify`. A product that has `model-verify` keeps it; run the scaffold again and it adds the new one
+beside it, so delete one.
+
+**Python that imports from simplon** (si#450):
+
+| Until 0.100.0 | Since 0.101.0 |
+|---|---|
+| `simplon.tasks.test_gate.TestGate` | `simplon.tasks.test_suite.TestSuite` |
+| `simplon.tasks.test_unit.TestUnit` | `simplon.tasks.test_suite.TestSuite` |
+| `simplon.tasks.testrun.Suites.gates`, `Gate` | `Suites.runs`, `SuiteRun` |
+| `simplon.tasks.testrun.LEVELS` | `simplon.manifest.testlevels.LEVELS` |
+| `simplon.tasks.testrun.level_of` | none: `Task.level` has what the manifest says |
+
+**Also in this release:** the kernel pins its own 0.100.0 image (#1455).
+
+**For who works on simplon itself:** its own tests are named after what they look at (si#450): `test suite` is `test simplon`, `test walk` is `test simplon-acceptance` and
+`test model-verify` is `test model-output`.
+
 ## 0.100.0
 
 This is M5.2.

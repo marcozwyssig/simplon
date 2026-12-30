@@ -32,7 +32,11 @@ at the end of a run takes the hand-ins of that id and no other (si#70). `test:re
 behind it and takes what is there, as it always did, with the time of each.
 
 IN CI every step is a start of its own, so nothing is rendered at the end of each: `test:report` does it, in the one
-job or in a last one (`cipipeline`).
+job or in a last one (`cipipeline`). The derived workflow says which tests it runs (`HERE_ENV`, `NEEDS_ENV`), so that one
+another workflow runs reads "not in this workflow" (si#450).
+
+THE FIVE LEVELS are a page of their own beside allure's (`testoverview`, si#450), made of the same lines: a level nobody
+tested is a line with its reason there, which allure has no place for.
 
 A REPORT NEVER CHANGES A VERDICT. A hand-in or an automatic report that cannot be written is said loudly and the
 command keeps its exit code; `test:report` and `test:accept` stay red on a failed render (si#6), since that is their

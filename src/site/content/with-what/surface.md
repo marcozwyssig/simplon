@@ -358,11 +358,12 @@ after with the other meaning, they stand in a new module, and the two old ones n
 | `simplon.tasks.docs_render.DocsRender` | `simplon.tasks.build_documents.BuildDocuments` |
 | `simplon.tasks.docs_workflows_census.DocsWorkflowsCensus` | `simplon.tasks.support_workflows_census.SupportWorkflowsCensus` |
 | `simplon.tasks.test_gate.TestGate` | `simplon.tasks.test_suite.TestSuite` |
+| `simplon.tasks.test_unit.TestUnit` | `simplon.tasks.test_suite.TestSuite` |
 | `simplon.kernel.plan.CommandDecl` | `simplon.kernel.plan.TaskDecl` |
 | `Manifest.commands` | `Manifest.tasks` |
 | `TaskCommand.task`, `TaskCommand.task_class()` | `Task.command`, `Task.command_class()` |
 
-`test_gate` went in 0.101.0, everything else here in 0.100.0. An import of an old module, of `CommandDecl` or of a class from the loader fails and says the new name; `simplon.kernel.moved.GONE` holds the
+`test_gate` and `test_unit` went in 0.101.0, everything else here in 0.100.0. An import of an old module, of `CommandDecl` or of a class from the loader fails and says the new name; `simplon.kernel.moved.GONE` holds the
 notices, and `GONE_DUE_AFTER` there says how long they stand. The attributes in the last two rows are simply
 missing, so a read of one is an `AttributeError`.
 
