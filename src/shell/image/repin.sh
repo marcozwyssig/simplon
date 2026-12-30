@@ -4,8 +4,8 @@
 # `release push-image`, and by a person by hand the same way. It edits two lines and nothing else: the
 # reference, and the digest record the file keeps as the second source for that reference.
 #
-#   deploy/image/repin.sh <reference> <digest> [<pin file>]
-#   deploy/image/repin.sh ghcr.io/marcozwyssig/simplon:v0.27.0 sha256:0123...
+#   src/shell/image/repin.sh <reference> <digest> [<pin file>]
+#   src/shell/image/repin.sh ghcr.io/marcozwyssig/simplon:v0.27.0 sha256:0123...
 #
 # Exit 0 when the file names <reference>: having changed it, or because it ALREADY named it and nothing
 # was written. "Nothing to do" and "done" are still two answers, and since si#916 the TREE gives them:
@@ -15,7 +15,7 @@ set -euo pipefail
 
 ref="${1:-}"
 digest="${2:-}"
-pin="${3:-$(dirname "$0")/image.pin}"
+pin="${3:-$(dirname "$0")/../../../deploy/image/image.pin}"
 
 case "$ref" in
     *:v[0-9]*) ;;

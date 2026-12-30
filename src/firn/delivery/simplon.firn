@@ -724,7 +724,7 @@ The pytest suite, the type gate, the firn outputs against their models, the stal
       }
     }
     // The pin pull request (si#916, Marco 2026-12-08), after `push-image`, whose record names the reference and
-    // the index digest it published: `deploy/image/repin.sh` moves deploy/image/image.pin in a worktree of
+    // the index digest it published: `src/shell/image/repin.sh` moves deploy/image/image.pin in a worktree of
     // origin's main, the branch is pushed with the run's token, ci.yml dispatched on it (si#365) and the pull
     // request opened. A person merges it. It replaces the product's own `push-pin` and the two `run:` steps of
     // the hand-written `image` job.
@@ -734,7 +734,7 @@ The pytest suite, the type gate, the firn outputs against their models, the stal
         artifact = kernel-pushed
       }
       with repin typeOf Value {
-        texts = "deploy/image/repin.sh"
+        texts = "src/shell/image/repin.sh"
       }
     }
     // The tested formula, committed to the tap as Formula/simplon.rb (si#537) with a GitHub App's token, which
@@ -1028,8 +1028,6 @@ Run it logged in to gh as the owner of the repositories. The table is written to
   gh typeOf Gh {
     extensions = "github/gh-stack@v0.3.0"
   }
-  // NO `layout` SECTION since si#1366: every path stands where the directory template has it, so there is nothing to
-  // declare. No `template = 1` either: its reports and venvs stay where its CI uploads them.
   // The release notes' three values (si#89), and there is nothing else the kernel may know about them.
   //
   // `page` is where they live; `from` is the first release that must have a section at all; `complete_from`
@@ -1088,8 +1086,16 @@ Run it logged in to gh as the owner of the repositories. The table is written to
     }
   }
   // si#1366: the directory template, so the test reports and the suites' venvs are below `build/` too.
+  // `projects`: one path stands beside the template and stays (si#450). firn writes only below the folder of its project
+  // file, and the architecture's project writes into src/python and src/site.
   layout typeOf Layout {
     template = 1
+    entry projects typeOf Value {
+      entry architecture typeOf Value {
+        key = "firn/architecture"
+        text = "src/firn.toml"
+      }
+    }
   }
   // The container image simplon builds of itself (si#200), read by `build:image` / `release:image`.
   //

@@ -47,8 +47,10 @@ toolchains:
 #               looks like it answers and does not: `workdir:` is the path your tree is MOUNTED at, so
 #               naming a subdirectory there relocates the whole tree instead of descending into it. If
 #               your Gradle or CMake build root is not the repository root, say so here.
-#   template    1 opts into the directory template: sources under src/<technology>/<project>, tests under
-#               tests/<level>, outputs under build/. src/README.md names the command that shows your tree against it.
+#   template    1 opts into the directory template: sources under src/<technology>/<project>, with the unit
+#               and component tests of each in its tests/ and its packaging in pkg/<kind>/; the integration, system and
+#               acceptance tests under tests/<level>, outputs under build/. src/README.md names the command that shows
+#               your tree against it.
 #   tests       the directory holding the tests above the acceptance line - where a merged report lands
 #               and where acceptance scenarios are read from.
 #

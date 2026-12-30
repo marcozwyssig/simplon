@@ -1,5 +1,6 @@
 // simplon.layout (si#1366): the directory template of a product's repository. What a product authors stands in
-// `src/<technology>/<component>`, its suites in `tests/`, and at the root only what a tool looks for there.
+// `src/<technology>/<component>`, with the tests and the packaging of that component inside it, the tests over more than one
+// component in `tests/<level>`, and at the root only what a tool looks for there.
 //
 // firn writes src/python/simplon/model/layouttemplate.py from it, which `simplon.manifest.layout` and `support layout` read,
 // and the manual's page with-what/layout.md. It ships in the metamodel, so a blueprint reads the same data.
@@ -69,6 +70,24 @@ Place typeOf firn.core.Class extends firn.core.NamedResource {
 // Where a part of an AsciiDoc document stands (si#1396). `{document}` is the document's folder, `{language}` its language
 // folder, which is left out where there is one language; `*` and `[a-z]` as in a file name, `/` at the end a whole folder.
 DocumentPart typeOf firn.core.Class extends firn.core.NamedResource {
+  allowRoot = true
+  property key typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property path typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+  property holds typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 1..1
+  }
+}
+
+// Where a part of a component stands (si#450), below `src/<technology>/<component>`. How a component nests is not judged, so
+// these are for a person and for what the kernel writes.
+ComponentPart typeOf firn.core.Class extends firn.core.NamedResource {
   allowRoot = true
   property key typeOf firn.core.Attribute {
     range = firn.core.StringLiteral
@@ -396,6 +415,24 @@ place_superpowers typeOf simplon.layout.Place {
   holds = "plans and specs the agent skills write"
 }
 
+component_tests typeOf simplon.layout.ComponentPart {
+  key = "tests"
+  path = "src/{technology}/{component}/tests/"
+  holds = "its unit and its component tests; where its build tool has a place of its own for them, that one (`src/test/java`)"
+}
+
+component_image typeOf simplon.layout.ComponentPart {
+  key = "image"
+  path = "src/{technology}/{component}/pkg/Dockerfile"
+  holds = "the recipe of its image, where the image is all it is packaged as"
+}
+
+component_package typeOf simplon.layout.ComponentPart {
+  key = "package"
+  path = "src/{technology}/{component}/pkg/{kind}/"
+  holds = "the recipe and the scripts of one kind of package: `docker/`, `msi/`, `nuget/`, any other by its name on the page of the artifact kinds"
+}
+
 place_acceptance typeOf simplon.layout.Place {
   key = "acceptance"
   path = "tests/acceptance"
@@ -406,6 +443,12 @@ place_system typeOf simplon.layout.Place {
   key = "system"
   path = "tests/system"
   holds = "the system tests"
+}
+
+place_integration typeOf simplon.layout.Place {
+  key = "integration"
+  path = "tests/integration"
+  holds = "the integration tests, over components that work together"
 }
 
 document_language typeOf simplon.layout.DocumentPart {

@@ -308,7 +308,7 @@ on PyPI, the `push-image` job pushes `ghcr.io/marcozwyssig/simplon:vX.Y.Z` with 
 its digest back and records it (a `pushed` record). ghcr.io sometimes answers `not found` for a manifest it was
 just sent; the push then copies again, up to a bound for each manifest, and logs every attempt. A refused push
 is red at once. Then the `pin-pr` job runs `./simplon.sh release pin-pr`
-on that record: it runs `deploy/image/repin.sh` on a branch off `main`, and when the tree changed it pushes
+on that record: it runs `src/shell/image/repin.sh` on a branch off `main`, and when the tree changed it pushes
 the branch, dispatches CI on it and opens a pull request that moves `deploy/image/image.pin` to that image
 (a tree that already pins it is green and opens nothing). Merge it: until you do, a machine with no python3
 still runs the previous image. The tagged commit cannot pin its own image, because the image does not exist

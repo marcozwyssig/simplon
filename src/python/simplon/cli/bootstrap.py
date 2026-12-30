@@ -473,24 +473,24 @@ __pycache__/
 #: What `simplon init` puts in the `tests/` directory it creates (si#250).
 #:
 #: A DIRECTORY WITH A README BEATS A CONVENTION NOBODY READS, and that is not a slogan - the product that
-#: filed si#250 wrote exactly this file by hand, after reading another product's tree to work out where
+#: filed si#250 wrote such a file by hand, after reading another product's tree to work out where
 #: its tests were supposed to go. The kernel defaults two paths into here (`tests/reports` for a merged
 #: report, `tests/acceptance` for scenarios), so the directory is where the kernel is already looking.
 _TESTS_README = """\
 # tests/
 
-The tests **above the acceptance line** live here - the ones that exercise @@PRODUCT@@ as a
-whole rather than a unit of it. Two kernel commands already look in this directory:
+The tests that look at more than one component live here, one directory per level:
 
-| path | what puts it there |
+| path | what is in it |
 | --- | --- |
+| `tests/integration/` | the tests over components that work together |
 | `tests/acceptance/` | your `.feature` scenarios; `docs acceptance` reads them |
 | `tests/system/` | the system tests that run against a deployed @@PRODUCT@@ |
 | `build/reports/` | the merged test report `test report` writes (git-ignored) |
 
-Tests **below** the line - unit tests beside the code they test - are your own business
-and belong wherever your language puts them. The kernel does not prescribe a shape for
-them: measured across this family, six products have six layouts.
+The unit and component tests of a component stand beside it, in
+`src/<technology>/<component>/tests`, or where its build tool looks for them
+(`src/test/java`).
 
 If this directory is not where your tests live, say so in `@@PRODUCT@@.yaml` rather than
 working around it per command:
@@ -525,7 +525,9 @@ layout {
 _SRC_README = """\
 # src/
 
-Sources sit under `src/<technology>/<project>`, tests under `tests/<level>`, outputs under `build/`.
+Sources sit under `src/<technology>/<project>`, with the project's own tests in `tests/` and its packaging in
+`pkg/<kind>/` (`docker/`, `msi/`, `nuget/`). Tests over more than one project sit under `tests/<level>` at the root,
+outputs under `build/`.
 `./@@PRODUCT@@.sh support layout` shows this tree against that template.
 """
 

@@ -61,9 +61,10 @@ template LayoutPage {
     |
     |GENERATED from `src/firn/model/simplon/layout/layout.firn` by `./simplon.sh build model`.
     |
-    |What a product authors stands in `src/<technology>/<component>`, its suites in `tests/`, and at the root only what
-    |a tool looks for there. `support layout` reports what stands elsewhere and refuses nothing. How to declare a
-    |deviation, and how to move an existing product, is on [the manifest page](../../how/manifest/#layout---where-your-tree-sits).
+    |What a product authors stands in `src/<technology>/<component>`, with the tests and the packaging of that component
+    |inside it. The tests over more than one component stand in `tests/<level>`, and at the root only what a tool looks
+    |for there. `support layout` reports what stands elsewhere and refuses nothing. How to declare a deviation, and how to
+    |move an existing product, is on [the manifest page](../../how/manifest/#layout---where-your-tree-sits).
     |
     |## Technology names
     |
@@ -75,6 +76,18 @@ template LayoutPage {
     for t : `simplon.layout.Technology` {
       || `${t.word}` | ${t.owns} | <<for b : t.build_file sep ", ">>`${b}`<<end>> |
     }
+    |
+    |## Inside a component
+    |
+    || Path | Holds |
+    ||---|---|
+    for c : `simplon.layout.ComponentPart` {
+      || `${c.path}` | ${c.holds} |
+    }
+    |
+    |A package that its project file describes has no folder of its own: a wheel (`pyproject.toml`), a NuGet package
+    |(`.csproj`). An image that belongs to no component stands in `src/docker/<name>`. What is built goes to `build/`, never
+    |beside the recipe. [Which level of test stands where](../test-levels/#where-the-tests-of-a-level-live) is with the levels.
     |
     |## Inside an AsciiDoc document
     |

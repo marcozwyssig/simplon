@@ -4409,8 +4409,9 @@ layout:
 ```
 
 **The directory template (si#936, for the whole repository since si#1366)**: what you author stands in
-`src/<technology>/<component>`, your suites in `tests/`, and at the root only what a tool looks for there. The
-technology names, the root list and the kernel's own places are tables on [the template's page](../../with-what/layout/).
+`src/<technology>/<component>`, with the unit and component tests of a component in its `tests/` and its packaging in
+`pkg/<kind>/`. The integration, system and acceptance tests stand in `tests/<level>`, and at the root only what a tool looks
+for there. The technology names, the root list and the kernel's own places are tables on [the template's page](../../with-what/layout/).
 
 It is four more keys, all optional. `template: 1` is the marker (the int
 `1`, nothing else: `"1"`, `true` and `2` are refused). The three maps say where something stands instead. A key is
