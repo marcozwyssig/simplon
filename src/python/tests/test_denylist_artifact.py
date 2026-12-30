@@ -5,9 +5,11 @@ daemon; `test_denylist_artifact_e2e.py` has docker write one.
 """
 from __future__ import annotations
 
+import bz2
 import gzip
 import io
 import json
+import lzma
 import tarfile
 import zipfile
 from contextlib import contextmanager
@@ -33,9 +35,9 @@ artifacts:
 """
 
 
-def _zip(files: dict[str, bytes]) -> bytes:
+def _zip(files: dict[str, bytes], how: int = zipfile.ZIP_DEFLATED) -> bytes:
     out = io.BytesIO()
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(out, "w", how) as archive:
         for name, body in files.items():
             archive.writestr(name, body)
     return out.getvalue()
@@ -177,11 +179,168 @@ def test_what_cannot_be_opened_is_red_and_never_clean(out, capsys, name, body, w
     assert rc == 1 and why in said and "so there is no count" in said and "exactly the ceiling" not in said
 
 
-def test_an_archive_that_never_ends_is_red(out, capsys, monkeypatch):
-    monkeypatch.setattr(artifactscan, "DEEPEST", 2)
-    (out / "app.whl").write_bytes(_zip({"a": _zip({"b": _zip({"c": b"x"})})}))
+HELD, CLEAN = WORD.encode() * 3, b"clean " * 200
+
+
+def _damaged(tar: bytes, header: int) -> bytes:
+    return tar[:header] + b"\xff" * 40 + tar[header + 40:]
+
+
+def _ar(files: dict[str, bytes]) -> bytes:
+    return b"!<arch>\n" + b"".join(f"{name:<16}{'0':<12}{'0':<6}{'0':<6}{'100644':<8}{len(body):<10}`\n".encode() + body
+                                  + b"\n" * (len(body) % 2) for name, body in files.items())
+
+
+def _v7(tar: bytes) -> bytes:
+    """`tar`'s first header in the form from before `ustar`."""
+    head = bytearray(tar[:257] + b"\0" * 255)
+    head[148:156] = b" " * 8
+    head[148:156] = f"{sum(head):06o}\0 ".encode()
+    return bytes(head) + tar[512:]
+
+
+def _unlisted(zipped: bytes, last: bool = False) -> bytes:
+    """A zip of two files whose list leaves out the first, or the last."""
+    at = zipped.rfind(b"PK\x05\x06")
+    first = zipped.find(b"PK\x01\x02")
+    second = zipped.find(b"PK\x01\x02", first + 4)
+    kept, end = zipped[first:second] if last else zipped[second:at], bytearray(zipped[at:])
+    end[8:10] = end[10:12] = (1).to_bytes(2, "little")
+    end[12:16] = len(kept).to_bytes(4, "little")
+    return zipped[:first] + kept + bytes(end)
+
+
+_LZMA = lzma.compress(_tar({"a": HELD}), lzma.FORMAT_ALONE)
+FOUND = {
+    "two tars one after the other": _tar({"a": CLEAN}) + _tar({"b": gzip.compress(HELD)}),
+    "two tars in one gzip": gzip.compress(_tar({"a": CLEAN}) + _tar({"b": gzip.compress(HELD)})),
+    "two gzips": gzip.compress(CLEAN) + gzip.compress(HELD),
+    "two bzip2 streams": bz2.compress(CLEAN) + bz2.compress(HELD),
+    "two xz streams with padding": lzma.compress(CLEAN) + b"\0" * 8 + lzma.compress(HELD),
+    "an old tar": _v7(_tar({"a": gzip.compress(HELD)})),
+    "a deb": _ar({"debian-binary": b"2.0\n", "control.tar.gz": gzip.compress(_tar({"./control": CLEAN})),
+                  "data.tar.xz": lzma.compress(_tar({"./usr/x": HELD}))}),
+    "an lzma file": _LZMA,
+    "a script in front of a zip": b"#!/usr/bin/env python3\n" + _zip({"a.py": HELD}),
+    "a program in front of a zip": b"MZ" + bytes(range(256)) * 300 + _zip({"a.py": HELD}),
+    "two zips": _zip({"a": HELD}) + _zip({"b": CLEAN}),
+    "a packed file behind a zip": _zip({"a": CLEAN}) + gzip.compress(HELD),
+}
+RED = {
+    "a tar with a damaged header": _damaged(_tar({"a": CLEAN, "b": gzip.compress(HELD), "c": CLEAN}), 512 + 1536),
+    "the same in a gzip": gzip.compress(_damaged(_tar({"a": CLEAN, "b": gzip.compress(HELD)}), 512 + 1536)),
+    "a tar with bytes behind it": _tar({"a": CLEAN}) + gzip.compress(HELD),
+    "a tar that ends in a header": _tar({"a": CLEAN, "b": HELD})[:512 + 1536 + 100],
+    "bytes behind a gzip": gzip.compress(CLEAN) + lzma.compress(HELD),
+    "bytes behind a bzip2": bz2.compress(CLEAN) + gzip.compress(HELD),
+    "bytes behind an xz": lzma.compress(CLEAN) + gzip.compress(HELD),
+    "bytes behind an lzma": lzma.compress(CLEAN, lzma.FORMAT_ALONE) + gzip.compress(HELD),
+    "half a bzip2": bz2.compress(HELD * 99)[:-12],
+    "half an xz": lzma.compress(HELD * 99)[:-12],
+    "a zip that does not list a file": _unlisted(_zip({"a": HELD, "b": CLEAN})),
+    "nor its last one": _unlisted(_zip({"a": CLEAN, "b": HELD}), last=True),
+    "an ar with a damaged header": _ar({"a": CLEAN}) + b"x" * 60,
+    "an ar whose header lost its mark": _ar({"a": CLEAN}) + b"x" * 48 + b"0".ljust(10) + b"xx",
+    "an ar cut short": _ar({"a": CLEAN})[:-50],
+    "a deb with zstd": _ar({"debian-binary": b"2.0\n", "data.tar.zst": b"\x28\xb5\x2f\xfd" + b"\0" * 9}),
+    **{what: head + CLEAN for what, head in {
+        "an rpm": b"\xed\xab\xee\xdb", "a rar": b"Rar!\x1a\x07\x01\0", "an lz4": b"\x04\x22\x4d\x18", "a .Z": b"\x1f\x9d\x90",
+        "an lzip": b"LZIP\x01", "a squashfs": b"hsqs", "a cpio": b"070701", "a vmdk": b"KDMV"}.items()},
+    "an iso": b"\0" * 32768 + b"\x01CD001\x01" + CLEAN,
+    "a dmg": CLEAN * 9 + b"koly" + b"\0" * 508,
+}
+
+
+@pytest.mark.parametrize("what", FOUND)
+def test_content_a_reader_of_pythons_stops_before_is_read(out, capsys, what):
+    assert WORD.encode() not in FOUND[what]
+    (out / "tool").write_bytes(FOUND[what])
+    rc, said = _check(capsys, "tool", ceiling=3)
+    assert rc == 0, said
+
+
+@pytest.mark.parametrize("what", RED)
+def test_content_that_cannot_be_reached_is_red(out, capsys, what):
+    (out / "tool").write_bytes(RED[what])
+    rc, said = _check(capsys, "tool")
+    assert rc == 1 and "1 file(s) of the artifact could not be read, so there is no count" in said, said
+
+
+@pytest.mark.parametrize("body, count, files", [
+    (_tar({"a": CLEAN}) + b"\0" * 70000, 0, 1),
+    (gzip.compress(_tar({"a": CLEAN})) + b"\0" * 99, 0, 1),
+    (b"stub " + WORD.encode() + _zip({"a": HELD}), 4, 2),
+    (b"stub " + WORD.encode() + _zip({"a": HELD}, zipfile.ZIP_STORED), 4, 2),
+    (b"\x7fELF" + b"PK\x03\x04 PK\x01\x02 PK\x05\x06" + b"\1" * 40 + WORD.encode(), 1, 1),
+    (b"BZh is how a sentence may begin, " + WORD.encode(), 1, 1),
+    (b"]" + b"\0" * 20 + WORD.encode(), 1, 1),
+    (b"\x1f\x8b\x00\x30" + WORD.encode(), 1, 1),
+    (b"\x1f\x9d\x00\x20" + WORD.encode(), 1, 1),
+], ids=["padding of a tar", "padding of a gzip", "a stub counts once", "a stub of files not packed counts once", "a program that knows zip", "BZh in a text", "] and zeros", "nearly a gzip", "nearly a .Z"])
+def test_what_only_looks_broken_is_read(out, capsys, body, count, files):
+    (out / "tool").write_bytes(body)
+    rc, said = _check(capsys, "tool", ceiling=count)
+    assert rc == 0 and f"{files} file(s) read" in said, said
+
+
+def test_a_zip_written_as_a_stream_has_nothing_beside_its_files(out, capsys):
+    class _OneWay(io.BytesIO):
+        def tell(self):
+            raise OSError("a pipe")
+    packed = _OneWay()
+    with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name in ("a", "b"):
+            archive.writestr(name, CLEAN)
+            assert archive.getinfo(name).flag_bits & 8
+    (out / "app.whl").write_bytes(packed.getvalue())
     rc, said = _check(capsys, "wheel")
-    assert rc == 1 and "a!b (an archive inside 2 others)" in said
+    assert rc == 0 and "2 file(s) read, 1 archive(s) opened" in said, said
+
+
+@pytest.mark.parametrize("limits, body, why", [
+    ({"depth": 2}, _zip({"a": _zip({"b": _zip({"c": b"x"})})}), "a!b (an archive inside 2 others; `limits: { depth: ... }`"),
+    ({"depth": 1}, _zip({"a": b"stub" + _zip({"c": b"x"})}), "a (an archive inside 1 others"),
+    ({"hits": 5}, HELD * 2, "it holds more than 5 matches"),
+], ids=["depth", "depth behind a stub", "hits"])
+def test_past_a_limit_there_is_no_count_and_a_higher_one_reads_on(out, capsys, limits, body, why):
+    (out / "tool").write_bytes(body)
+    rc, said = _check(capsys, "tool", limits=limits)
+    assert rc == 1 and why in said and "so there is no count" in said and "exactly the ceiling" not in said, said
+    rc, said = _check(capsys, "tool", ceiling=body.count(WORD.encode()), limits={key: value + 1 for key, value in limits.items()})
+    assert rc == 0, said
+
+
+def test_a_small_file_that_unpacks_without_end_is_stopped(out, capsys, monkeypatch):
+    monkeypatch.setattr(artifactscan, "GIGABYTE", 1_000_000)
+    (out / "tool").write_bytes(gzip.compress(b"\0" * 3_000_000))
+    rc, said = _check(capsys, "tool", limits={"gigabytes": 2})
+    assert rc == 1 and "it unpacks to more than 2 GB" in said and "limits: { gigabytes: ... }" in said
+    assert _check(capsys, "tool", limits={"gigabytes": 4})[0] == 0
+
+
+@pytest.mark.parametrize("limits, why", [
+    ({"minutes": 3}, "takes `gigabytes`, `depth`, `hits` and nothing else"), ([], "nothing else"), ({"hits": 0}, "whole number of 1 or more"),
+    ({"depth": True}, "whole number"), ({"depth": 51}, "is more than 50")])
+def test_a_limit_nobody_reads_is_refused(out, limits, why):
+    with pytest.raises(context.TaskRefused, match=why):
+        denylist.check(needles=[PIECES], artifact="tool", limits=limits)
+
+
+def test_a_limit_without_an_artifact_is_refused(out):
+    with pytest.raises(context.TaskRefused, match="this task consumes none"):
+        denylist.check(needles=[PIECES], limits={"depth": 3})
+
+
+def test_a_name_in_an_archive_cannot_write_a_line_of_its_own(out, capsys):
+    # arrange: one with a hit and one that cannot be opened
+    bad = "a\n::error::x\x1b[31m\r\u202e\u2028\u2029b"
+    (out / "app.whl").write_bytes(_zip({bad: WORD.encode(), bad + "2": b"MSCF"}))
+    # act
+    rc, said = _check(capsys, "wheel")
+    # assert
+    shown = r"a\n::error::x\x1b[31m\r\u202e\u2028\u2029b"
+    assert rc == 1 and f"1  {shown}\n" in said and f"{shown}2 (a cabinet" in said, said
+    assert not any(line.startswith("::") for line in said.splitlines()) and "\x1b[31m\r" not in said
 
 
 def test_an_artifact_that_was_not_built_is_red(out, capsys):

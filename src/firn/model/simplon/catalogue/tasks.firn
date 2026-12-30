@@ -521,6 +521,10 @@ test_denylist typeOf simplon.pipeline.Command {
     key = "exclude"
     help = "paths left out, a list of { path, reason }; a path is a file or a directory, and one under which nothing is found is red"
   }
+  params p_limits typeOf simplon.pipeline.CommandParam {
+    key = "limits"
+    help = "where the reading of an artifact ends without a count, { gigabytes, depth, hits }: unpacked in all (default 50), archives in archives (8), matches (100000)"
+  }
   params p_artifact typeOf simplon.pipeline.CommandParam {
     key = "artifact"
     help = "the artifact to read instead of the tracked files (normally bound with `consumes:`)"

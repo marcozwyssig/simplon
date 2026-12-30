@@ -75,7 +75,8 @@ What the migration does not do: it names comments and Python that still say an o
 - **Every test leaves a result** (si#450), also a linter or a check of an image that writes no result file. A test that ended green and wrote none where it should have
   is "NO RESULTS" and never reads as passed.
 - **`test:denylist` reads what is shipped** (si#1296): bound to an artifact (`consumes: { artifact: app }`) it reads an image with all its layers and settings, or the file or
-  directory at the artifact's path, and every zip, tar, gzip, bzip2 and xz inside, in UTF-8 and UTF-16. What it cannot open, such as an MSI, is red and never a count of 0.
+  directory at the artifact's path, and every zip, tar, `.deb`, gzip, bzip2, xz and lzma inside, in UTF-8 and UTF-16. What it cannot open to its end, such as an MSI or an RPM, is
+  red and never a count of 0. `limits:` raises how much it unpacks, how deep and how many matches it keeps, where a product needs more.
   Without an artifact it reads the tracked files as before ([how](../../how/manifest/#a-value-the-manifest-must-not-spell-testdenylist)).
 - **A suite with a name of its own is read without a warning** (si#1427). It stood many times in one run for a suite not called like a level.
 - **The directory template has a place for the tests of every level and for packaging** (si#450): unit and component tests beside their component, the others in `tests/<level>`,

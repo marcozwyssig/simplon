@@ -616,6 +616,8 @@ _PANE = ("the TUI's details pane, whose `_SelectableLog.write` redacts every lin
 #: Every output primitive whose own call does not redact, by (module, function), with why its text cannot
 #: carry a secret value - or where it is redacted instead.
 UNREDACTED: dict[tuple[str, str], str] = {
+    ("simplon.tasks.artifactscan", "read"): "si#1296: a file of the artifact, in a temporary file without a name, read back once",
+    ("simplon.tasks.artifactscan", "_held"): "si#1296: the same, of a zip",
     ("simplon.tasks.uptodate", "remember"): "two digests: of the inputs with the line, and the image's id (si#672)",
     ("simplon.cli.bootstrap", "_init_estate"): "si#1149: the launcher's template and the library named on the line",
     ("simplon.cli.library", "log_in"):

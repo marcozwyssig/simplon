@@ -345,10 +345,26 @@ words-image: { command: "test:denylist", with: { needles: *words }, consumes: { 
 - **What is read:** every layer of an image on this machine, with its labels, its environment and the commands of its
   history, or the file or directory at the artifact's `path:`: a binary, a wheel, a jar, a `.vsix`, a `.nupkg`, the
   release notes. A file a later layer deletes is still shipped, so it counts.
-- **Archives are opened**, also one in another: zip, tar, gzip, bzip2 and xz. A path inside one is written
-  `lib/app.jar!META-INF/NOTICE`, and an `exclude:` entry takes that form or names the whole archive.
-- **What cannot be opened is red**, never a count of 0: an MSI, a cabinet, a 7-Zip or zstd file, a broken or encrypted
-  archive. Check what is in it before it is packed, and name it under `exclude:` with that reason.
+- **Archives are opened**, also one in another: zip, also one behind a program or a script, tar, `.deb`, a static library,
+  gzip, bzip2, xz and lzma. A path inside one is written `lib/app.jar!META-INF/NOTICE`, and an `exclude:` entry takes that
+  form or names the whole archive.
+- **What cannot be opened is red**, never a count of 0: an MSI, a cabinet, an RPM, a 7-Zip, RAR, zstd, lz4 or cpio file, an ISO,
+  squashfs or macOS disk image, a virtual disk, a broken or encrypted archive, and one with something behind its end that
+  is no archive of the same kind. Check what is in it before it is packed, and name it under `exclude:` with that reason.
+- **The scan has limits**, since a small file can unpack to any size. Past one the run is red and says which:
+
+  ```yaml
+  words-image:
+    command: "test:denylist"
+    consumes: { artifact: app }
+    with:
+      needles: *words
+      limits: { gigabytes: 200 }     # what is unpacked, each level counted; the default is 50
+  ```
+
+  `depth` is how many archives may lie in one another (8, at most 50), and `hits` how many matches are kept (100000). Write
+  one only where a product needs more.
+- **A name from an archive is printed with its control characters escaped**, so it cannot write a line of its own into a log.
 - **The word is looked for in UTF-8 and in UTF-16**, which Windows programs hold their texts in. An `allow` pattern sees
   the 200 characters on either side of a match.
 - **Its level is `component`**, where a check of the sources is `unit`. Both are `security`.
@@ -356,7 +372,8 @@ words-image: { command: "test:denylist", with: { needles: *words }, consumes: { 
   built in names many more. A path in `exclude:` answers the first; in a binary such a word cannot be told apart. A word of
   three letters is found in any larger binary by chance, so give one of five letters or more.
 
-What it does not see: text that a format compresses by itself, in a PDF, a picture or a program that unpacks itself.
+What it does not see: text that a format compresses by itself, in a PDF, a picture or a program that unpacks itself; and what
+an archive says beside its files: a zip's comment, the original name in a gzip, the owner's name in a tar.
 
 What a text match in tracked files cannot see: content is read as UTF-8, so a needle written in another encoding (UTF-16,
 Latin-1 with a non-ASCII letter) or another Unicode normal form (NFD, a letter followed by a combining

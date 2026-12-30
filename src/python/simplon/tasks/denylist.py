@@ -66,6 +66,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
@@ -85,6 +86,9 @@ TOP = 10
 #: How long one needle's allow pattern may take over every tracked text that holds the needle, in seconds.
 #: Generous: firn's pattern needed well under a second for its whole tree (measured 2026-12-22).
 ALLOW_TIMEOUT_S = 60.0
+
+#: The most `limits: { depth: }` may say: each level is several calls deep in Python, which stops at 1000.
+DEEPEST = 50
 
 _GITLINK = "160000"
 _ESCAPES = {"a": "\a", "b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r", '"': '"', "\\": "\\"}
@@ -178,6 +182,22 @@ def _excluded(exclude: Sequence[object] | None) -> dict[str, str]:
     return out
 
 
+def _limits(limits: object) -> artifactscan.Limits:
+    """`limits:` over the defaults. One that reads nothing in is refused, since a limit nobody reads limits nothing."""
+    known = artifactscan.Limits._fields
+    if limits is None:
+        return artifactscan.Limits()
+    if not isinstance(limits, Mapping) or set(limits) - set(known):
+        raise context.TaskRefused(f"{COORDINATE}: `limits` takes {', '.join(f'`{key}`' for key in known)} and nothing else, as in "
+                                  f"`limits: {{ gigabytes: 100 }}`")
+    for key, value in limits.items():
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise context.TaskRefused(f"{COORDINATE}: `limits: {{ {key}: ... }}` is {value!r}; it is a whole number of 1 or more")
+    if limits.get("depth", 1) > DEEPEST:
+        raise context.TaskRefused(f"{COORDINATE}: `limits: {{ depth: {limits['depth']} }}` is more than {DEEPEST}, which is as deep as this reader goes")
+    return artifactscan.Limits(**limits)
+
+
 def _covering(path: str, excluded: Mapping[str, str]) -> list[str]:
     """Every `exclude:` entry that covers `path` - all of them, so an entry inside another is not "unused"."""
     return [entry for entry in excluded if path == entry or path.startswith(entry + "/")]
@@ -232,10 +252,14 @@ def _count(patterns: Sequence[re.Pattern[str]], text: str) -> int:
 
 
 def _shown(path: str, patterns: Sequence[re.Pattern[str]]) -> str:
-    """`path` as it may be printed: every match masked, and a byte that is not UTF-8 shown as U+FFFD."""
+    """`path` as it may be printed: every match masked, a byte that is not UTF-8 shown as U+FFFD, and a character that
+    steers a terminal, ends a line or turns the reading direction as its escape. An archive's names are anybody's: one with a
+    line end in it could write a line of its own into a log, and GitHub obeys a line that begins with `::`."""
     for pattern in patterns:
         path = pattern.sub(lambda match: "*" * len(match.group()), path)
-    return path.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+    shown = path.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+    return "".join(char.encode("unicode_escape").decode() if unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp") else char
+                   for char in shown)
 
 
 def _split(word: re.Pattern[str], allow: re.Pattern[str], text: str) -> tuple[int, int]:
@@ -407,7 +431,7 @@ def _references(name: str) -> list[str]:
 
 
 def _in_artifact(name: str, declared: Sequence[Needle], excluded: Mapping[str, str], root: Path,
-                 patterns: Sequence[re.Pattern[str]]) -> Subject | None:
+                 patterns: Sequence[re.Pattern[str]], limits: artifactscan.Limits) -> Subject | None:
     """What the artifact `name` holds, or None after saying why it could not be read at all."""
     kind, path = _artifact(context.current().manifest_data(), name, root)
     references = [] if path else _references(name)
@@ -420,13 +444,20 @@ def _in_artifact(name: str, declared: Sequence[Needle], excluded: Mapping[str, s
         used.update(covering)
         left_out += bool(covering)
         return bool(covering)
-    scanner = artifactscan.Scanner([needle.spelt for needle in declared], skips)
+    scanner = artifactscan.Scanner([needle.spelt for needle in declared], skips, limits)
     scan = scanner.scan
+
+    def ended(limit: artifactscan.PastALimit) -> None:
+        log.error(f"{COORDINATE}: the {kind} '{name}' was not read to its end, so there is no count: {limit}")
     if path is not None:
         if not path.exists():
             log.error(f"{COORDINATE}: there is no {kind} '{name}' at {_shown(str(path), patterns)}, so nothing was read; build it first")
             return None
-        scanner.file(path, "")
+        try:
+            scanner.file(path, "")
+        except artifactscan.PastALimit as limit:
+            ended(limit)
+            return None
     else:
         docker.ensure_docker()
         absent = [each for each in references if not image.present_locally(each)]
@@ -437,6 +468,9 @@ def _in_artifact(name: str, declared: Sequence[Needle], excluded: Mapping[str, s
             try:
                 with artifactscan.saved(each) as stream:
                     scanner.image(stream)
+            except artifactscan.PastALimit as limit:
+                ended(limit)
+                return None
             except artifactscan.SaveFailed as failed:
                 log.error(f"{COORDINATE}: {_shown(f'{each} could not be read, so there is no count: {failed}', patterns)}")
                 return None
@@ -461,9 +495,10 @@ def _in_artifact(name: str, declared: Sequence[Needle], excluded: Mapping[str, s
                    scan.files + len(scan.unread), said, f"place(s) of the {kind} '{name}'", undecided, left_out)
 
 
-def check(needles: Sequence[object] | None = None, ceiling: int = 0, exclude: Sequence[object] | None = None, artifact: str = "") -> int:
+def check(needles: Sequence[object] | None = None, ceiling: int = 0, exclude: Sequence[object] | None = None, artifact: str = "",
+          limits: Mapping[str, object] | None = None) -> int:
     """Fail unless the tracked files and paths name the forbidden words exactly `ceiling` times; with `artifact`, what that
-    entry of `artifacts:` holds.
+    entry of `artifacts:` holds, read as far as `limits` allow.
 
     The two lists default to None, not `()`: an unpinned parameter becomes a command-line option typed from its
     default, and a `()` default reached the body as the string '()' (measured on this repository)."""
@@ -473,7 +508,10 @@ def check(needles: Sequence[object] | None = None, ceiling: int = 0, exclude: Se
     limit = _ceiling(ceiling)
     excluded = _excluded(exclude)
     root = context.current().root
-    read = _in_artifact(artifact, declared, excluded, root, patterns) if artifact else _in_checkout(declared, excluded, root, patterns)
+    reach = _limits(limits)
+    if limits is not None and not artifact:
+        raise context.TaskRefused(f"{COORDINATE}: `limits` is about what an artifact unpacks to, and this task consumes none; leave it out")
+    read = _in_artifact(artifact, declared, excluded, root, patterns, reach) if artifact else _in_checkout(declared, excluded, root, patterns)
     if read is None:
         return 1
 

@@ -298,6 +298,7 @@ _WITH_ONLY = {
     ("build:homebrew-formula", "env"): "a mapping, written in the manifest",
     ("build:homebrew-formula", "test"): "a mapping, written in the manifest",
     ("test:denylist", "needles"): "a list of texts and mappings, written in the manifest",
+    ("test:denylist", "limits"): "a mapping of whole numbers, written in the manifest",
     ("test:denylist", "exclude"): "a list the body checks entry by entry, written in the manifest",
     ("test:image", "env"): "a mapping, written in the manifest",
     ("test:image", "caches"): "a list of mappings, written in the manifest",
