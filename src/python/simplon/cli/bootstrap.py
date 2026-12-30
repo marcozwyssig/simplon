@@ -690,7 +690,7 @@ def _beside_a_model(files: dict[str, str], product: str, target: Path, orch_dir:
 
 
 @contextlib.contextmanager
-def _whole_or_nothing(target: Path, files: Iterable[str]) -> Iterator[None]:
+def whole_or_nothing(target: Path, files: Iterable[str]) -> Iterator[None]:
     """What the body writes of `files` under `target` is there whole, or not at all (si#1458): a disk that fills up, or a
     Ctrl-C, would leave a part of a product, which the next run takes for one that exists. Files that were there stay,
     and an ignore file that was there gets its old length back, since the body only appends to it."""
@@ -758,7 +758,7 @@ def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAU
             f"only the two launchers; to re-scaffold one of these files, move it aside first")
 
     written: list[Path] = []
-    with _whole_or_nothing(target, [*files, GITIGNORE]):
+    with whole_or_nothing(target, [*files, GITIGNORE]):
         for rel, content in files.items():
             path = target / rel
             path.parent.mkdir(parents=True, exist_ok=True)

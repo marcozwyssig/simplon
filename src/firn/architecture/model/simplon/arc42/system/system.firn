@@ -1170,6 +1170,9 @@ cli_code typeOf ComponentCode {
   module m_cli___init__ typeOf Module {
     path = "cli.__init__"
   }
+  module m_cli_start typeOf Module {
+    path = "cli.start"
+  }
   module m_cli_bootstrap typeOf Module {
     path = "cli.bootstrap"
   }

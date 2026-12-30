@@ -277,6 +277,20 @@ def _from_document(document: Mapping[str, object], name: str, source: str) -> Fi
     return declared(section if isinstance(section, Mapping) else {}, name, source)
 
 
+def put_in_place(document: Mapping[str, object], name: str, file: Path, root: Path, source: str) -> None:
+    """Take the local `file` for the one `name` declares (si#1461), so that `build:fetch` finds it under its path with the record of
+    its url and asks nobody. ValueError when its sha256 is not the declared one: the product would fetch another file."""
+    spec = _from_document(document, name, source)
+    version = version_of(spec, root, f"{source}: '{SECTION}.{name}'") if spec.version_file else ""
+    dest = root / spec.path
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(file, dest)
+    found = checksum.sha256_of(dest)
+    if found != spec.sha256:
+        raise ValueError(f"{file} has the sha256 {found}, and '{SECTION}.{name}' declares {spec.sha256}")
+    _record(dest, spec.sources(version)[0])
+
+
 def version_of(spec: File, root: Path, where: str) -> str:
     """The version `version_from` names, read out of the product tree."""
     toml = root / spec.version_file
