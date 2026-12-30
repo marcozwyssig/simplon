@@ -218,7 +218,7 @@ commands:
   test:release-notes:
     help: "Check the releases page against tags and merges\n\nCompares the product's releases page with the tags and merges its repository carries."
     unattended: true
-    level: [system]
+    level: [integration]
     type: [maintainability]
   test:stale-branch:
     help: "Check that HEAD does not undo the default branch's work\n\nFails if HEAD deletes a file origin's default branch changed after the fork, rewinds a submodule, or cannot be checked."
@@ -453,6 +453,7 @@ commands:
   test:image:
     help: "Run the container image and check that it answers"
     unattended: true
+    level: [component]
     type: [functional]
     params:
       name: { help: "the image to run (normally pinned per command with `with:`)" }
@@ -470,6 +471,7 @@ commands:
   test:image-provenance:
     help: "Check that the container image was built from this checkout\n\nCompares the labels the Dockerfile writes from REVISION with git. An image without the label, or a tree with uncommitted or untracked files, is red as `cannot tell`."
     unattended: true
+    level: [component]
     type: [security]
     params:
       name: { help: "the image to ask (normally bound with `consumes:`)" }
@@ -501,6 +503,7 @@ commands:
   test:file:
     help: "Run a bare file in a pinned libc-free container\n\nFor the platform its file entry names."
     unattended: true
+    level: [component]
     type: [functional]
     params:
       file: { help: "the file artifact to run, whose `platform:` names the platform (normally bound with `consumes:`)" }
@@ -514,6 +517,7 @@ commands:
   test:host-file:
     help: "Run a bare file on this host\n\nFor a file whose platform is this host's, built here; writes the result record. It runs without the caller's PYTHONPATH and PYTHONHOME, and with the user site off (PYTHONNOUSERSITE=1)."
     unattended: true
+    level: [component]
     type: [functional]
     params:
       file: { help: "the file artifact to run, whose `platform:` must be this host's (normally bound with `consumes:`)" }
@@ -543,6 +547,7 @@ commands:
   test:host-msi:
     help: "Install a Windows installer on this host, run it, remove it\n\nSilently; a fresh shell finds the command on PATH and its --version says the tag; after the uninstall the file and the PATH entry are gone."
     unattended: true
+    level: [component]
     type: [portability]
     params:
       file: { help: "the msi artifact to install, whose `platform:` must be this host's (normally bound with `consumes:`)" }
@@ -552,6 +557,7 @@ commands:
   test:choco:
     help: "Install a Chocolatey package on this host, run it, remove it\n\nFrom the local package directory; a fresh shell finds the command on PATH and its --version says the tag; after choco uninstall the package, the file and the PATH entry are gone."
     unattended: true
+    level: [component]
     type: [portability]
     params:
       file: { help: "the nuget artifact `build:choco-pack` wrote, whose `path:` holds the package (normally bound with `consumes:`)" }
@@ -567,6 +573,7 @@ commands:
   test:directory:
     help: "Check a directory or built site before it is attached\n\nNon-empty, and an index.html at a site's root; records its archive's sha256."
     unattended: true
+    level: [component]
     type: [functional]
     params:
       directory: { help: "the directory or site artifact to check (normally bound with `consumes:`)" }
@@ -574,6 +581,7 @@ commands:
   test:vsix:
     help: "Check a .vsix the way VS Code reads it on install\n\nAt the version the tag names; writes the result record."
     unattended: true
+    level: [component]
     type: [portability]
     params:
       file: { help: "the vsix artifact to check (normally bound with `consumes:`)" }
@@ -804,6 +812,7 @@ commands:
     help: "Build an empty project against the packed NuGet package\n\nIn the artifact's SDK image, from the package file itself; records its sha256."
     unattended: true
     token: github
+    level: [component]
     type: [portability]
     params:
       name: { help: "the nuget artifact whose packed package to test (normally bound with `consumes:`)" }
@@ -836,6 +845,7 @@ commands:
   test:maven:
     help: "Check the staged Maven modules before they are uploaded\n\nEach declared module's jar and POM at the version; no sources or javadoc jar, no .java entry. Records every staged file."
     unattended: true
+    level: [component]
     type: [portability]
     params:
       name: { help: "the maven artifact to check (normally bound with `consumes:`)" }
@@ -867,6 +877,7 @@ commands:
   test:homebrew-formula:
     help: "Audit the Homebrew formula in the pinned brew image\n\nAlso checks its sha256s and records the result."
     unattended: true
+    level: [component]
     type: [portability]
     params:
       formula: { help: "the homebrew-formula artifact to check (normally bound with `consumes:`)" }
@@ -886,6 +897,7 @@ commands:
     help: "Check the Homebrew formula of a native binary\n\nInstalls a twin on the binary's machine, or audits and fetches the formula in the brew image."
     unattended: true
     token: github
+    level: [component]
     type: [portability]
     params:
       binary: { help: "the binary artifact the formula installs (normally bound with `consumes:`)" }
@@ -927,6 +939,7 @@ commands:
   test:wheel:
     help: "Install the wheel into a clean venv and run it\n\nRuns one command from the venv and records the result."
     unattended: true
+    level: [component]
     type: [portability]
     params:
       wheel: { help: "the directory artifact holding exactly one .whl (normally bound with `consumes:`)" }
@@ -1042,4 +1055,4 @@ commands:
       inputs: { help: "files and directories the output is made from: nothing runs when they, the image and the line are as at the last green run and the declared output is there" }
       prepare: { help: "`{ argv: [...], inputs: [...], makes: [...] }`: a line for the same container that runs first when its inputs changed or what it makes is not there" }
       tools: { help: "programs the image has to have; without one the command is refused by name before it starts" }
-# Generated by firn, do not edit outside protected regions. id=[Catalogue:,b1a9adac2008f8e4]
+# Generated by firn, do not edit outside protected regions. id=[Catalogue:,6ae77d322f0dbe68]

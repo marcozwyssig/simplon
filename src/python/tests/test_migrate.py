@@ -1026,7 +1026,7 @@ def test_migrate_writes_the_file_and_says_what_moved(tmp_path, capsys):
     assert "groups: build -> ci: build" in out
     assert f"demo.yaml: migrated to the current form ({len(migrate_mod.migrate_text(OLD).moved)} change(s), 1 to check above)" in out
     # si#450: which test lacks its level is the loader's to say, and it refuses this one for a task it does not know
-    assert "is not known, because the manifest is refused for another reason" in out
+    assert "the manifest is refused for another reason than its tests" in out
 
 
 def test_migrate_warns_about_each_comment_to_check_and_counts_them(tmp_path, capsys):
@@ -1044,6 +1044,17 @@ def test_migrate_warns_about_each_comment_to_check_and_counts_them(tmp_path, cap
     assert any("  !" in line and "line 3: a column-0 comment moved with groups: deploy into cd:" in line
                for line in out.splitlines())
     assert "migrated to the current form (4 change(s), 2 to check above)" in out
+
+
+def test_migrate_on_a_current_manifest_names_the_python_that_reads_the_suites_by_an_old_name(tmp_path, capsys):
+    path = tmp_path / "demo.yaml"
+    path.write_text(IN_WORDS)
+    (tmp_path / "wiring.py").write_text("from simplon.tasks import testrun\nprint(cfg.gates)\n", encoding="utf-8")
+    (tmp_path / "keys.py").write_text("ctx.manifest_data()['tasks']\n", encoding="utf-8")
+    migrate_mod.migrate(str(path))
+    said = capsys.readouterr()
+    assert "nothing to migrate" in said.out and "wiring.py: 1 line(s), the first is 2" in said.out + said.err
+    assert "keys.py" not in said.out + said.err   # it was migrated once, so its keys may long be the new ones
 
 
 def test_migrate_on_a_current_manifest_is_rc_0_with_its_own_sentence(tmp_path, capsys):

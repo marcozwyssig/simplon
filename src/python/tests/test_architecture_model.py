@@ -5,10 +5,10 @@ import pytest
 import yaml
 
 import ownmanifest
+import sitepages
 from conftest import ROOT
 from generated import architecture
 from simplon.manifest import catalogue, load, testlevels
-from simplon.model import artifactschema
 
 #: The two classes of what runs. Decided on si#1418: neither is typed per kind, because the type is in the command and in the
 #: kind of the artifact. One subclass narrows the reference to simplon's own class. Named and not counted: a reading that
@@ -122,4 +122,6 @@ def test_each_test_has_the_level_and_the_type_its_task_has():
 def test_a_test_is_static_where_its_command_is():
     tasks = _commands(ownmanifest.document()["ci"]["test"], ("test",))
     static = {command for _, command, _, _, _, static in architecture.TESTS if static}
-    assert static == {words for words, task in tasks.items() if task.get("command") in artifactschema.STATIC}
+    page = (sitepages.CONTENT / "with-what" / "coordinates.md").read_text(encoding="utf-8")
+    marked = set(re.findall(r"^- `(test:[\w-]+)`.*, static$", page, re.MULTILINE))
+    assert len(marked) > 3 and static == {words for words, task in tasks.items() if task.get("command") in marked}

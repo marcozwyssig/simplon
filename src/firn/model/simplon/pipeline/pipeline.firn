@@ -257,8 +257,15 @@ Command typeOf firn.core.Class extends simplon.pipeline.CommandBase {
     subjectCardinality = 0..N
   }
   // si#450: the test does not execute what it looks at, as a type checker or a linter does not. The catalogue's alone;
-  // generated as `artifactschema.STATIC`.
+  // the page of the coordinates says it.
   property static typeOf firn.core.Attribute {
+    range = firn.core.BooleanLiteral
+    subjectCardinality = 0..1
+  }
+  // si#450: the command looks at one package, image or file, which is one component of a product or, where it is all the
+  // product ships, the system. The catalogue takes the first, and the task says the second. Generated as
+  // `artifactschema.DEFAULT_LEVEL`: the migration names the tasks that got the default.
+  property levelIsDefault typeOf firn.core.Attribute {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }

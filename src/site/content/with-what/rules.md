@@ -71,14 +71,14 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 761 | nothing - the declaration had no working meaning |
-| expression rule | 112 | something it could otherwise have said |
-| **all load-time refusals** | **873** | |
+| diagnosis | 760 | nothing - the declaration had no working meaning |
+| expression rule | 111 | something it could otherwise have said |
+| **all load-time refusals** | **871** | |
 
-si#450 added three diagnoses and two expression rules around `level:` and `type:`, what a test looks at and for what. The
-expression rules: **every test says both**, since a report leaves out what it cannot place, and neither names a word twice.
-The diagnoses: a word that is no level or type, either key on a task that only plans others, and a `test:suite` that runs neither an
-entry of `suites:` nor directories of its own.
+si#450 added two diagnoses and one expression rule around `level:` and `type:`, what a test looks at and for what. The
+expression rule: **every test says both**, since a report leaves out what it cannot place. The same refusal names a word that
+is no level or type, or is there twice, so that one run lists everything there is to write. The diagnoses: either key on a
+task that only plans others, and a `test:suite` that runs neither an entry of `suites:` nor directories of its own.
 
 si#1451 added four diagnoses and one expression rule for `token_reads:`, what the run's token reads for a task. The
 expression rule: **a write is refused there**. GitHub would grant it, but a job that may write is derived from a command of
@@ -779,7 +779,7 @@ Self-binding is not a third bucket of refusals; it is how far an expression rule
 
 | reach | count | meaning |
 | --- | --- | --- |
-| the kernel is held to it too | 97 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
+| the kernel is held to it too | 96 | the same check rules on the catalogue's own declarations - over the merged tree, or over a product-owned section the kernel would go through unchanged |
 | a statement about the platform/product seam | 15 | the rule *is* the asymmetry - the platform owns which groups exist, and "the kernel too" means nothing |
 | the kernel exempts itself | 0 | there is no longer a rule the kernel declines to apply to itself |
 

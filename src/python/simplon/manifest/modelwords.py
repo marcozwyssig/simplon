@@ -17,7 +17,7 @@ from __future__ import annotations
 import io
 import re
 import zipfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Set
 from importlib.resources import files
 
 from simplon.manifest.modelfiles import OUTPUT, KernelFiles
@@ -71,6 +71,8 @@ _PLACES: tuple[_Place, ...] = (
 )
 #: A command of the catalogue that moved: by its whole name anywhere, by the short one where a task says what it runs.
 _MOVED = re.compile(rf"(\bsimplon\.catalogue\.|(?<![\w.$-])command\s*=\s*)({'|'.join(NAMES)})(?![\w-])")
+#: Where a product declares a command of its own under one of these names: there the short one is the product's.
+_OWN = re.compile(rf"(?<![\w.$-])({'|'.join(NAMES)})\s+typeOf\b")
 #: What changed since, and in a model that is in the words already as well.
 _SINCE_THEN: tuple[_Place, ...] = (
     (_MOVED, lambda found: found[1] + NAMES[found[2]]),
@@ -81,12 +83,19 @@ _SINCE_THEN: tuple[_Place, ...] = (
 )
 
 
-def swap(model: str, *, words_only: bool = False) -> str:
+def own(texts: Iterable[str]) -> frozenset[str]:
+    """The names of moved commands that a product's model gives to commands of its own. In no file of that model does the
+    short name mean the catalogue's."""
+    return frozenset(name for text in texts for name in _OWN.findall(code(text)))
+
+
+def swap(model: str, *, words_only: bool = False, own: Set[str] = frozenset()) -> str:
     """The text of one `.firn` file as this kernel reads it, or with `words_only` in the words of si#1422 and else as it
-    was; the same text when it holds nothing old."""
+    was; the same text when it holds nothing old. `own`: what `own` found in the whole model."""
     def code(text: str) -> str:
         for place, new in _PLACES if words_only else (*_PLACES, *_SINCE_THEN):
-            text = place.sub(new, text)
+            text = place.sub(lambda found: found[0] if place is _MOVED and found[2] in own and "catalogue." not in found[1]
+                             else new(found), text)
         return text
 
     out, at = [], 0
@@ -108,9 +117,10 @@ def blanked(model: str) -> str:
 
 def first_old(model: Mapping[str, bytes]) -> str:
     """The first line of a model that is in the old words, as `file:line: text`, or "" when none is."""
-    for path, content in model.items():
-        text = content.decode("utf-8", errors="replace")
-        for number, (old, new) in enumerate(zip(text.split("\n"), swap(text).split("\n")), 1):
+    texts = {path: content.decode("utf-8", errors="replace") for path, content in model.items()}
+    named = own(texts.values())
+    for path, text in texts.items():
+        for number, (old, new) in enumerate(zip(text.split("\n"), swap(text, own=named).split("\n")), 1):
             if old != new:
                 return f"{path}:{number}: {old.strip()}"
     return ""

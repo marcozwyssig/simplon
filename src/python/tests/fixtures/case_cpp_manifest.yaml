@@ -37,6 +37,8 @@ ci:
           extra: []
       unit:
         command: "toolchain:run"
+        level: unit
+        type: functional
         help: "Run the ctest suite in the same image the compile ran in."
         with:
           body:

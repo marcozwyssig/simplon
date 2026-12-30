@@ -366,11 +366,16 @@ missing, so a read of one is an `AttributeError`.
 
 ### The names that are just missing (si#1422)
 
-These changed with the words too and leave no notice. No product is known to use one:
+These changed with the words too and leave no notice. `support manifest migrate` lists the lines of a product's Python that
+read one of the four of `simplon.tasks.testrun` (si#450), also in a product that is in the current words already:
 
 | Old name | New name |
 |---|---|
 | `TaskCommand`, `AggregateCommand`, `Command` from `simplon.cli`, `simplon.tasks.taskgen` or `simplon.tasks.workflowgen` | `Task`, `AggregateTask`, `TaskBase` from `simplon.model.work` |
+| `simplon.tasks.testrun.Suites.gates` (0.101.0) | `Suites.runs` |
+| `simplon.tasks.testrun.Gate` (0.101.0) | `simplon.tasks.testrun.SuiteRun` |
+| `simplon.tasks.testrun.level_of` (0.101.0) | none: a level is no longer read from a name. `Task.level` has what the manifest says |
+| `simplon.tasks.testrun.LEVELS` (0.101.0) | `simplon.manifest.testlevels.LEVELS` |
 | `simplon.manifest.load.release_commands` | `release_tasks` |
 | `TaxonomyNode.commands` | `TaxonomyNode.tasks` |
 | `simplon.manifest.environments.bound_command(task=...)` | `bound_command(command=...)` |

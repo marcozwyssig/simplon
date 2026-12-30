@@ -391,7 +391,7 @@ def _gate(body: object, where: str) -> SuiteRun:
                 args=bool(body.get("args", False)),
                 precondition=_str(body, "precondition", where),
                 preamble=_str(body, "preamble", where),
-                announce=_str(body, "announce", where), **testlevels.kind_of(body, where)._asdict())
+                announce=_str(body, "announce", where), **testlevels.kind_of(body)._asdict())
 
 
 def declared(data: Mapping[str, object], source: str = "manifest") -> Suites:

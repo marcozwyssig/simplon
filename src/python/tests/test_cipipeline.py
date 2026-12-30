@@ -822,7 +822,7 @@ def test_a_leaf_the_derivation_leaves_out_is_not_asked_for_its_required_paramete
 
 def test_a_suite_task_with_nothing_to_run_is_refused():
     """si#887, from si#859's review: such a step would refuse in every run."""
-    with pytest.raises(ValueError, match=r"(?s)unit:: `test:suite` runs either.*and this one says no `paths:`, while the manifest has no `suites: runs:`"):
+    with pytest.raises(ValueError, match=r"(?s)unit: `test:suite` runs either.*and this one says no `paths:`, while the manifest has no `suites: runs:`"):
         _rendered("""
             ci:
               test:

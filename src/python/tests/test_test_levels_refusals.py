@@ -36,7 +36,7 @@ import textwrap
 import pytest
 import yaml
 
-from simplon.manifest import context
+from simplon.manifest import catalogue, context, load
 from simplon.manifest.context import ProductContext
 from simplon.tasks import testrun, toolchain
 
@@ -64,6 +64,8 @@ MANIFEST = textwrap.dedent("""\
             help: "Compile."
           unit:
             command: "toolchain:run"
+            level: unit
+            type: functional
             with: {IMAGE} workdir: "/src", argv: ["ctest", "--test-dir", "build"] }
             help: "ctest."
       test:
@@ -265,15 +267,16 @@ def test_the_two_args_gates_refusal_the_page_quotes_lists_the_page_s_own_level_n
 
 
 def test_the_unknown_level_refusal_the_page_quotes_lists_the_page_s_own_declared_levels():
-    """A command pinned to a level the section does not declare is a manifest typo, and the refusal lists
-    what IS declared. That list is the page's three level names in the page's own order - the one thing a
-    rename touches and a hand-typed quote does not."""
-    # arrange: the section exactly as printed, loaded
-    cfg = testrun.declared(_example_section(), source=SOURCE)
+    """A task pinned to a suite the section does not declare is a manifest typo, and the refusal lists
+    what IS declared. That list is the page's three names in the page's own order - the one thing a
+    rename touches and a hand-typed quote does not. The loader refuses it, before any run (si#450)."""
+    # arrange: the section exactly as printed, and one task with the typo
+    data = {"product": "sample", "words": 2, "layout": {"template": 1}, **_example_section(), "ci": {"test": {"tasks": {
+        "shop": {"command": "test:suite", "level": "system", "type": "functional", "with": {"name": "shop-sytem"}}}}}}
 
     # act
     with pytest.raises(ValueError) as refused:
-        cfg.gate("shop-sytem")
+        load.load(yaml.safe_dump(data), catalogue=catalogue.load(), manifest_path=SOURCE)
 
     # assert
     assert _flat(str(refused.value)) in _page(), (

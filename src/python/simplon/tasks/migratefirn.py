@@ -50,6 +50,11 @@ _MOVED = re.compile(rf"\b(?:{'|'.join([*yamlwords.COORDINATES, *modelwords.NAMES
 #: `commands` are both there, and each is the other list now.
 _KEY_IN_PYTHON = re.compile(r"""\[\s*["'](?:tasks|commands|task)["']\s*\]|\.(?:get|pop|setdefault)\(\s*["'](?:tasks|commands|task)["']"""
                             r"""|["'](?:tasks|commands|task)["']\s+(?:not\s+)?in\b""")
+#: Python that reads the suites by a name of before si#450. `.gates` is a word of the kernel's verdicts too and of anybody's
+#: own code, so it counts only in a file that says the suites' module.
+_SUITES_IN_PYTHON = re.compile(r"\btestrun\.(?:Gate|LEVELS|level_of)\b|\bimport\b.*\b(?:Gate|LEVELS|level_of)\b|\blevel_of\s*\(")
+_GATES_IN_PYTHON = re.compile(r"\.gates\b")
+_SAYS_TESTRUN = re.compile(r"\bsimplon\.tasks\b.*\btestrun\b")
 #: Or one that says the manifest's own file name.
 _READS_YAML = re.compile(r"\bmanifest_data\b|\bsafe_load\b|\byaml\.(?:full_|unsafe_)?load\b")
 #: Another manifest than the one migrated, by its text: one with `{{...}}` in it, for new products, does not parse.
@@ -127,7 +132,8 @@ def leftovers(root: Path, manifest: str = "") -> tuple[list[str], list[str], lis
         text = path.read_text(encoding="utf-8", errors="replace")
         if path.suffix == ".py":
             spoken, code = _python(text)
-            names += _shown(shown, text, (_IN_PYTHON, code), (_MOVED, spoken))
+            suites = [(_SUITES_IN_PYTHON, code), (_GATES_IN_PYTHON, code)] if _SAYS_TESTRUN.search(code) else []
+            names += _shown(shown, text, (_IN_PYTHON, code), (_MOVED, spoken), *suites)
             if _READS_YAML.search(code) or (own and own.search(spoken)):
                 keys += _shown(shown, text, (_KEY_IN_PYTHON, spoken))
         elif "simplon" in text:
@@ -219,8 +225,11 @@ def renew_modules(root: Path, data: dict) -> int:
     return rc
 
 
-def say_leftovers(root: Path, manifest: str = "", misplaced: Iterable[str] = ()) -> None:
+def say_leftovers(root: Path, manifest: str = "", misplaced: Iterable[str] = (), *, names_only: bool = False) -> None:
+    """`names_only` for a manifest that was in the current words: what reads its keys may long be right."""
     names, keys, others = leftovers(root, manifest)
+    if names_only:
+        keys, others = [], []
     wrong = list(misplaced)
     for place in typed(root, wrong):
         log.warn(f"{_to_do(root, place)}; if the task moves, it types the old word "
@@ -272,16 +281,15 @@ def _with_levels(root: Path, name: str, manifest: str, model: dict[str, bytes], 
     said, unknown = migratelevels.wanted(manifest, units)
     if unknown:
         log.warn(unknown)
-        return manifest, model
     if said and (new := migratelevels.in_model(model, said)) != model:
         with contextlib.suppress(modelstart.ModelWrong, context.ManifestUnreadable, RuntimeError):
             after = modelstart.rendered(name, root, modelfiles.kernel_files(), new)
             if migratelevels.proved(said, manifest, after):
                 manifest, model = after, new
-    moved, by_hand = migratelevels.told(said, manifest)
-    for line in moved:
+    told = migratelevels.told(said, manifest, model=True)
+    for line in filter(None, (*told.moved, told.note)):
         log.info(line)
-    for line in by_hand:
+    for line in told.open:
         log.warn(line)
     return manifest, model
 
@@ -304,6 +312,7 @@ def _levels_alone(root: Path, name: str, model: dict[str, bytes]) -> int:
         log.ok(f"{where}: the levels are written ({len(changed)} file(s))")
     else:
         log.ok(f"{where}: the model is already in the current words - nothing to migrate")
+    say_leftovers(root, names_only=True)
     return renew_modules(root, yaml.load(after, Loader=yamlkeys.UniqueKeyLoader))
 
 
@@ -314,7 +323,9 @@ def migrate(root: Path) -> int:
     name = "this product"   # nothing here has read what it is called, and in a container the directory is `/src`
     try:
         model = modelfiles.model_files(root)
-        new = {path: modelwords.swap(content.decode("utf-8")).encode("utf-8") for path, content in model.items()}
+        texts = {path: content.decode("utf-8") for path, content in model.items()}
+        own = modelwords.own(texts.values())
+        new = {path: modelwords.swap(text, own=own).encode("utf-8") for path, text in texts.items()}
     except (OSError, UnicodeDecodeError) as unreadable:
         log.error(f"{where}: not migrated, nothing written - cannot read it: {unreadable}")
         return 1

@@ -308,7 +308,7 @@ commands:
 ci:
   build:
     tasks:
-      unit: { command: "unit" }
+      unit: { command: "unit", level: unit, type: functional }
       image: { command: "image" }
       build:
         help: "The full build."
@@ -514,8 +514,8 @@ def test_a_leafs_own_stop_on_failure_is_rejected_at_load_rather_than_silently_sc
     would still be correct, so this pins the LOUD half. The message itself is pinned in test_manifest.py."""
     # Arrange: the flag on the LEAF, on no aggregate above it
     text = _with_flags(_GATES_MANIFEST, root=False, build=False, up=False).replace(
-        'unit: { command: "unit" }',
-        'unit: { command: "unit", stop_on_failure: true }')
+        'unit: { command: "unit", level: unit, type: functional }',
+        'unit: { command: "unit", level: unit, type: functional, stop_on_failure: true }')
     # Act / Assert
     with pytest.raises(ValueError, match="stop_on_failure applies to an aggregate"):
         manifest_load(text)

@@ -539,7 +539,6 @@ The model is src/firn/architecture. Its image is private: without access to it t
     // si#1272: the staged metamodel, the evidence `release maven` holds its upload against.
     run maven-m2 typeOf Task {
       command = test_maven
-      level = "component"
       input maven typeOf Binding {
         artifact = m2-maven
       }

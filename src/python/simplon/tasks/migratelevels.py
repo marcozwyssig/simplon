@@ -7,8 +7,12 @@ guess and no filler, which would load and be wrong.
 
 A `test:unit` TASK BECOMES `level: unit`, `type: functional`: the command is `test:suite` now, and its old name said that.
 
-WHAT IS MISSING IS THE LOADER'S TO SAY (`testlevels.Untold`), so the list here and the refusal are one. A manifest that is
-refused for another reason is left as it is, and the reason is named.
+ONE PACKAGE, IMAGE OR FILE IS A `component` BY DEFAULT (`artifactschema.DEFAULT_LEVEL`), and the product knows whether it is
+all it ships. So the tasks that got the default are named in one line, and a name that said a level is written down there too.
+
+WHAT IS MISSING IS THE LOADER'S TO SAY (`testlevels.Untold`), so the list here and the refusal are one. Of a manifest it
+refuses for another reason the tests are read from the text as far as that goes (`_surveyed`), and the reason is named: what
+a `test:unit` task was is known in this run alone, because the next one finds `test:suite`.
 
 PROVED: the new text says what the old one said and the added keys, or nothing is added.
 """
@@ -22,9 +26,11 @@ from typing import NamedTuple
 import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
-from simplon.manifest import catalogue, load, modelwords, testlevels, yamlkeys, yamlwords
+from simplon.manifest import catalogue, load, modelwords, testlevels, treeform, yamlkeys, yamlwords
 from simplon.manifest.testlevels import LEVEL, TYPE, Place
 from simplon.manifest.treeform import DATA_KEYS
+from simplon.model import artifactschema
+from simplon.model.work import CiVariant, Task
 
 #: What to write: the place, and the keys with their values.
 Additions = dict[Place, dict[str, str]]
@@ -34,6 +40,7 @@ class Told(NamedTuple):
     text: str
     moved: tuple[str, ...] = ()
     open: tuple[str, ...] = ()   # what a person has to do
+    note: str = ""               # what a person may want otherwise
 
 
 def _missing(text: str) -> tuple[tuple[Place, ...], str]:
@@ -43,8 +50,34 @@ def _missing(text: str) -> tuple[tuple[Place, ...], str]:
     except testlevels.Untold as untold:
         return untold.places, ""
     except ValueError as refused:
-        return (), str(refused)
+        return _surveyed(_parsed(text)), str(refused)
     return (), ""
+
+
+def _surveyed(data: object) -> tuple[Place, ...]:
+    """The tests of a manifest the loader does not take, read from the data alone: each task that says what it runs, with
+    what its command says."""
+    if not isinstance(data, dict):
+        return ()
+    bodies = {**catalogue.load().commands, **(data.get(yamlwords.BODIES) or {})}
+    areas = {str(name): area for area in ("ci", "cd") if isinstance(data.get(area), dict) for name in data[area]}
+    tasks: dict[str, dict[str, Task]] = {}
+    for kind, words, body in _entries(data):
+        runs = body.get(yamlwords.RUNS)
+        if kind != yamlwords.MEMBERS or not isinstance(runs, str):
+            continue
+        *group, name = words.split(" ")
+        command = bodies.get(runs)
+        said = testlevels.kind_of(body).over(testlevels.kind_of(command if isinstance(command, Mapping) else {}))
+        params = _mapping(_mapping(body.get("ci")).get("params"))
+        tasks.setdefault(".".join(group), {})[name] = Task(command=runs, with_=_mapping(body.get("with")),
+                                                           ci=CiVariant(params=params), **said._asdict())
+    return testlevels.untold(tasks, data, lambda group: treeform.written_at(
+        part for part in (areas.get(group.split(".")[0], ""), *group.split(".")) if part))
+
+
+def _mapping(said: object) -> dict:
+    return said if isinstance(said, dict) else {}
 
 
 def _entries(data: object) -> Iterator[tuple[str, str, dict]]:
@@ -87,9 +120,15 @@ def unit_tests(manifest: str) -> frozenset[str]:
                      for words in group(node, (str(name),)))
 
 
+def _by_default(data: object) -> tuple[Place, ...]:
+    """Each task whose level is the default of a command that looks at one package, image or file."""
+    return tuple(Place(kind, name, "", (LEVEL,)) for kind, name, body in _entries(data)
+                 if kind == yamlwords.MEMBERS and body.get(yamlwords.RUNS) in artifactschema.DEFAULT_LEVEL and LEVEL not in body)
+
+
 def _by_name(places: tuple[Place, ...], data: object, units: Set[str]) -> Additions:
     """The level of each place whose name says it, as the report read it until now: a `test:suite` task had the name of
-    the suite it executes."""
+    the suite it executes, and `build unit` was a level's command by its two words."""
     said: Additions = {}
     bodies = {(kind, name): body for kind, name, body in _entries(data)}
     for place in places:
@@ -120,10 +159,10 @@ def wanted(manifest: str, units: Set[str] = frozenset()) -> tuple[Additions, str
     """What the names in `manifest` say and nothing else does, or why that is not known. `units`: what `unit_tests` found
     in the manifest it was before."""
     places, unknown = _missing(manifest)
-    if unknown:
-        return {}, ("which test lacks `level:` or `type:` is not known, because the manifest is refused for another reason. Put "
-                    f"that right and run the same command again: {unknown}")
-    return _by_name(places, _parsed(manifest), units), ""
+    data = _parsed(manifest)
+    return _by_name((*places, *_by_default(data)), data, units), unknown and (
+        "the manifest is refused for another reason than its tests, so what is said here of `level:` and `type:` is what can be "
+        f"read of it. Put that right and run the same command again: {unknown}")
 
 
 def proved(said: Additions, before: str, after: str) -> bool:
@@ -132,13 +171,20 @@ def proved(said: Additions, before: str, after: str) -> bool:
     return new == _with(old, _kept(said, new))
 
 
-def told(said: Additions, manifest: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """What was written into `manifest`, and what a person has to write: one line for each addition, and one list."""
-    moved = tuple(f"{place.written} {key}: {value}, which its name said"
-                  for place, keys in _kept(said, _parsed(manifest)).items() for key, value in keys.items())
+def told(said: Additions, manifest: str, *, model: bool = False) -> Told:
+    """What was written into `manifest`, a line for each addition; what a person has to write, one list; and one line with the
+    tasks that got a default. `model`: the product writes a firn model."""
+    data = _parsed(manifest)
+    moved = tuple(f"{f'`{place.name}`:' if model or not place.written else place.written} {key}: {value}, which its name said"
+                  for place, keys in _kept(said, data).items() for key, value in keys.items())
     places, _ = _missing(manifest)
-    return moved, (f"{len(places)} test(s) do not say their level or their type, and the manifest is refused until they do. Write "
-                   f"what is missing here:\n{testlevels.listed(places)}\n{testlevels.CHOICES}",) if places else ()
+    system = 'level = "system"' if model else "level: system"
+    default = [f"`{place.name}`" for place in _by_default(data)]
+    return Told(manifest, moved, tuple(
+        [f"{len(places)} test(s) do not say their level or their type, and the manifest is refused until they do. {testlevels.HOW}\n"
+         f"{testlevels.lines(places, manifest, model=model)}"] if places else ()),
+        f"{len(default)} task(s) look at one package, image or file, which is a `component` unless the task says otherwise: "
+        f"{', '.join(default)}. Write `{system}` on one that is the whole product" if default else "")
 
 
 def _parsed(text: str) -> object:
@@ -203,12 +249,11 @@ def _in_yaml(text: str, said: Additions) -> str:
 def in_yaml(text: str, units: Set[str] = frozenset()) -> Told:
     """`text`, a manifest in the current words, with the levels its names say."""
     said, unknown = wanted(text, units)
-    if unknown:
-        return Told(text, open=(unknown,))
     new = _in_yaml(text, said)
     if not proved(said, text, new):
         new = text
-    return Told(new, *told(said, new))
+    result = told(said, new)
+    return result._replace(open=(*filter(None, (unknown,)), *result.open))
 
 
 # --- firn ----------------------------------------------------------------------------------------------------------

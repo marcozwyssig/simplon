@@ -86,14 +86,38 @@ def test_a_task_that_plans_or_reports_is_no_test_and_one_elsewhere_that_says_a_l
 def test_every_test_nobody_describes_is_named_at_once_with_the_place_and_the_key():
     suites = "suites:\n  runs:\n    - { name: lone, suite: tests/lone, junit: j.xml, results: clear }\n"
     with pytest.raises(ValueError) as refused:
-        _load(_test("a: { command: own }", "b: { command: own, level: unit }", 'c: { command: "test:wheel" }',
-                    more=suites))
+        _load(_test("a: { command: own }", "b: { command: own, level: unit }", 'c: { command: "test:wheel", level: ui }',
+                    "d:", "  command: own", more=suites))
     said = str(refused.value)
-    assert said.startswith("demo.yaml: every test says its level and its type (si#450), and 4 do not.")
+    assert said.startswith("demo.yaml: every test says its level and its type (si#450), and 5 do not.")
+    level, type_ = (f"{key}: {' | '.join(words)}," for key, words in testlevels.ALLOWED.items())
     assert [line.strip() for line in said.splitlines() if line.startswith("  ")] == [
-        "ci: test: tasks: a: `level:` and `type:`", "ci: test: tasks: b: `type:`", "ci: test: tasks: c: `level:`",
-        "suites: runs: lone: `level:` and `type:`"]
-    assert all(word in said for words in testlevels.ALLOWED.values() for word in words)
+        "ci: test: tasks: a:", f"{level} {type_}", "ci: test: tasks: b:", type_, "ci: test: tasks: c:, and `level: ui` is none of the words", level,
+        "ci: test: tasks: d:", level.rstrip(","), type_.rstrip(","), "suites: runs: lone:", f"{level} {type_}"]
+
+
+def test_the_printed_lines_pasted_and_cut_to_one_word_load():
+    text = _test("a: { command: own }", "b:", "  command: own")
+    with pytest.raises(testlevels.Untold) as refused:
+        _load(text)
+    assert [place.written for place in refused.value.places] == ["ci: test: tasks: a:", "ci: test: tasks: b:"]
+    lines = refused.value.said().splitlines()
+    flow = lines[lines.index("  ci: test: tasks: a:") + 1]
+    at = lines.index("  ci: test: tasks: b:")
+    pasted = text.replace("a: { ", f"a: {{ {flow.strip()} ").replace("  command: own\n", "  command: own\n" + "".join(
+        f"  {line}\n" for line in lines[at + 1:at + 3]))
+    with pytest.raises(testlevels.Untold, match="and 2 do not") as again:   # pasted and forgotten
+        _load(pasted)
+    assert "is none of the words" in str(again.value)
+    _load(pasted.replace(" | ".join(testlevels.LEVELS), "system").replace(" | ".join(testlevels.TYPES), "functional"))
+
+
+def test_a_product_on_a_firn_model_is_told_in_its_form():
+    with pytest.raises(testlevels.Untold) as refused:
+        _load(_test("a: { command: own, type: functional }", more="suites:\n  runs:\n    - { name: lone, suite: t, junit: j.xml, results: clear }\n"))
+    level = f'level = "{" | ".join(testlevels.LEVELS)}"'
+    assert [line.strip() for line in refused.value.said(model=True).splitlines()[1:]] == [
+        "ci test: `run a`".removeprefix("ci "), level, "suites: `runs lone`", level, f'type = "{" | ".join(testlevels.TYPES)}"']
 
 
 @pytest.mark.parametrize("name", ["unit", "system-security", "acceptance-ui"])
@@ -103,11 +127,11 @@ def test_a_name_says_neither(name):
 
 
 @pytest.mark.parametrize("said, why", [
-    ("level: ui, type: functional", r"task 'test shop': `level:` is one of unit, component, .*, and 'ui' is none"),
-    ("level: unit, type: [functional, fast]", r"`type:` is one of .*, and 'fast' is none"),
-    ("level: [], type: functional", r"`level:` is one of .*, and the list is empty"),
-    ("level: [unit, unit], type: functional", r"`level:` names 'unit' twice"),
-    ("level: 3, type: functional", r"and '3' is none"),
+    ("level: ui, type: functional", r"ci: test: tasks: shop:, and `level: ui` is none of the words\n +level: unit \| component"),
+    ("level: unit, type: [functional, fast]", r"`type: fast` is none of the words\n +type: functional"),
+    ("level: [], type: functional", r"and 1 does not"),
+    ("level: [unit, unit], type: functional", r"`level:` says 'unit' twice"),
+    ("level: 3, type: functional", r"`level: 3` is none"),
     ("level: ~, type: functional", r"and 1 does not"),
 ])
 def test_a_value_no_reader_knows_is_refused_with_the_ones_there_are(said, why):
@@ -116,8 +140,14 @@ def test_a_value_no_reader_knows_is_refused_with_the_ones_there_are(said, why):
 
 
 def test_a_value_of_a_suite_is_refused_as_one_of_a_task_is():
-    with pytest.raises(ValueError, match=r"suites\.runs\.shop: `level:` is one of"):
+    with pytest.raises(ValueError, match=r"suites: runs: shop:, and `level: ui` is none of the words"):
         _load(_test(f"shop: {{ command: own, {FULL} }}", more=SUITES % ", level: ui"))
+
+
+def test_the_tests_of_a_scaffolded_language_are_tests_where_the_scaffold_puts_them():
+    """0.100.0 had `build unit` in its report. Left out in silence, its tests would be missed by nobody."""
+    with pytest.raises(testlevels.Untold, match="ci: build: tasks: unit:"):
+        _load("ci:\n  build:\n    tasks:\n      unit: { command: own }\n      analyse: { command: own }\n")
 
 
 def test_a_level_on_a_task_that_only_plans_is_refused():
@@ -127,22 +157,29 @@ def test_a_level_on_a_task_that_only_plans_is_refused():
 
 # --- the catalogue -----------------------------------------------------------------------------------------------
 
-#: What a product has to say, because the command cannot know it: which part of the product the artifact is.
-LEVEL_IS_THE_PRODUCTS = {
+#: Where a product says otherwise, because one package can be all it ships.
+OF_ONE_PACKAGE = {
     "test:image", "test:image-provenance", "test:file", "test:host-file", "test:host-msi", "test:choco", "test:nuget",
     "test:wheel", "test:homebrew-formula", "test:homebrew-binary-formula", "test:vsix", "test:maven", "test:directory"}
-#: And where it is the product's own tests that run.
+#: What a product has to say, because its own tests run.
 BOTH_ARE_THE_PRODUCTS = {"test:suite", "test:host-gradle"}
 
 
 def test_each_test_command_of_the_catalogue_says_what_it_can():
     tests = {key: spec for key, spec in catalogue.load().commands.items() if key.startswith("test:")}
     assert testlevels.NO_TESTS <= set(tests)
-    lacking = {key: testlevels.kind_of(spec, key).missing for key, spec in tests.items() if key not in testlevels.NO_TESTS}
-    assert {key for key, missing in lacking.items() if missing == ("level",)} == LEVEL_IS_THE_PRODUCTS
-    assert {key for key, missing in lacking.items() if missing == ("level", "type")} == BOTH_ARE_THE_PRODUCTS
-    assert not {key for key, missing in lacking.items() if missing == ("type",)}
-    assert artifactschema.STATIC <= set(tests) - testlevels.NO_TESTS - BOTH_ARE_THE_PRODUCTS
+    lacking = {key: testlevels.kind_of(spec).missing for key, spec in tests.items() if key not in testlevels.NO_TESTS}
+    assert {key: missing for key, missing in lacking.items() if missing} == {key: ("level", "type") for key in BOTH_ARE_THE_PRODUCTS}
+    assert not [key for key, spec in tests.items() if testlevels.wrong("level", testlevels.kind_of(spec).level)
+                or testlevels.wrong("type", testlevels.kind_of(spec).type)]
+
+
+def test_one_package_is_a_component_and_the_whole_product_where_the_task_says_so():
+    tests = catalogue.load().commands
+    assert artifactschema.DEFAULT_LEVEL == OF_ONE_PACKAGE
+    assert {testlevels.kind_of(tests[key]).level for key in OF_ONE_PACKAGE} == {("component",)}
+    said = _kinds(_test('wheel: { command: "test:wheel" }', 'msi: { command: "test:host-msi", level: system }')).tasks
+    assert [kind.level for kind in said.values()] == [("component",), ("system",)]
 
 
 # --- the two forms of test:suite ---------------------------------------------------------------------------------
@@ -162,7 +199,7 @@ def test_half_of_a_form_and_a_mixture_are_refused_with_both_forms(given, wrong):
 
 def test_an_entry_that_is_not_there_is_refused_and_one_that_may_be_typed_is_not():
     task = f'one: {{ command: "test:suite", {FULL}%s }}'
-    with pytest.raises(ValueError, match="names 'store', which is none of the entries \\(shop\\)$"):
+    with pytest.raises(ValueError, match="^demo.yaml: ci: test: tasks: [a-z]+: `test:suite` runs .* names 'store', which is none of the entries \\(shop\\)$"):
         _load(_test(task % ", with: { name: store }", more=SUITES % f", {FULL}"))
     _load(_test(task % "", more=SUITES % f", {FULL}"))
 

@@ -76,6 +76,7 @@ class Migration(NamedTuple):
     moved: tuple[str, ...] = ()  # one human-readable line per section moved
     reason: str = ""       # "refused" only: what could not be migrated, naming the line
     checks: tuple[str, ...] = ()  # "migrated" only: what the splice moved but cannot vouch for (si#406)
+    note: str = ""         # what a product may want otherwise, though nothing is wrong
 
 
 def _blocks(lines: list[str], key_re: re.Pattern, indent: int) -> list[tuple[str | None, list[str]]]:
@@ -1013,8 +1014,8 @@ def migrate_text(text: str, *, unknown_groups_into: str | None = None) -> Migrat
     told = migratelevels.in_yaml(words.text, migratelevels.unit_tests(current))
     checks = (*areas.checks, *words.checks, *told.open)
     if told.text == text:
-        return Migration("current", text, checks=told.open)
-    return Migration("migrated", told.text, (*areas.moved, *words.moved, *told.moved), checks=checks)
+        return Migration("current", text, checks=told.open, note=told.note)
+    return Migration("migrated", told.text, (*areas.moved, *words.moved, *told.moved), checks=checks, note=told.note)
 
 
 def migrate(manifest: str = "") -> int:
@@ -1045,6 +1046,8 @@ def migrate(manifest: str = "") -> int:
         log.error(f"{path.name}: not migrated, nothing written - cannot read it: {error}")
         return 1
     result = migrate_text(text)
+    if result.note:
+        log.info(result.note)
     if result.status == "current":
         for line in result.checks:
             log.warn(line)
@@ -1052,7 +1055,9 @@ def migrate(manifest: str = "") -> int:
             f"{path.name}: already in the current form (ci / cd / support, every artifact with its kind, "
             f"`{migratewords.KEY}: {migratewords.VERSION}`) - nothing to migrate"
             + (", and the rest above is to be written by hand" if result.checks else ""))
-        return migratefirn.renew_modules(path.resolve().parent, yaml.load(text, Loader=UniqueKeyLoader))
+        rc = migratefirn.renew_modules(path.resolve().parent, yaml.load(text, Loader=UniqueKeyLoader))
+        migratefirn.say_leftovers(path.resolve().parent, path.name, names_only=True)
+        return rc
     if result.status == "refused":
         log.error(f"{path.name}: not migrated, nothing written - {result.reason}")
         return 1

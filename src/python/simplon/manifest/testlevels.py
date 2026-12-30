@@ -14,14 +14,17 @@ same system as its customer sees it. A static check follows the same rule: one s
 `unit`; things that have to agree, a generated file and its source, are `integration`. THE TYPE is `functional`, or the
 quality characteristic of ISO/IEC 25010:2023 the test looks at. Several of either are a list.
 
-WHICH TASKS ARE TESTS (`is_test`): each in the group `test`, each that runs a `test:` command elsewhere, and each that
-says a level or a type. A task that only plans others is none, and neither are the commands of `NO_TESTS` and the one
+WHICH TASKS ARE TESTS (`is_test`): each in the group `test`, each that runs a `test:` command elsewhere, `build unit`,
+where the kernel's own scaffold puts the tests of a compiled language, and each that says a level or a type. A task that only plans others is none, and neither are the commands of `NO_TESTS` and the one
 `suites: logs_command:` names, which collects what the tests left.
 """
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from typing import NamedTuple
+
+import yaml
+from yaml.nodes import MappingNode, Node, SequenceNode
 
 from simplon.manifest import yamlwords
 from simplon.model.work import Task, TaskBase
@@ -36,6 +39,9 @@ ALLOWED = {LEVEL: LEVELS, TYPE: TYPES}
 SUITE = "test:suite"
 #: The commands of the group `test` that test nothing: they report what the tests left, or compose the verdict of others.
 NO_TESTS = frozenset({"test:report", "test:accept", "test:failures"})
+#: Where a C++ or .NET profile puts its tests (`simplon.tasks.profiles`), so that a product with one from an earlier release
+#: is told what to write rather than missing it in its report.
+SCAFFOLDED = "build unit"
 
 
 class Kind(NamedTuple):
@@ -60,22 +66,21 @@ class Run(NamedTuple):
     kind: Kind
 
 
-def values(key: str, value: object, where: str) -> tuple[str, ...]:
-    """`level:` or `type:` as written, one word or a list of them. A word that is none would put the test under a
-    heading no reader looks for."""
-    said = value if isinstance(value, list) else [value]
-    wrong = [one for one in said if one not in ALLOWED[key]]
-    if wrong or not said:
-        what = f"'{wrong[0]}' is none" if wrong else "the list is empty"
-        raise ValueError(f"{where}: `{key}:` is one of {', '.join(ALLOWED[key])}, or a list of them, and {what}")
+def kind_of(entry: Mapping[str, object]) -> Kind:
+    """`level:` and `type:` as written, one word or a list of them. An empty list says nothing. A word that is none is
+    refused with everything else that is missing (`check`), so nothing is said about it here."""
+    def words(said: object) -> tuple[str, ...]:
+        return tuple(map(str, said)) if isinstance(said, list) else () if said is None else (str(said),)
+
+    return Kind(words(entry.get(LEVEL)), words(entry.get(TYPE)))
+
+
+def wrong(key: str, said: Sequence[str]) -> str:
+    """What is wrong with the words of one key, "" for nothing. A word that is none would put the test under a heading no
+    reader looks for."""
+    unknown = [one for one in said if one not in ALLOWED[key]]
     twice = [one for n, one in enumerate(said) if one in said[:n]]
-    if twice:
-        raise ValueError(f"{where}: `{key}:` names '{twice[0]}' twice")
-    return tuple(str(one) for one in said)
-
-
-def kind_of(entry: Mapping[str, object], where: str) -> Kind:
-    return Kind(*(values(key, entry[key], where) if key in entry else () for key in (LEVEL, TYPE)))
+    return f"`{key}: {unknown[0]}` is none of the words" if unknown else f"`{key}:` says '{twice[0]}' twice" if twice else ""
 
 
 def runs(data: Mapping[str, object]) -> tuple[Run, ...]:
@@ -83,8 +88,8 @@ def runs(data: Mapping[str, object]) -> tuple[Run, ...]:
     section = data.get(yamlwords.SUITES)
     listed = section.get(yamlwords.SUITE_RUNS) if isinstance(section, Mapping) else None
     return tuple(Run(str(entry.get("name") or ""), str(entry.get("command") or "").strip(),
-                     kind_of(entry, f"suites.{yamlwords.SUITE_RUNS}.{entry.get('name') or n}"))
-                 for n, entry in enumerate(listed if isinstance(listed, list) else []) if isinstance(entry, Mapping))
+                     kind_of(entry))
+                 for entry in (listed if isinstance(listed, list) else []) if isinstance(entry, Mapping))
 
 
 #: What only a `test:suite` over directories of the product takes, and what only one over an entry of `suites:` does.
@@ -164,7 +169,7 @@ def is_test(leaf: Leaf, logs_command: str = "") -> bool:
     if leaf.spec.command in NO_TESTS or leaf.words == logs_command:
         return False
     return leaf.group.split(".", 1)[0] == "test" or leaf.spec.command.startswith("test:") \
-        or bool(leaf.spec.level or leaf.spec.type)
+        or leaf.words == SCAFFOLDED or bool(leaf.spec.level or leaf.spec.type)
 
 
 class Kinds(NamedTuple):
@@ -192,47 +197,101 @@ def of(tasks: Mapping[str, Mapping[str, TaskBase]], declared: Sequence[Run], log
 
 
 class Place(NamedTuple):
-    """Where a test is declared that does not say all it has to."""
+    """Where a test is declared that does not say all it has to, or says a word that is none."""
 
     list: str                   # `MEMBERS` for a task, `SUITE_RUNS` for an entry of `suites:`
     name: str                   # what is typed (`test shop`), or the name of the entry
     written: str                # as the manifest nests it
-    missing: tuple[str, ...]
+    missing: tuple[str, ...]    # the keys nobody says
+    wrong: tuple[tuple[str, str], ...] = ()    # a key and what is wrong with its words
+
+    @property
+    def open(self) -> tuple[str, ...]:
+        """The keys a person has to write."""
+        return tuple(key for key in (LEVEL, TYPE) if key in (*self.missing, *dict(self.wrong)))
+
+
+def _node(root: Node | None, path: Sequence[str]) -> Node | None:
+    """The node at `path` in a composed manifest, an entry of a list by its `name:`."""
+    for step in path:
+        if isinstance(root, MappingNode):
+            root = next((value for key, value in root.value if key.value == step), None)
+        elif isinstance(root, SequenceNode):
+            root = next((one for one in root.value if (name := _node(one, ("name",))) is not None and name.value == step), None)
+        else:
+            return None
+    return root
+
+
+def lines(places: Sequence[Place], text: str = "", *, model: bool = False) -> str:
+    """The places, each with the lines to write there and every word there is, to be taken back to the right one. In the
+    form the product writes: of a firn model, or of YAML, where a task in braces takes one line and `text` says which are."""
+    root = None if model or not text else yaml.compose(text, Loader=yaml.SafeLoader)
+    out = []
+    for place in places:
+        said = "".join(f", and {what}" for _, what in place.wrong)
+        choices = [(key, " | ".join(ALLOWED[key])) for key in place.open]
+        if model:
+            words = place.name.split(" ")
+            where = f"suites: `{yamlwords.SUITE_RUNS} {place.name}`" if place.list == yamlwords.SUITE_RUNS else \
+                f"{' '.join(words[:-1])}: `run {words[-1]}`"
+            out += [f"  {where}{said}", *(f'      {key} = "{words_}"' for key, words_ in choices)]
+            continue
+        node = _node(root, place.written.rstrip(":").split(": "))
+        out.append(f"  {place.written}{said}")
+        out += (["      " + " ".join(f"{key}: {words_}," for key, words_ in choices)]
+                if isinstance(node, MappingNode) and node.flow_style else [f"      {key}: {words_}" for key, words_ in choices])
+    return "\n".join(out)
+
+
+HOW = (f"Write these lines there and leave the right word of each, or several as a list. `{LEVEL}` is what the test looks at: unit "
+       f"(one building block of the code), component (one component), integration (parts that work together), system (the "
+       f"whole product), acceptance (the whole product as its customer sees it). `{TYPE}` is `functional`, or the quality it "
+       f"looks for. A task that tests nothing belongs in another group than `test`.")
 
 
 class Untold(ValueError):
-    """The refusal, with its places for the migration."""
+    """The refusal, with its places for the migration, and in the words of a firn model for a product on one."""
 
-    def __init__(self, said: str, places: Sequence[Place]) -> None:
-        super().__init__(said)
-        self.places = tuple(places)
+    def __init__(self, summary: str, places: Sequence[Place], text: str = "") -> None:
+        self.summary, self.places, self.text = summary, tuple(places), text
+        super().__init__(self.said())
+
+    def said(self, *, model: bool = False) -> str:
+        return f"{self.summary} {HOW}\n{lines(self.places, self.text, model=model)}"
 
 
-def listed(places: Sequence[Place]) -> str:
-    return "\n".join(f"  {place.written} {' and '.join(f'`{key}:`' for key in place.missing)}" for place in places)
-
-
-def check(tasks: Mapping[str, Mapping[str, TaskBase]], data: Mapping[str, object], source: str,
-          written_at: Callable[[str], str]) -> None:
-    """Refuse a manifest with a test whose level or type nobody says, and name every one, so that a product can write
-    them in one sitting. `written_at` spells a group as the manifest nests it."""
+def untold(tasks: Mapping[str, Mapping[str, TaskBase]], data: Mapping[str, object],
+           written_at: Callable[[str], str]) -> tuple[Place, ...]:
+    """Every test whose level or type nobody says, or with a word that is none. `written_at` spells a group as the manifest
+    nests it."""
     declared = runs(data)
     kinds = of(tasks, declared, logs_command(data))
     every = leaves(tasks)
-    for leaf in every:
-        check_form(leaf.spec, f"{source}: {written_at(leaf.group)} {yamlwords.MEMBERS}: {leaf.name}:", [run.name for run in declared])
-    places = [Place(yamlwords.MEMBERS, leaf.words, f"{written_at(leaf.group)} {yamlwords.MEMBERS}: {leaf.name}:",
-                    kinds.tasks[leaf.words].missing) for leaf in every if leaf.words in kinds.tasks]
-    # a run a task stands for is named by the task alone: written there, it holds for both
-    places += [Place(yamlwords.SUITE_RUNS, run.name, f"{yamlwords.SUITES}: {yamlwords.SUITE_RUNS}: {run.name}:",
-                     kinds.runs[run.name].missing) for run in declared
-               if not any(leaf.stands_for(run) and leaf.words in kinds.tasks for leaf in every)]
-    if open_ := [place for place in places if place.missing]:
+
+    def place(list_: str, name: str, written: str, kind: Kind) -> Place:
+        return Place(list_, name, written, kind.missing,
+                     tuple((key, what) for key, said in zip((LEVEL, TYPE), kind) if (what := wrong(key, said))))
+    places = [place(yamlwords.MEMBERS, leaf.words, f"{written_at(leaf.group)} {yamlwords.MEMBERS}: {leaf.name}:",
+                    kinds.tasks[leaf.words]) for leaf in every if leaf.words in kinds.tasks]
+    # a run a task stands for is named by the task alone: written there, it holds for both. A wrong word of its own is its own
+    for run in declared:
+        found = place(yamlwords.SUITE_RUNS, run.name, f"{yamlwords.SUITES}: {yamlwords.SUITE_RUNS}: {run.name}:", kinds.runs[run.name])
+        if any(leaf.stands_for(run) and leaf.words in kinds.tasks for leaf in every):
+            found = found._replace(missing=(), wrong=tuple((key, what) for key, said in zip((LEVEL, TYPE), run.kind) if (what := wrong(key, said))))
+            if found.wrong:   # one word, one place: the task has it from here
+                places = [one._replace(wrong=tuple(each for each in one.wrong if each not in found.wrong)) for one in places]
+        places.append(found)
+    return tuple(one for one in places if one.open)
+
+
+def check(tasks: Mapping[str, Mapping[str, TaskBase]], data: Mapping[str, object], source: str,
+          written_at: Callable[[str], str], text: str = "") -> None:
+    """Refuse a manifest with a test whose level or type nobody says, and name every one, so that a product can write
+    them in one sitting."""
+    names = [run.name for run in runs(data)]
+    for leaf in leaves(tasks):
+        check_form(leaf.spec, f"{source}: {written_at(leaf.group)} {yamlwords.MEMBERS}: {leaf.name}", names)
+    if open_ := untold(tasks, data, written_at):
         raise Untold(f"{source}: every test says its level and its type (si#450), and {len(open_)} "
-                     f"{'does' if len(open_) == 1 else 'do'} not. Write what is missing here:\n{listed(open_)}\n{CHOICES}", open_)
-
-
-CHOICES = (f"`{LEVEL}:` is what the test looks at: unit (one building block of the code), component (one component), integration "
-           f"(parts that work together), system (the whole product), acceptance (the whole product as its customer sees "
-           f"it).\n`{TYPE}:` is one of {', '.join(TYPES)}.\nEither may be a list. A task that tests nothing belongs in "
-           f"another group than `test`.")
+                     f"{'does' if len(open_) == 1 else 'do'} not.", open_, text)

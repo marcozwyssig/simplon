@@ -147,10 +147,10 @@ template ArtifactSchema {
     }
     |})
     |
-    |#: si#450: the tests of the catalogue that do not execute what they look at.
-    |STATIC: frozenset[str] = frozenset({
+    |#: si#450: the tests of one package, image or file, whose level `component` a product changes where it is the whole product.
+    |DEFAULT_LEVEL: frozenset[str] = frozenset({
     for t : `simplon.pipeline.Command` {
-      if t.static {
+      if t.levelIsDefault {
         |    "${t.key}",
       }
     }

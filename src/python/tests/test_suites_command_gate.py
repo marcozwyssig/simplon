@@ -68,7 +68,7 @@ ci:
   build:
     tasks:
       compile: {{ command: toolchain, with: {{ rc: {compile_rc}, tag: "compile" }}, help: "Compile." }}
-      unit:    {{ command: toolchain, with: {{ rc: {unit_rc}, tag: "unit", marker: "{marker}" }}, help: "ctest." }}
+      unit:    {{ command: toolchain, level: unit, type: functional, with: {{ rc: {unit_rc}, tag: "unit", marker: "{marker}" }}, help: "ctest." }}
       loose:   {{ command: strict, help: "Nothing pinned at all." }}
       framed:  {{ command: framed, help: "A body whose default is a typer declaration." }}
       typo:    {{ command: toolchain, with: {{ rc: 0, tagg: "unit" }}, help: "A `with:` key with a typo in it." }}

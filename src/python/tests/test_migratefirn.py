@@ -112,7 +112,8 @@ def test_a_model_is_rewritten_when_both_give_the_same_manifest(client, old, caps
     said = capsys.readouterr()
     assert rc == 0, said.err
     assert old.read_bytes().decode("utf-8") == modelwords.swap(OLD_MODEL).replace("\n", "\r\n")
-    assert "1 file(s)" in said.out + said.err and len(client.lines("run")) == 2
+    # the third start is the one that has to prove the levels, and this one answers without them
+    assert "1 file(s)" in said.out + said.err and len(client.lines("run")) == 3
 
 
 def test_run_again_it_changes_nothing_and_says_so(client, old, capsys):   # noqa: F811
@@ -251,6 +252,40 @@ def test_the_products_own_files_are_named_once_each(tmp_path):
         "tools/node.py: 1 line(s), the first is 2: if \"task\" in node:",
         "tools/other.py: 1 line(s), the first is 2: for x in YAML().load(open('demo.yaml'))['commands']:",
         "tools/own.py: 1 line(s), the first is 3: for name in data.get(\"commands\", {}):"], [])
+
+
+READS_THE_SUITES = {
+    "wiring.py": "from simplon.tasks import testrun\ndef names(section):\n    return [gate.name for gate in section.gates]\n",
+    "typed.py": "from simplon.tasks.testrun import Gate, Suites\ndef f(gate: Gate): ...\n",
+    "level.py": "import simplon.tasks.testrun as testrun\nx = testrun.level_of('unit')\ny = testrun.LEVELS\n",
+    "verdict.py": "from simplon.kernel import verdict\nprint(run.gates)\n",        # the kernel's verdicts keep the word
+    "mine.py": "class Gate: ...\nLEVELS = 3\nhouse.gates\n",
+}
+
+
+def test_python_that_reads_the_suites_by_an_old_name_is_listed_in_a_product_that_is_migrated_too(tmp_path, capsys):
+    for name, text in {**READS_THE_SUITES, "keys.py": "ctx.manifest_data()['tasks']\n"}.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    # act
+    names, _, _ = migratefirn.leftovers(tmp_path)
+    migratefirn.say_leftovers(tmp_path, names_only=True)
+    # assert
+    assert names == ["level.py: 2 line(s), the first is 2: x = testrun.level_of('unit')",
+                     "typed.py: 1 line(s), the first is 1: from simplon.tasks.testrun import Gate, Suites",
+                     "wiring.py: 1 line(s), the first is 3: return [gate.name for gate in section.gates]"]
+    said = capsys.readouterr()
+    assert "wiring.py" in said.out + said.err and "keys.py" not in said.out + said.err
+
+
+def test_a_command_of_the_products_own_under_a_moved_name_keeps_it():
+    """`test_unit` was the catalogue's, and a product may call its own command that. The short name is then the product's
+    in every file of the model, and the catalogue's is still said by its whole name."""
+    mine = "commands test_gate typeOf simplon.pipeline.ProductCommand {\n"
+    use = "command = test_gate\ncommand = simplon.catalogue.test_gate\n"
+    own = modelwords.own([mine, use])
+    assert own == {"test_gate"} and modelwords.swap(mine, own=own) == mine
+    assert modelwords.swap(use, own=own) == "command = test_gate\ncommand = simplon.catalogue.test_suite\n"
+    assert modelwords.own([use, "// test_gate typeOf X\n"]) == frozenset()
 
 
 def test_a_form_feed_or_a_dangling_link_does_not_stop_the_list(tmp_path):

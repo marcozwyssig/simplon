@@ -83,20 +83,22 @@ ci:
     tasks:
       backend:  { command: "test:suite", level: component, type: functional }
       types:    { command: "test:typecheck-python" }              # unit and maintainability, which the command says itself
-      image:    { command: "test:image", level: system }          # functional; the image is the whole product
+      image:    { command: "test:image" }                         # component and functional: one of several images
+      package:  { command: "test:wheel", level: system }          # functional; this package is the whole product
       smoke:    { command: smoke, level: system, type: [functional, reliability] }
 ```
 
 - **One word or a list.** A test with several stands under each of them in the report and is counted once.
 - **Write only what the command does not say.** Most `test:` commands of the catalogue know both, and
-  [the coordinates page](../coordinates/) shows which. A command that tests an artifact knows its type alone: an image or a
-  package that is the whole product is `system`, one of several is a `component`. A key on the task wins over the command's.
+  [the coordinates page](../coordinates/) shows which. A key on the task wins over the command's.
+- **A check of one package, image or file is `component`**, unless the task says otherwise: where that package is the whole
+  product, write `level: system`. The command cannot know which it is, and most products ship more than one.
 - **On a task or on the suite it runs**, not on both. A command of your own under `commands:` can say them for every task
   that runs it.
 - **A static check has a level too**: that of what it reads. One source, model or document by itself is `unit`; things that
   have to agree, such as a generated file and its source, are `integration`.
-- **What is a test:** every task in the group `test`, every task that runs a `test:` command elsewhere, and any other task
-  that says a level or a type. `test:report`, `test:accept`, `test:failures`, the command `suites: logs_command:`
+- **What is a test:** every task in the group `test`, every task that runs a `test:` command elsewhere, the task `build unit`,
+  where `support toolchain` puts the tests of C++, .NET, Java and Python, and any other task that says a level or a type. `test:report`, `test:accept`, `test:failures`, the command `suites: logs_command:`
   names and a task that only plans others are none.
 
 **A task's name says what is tested, the test object**: `backend`, `image`, `price`. The kernel reads neither level nor type
@@ -104,7 +106,8 @@ from a name. Where one object is tested at two levels, call the tasks `shop-syst
 convention: nothing checks it.
 
 `support manifest migrate` writes the level where a name of before said it (`system`, `acceptance-ui`), and lists the tests
-a person has to describe, with the words to choose from.
+a person has to describe, as lines to paste with the words to choose from. It also names the tasks that got `component` because
+nobody said otherwise.
 
 ### Where the tests of a level live
 
@@ -717,9 +720,10 @@ checker too: such a check has no tests to count, so its entry says that it passe
 | ctest, `dotnet test`, npm, a plain `pytest` | the same, once the runner is told to write one: `--output-junit`, `--logger trx`, `jest-junit`, `--junit-xml`. The scaffolded C++, .NET and Python `unit` commands do; one scaffolded before v0.85.0 needs the option added |
 | a directory named in `report: merge:` or `results_from:` | takes that and does not search |
 
-The kernel recognises a result file by its content, so no folder is listed for the usual case. Two test commands that
-run at the same moment can both find a file; name the directories then. A test whose only type is `maintainability` does
-not search while another one runs.
+The kernel recognises a result file by its content, so no folder is listed for the usual case. **Of two tests that run at the
+same moment** (`parallel: true`) nobody can say which wrote a file that was found, so neither takes one and the report says
+which test ran beside it. A test whose runner is told where to write (the first two rows and the last) is not in the way. Run
+the others one after the other, or make them entries of `suites: runs:` with `results_from:`.
 
 **What the report says about a level that is not simply green or red.** Each is an entry of its own beside the levels,
 so the overview is never all green with one missing, and the same sentence is in the report's *Environment*, in the
@@ -731,6 +735,7 @@ terminal and on the workflow run's page:
 | `unit: NO RESULTS` | unknown | it passed and left no result file. Gradle does this when everything is up to date |
 | `unit: NO RESULTS` | broken | it failed, or was killed, before it wrote one; or its job's results did not arrive |
 | an extra test under `unit` | broken | the command was red and every test it reported is green |
+| `unit`, with a red test | failed | the command ended green all the same: a test was run again, or its runner does not count one. The sentence says so and not "passed" |
 
 **A test that two modules both have says which one it is from** (si#1373): `demo.CalcTest.adds() [core]` beside
 `demo.CalcTest.adds() [app]`. The module is the directory the build tool wrote its results under (`core/build/test-results`,
@@ -743,8 +748,9 @@ order in which they ran.
 
 **Only this run's results are in it.** A run is one start of the launcher with every step of its plan. `test report`
 typed on its own has no run behind it: it takes what each level left last and gives the time of each. A command
-started with arguments of its own (`test price --tests X`) may run a part of its tests, so it is left out, as is an
-[exploratory run](#exploratory-runs-are-quarantined).
+started with arguments for its runner (`test price --tests X`) may run a part of its tests, so it is left out, as is an
+[exploratory run](#exploratory-runs-are-quarantined). The options the task itself declares narrow nothing, and neither does what
+`ci: params:` writes into a workflow. `--collect-only` and its like run no test: the run ends 0 and says so, not "passed".
 
 **A report never changes a verdict.** When it cannot be made, the run says so and keeps the exit code of the tests.
 `test:report` and `test:accept` stay red on a failed render, as below.
@@ -995,10 +1001,12 @@ is the five verdicts.
 
 ## When a level does not exist
 
-A command bound to `test:suite` whose pinned `name` matches no declared suite is a manifest typo, not a
+A task of `test:suite` whose pinned `name` matches no declared suite is a manifest typo, not a
 runtime condition to limp along with, and the error lists what *is* declared:
 
-> 'suites.runs' declares no suite 'shop-sytem' (declared: price, shop-system, shop-acceptance)
+> sample.yaml: ci: test: tasks: shop: `test:suite` runs either an entry of `suites: runs:` (`with: { name: <entry> }`) or
+> directories of the product (`with: { paths: [<dir>, ...], requirements: <file> }`), and this one names 'shop-sytem', which
+> is none of the entries (price, shop-system, shop-acceptance)
 
 ## A test that is no suite: `test:release-notes`
 

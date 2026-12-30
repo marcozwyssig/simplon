@@ -123,7 +123,7 @@ ci:
     tasks:
       compile: {{ command: toolchain, with: {{ rc: {compile_rc}, tag: "compile" }}, help: "Compile." }}
       marked:  {{ command: toolchain, with: {{ rc: 0, tag: "marked", marker: "{marker}" }}, help: "ctest." }}
-      unit:    {{ command: writer, with: {{ rc: {unit_rc}, into: "{into}" }}, help: "ctest." }}
+      unit:    {{ command: writer, level: unit, type: functional, with: {{ rc: {unit_rc}, into: "{into}" }}, help: "ctest." }}
       hollow:  {{ command: hollow, with: {{ into: "{into}" }}, help: "ctest over a label nothing carries." }}
       ndjson:  {{ command: ndjson, with: {{ into: "{into}" }}, help: "A runner in a foreign format." }}
   test:

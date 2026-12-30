@@ -1148,7 +1148,7 @@ def load(text: str, *, validate_with: bool = False, catalogue: object = None,
                       asks_for_the_probe=asks_for_the_probe)
     testlevels.check(tasks, data, manifest_path or "the manifest",
                      lambda group: treeform.written_at(
-                         part for part in (areas.get(group.split(".")[0], ""), *group.split(".")) if part))
+                         part for part in (areas.get(group.split(".")[0], ""), *group.split(".")) if part), text)
     ports.check(loaded, artifactsection.declared(data),
                 getattr(catalogue, "kinds", {}) or artifactsection.REFINES,
                 _release_tasks(loaded))
@@ -1953,7 +1953,7 @@ def _test_kind(spec: "_TaskSpecModel", where: str, aggregate: bool) -> testlevel
     if said and aggregate:
         raise ValueError(f"task '{where}' declares `{next(iter(said))}:` and tests nothing itself: it plans "
                          f"{', '.join(spec.depends_on)}. Write it on the tests among them")
-    return testlevels.kind_of(said, f"task '{where}'")
+    return testlevels.kind_of(said)
 
 
 def _task(spec: "_TaskSpecModel", group: str, name: str, taxonomy: CommandTaxonomy,

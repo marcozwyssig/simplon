@@ -436,7 +436,7 @@ test_release_notes typeOf simplon.pipeline.Command {
   help = "Check the releases page against tags and merges"
   details = "Compares the product's releases page with the tags and merges its repository carries."
   unattended = true
-  level = "system"
+  level = "integration"
   type = "maintainability"
   static = true
   reads_history = true
@@ -1316,6 +1316,8 @@ test_image typeOf simplon.pipeline.Command {
   body = "simplon.tasks.image:smoke"
   help = "Run the container image and check that it answers"
   unattended = true
+  level = "component"
+  levelIsDefault = true
   type = "functional"
   params p_name typeOf simplon.pipeline.CommandParam {
     key = "name"
@@ -1395,6 +1397,8 @@ test_image_provenance typeOf simplon.pipeline.Command {
   help = "Check that the container image was built from this checkout"
   details = "Compares the labels the Dockerfile writes from REVISION with git. An image without the label, or a tree with uncommitted or untracked files, is red as `cannot tell`."
   unattended = true
+  level = "component"
+  levelIsDefault = true
   type = "security"
   static = true
   params p_name typeOf simplon.pipeline.CommandParam {
@@ -1547,6 +1551,8 @@ test_file typeOf simplon.pipeline.Command {
   help = "Run a bare file in a pinned libc-free container"
   details = "For the platform its file entry names."
   unattended = true
+  level = "component"
+  levelIsDefault = true
   type = "functional"
   params p_file typeOf simplon.pipeline.CommandParam {
     key = "file"
@@ -1608,6 +1614,8 @@ test_host_file typeOf simplon.pipeline.Command {
   help = "Run a bare file on this host"
   details = "For a file whose platform is this host's, built here; writes the result record. It runs without the caller's PYTHONPATH and PYTHONHOME, and with the user site off (PYTHONNOUSERSITE=1)."
   unattended = true
+  level = "component"
+  levelIsDefault = true
   type = "functional"
   params p_file typeOf simplon.pipeline.CommandParam {
     key = "file"
@@ -1741,6 +1749,8 @@ test_host_msi typeOf simplon.pipeline.Command {
   help = "Install a Windows installer on this host, run it, remove it"
   details = "Silently; a fresh shell finds the command on PATH and its --version says the tag; after the uninstall the file and the PATH entry are gone."
   unattended = true
+  level = "component"
+  levelIsDefault = true
   type = "portability"
   params p_file typeOf simplon.pipeline.CommandParam {
     key = "file"
@@ -1787,6 +1797,8 @@ test_choco typeOf simplon.pipeline.Command {
   help = "Install a Chocolatey package on this host, run it, remove it"
   details = "From the local package directory; a fresh shell finds the command on PATH and its --version says the tag; after choco uninstall the package, the file and the PATH entry are gone."
   unattended = true
+  level = "component"
+  levelIsDefault = true
   type = "portability"
   params p_file typeOf simplon.pipeline.CommandParam {
     key = "file"
@@ -1853,6 +1865,8 @@ test_directory typeOf simplon.pipeline.Command {
   help = "Check a directory or built site before it is attached"
   details = "Non-empty, and an index.html at a site's root; records its archive's sha256."
   unattended = true
+  level = "component"
+  levelIsDefault = true
   type = "functional"
   static = true
   params p_directory typeOf simplon.pipeline.CommandParam {
@@ -1885,6 +1899,8 @@ test_vsix typeOf simplon.pipeline.Command {
   help = "Check a .vsix the way VS Code reads it on install"
   details = "At the version the tag names; writes the result record."
   unattended = true
+  level = "component"
+  levelIsDefault = true
   type = "portability"
   static = true
   params p_file typeOf simplon.pipeline.CommandParam {
@@ -2884,6 +2900,8 @@ test_nuget typeOf simplon.pipeline.Command {
   help = "Build an empty project against the packed NuGet package"
   details = "In the artifact's SDK image, from the package file itself; records its sha256."
   unattended = true
+  level = "component"
+  levelIsDefault = true
   type = "portability"
   token = "github"
   permission packages typeOf simplon.pipeline.CommandPermission {
@@ -3063,6 +3081,8 @@ test_maven typeOf simplon.pipeline.Command {
   help = "Check the staged Maven modules before they are uploaded"
   details = "Each declared module's jar and POM at the version; no sources or javadoc jar, no .java entry. Records every staged file."
   unattended = true
+  level = "component"
+  levelIsDefault = true
   type = "portability"
   static = true
   params p_name typeOf simplon.pipeline.CommandParam {
@@ -3213,6 +3233,8 @@ test_homebrew_formula typeOf simplon.pipeline.Command {
   help = "Audit the Homebrew formula in the pinned brew image"
   details = "Also checks its sha256s and records the result."
   unattended = true
+  level = "component"
+  levelIsDefault = true
   type = "portability"
   params p_formula typeOf simplon.pipeline.CommandParam {
     key = "formula"
@@ -3316,6 +3338,8 @@ test_homebrew_binary_formula typeOf simplon.pipeline.Command {
   help = "Check the Homebrew formula of a native binary"
   details = "Installs a twin on the binary's machine, or audits and fetches the formula in the brew image."
   unattended = true
+  level = "component"
+  levelIsDefault = true
   type = "portability"
   token = "github"
   params p_binary typeOf simplon.pipeline.CommandParam {
@@ -3540,6 +3564,8 @@ test_wheel typeOf simplon.pipeline.Command {
   help = "Install the wheel into a clean venv and run it"
   details = "Runs one command from the venv and records the result."
   unattended = true
+  level = "component"
+  levelIsDefault = true
   type = "portability"
   params p_wheel typeOf simplon.pipeline.CommandParam {
     key = "wheel"

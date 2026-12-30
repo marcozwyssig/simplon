@@ -1892,7 +1892,7 @@ commands:
 ci:
   build:
     tasks:
-      unit: {{ command: "toolchain", with: {{ tag: {value} }} }}
+      unit: {{ command: "toolchain", level: unit, type: functional, with: {{ tag: {value} }} }}
 """
 
     # act / assert
@@ -1911,7 +1911,7 @@ commands:
 ci:
   build:
     tasks:
-      unit: {{ command: "toolchain", with: {{ {pins} }} }}
+      unit: {{ command: "toolchain", level: unit, type: functional, with: {{ {pins} }} }}
 """
 
     # act / assert

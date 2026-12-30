@@ -327,7 +327,7 @@ Simplon typeOf NamedSoftwareArc42Document {
       }
       tests ReleaseNotes typeOf TaskTest {
         descriptions = "The page of the releases names every tag and every merged ticket."
-        level = level.system
+        level = level.integration
         type = type.maintainability
         task = product.simplon.simplon.test.release-notes
         isStatic = true
