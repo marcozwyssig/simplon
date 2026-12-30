@@ -69,7 +69,7 @@ def _git(root: Path, *args: str) -> str:
 
 
 def _make(target: Path, files=None, **more) -> "list[str]":
-    return start.make("ledger", target, FILES if files is None else files, **{"finish": FINISH, **more})
+    return start.make("ledger", target, FILES if files is None else files, **{"finish": FINISH, **more}).files
 
 
 def _refusal(target: Path, files=None, **more) -> str:
@@ -118,8 +118,10 @@ def test_the_commands_do_not_see_what_belongs_to_the_caller(commands, tmp_path, 
     # act
     _make(tmp_path / "ledger", variables={"LIBRARY_TOKEN": "t"})
 
-    # assert
-    _, env = commands.calls[0]
+    # assert: what the product's own commands need is not simplon's to see
+    seen = dict(commands.calls)
+    assert [command for command in COMMANDS if "LIBRARY_TOKEN" in seen[command]] == list(FINISH)
+    env = seen["build note"]
     assert not [name for name in env if name.startswith(("LAUNCH_", "DELIVERY_", "SIMPLON_"))
                 or name in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "GIT_LITERAL_PATHSPECS")]
     assert env["PIP_INDEX_URL"] == "https://index.invalid/" and env["LIBRARY_TOKEN"] == "t" and env["PATH"] == os.environ["PATH"]

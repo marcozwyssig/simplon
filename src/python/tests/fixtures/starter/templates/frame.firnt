@@ -39,7 +39,7 @@ template Frame {
       |      help = "Fetch the library."
       |      command = build_fetch
       |      output file typeOf Binding {
-      |        artifact = library
+      |        artifact = ${a.product}.library
       |      }
       |    }
       |    run note typeOf Task {

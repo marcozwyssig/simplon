@@ -9,6 +9,9 @@ shares only some folders), which is a git repository of its own. What git tracks
 Whatever ends the run before that, a Ctrl-C too, leaves the person's folder as it was. A SIGKILL leaves the folder, which the
 next run names.
 
+THE ORDER OF `command`: what costs nothing and can refuse comes first (the options, the target), then docker and the image, the
+answers, the access to what the product stands on, and only then the run and the slow commands.
+
 THE COMMANDS RUN IN A CLEAN ENVIRONMENT (`environment`), since a library's gate calls this from a launcher, whose variables would
 answer for the wrong product.
 """
@@ -16,21 +19,24 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shlex
 import shutil
 import stat
 import sys
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
+from typing import NamedTuple
 
 import yaml
 
-from simplon.adapters import modelstart
+import simplon
+from simplon.adapters import docker, github, githubpackages, modelstart, startimage
 from simplon.cli import bootstrap
 from simplon.kernel import secrets
 from simplon.kernel.run import PYTHON_PATHS, run
-from simplon.manifest import catalogue, context, load
-from simplon.manifest.startchoices import StartRefused
+from simplon.manifest import catalogue, context, load, startchoices
+from simplon.manifest.startchoices import Need, StartRefused
 from simplon.tasks import fetchfile, gitops
 from simplon.tasks.hostnative import FOREIGN
 
@@ -51,6 +57,161 @@ _THE_CALLERS = (*PYTHON_PATHS, "VIRTUAL_ENV", "SIMPLON_PLUGIN_STEP", *FOREIGN)
 
 #: How many of the last lines a failed command said are shown.
 _SHOWN = 30
+
+
+#: The names `--start` will take for an image simplon itself names by its digest. None is there yet.
+_NAMED = ("cleon-firn",)
+
+
+class Options(NamedTuple):
+    """What a person writes on the command line, as they wrote it."""
+
+    image: str
+    directory: str | None = None
+    answers: tuple[str, ...] = ()
+    answers_file: str | None = None
+    replaced: tuple[str, ...] = ()
+    packages: tuple[str, ...] = ()
+
+
+class Made(NamedTuple):
+    files: list[str]
+    commands: frozenset[str]
+
+
+def questions(image: str) -> int:
+    """`--questions`: what `image` asks, on stdout."""
+    try:
+        print(startchoices.shown(_asked(image)))
+    except StartRefused as refused:
+        print(f"simplon init: {refused}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def command(product: str, target: Path, options: Options) -> int:
+    """`simplon init <product> --start <image>`: 0 and a whole product, or nothing written: 2 and why, 130 for a Ctrl-C."""
+    try:
+        _start(product, target, options)
+    except (StartRefused, OSError) as refused:
+        _ended(str(refused), getattr(refused, "__notes__", []))
+        return 2
+    except KeyboardInterrupt as stopped:
+        *left, where = getattr(stopped, "__notes__", []) or ["the start"]
+        _ended(f"stopped at: {where}", left)
+        return 130
+    return 0
+
+
+def _ended(why: str, left: list[str]) -> None:
+    """`left` is what could not be taken back."""
+    print("\n".join([f"simplon init: {why}", *(left or ["Nothing was written."])]), file=sys.stderr)
+
+
+def _start(product: str, target: Path, options: Options) -> None:
+    given, replaced = _answers(options), _pairs("--replace", options.replaced)
+    packages = {name: Path(file) for name, file in _pairs("--package", options.packages).items()}
+    if absent := [str(file) for file in packages.values() if not file.is_file()]:
+        raise StartRefused(f"--package: {', '.join(absent)} is no file")
+    refuse_a_product(product, target)
+    for folder in left_behind(target):
+        print(f"simplon: {folder} is of another run: delete it, unless that is still at work", file=sys.stderr)
+    choices = _asked(options.image)
+    if newer := startchoices.held_against(choices, bootstrap.released_pin(simplon.__version__)):
+        print(f"simplon: {newer}", file=sys.stderr)
+    answers = startchoices.answered(choices, product=product, image=options.image, given=given, replaced=replaced)
+    if replaced:
+        print(f"simplon: this combination was not tried: {', '.join(f'{name} = {value}' for name, value in replaced.items())}",
+              file=sys.stderr)
+    variables = access(answers.combination.needs, packages)
+    made = make(product, target, startimage.product(options.image, answers.firn, product), finish=answers.combination.finish,
+                packages=packages, variables=variables)
+    print(_told(product, target, options, answers.given, variables, made))
+
+
+def _asked(image: str) -> startchoices.Choices:
+    """The choices of `image`, which is loaded when it is not here."""
+    if image in _NAMED:
+        raise StartRefused(f"this simplon does not know which image of {image} to take: give one, --start <registry>/<repository>:<version>")
+    if image.startswith("-"):
+        raise StartRefused(f"--start: {image} is no image")
+    try:
+        docker.pinned_image(image, "--start", hint="name one version, <registry>/<repository>:<version>")
+    except ValueError as moving:
+        raise StartRefused(str(moving)) from None
+    print(f"simplon: {image} is not an image simplon names. What it makes runs commands on this machine: take one of somebody you trust",
+          file=sys.stderr)
+    startimage.get_ready(image)
+    return startchoices.read(startimage.choices(image))
+
+
+def _pairs(option: str, written: Iterable[str]) -> dict[str, str]:
+    """`NAME=VALUE`s, each name once."""
+    found: dict[str, str] = {}
+    for each in written:
+        name, equals, value = each.partition("=")
+        if not equals or not name:
+            raise StartRefused(f"{option}: {each!r} is not NAME=VALUE")
+        if name in found:
+            raise StartRefused(f"{option}: {name} is given twice")
+        found[name] = value
+    return found
+
+
+def _answers(options: Options) -> dict[str, str]:
+    """What `--answers` and `--answer` say, which may not both answer one question."""
+    given = _pairs("--answer", options.answers)
+    if options.answers_file is None:
+        return given
+    try:
+        text = Path(options.answers_file).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as unread:
+        raise StartRefused(f"--answers: {options.answers_file} cannot be read as UTF-8 text: {unread}") from None
+    listed = _pairs(f"--answers {options.answers_file}", [line for line in text.split("\n") if line.strip()])
+    if both := sorted(set(given) & set(listed)):
+        raise StartRefused(f"{', '.join(both)} is answered by --answer and in {options.answers_file}")
+    return {**listed, **given}
+
+
+def access(needs: Iterable[Need], packages: Mapping[str, Path]) -> dict[str, str]:
+    """The variables the product's commands need and this shell does not have. Every token is shown to GitHub first, so that a missing
+    access is said now and not by a download in the middle. What `packages` gives needs none."""
+    found, refused = {}, []
+    for need in needs:
+        if need.artifacts and set(need.artifacts) <= set(packages):
+            continue
+        token = secrets.read(need.env).strip()
+        try:
+            if not token:
+                token = githubpackages.token()
+                secrets.register(need.env, token)
+                found[need.env] = token
+                print(f"simplon: {need.env} is not set, so your GitHub login is taken for it", file=sys.stderr)
+            github.other(need.repository, token)
+        except (githubpackages.PackageError, github.Unanswered) as closed:
+            refused.append(f"{need.env} has to be a GitHub token that can read {need.repository}: {need.why}. {closed}")
+    if refused:
+        raise StartRefused("\n".join(refused))
+    return found
+
+
+def _told(product: str, target: Path, options: Options, given: Mapping[str, str], variables: Iterable[str], made: Made) -> str:
+    """What the person reads at the end: where it is, how to do it again, and what to type."""
+    again = ["simplon", "init", product]
+    if options.directory is not None:
+        again += ["--dir", options.directory]
+    again += ["--start", options.image]
+    for option, pairs in (("--answer", [f"{name}={value}" for name, value in given.items()]), ("--replace", options.replaced),
+                          ("--package", options.packages)):
+        for pair in pairs:
+            again += [option, pair]
+    windows = os.name == "nt"
+    export = "$env:{} = gh auth token" if windows else 'export {}="$(gh auth token)"'
+    following = [] if target == Path.cwd() else [f"cd {shlex.quote(str(target))}"]
+    following += ['git commit -m "New product"',
+                  f"{f'.{os.sep}{product}.cmd' if windows else f'./{product}.sh'} {'test ci' if 'test ci' in made.commands else 'help'}"]
+    return "\n".join([f"Made '{product}' under {target}: staged, not committed.", f"The same again: {shlex.join(again)}",
+                      *(f"In every new shell: {export.format(name)}" for name in variables), f"Type next:  {' && '.join(following)}"])
 
 
 def environment(more: Mapping[str, str]) -> dict[str, str]:
@@ -97,9 +258,9 @@ def left_behind(target: Path) -> list[Path]:
 
 
 def make(name: str, target: Path, files: Mapping[str, bytes], *, finish: Iterable[str] = (), packages: Mapping[str, Path] | None = None,
-         variables: Mapping[str, str] | None = None) -> list[str]:
-    """Make the product `name` under `target` of the image's `files` and say which it consists of. `packages` are local files for
-    artifacts of its delivery model, `variables` what its commands need beside the environment. StartRefused, with nothing written, names the step."""
+         variables: Mapping[str, str] | None = None) -> Made:
+    """Make the product `name` under `target` of the image's `files` and say what it consists of. `packages` are local files for
+    artifacts of its delivery model, `variables` what the commands of `finish` see beside the environment. StartRefused, with nothing written, names the step."""
     refuse_taken(target, files)
     made = [place for place in [target, *target.parents] if not place.exists()]
     folder = None
@@ -107,12 +268,14 @@ def make(name: str, target: Path, files: Mapping[str, bytes], *, finish: Iterabl
         target.mkdir(parents=True, exist_ok=True)
         folder = Path(tempfile.mkdtemp(prefix=FOLDER, dir=target))
         folder.chmod(0o755)               # as a checkout has it: a command's container may run as another user
-        _finished(name, folder, files, [*FIRST, *finish, *LAST], packages or {}, environment(variables or {}))
+        ours, theirs = environment({}), environment(variables or {})
+        steps = [*((each, ours) for each in FIRST), *((each, theirs) for each in finish), *((each, ours) for each in LAST)]
+        commands = _finished(name, folder, files, steps, packages or {})
         with _step("into your folder"):
             tracked = _tracked(folder, files)
             refuse_taken(target, tracked)
             _hand_over(folder, target, tracked, (files.get(bootstrap.GITIGNORE, b"").decode("utf-8"), bootstrap.render(name)[bootstrap.GITIGNORE]))
-        return tracked
+        return Made(tracked, commands)
     finally:
         if folder is not None:
             _remove(folder)
@@ -134,13 +297,17 @@ def _step(what: str) -> Iterator[None]:
     # A model that cannot be read is a RuntimeError, a manifest or a file that is refused a ValueError.
     except (OSError, ValueError, context.ManifestUnreadable) as failed:
         print("failed", file=sys.stderr)
-        raise StartRefused(f"{what} failed: {failed}") from failed
+        refused = StartRefused(f"{what} failed: {failed}")
+        for left in getattr(failed, "__notes__", []):           # what could not be taken back
+            refused.add_note(left)
+        raise refused from failed
     print("ok", file=sys.stderr)
 
 
-def _finished(name: str, folder: Path, files: Mapping[str, bytes], commands: list[str], packages: Mapping[str, Path],
-              env: Mapping[str, str]) -> None:
-    """The whole product in `folder`: the files, what simplon adds, and what its own commands write."""
+def _finished(name: str, folder: Path, files: Mapping[str, bytes], steps: list[tuple[str, dict[str, str]]],
+              packages: Mapping[str, Path]) -> frozenset[str]:
+    """The whole product in `folder`: the files, what simplon adds, and what `steps` write, its own commands with what each sees. Every
+    command it has comes back."""
     with _step("the files"):
         _git(folder, "-c", "init.defaultBranch=main", "init", "--quiet")
         # simplon writes some files only a product without one needs, a README of tests/ among them: the image's stand.
@@ -153,15 +320,15 @@ def _finished(name: str, folder: Path, files: Mapping[str, bytes], commands: lis
         _write(folder, {rel: files[rel] for rel in both})
         text = modelstart.text(name, folder)
         held = load.load(text, catalogue=catalogue.load())
-        known = {" ".join(held.cli_words(group, each)) for group, tasks in held.tasks.items() for each in tasks}
+        known = frozenset(" ".join(held.cli_words(group, each)) for group, tasks in held.tasks.items() for each in tasks)
         # The name of a group prints its help and ends with 0, so a run of it would pass for one that did something.
-        if unknown := [each for each in commands if each not in known]:
+        if unknown := [each for each, _ in steps if each not in known]:
             raise ValueError(f"the new product has no command {', '.join(map(repr, unknown))}, and the image finishes it with that")
     for artifact, file in packages.items():
         with _step(f"package {artifact}"):
             fetchfile.put_in_place(yaml.safe_load(text), artifact, file, folder, "the new product")
     launcher = folder / (f"{name}.cmd" if os.name == "nt" else f"{name}.sh")
-    for command in commands:
+    for command, env in steps:
         with _step(command):
             # Its input is empty: `init` may itself be read from a script's.
             result = run([str(launcher), *command.split()], cwd=str(folder), env=env, inherit=False, input_text="", timeout=STEP,
@@ -169,6 +336,7 @@ def _finished(name: str, folder: Path, files: Mapping[str, bytes], commands: lis
             if not result.ok:
                 said = [line for text_ in (result.out, result.err) for line in text_.splitlines()[-_SHOWN:]]
                 raise ValueError(secrets.redact("\n".join([f"exit code {result.rc}, and it said last:", *said])))
+    return known
 
 
 def _write(folder: Path, files: Mapping[str, bytes]) -> None:
