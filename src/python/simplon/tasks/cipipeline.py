@@ -498,7 +498,7 @@ def _refuse_publishing_member(member: Leaf, words: str, path: str, prepare: str 
     NOT ENFORCED: `env: pass:` hands a member the secrets it names, and what a secret can write is not the
     kernel's to know. Measured 2026-12-13 over the ten reachable manifests: one member of an aggregate with a `ci:`
     passes secrets - asbundle's `install-plugins`, in `build cells` (`platforms:`, `cadence: manual`), passes
-    ACTIFSOURCE_USER and ACTIFSOURCE_PASSWORD to download vendor plugins, a read. Refusing every `env: pass:` would
+    a vendor's user and password to download its plugins, a read. Refusing every `env: pass:` would
     refuse that legitimate member; telling a reading secret from a writing one is not possible from the manifest.
 
     An EXPRESSION RULE: such a run could have worked. What it costs: nothing, since until si#1167 no aggregate could
