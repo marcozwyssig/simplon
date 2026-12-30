@@ -19,6 +19,8 @@ from pathlib import Path
 
 import pytest
 
+import starterimage
+import typed
 from conftest import docker_is_usable
 import simplon
 from simplon.cli import bootstrap
@@ -366,3 +368,91 @@ def test_a_powershell_script_that_arrived_only_in_part_does_nothing(on, served):
     before, _, after = done.stdout.partition("whole\n")
     assert "simplon:" not in before and "STARTED" not in before, before
     assert "caught: simplon: " in after
+
+
+# --- --ask (si#1461) ---------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def at(images, served):
+    """`on` at a terminal, with somebody who types."""
+    def run(machine: str, command: str, talk: "list[tuple[str, str | None]]", *docker: str) -> "tuple[int, str]":
+        shell = ["pwsh", "-NoProfile", "-c"] if machine == "powershell" else ["sh", "-c"]
+        return typed.at_a_terminal(
+            ["docker", "run", "--rm", "--init", "-it", "--network", "host", "-e", f"PIP_INDEX_URL={served.url}simple/",
+             "-e", "PIP_EXTRA_INDEX_URL=https://pypi.org/simple/", "-e", f"LINE=curl -fsSL {served.url}install.sh",
+             "-e", f"URL={served.url}", "-e", "LANG=C.UTF-8", "-e", "TERM=dumb", *docker, images(machine), *shell, command],
+            Path("/"), dict(os.environ), talk)
+    return run
+
+
+@pytest.mark.parametrize("machine, line", [
+    ("debian-python", "$LINE | sh -s -- myctl --dir . --ask"), ("alpine-python", "$LINE | sh -s -- myctl --dir . --ask"),
+    ("powershell", "& ([scriptblock]::Create((irm $env:URL/install.ps1))) myctl --dir . --ask"),
+])
+def test_ask_brings_the_terminal_to_init_though_the_script_came_through_the_pipe(at, machine, line):
+    # act: this simplon names no image, so `init` says that there is nothing to ask, which it does at a terminal only
+    rc, said = at(machine, f"mkdir /myctl; cd /myctl; git init -q; {line}", [])
+
+    # assert
+    assert rc == 0, said
+    assert "there is nothing to ask" in said and "Type next:  ./myctl.sh help" in said
+
+
+def test_powershell_refuses_ask_without_a_terminal_and_start_without_python(on):
+    done = on("powershell", "mkdir /myctl | Out-Null; cd /myctl; git init -q; $all = [scriptblock]::Create((irm $env:URL/install.ps1)); "
+              "try { & $all --ask } catch { \"caught: $_\" }; $env:DELIVERY_ROUTE = 'container'; function docker { $global:LASTEXITCODE = 0 }; "
+              "try { & $all myctl --start x:1 } catch { \"caught: $_\" }; (Get-ChildItem -Force).Name",
+              "-v", "/var/run/docker.sock:/var/run/docker.sock")
+    assert "caught: simplon: --ask needs a terminal to ask at, and there is none here. Nothing was written." in done.stdout, done.stdout
+    assert "caught: simplon: Python 3.11 or newer is needed on this machine for --start. Nothing was written." in done.stdout
+    assert done.stdout.endswith("\n.git\n")
+
+
+@pytest.fixture(scope="module")
+def starter():
+    def change(choices):
+        choices["simplon"]["from"] = "0.1.0"
+        choices["combinations"][0].update(needs=[], finish=["build note"])
+    with starterimage.built(change) as tag:
+        yield tag
+
+
+def _line_at_a_terminal(at, served, tmp_path: Path, machine: str, line: str, talk) -> "tuple[int, str, Path]":
+    """`line` in a new repository, on this machine or in a container that uses this machine's docker."""
+    repo, here = _on_the_daemons_machine(tmp_path, "my w\u00f6rk")
+    if machine != "host":
+        return *at(machine, line, talk, *here), repo
+    env = {name: value for name, value in os.environ.items() if not name.startswith(("DELIVERY_", "LAUNCH_", "GIT_", "PYTHON"))}
+    env |= {"PIP_INDEX_URL": f"{served.url}simple/", "PIP_EXTRA_INDEX_URL": "https://pypi.org/simple/"}
+    return *typed.at_a_terminal(["sh", "-c", line], repo, env, talk), repo
+
+
+TALK = [("Title people read [Myctl]: ", "Kasse"), ("Choose [2]: ", "1"), ("GitHub account of the repository: ", "acme"), ("Make it? [Y/n] ", "")]
+
+
+@pytest.mark.parametrize("machine, line", [
+    ("host", "curl -fsSL {url}install.sh | sh -s -- myctl --dir . --start {image} --ask"),
+    ("powershell", "& ([scriptblock]::Create((irm {url}install.ps1))) myctl --dir . --start {image} --ask"),
+])
+def test_the_line_asks_and_makes_an_application(at, served, starter, tmp_path, machine, line):
+    # act
+    rc, said, repo = _line_at_a_terminal(at, served, tmp_path, machine, line.format(url=served.url, image=starter), TALK)
+
+    # assert
+    assert rc == 0, said
+    assert "title = Kasse, login = entra, owner = acme" in said and "Made 'myctl' under" in said
+    assert (repo / "src/text/title.txt").read_text(encoding="utf-8") == "Kasse\n" and (repo / "myctl.sh").is_file()
+
+
+@pytest.mark.parametrize("machine, line", [
+    ("host", "curl -fsSL {url}install.sh | sh -s -- myctl --dir . --start {image}"),
+    ("powershell", "& ([scriptblock]::Create((irm {url}install.ps1))) myctl --dir . --start {image}"),
+])
+def test_without_ask_the_line_asks_nothing_at_a_terminal_either(at, served, starter, tmp_path, machine, line):
+    # act
+    rc, said, repo = _line_at_a_terminal(at, served, tmp_path, machine, line.format(url=served.url, image=starter), [])
+
+    # assert: what is missing is named, as without a terminal
+    assert rc == 1 and "title is missing: Title people read" in said and "Make it?" not in said, said
+    assert [each.name for each in repo.iterdir()] == [".git"]

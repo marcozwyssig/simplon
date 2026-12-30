@@ -8,7 +8,7 @@
 # It looks for git, and for Python or docker. With Python it installs simplon into a temporary folder, which it removes
 # at the end, and runs `simplon init` from there. Without Python it runs `simplon init` in simplon's docker image, which
 # stays in docker, because the launcher runs in it.
-# It asks nothing, needs no administrator, changes nothing else outside the repository, no execution policy either, and
+# It asks nothing unless its options hold --ask, needs no administrator, changes nothing else outside the repository, no execution policy either, and
 # installs no git, Python or docker: it says what is missing. When it fails it throws, so your shell stays open and a
 # script that calls it stops.
 #
@@ -49,6 +49,12 @@ function Install-Simplon([string[]] $InitArguments) {
         Fail 'a policy of this machine limits PowerShell, so this script cannot run. Nothing was written.',
             'Install with Python instead: pipx run simplon init, or ask who looks after this machine.'
     }
+    $ask = $InitArguments -contains '--ask'
+    $start = [bool]($InitArguments -match '^--start(=|$)')
+    if ($ask -and ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected)) {
+        Fail '--ask needs a terminal to ask at, and there is none here. Nothing was written.',
+            'Without --ask the line asks nothing, and the answers are options: --start <image> --questions lists them.'
+    }
     if (-not (Has 'git')) {
         Fail 'git is missing. Nothing was written.', "Install it, ${again}: winget install Git.Git, or https://git-scm.com/downloads"
     }
@@ -63,7 +69,7 @@ function Install-Simplon([string[]] $InitArguments) {
             "Go into the repository of the new product, or make one, ${again}:", '  git init myctl; cd myctl'
     }
     $there = Get-ChildItem -LiteralPath $top -Filter *.sh -File | Where-Object { Select-String -LiteralPath $_.FullName -Pattern '^LAUNCH_PRODUCT=' -Quiet }
-    if ($there -and -not $InitArguments) {
+    if ($there -and (-not $InitArguments -or "$InitArguments" -eq '--ask')) {
         $name = @($there)[0].BaseName
         $run = if ($windows) { ".\$name.cmd" } else { "./$name.sh" }
         Fail "there is a simplon product here already: $name. Nothing was written.", "To run it:             $run help",
@@ -92,6 +98,11 @@ function Install-Simplon([string[]] $InitArguments) {
                 "  Python: $whyPython", "  docker: $whyDocker", "Get one of them, ${again}:",
                 '  Python: winget install Python.Python.3.13, or https://www.python.org/downloads/',
                 '  docker: https://docs.docker.com/get-started/get-docker/'
+        }
+        if ($ask -or $start) {
+            $what = @(if ($start) { '--start' }; if ($ask) { '--ask' }) -join ' and '
+            Fail "Python 3.11 or newer is needed on this machine for $what. Nothing was written.", "  Python: $whyPython",
+                'An application is made in a container, and simplon in a container cannot start one.'
         }
         Say "$whyPython, so simplon $version runs in docker"
         if (-not $InitArguments -and (Test-Path -LiteralPath "$top/.git" -PathType Leaf)) {
@@ -154,7 +165,9 @@ function Install-Simplon([string[]] $InitArguments) {
                 'If they are about hashes, a file is not the one simplon was released with: find out where it comes from first.',
                 'Otherwise look at the network (HTTPS_PROXY, PIP_INDEX_URL) and run the same line again.'
         }
-        & $own -I -m simplon.cli.bootstrap init @InitArguments
+        $init = '-I', '-m', 'simplon.cli.bootstrap', 'init'
+        if ($ask) { & $own @init @InitArguments }
+        else { @() | & $own @init @InitArguments }  # an empty input: nobody is asked without --ask
         if ($LASTEXITCODE -ne 0) { Fail $stopped }
     }
     finally {

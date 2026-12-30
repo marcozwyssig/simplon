@@ -4,12 +4,13 @@
 #   curl -fsSL {{ url }}install.sh | sh
 #   curl -fsSL {{ url }}install.sh | sh -s -- myctl --dir .
 #
-# What follows `--` goes to `simplon init` as it is; `-s -- --help` lists its options.
+# What follows `--` goes to `simplon init` as it is; `-s -- --help` lists its options. With `--ask` among them the questions come to
+# the terminal, though this script came through the pipe.
 #
 # It looks for git, and for python3 or docker. With python3 it installs simplon into a temporary folder, which it
 # removes at the end, and runs `simplon init` from there. Without python3 it runs `simplon init` in simplon's docker image,
 # which stays in docker, because the launcher runs in it.
-# It asks nothing, needs no administrator, changes nothing else outside the repository, and installs no git, Python or docker:
+# It asks nothing unless its options hold `--ask`, needs no administrator, changes nothing else outside the repository, and installs no git, Python or docker:
 # it says what is missing.
 #
 # What is checked: with python3, simplon by the sha256 below, every package it needs by the sha256 simplon carries, and pip by
@@ -94,10 +95,16 @@ open(to, "wb").write(data)' "$pip" "$pip_sha256" "$wheel" &&
             'If they are about hashes, a file is not the one simplon was released with: find out where it comes from first.' \
             'Otherwise look at the network (HTTPS_PROXY, PIP_INDEX_URL) and run the same line again.'
 
-    "$python" -I -m simplon.cli.bootstrap init "$@" || fail "$stopped" "$example"
+    if [ -n "$ask" ]; then
+        "$python" -I -m simplon.cli.bootstrap init "$@" </dev/tty
+    else
+        "$python" -I -m simplon.cli.bootstrap init "$@"
+    fi || fail "$stopped" "$example"
 }
 
 init_with_docker() {
+    [ -z "$start$ask" ] || fail "Python 3.11 or newer is needed on this machine for $start${start:+${ask:+ and }}$ask. Nothing was written." \
+        "  python3: $why_python" 'An application is made in a container, and simplon in a container cannot start one.'
     say "$why_python, so simplon $version runs in docker"
     if [ $# -eq 0 ] && [ -f "$top/.git" ]; then
         fail 'this is a linked worktree or a submodule, and in docker git does not see the repository it belongs to.' \
@@ -132,6 +139,17 @@ init_with_docker() {
 
 simplon_install() {
     [ -z "${ZSH_VERSION:-}" ] || emulate sh  # `| zsh` works too
+    ask='' start=''
+    for word in "$@"; do
+        case $word in
+            --ask) ask=--ask ;;
+            --start|--start=*) start=--start ;;
+        esac
+    done
+    if [ -n "$ask" ] && ! { [ -t 1 ] && (: </dev/tty) 2>/dev/null; }; then
+        fail '--ask needs a terminal to ask at, and there is none here. Nothing was written.' \
+            'Without --ask the line asks nothing, and the answers are options: --start <image> --questions lists them.'
+    fi
     command -v git >/dev/null 2>&1 || fail 'git is missing. Nothing was written. Install it, then run the same line again:' \
         '  https://git-scm.com/downloads, or your package manager: apt install git, apk add git, brew install git'
     top=$(git rev-parse --show-toplevel 2>&1) || case "$top" in
@@ -142,7 +160,7 @@ simplon_install() {
             '  git init myctl && cd myctl' ;;
     esac
     for launcher in "$top"/*.sh; do
-        if [ $# -eq 0 ] && grep -q '^LAUNCH_PRODUCT=' "$launcher" 2>/dev/null; then
+        if [ -z "$*" ] || [ "$*" = --ask ] && grep -q '^LAUNCH_PRODUCT=' "$launcher" 2>/dev/null; then
             fail "there is a simplon product here already: $launcher. Nothing was written." \
                 "To run it:             ./${launcher##*/} help" \
                 'To take a new simplon: change the version in its requirements.txt, and in deploy/image/image.pin' \
