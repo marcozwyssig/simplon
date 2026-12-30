@@ -278,9 +278,9 @@ def test_the_derived_pipeline_over_this_manifest_is_the_unattended_build_and_tes
 
     assert [step.command for step in derived.steps] == [
         "build wheel", "build reference", "build acceptance", "build site", "build image",
-        "build homebrew-formula", "build model", "build architecture", "build architecture-decorate", "build m2-library", "build maven-pack", "test suite", "test typecheck-python",
+        "build homebrew-formula", "build model", "build architecture", "build architecture-decorate", "build m2-library", "build maven-pack", "test simplon", "test typecheck-python",
         "test release-notes",
-        "test report", "test model-verify", "test architecture", "test generated", "test image", "test wheel", "test maven-m2", "test homebrew-formula",
+        "test report", "test model-output", "test architecture", "test generated", "test image", "test wheel", "test maven-m2", "test homebrew-formula",
         "test model", "test manifest-model"]
 
 
@@ -352,36 +352,36 @@ def test_the_command_this_repository_never_puts_in_ci_is_the_one_the_catalogue_m
     made years before it existed agree, and they were arrived at independently."""
     loaded = _loaded()
 
-    assert loaded.tasks["test"]["walk"].unattended is False
-    assert "test walk" not in _ci_steps()
+    assert loaded.tasks["test"]["simplon-acceptance"].unattended is False
+    assert "test simplon-acceptance" not in _ci_steps()
 
 
 def test_ci_runs_the_suite_on_the_formulas_python():
     """si#537: the Homebrew formula runs simplon on python@3.14, so CI runs the suite there too.
 
     Held on the committed ci.yml, the file GitHub runs. Since si#863 the job is the kernel's cell for
-    `test suite`'s `ci: { python: ["3.14"] }` (si#860), on a hosted runner because the product's runner kind
+    `test simplon`'s `ci: { python: ["3.14"] }` (si#860), on a hosted runner because the product's runner kind
     sets up no Python.
     """
-    job = _committed("ci.yml")["jobs"]["test-suite-python"]
+    job = _committed("ci.yml")["jobs"]["test-simplon-python"]
     setup = [step for step in job["steps"] if step.get("uses", "").startswith("actions/setup-python")]
 
     assert job["runs-on"] == "ubuntu-latest"
     assert [str(v) for v in job["strategy"]["matrix"]["python"]] == ["3.14"]
     assert len(setup) == 1 and setup[0]["with"]["python-version"] == "${{ matrix.python }}"
-    assert any(step.get("run", "").endswith("test suite") for step in job["steps"])
+    assert any(step.get("run", "").endswith("test simplon") for step in job["steps"])
 
 
 def test_the_hosted_suite_job_can_run_linux_arm64_before_the_suite():
     """si#552: the e2e of `test:file` runs a linux/arm64 file under QEMU, and a hosted runner has no
     emulator (measured on PR #557: "Exec format error" on ubuntu-latest). The cell registers one before
     the suite, from the same binfmt image the kernel pins, so the two cannot drift apart. Since si#863 it
-    comes from `test suite`'s `ci: { emulates: [linux/arm64] }`."""
+    comes from `test simplon`'s `ci: { emulates: [linux/arm64] }`."""
     from simplon.adapters.labhost import BINFMT_IMAGE
 
-    steps = _committed("ci.yml")["jobs"]["test-suite-python"]["steps"]
+    steps = _committed("ci.yml")["jobs"]["test-simplon-python"]["steps"]
     qemu = [i for i, step in enumerate(steps) if step.get("uses", "").startswith("docker/setup-qemu-action@")]
-    suite = next(i for i, step in enumerate(steps) if step.get("run", "").endswith("test suite"))
+    suite = next(i for i, step in enumerate(steps) if step.get("run", "").endswith("test simplon"))
 
     assert len(qemu) == 1 and qemu[0] < suite
     step = steps[qemu[0]]
@@ -393,10 +393,10 @@ def test_the_hosted_suite_job_can_run_linux_arm64_before_the_suite():
 def test_ci_runs_on_ghr8():
     """si#863: the main job runs where `self-build` ran, on ghr-8, named by the top-level `runner:`. ghr-8 is an
     LXC container (Marco, 2026-11-25), so its kind `self-hosted-container` registers no emulation (#722): the
-    job has no QEMU step and its note names `test suite` as the leaf that needs one registered by hand. It
+    job has no QEMU step and its note names `test simplon` as the leaf that needs one registered by hand. It
     reaches docker through the bootstrap, as every self-hosted kind does."""
     job = _committed("ci.yml")["jobs"]["ci"]
-    gap = _flat(cipipeline.EMULATION_GAP.format(leaves="`test suite`", verb="names", platforms="linux/arm64",
+    gap = _flat(cipipeline.EMULATION_GAP.format(leaves="`test simplon`", verb="names", platforms="linux/arm64",
                                                 kind="self-hosted-container"))
     text = _flat(_committed_text("ci.yml"))
 
@@ -485,8 +485,8 @@ def test_simplon_without_its_ci_entry_derives_every_leaf_report_last():
     # (test_ci_leaves_the_homebrew_leaves_out) are the D13 leaves ci.yml leaves out on purpose.
     assert [words for words in D13 if words not in leaves] == [
         "build model", "build homebrew-formula", "test homebrew-formula"]
-    assert "test walk" not in leaves
-    assert f"# `test walk` - {cipipeline.ATTENDED}" in rendered
+    assert "test simplon-acceptance" not in leaves
+    assert f"# `test simplon-acceptance` - {cipipeline.ATTENDED}" in rendered
     assert "workflows" not in data or "ci" not in data["workflows"]
     assert job["runs-on"] == "ghr-8"
     # The gate (spec 5.2): on ghr-8 simplon places the docker probe and the disk preflight (and, since si#1003, no

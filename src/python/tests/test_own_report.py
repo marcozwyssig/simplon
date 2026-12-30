@@ -80,9 +80,9 @@ def test_the_manifest_declares_a_gate_the_kernels_own_loader_accepts():
     cfg = _suites()
 
     # assert
-    assert [gate.name for gate in cfg.runs] == ["unit"], (
+    assert [gate.name for gate in cfg.runs] == ["simplon"], (
         "this kernel has one suite; a second gate arriving is a manifest that has to say which one clears")
-    assert cfg.runs[0].command == "test suite", (
+    assert cfg.runs[0].command == "test simplon", (
         "the gate names the product's own command rather than handing the pytest root to the kernel - "
         "this suite runs from INSIDE tests/ so its conftest applies")
 

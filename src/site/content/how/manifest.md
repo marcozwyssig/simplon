@@ -3001,7 +3001,7 @@ Every **leaf** of each named group that may run with nobody watching becomes a s
 manifest declares it. Leaves rather than aggregates, because a GitHub job stops at its first red step -
 emitting `test all` would collapse four verdicts into one and lose the order its members were written
 in. An aggregate is skipped without comment, because nothing is missing from the file; a leaf that is
-skipped **is named in the file**, with the reason, since a reader wondering where `test walk` went is
+skipped **is named in the file**, with the reason, since a reader wondering where `test simplon-acceptance` went is
 standing in the workflow and not in the kernel's source.
 
 Which leaves may run is the `unattended:` flag from [command and task](../task-and-command/), declared
@@ -3199,7 +3199,7 @@ refused: the file is yours, and nothing would read the key.
 **What runs** is the rule of `derive:`: every leaf of a `build` or `test` group of the `ci` area,
 nested groups included, that says `unattended: true`. Aggregates are passed over, because their members
 are leaves in their own right. A leaf that has not ruled on `unattended:` is refused by name; a leaf
-with `unattended: false` is left out and named in the file with that reason, as `test walk` is.
+with `unattended: false` is left out and named in the file with that reason, as `test simplon-acceptance` is.
 
 **`ci: { skip: "<reason>" }` on a command keeps one leaf out** and says why, in the file, beside the
 leaves left out for `unattended: false`. A skip wins even where `unattended:` is undeclared, which only
@@ -4377,7 +4377,7 @@ reader, and a report that quietly moved looks exactly like a report that does no
 
 **`<output>/logs/` is written by a run made of STEPS, not by every command.** Measured, because "on every
 run" and "on a step run" are two different promises: the run transcript is written by the step pipeline -
-the TUI and the headless runner - and by `test walk`; a step's own log is written when that step CRASHES,
+the TUI and the headless runner - and by `test simplon-acceptance`; a step's own log is written when that step CRASHES,
 or when an operator saves it from the TUI's palette. A gate invoked straight from the CLI (`test price`)
 runs the command body and no pipeline, so it writes neither, and a product that has only ever run gates
 correctly finds no `logs/` directory at all. Reported by a consumer who upgraded, looked for it, and did

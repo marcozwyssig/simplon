@@ -10,7 +10,7 @@ that, so this opens one.
 MANUAL MODE ONLY, and it is a decision rather than a first slice. The obvious next move is to have the
 automatic gate do the same on a red pytest-bdd run, and it is declined: one broken build becomes forty
 tickets and a flaky scenario becomes a new ticket every night, which is how a tracker stops being read.
-Nothing here is reachable from `test suite`; `tasks.walk` is the only caller, and it calls this after a
+Nothing here is reachable from `test simplon`; `tasks.walk` is the only caller, and it calls this after a
 PERSON has said no.
 
 THE KERNEL DOES NOT KNOW WHICH TRACKER A PRODUCT USES, and the narrow version of that is what is built.
@@ -315,7 +315,7 @@ def body_for(destination: Destination, refusal: Refusal, ident: str) -> str:
               else ["> no reason was given - the step was refused and the question was left unanswered"])
     lines += [
         "",
-        "This ticket was opened by `simplon test walk`. Its identity is the product, the version and the "
+        "This ticket was opened by `simplon test simplon-acceptance`. Its identity is the product, the version and the "
         "scenario address, so walking the same scenario again at the same version finds this ticket "
         "instead of opening another.",
         "",

@@ -325,7 +325,7 @@ whose templates stop matching, stays green with "0 output files". A product whos
 (si#1375):
 
 ```yaml
-model-verify: { command: "test:model-verify", with: { image: "ghcr.io/marcozwyssig/firn:v0.27.1", expect_output: true } }
+model-output: { command: "test:model-verify", with: { image: "ghcr.io/marcozwyssig/firn:v0.27.1", expect_output: true } }
 ```
 
 Then a run that compared 0 output files is red, and so is one whose count the kernel cannot read. It rules on the whole

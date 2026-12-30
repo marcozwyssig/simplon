@@ -576,7 +576,7 @@ test_accept typeOf simplon.pipeline.Command {
 //
 // ONE SOURCE, TWO MODES, and this is the second mode rather than a second artefact. The scenarios are
 // the same files `build:acceptance-page` documents and a product's pytest-bdd suite executes; what a caller
-// chooses by typing this instead of `test suite` is WHO answers, never WHICH scenarios exist. That is
+// chooses by typing this instead of `test simplon` is WHO answers, never WHICH scenarios exist. That is
 // si#197's stated requirement, and it is why there is no `@manual` tag: a tag here selects for one run.
 //
 // A `test:` NAMESPACE, so si#34 makes it a PLACEMENT - it may only sit under `test`, in every product,

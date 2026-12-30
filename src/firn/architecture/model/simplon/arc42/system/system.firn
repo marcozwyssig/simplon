@@ -277,13 +277,13 @@ Simplon typeOf NamedSoftwareArc42Document {
         descriptions = "The kernel's functions one by one, with pytest."
         level = level.unit
         type = type.functional
-        task = product.simplon.simplon.test.suite
+        task = product.simplon.simplon.test.simplon
       }
       tests EndToEnd typeOf TaskTest {
         descriptions = "The kernel with the real tools it drives, in the same pytest run."
         level = level.integration
         type = type.functional
-        task = product.simplon.simplon.test.suite
+        task = product.simplon.simplon.test.simplon
       }
       tests Types typeOf TaskTest {
         descriptions = "mypy over the kernel."
@@ -303,7 +303,7 @@ Simplon typeOf NamedSoftwareArc42Document {
         descriptions = "The files firn generates are what the models give."
         level = level.integration
         type = type.maintainability
-        task = product.simplon.simplon.test.model-verify
+        task = product.simplon.simplon.test.model-output
         isStatic = true
       }
       tests ArchitectureOutput typeOf TaskTest {
@@ -361,7 +361,7 @@ Simplon typeOf NamedSoftwareArc42Document {
         descriptions = "A person goes through the acceptance list."
         level = level.acceptance
         type = type.functional
-        task = product.simplon.simplon.test.walk
+        task = product.simplon.simplon.test.simplon-acceptance
         isManual = true
       }
       qualityGates MainIsGreen typeOf QualityGate {

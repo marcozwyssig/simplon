@@ -113,7 +113,7 @@ class TaskBase:
     `unattended` (si#267): can this command run with nobody watching? `None` is the third state and means
     NOBODY HAS SAID - which is not the same as "no". A derivation that read an unset flag as false would
     quietly drop a command from a pipeline, and a pipeline missing a gate is green for the wrong reason;
-    one that read it as true would put `test walk` on a runner, where it waits for an answer nobody is
+    one that read it as true would put `test simplon-acceptance` on a runner, where it waits for an answer nobody is
     there to give. So the value has three meanings and gets three values, and the derivation refuses the
     middle one by name.
 

@@ -34,7 +34,7 @@ def _product(root: Path) -> Path:
     package.mkdir(parents=True)
     # A REGULAR package, as every product's orchestrator is. Without `__init__.py` it is a namespace
     # portion, and a regular `orchestrator` anywhere later on sys.path wins over it: under
-    # `./simplon.sh test suite` the inherited PYTHONPATH carries simplon's own, which then imported
+    # `./simplon.sh test simplon` the inherited PYTHONPATH carries simplon's own, which then imported
     # typer and failed in CI (PR #846, Python 3.14) while a bare pytest run passed.
     (package / "__init__.py").write_text("")
     (package / "__main__.py").write_text('import sys\nprint("ran under", sys.executable)\n')

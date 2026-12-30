@@ -542,7 +542,7 @@ ci:
 
 
 def test_simplons_own_model_verify_expects_output():
-    assert ownmanifest.document()["ci"]["test"]["tasks"]["model-verify"]["with"]["expect_output"] is True
+    assert ownmanifest.document()["ci"]["test"]["tasks"]["model-output"]["with"]["expect_output"] is True
 
 
 def test_format_check_runs_fmt_check(ran):

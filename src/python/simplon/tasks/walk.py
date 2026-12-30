@@ -2,7 +2,7 @@
 
 ONE SOURCE, TWO MODES, and the mode is a choice at RUN TIME. The scenarios are the `.feature` files
 si#204's reader already reads for the acceptance document; nothing here is a second list. A product's
-`test suite` runs them with pytest-bdd and `test walk` runs them with a person, over the same files,
+`test simplon` runs them with pytest-bdd and `test simplon-acceptance` runs them with a person, over the same files,
 addressed the same way - `<feature file>:<scenario>`, which is allure-pytest-bdd's own `fullName` byte
 for byte, so a human verdict and a machine result join on one key rather than on a resemblance.
 `simplon.tasks.acceptance.features` is called from here exactly as the document calls it: one reader,
@@ -65,12 +65,12 @@ belong here rather than there, because they are decisions this module takes:
   * THE STATE IS WRITTEN BEFORE THE TRACKER IS TOUCHED, three times and each with its own reason (see
     `walk`). The record is the source of truth and the ticket is derived from it, so a tracker that is
     down costs a ticket and never an answer.
-  * IT IS MANUAL MODE ONLY. Nothing here is reachable from `test suite`, deliberately: an automatic gate
+  * IT IS MANUAL MODE ONLY. Nothing here is reachable from `test simplon`, deliberately: an automatic gate
     filing a ticket per red scenario turns one broken build into forty and a flaky scenario into a new
     ticket every night.
 
 AND THE LIMIT si#204 LEFT IS STILL OPEN. Simplon's own nine scenarios have no step definitions, so
-`test suite` executes none of them and the two modes cannot be compared inside this repository by running
+`test simplon` executes none of them and the two modes cannot be compared inside this repository by running
 both. This command does not change that and does not pretend to. What it ASSUMES is only that the address
 is the join key, which si#204 measured against a real allure-pytest-bdd run rather than derived; si#205's
 proof was driven the same way, against a throwaway suite of step definitions pointed at these very
@@ -1055,7 +1055,7 @@ def walk(source: str = DEFAULT_SOURCE, tags: str = "", by: str = "", restart: bo
     ctx = context.current()
     if not sys.stdout.isatty():
         raise ValueError(
-            "simplon: `test walk` puts a person through the acceptance scenarios one step at a time, so "
+            "simplon: `test simplon-acceptance` puts a person through the acceptance scenarios one step at a time, so "
             "it needs a terminal to ask them in, and this is not one. Run it from a terminal; the "
             "automatic mode over the same scenarios is the product's own pytest-bdd suite.")
     host = runhost.current()

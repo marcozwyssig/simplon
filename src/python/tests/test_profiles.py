@@ -388,7 +388,7 @@ def test_the_firn_validate_and_format_are_tests_and_gen_is_a_build():
     # assert
     assert prof.placement("validate") == ("test", "model")
     assert prof.placement("format") == ("test", "model-format")
-    assert prof.placement("verify") == ("test", "model-verify")
+    assert prof.placement("verify") == ("test", "model-output")
     assert prof.placement("gen") == ("build", "model")
 
 
@@ -407,7 +407,7 @@ def test_the_firn_binary_profile_uses_the_builder_image_of_the_same_tag():
     assert prof.commands["editor-binary"] == {"command": "build:editor-binary"}  # si#930
     assert {prof.placement(k) for k in prof.commands} == {
         ("build", "model-binary"), ("build", "model-gen-binary"), ("test", "model-binary"),
-        ("test", "model-verify-binary"), ("build", "editor")}
+        ("test", "model-output-binary"), ("build", "editor")}
 
 
 def test_every_other_profile_still_places_everything_under_build():

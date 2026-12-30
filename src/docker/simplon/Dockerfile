@@ -25,7 +25,7 @@
 #   * GH. Out when si#201 wrote this list and in since si#225, and the gap between those two dates is the
 #     point rather than an embarrassment: the rule above is sound and the method behind it could not see
 #     this case. `test all` through both routes moves no verdict when `gh` is missing, because si#206's
-#     tracker is unreachable from `test suite` BY DESIGN - it runs after a person has said no. So the
+#     tracker is unreachable from `test simplon` BY DESIGN - it runs after a person has said no. So the
 #     difference was real from the day si#206 landed and invisible to every gate: a walk driven through
 #     the container route asked its questions, recorded its refusals and filed none of them. Measured in
 #     this image: 42,188,962 bytes, 40 MiB in the layer and 14 MiB on the wire - slightly LESS than the
@@ -147,7 +147,7 @@ RUN arch="$(uname -m)" \
 # THE GITHUB CLI, added by si#225, and the interesting part is why si#200's own rule did not catch it.
 # That rule is sound: a tool goes in when it changes a VERDICT, which is why the docker client is above
 # and oras is not. But the measurement behind it was `test all` driven through both routes, and si#206's
-# tracker is unreachable from `test suite` BY DESIGN - `tasks.walk` runs after a person has said no, and
+# tracker is unreachable from `test simplon` BY DESIGN - `tasks.walk` runs after a person has said no, and
 # an automatic gate filing tickets is the thing that ticket refused to build. So a walk driven through
 # the container route asked its questions, recorded its refusals and filed none of them, and no verdict
 # in any gate run moved. The rule was right and its method could not see this; a route difference that

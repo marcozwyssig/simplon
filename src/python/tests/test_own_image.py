@@ -321,7 +321,7 @@ def test_gh_is_in_the_image_because_without_it_a_container_walk_files_nothing():
     si#206 shipped a walk that turns a customer's refusal into a ticket, and measured that on the
     container route it asked its questions, recorded its refusals and filed none of them, because the
     image carried `docker` and not `gh`. That is a difference between two routes si#200 requires to be
-    indistinguishable, and it survived every gate: `simplon.adapters.tracker` is unreachable from `test suite` by
+    indistinguishable, and it survived every gate: `simplon.adapters.tracker` is unreachable from `test simplon` by
     design, so no `test all` run through either route could move a verdict over it. This is the guard
     that would not have needed a human to notice it twice.
     """

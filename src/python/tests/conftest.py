@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 sys.path.insert(0, str(ROOT / "src" / "python"))
 # si#491: this product's own task bodies (`orchestrator.cli:test_suite`, ...) live where the launcher puts
-# them on the path. Since `release all` plans `test suite`, reading its leaves' signatures - which the
+# them on the path. Since `release all` plans `test simplon`, reading its leaves' signatures - which the
 # release job's renderer and `cli.receivers` both do (si#490) - imports them, so the suite needs the same
 # path the launcher gives a command. Appended, not prepended: nothing here may shadow `simplon`.
 sys.path.append(str(ROOT / "src" / "python" / "orchestrator"))
@@ -172,7 +172,7 @@ class Recorder:
     IN CONFTEST RATHER THAN IN A TEST MODULE, and the reason is a gate that went red. The second suite to
     need it imported it as `from tests.test_portainer import ...`, which resolves when pytest is invoked
     from the repository root and does NOT when it is invoked from inside `tests/` - and inside `tests/` is
-    how `test suite` runs it, so its conftest applies. Copying the class into the second module would
+    how `test simplon` runs it, so its conftest applies. Copying the class into the second module would
     have been the second source this repository removes everywhere else. A shared fixture module is the
     place that is on the path either way.
     """

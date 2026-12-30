@@ -29,7 +29,7 @@ jobs:
   # `/proc/sys/fs/binfmt_misc/register` is refused there (si#358, #722), so it is registered once
   # by hand with `runner:arm64`.
   #
-  # si#860: `test suite` names `ci: emulates:` (linux/arm64), and this job's runner kind `self-
+  # si#860: `test simplon` names `ci: emulates:` (linux/arm64), and this job's runner kind `self-
   # hosted-container` cannot register emulation, so no step does it here and a leaf running a
   # foreign binary fails with `Exec format error` unless the emulator is registered once on the
   # machine, by hand and as root, with `runner:arm64` (si#358, #722).
@@ -53,7 +53,7 @@ jobs:
   # `build architecture-decorate` - writes the model, which a person commits; `test architecture`
   #   is red where it is missing
   # `build maven-pack` - needs a release tag, whose version it stages; `release all` runs it
-  # `test walk` - it needs a person at the terminal (`unattended: false`)
+  # `test simplon-acceptance` - it needs a person at the terminal (`unattended: false`)
   # `test maven-m2` - needs a release tag, as `build maven-pack` does; `release all` runs it
   # `test homebrew-formula` - needs a tagged commit: the formula refuses a wheel with a local
   #   version (si#543), measured on ghr-8 in PR #890; the release checks the formula
@@ -429,7 +429,7 @@ jobs:
         run: exec ./simplon.sh build m2-library
       - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
           == 'success' && steps.prepare_disk.outcome == 'success' }}
-        run: exec ./simplon.sh test suite
+        run: exec ./simplon.sh test simplon
       - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
           == 'success' && steps.prepare_disk.outcome == 'success' }}
         run: exec ./simplon.sh test typecheck-python
@@ -438,7 +438,7 @@ jobs:
         run: exec ./simplon.sh test release-notes
       - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
           == 'success' && steps.prepare_disk.outcome == 'success' }}
-        run: exec ./simplon.sh test model-verify
+        run: exec ./simplon.sh test model-output
       - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
           == 'success' && steps.prepare_disk.outcome == 'success' }}
         run: exec ./simplon.sh test architecture
@@ -474,16 +474,16 @@ jobs:
         continue-on-error: true
         run: exec ./simplon.sh support runner disk-cleanup
 
-  # si#860: `test suite` runs here once per Python version its `ci: python:` names, on GitHub-
+  # si#860: `test simplon` runs here once per Python version its `ci: python:` names, on GitHub-
   # hosted Ubuntu, and once more in the main job. A cell carries no report: its result is this
   # job's colour, one per cell, and `fail-fast` is off, so one red cell cancels none of the others.
-  test-suite-python:
+  test-simplon-python:
     runs-on: ubuntu-latest
     outputs:
       attempt-3_14: ${{ matrix.python == '3.14' && format('{0}.{1}', github.run_id, github.run_attempt) || ''
         }}
     env:
-      DELIVERY_TEST_JOB: test-suite-python (${{ matrix.python }})
+      DELIVERY_TEST_JOB: test-simplon-python (${{ matrix.python }})
       DELIVERY_TEST_ATTEMPT: ${{ format('{0}.{1}', github.run_id, github.run_attempt) }}
     strategy:
       fail-fast: false
@@ -796,7 +796,7 @@ jobs:
         with:
           image: tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
           platforms: linux/arm64
-      - run: exec ./simplon.sh test suite
+      - run: exec ./simplon.sh test simplon
       # si#1368: the results of the test levels of this job, for the one report the job `test-report`
       # makes. A failed upload is named there and never changes this job's verdict.
       - name: Hand the test results to the report
@@ -804,7 +804,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: test-results-ci-test-suite-python-${{ matrix.python }}-${{ github.run_attempt }}
+          name: test-results-ci-test-simplon-python-${{ matrix.python }}-${{ github.run_attempt }}
           path: build/reports/levels/
           if-no-files-found: warn
           retention-days: 7
@@ -1551,17 +1551,17 @@ jobs:
     runs-on: ubuntu-latest
     needs:
       - ci
-      - test-suite-python
+      - test-simplon-python
       - test-typecheck-python-python
       - test-wheel-python
     if: '${{ !cancelled() }}'
     continue-on-error: true
     env:
       DELIVERY_TEST_ATTEMPT: ${{ format('{0}.{1}', github.run_id, github.run_attempt) }}
-      DELIVERY_TEST_PLAN: '[{"name": "ci", "needs": "ci", "output": "attempt", "levels": ["unit", "test-typecheck-python",
-        "test-release-notes", "test-model-verify", "test-architecture", "test-generated", "test-image", "test-wheel",
-        "test-model", "test-manifest-model"]}, {"name": "test-suite-python (3.14)", "needs": "test-suite-python",
-        "output": "attempt-3_14", "levels": ["unit"]}, {"name": "test-typecheck-python-python (3.14)", "needs":
+      DELIVERY_TEST_PLAN: '[{"name": "ci", "needs": "ci", "output": "attempt", "levels": ["simplon", "test-typecheck-python",
+        "test-release-notes", "test-model-output", "test-architecture", "test-generated", "test-image", "test-wheel",
+        "test-model", "test-manifest-model"]}, {"name": "test-simplon-python (3.14)", "needs": "test-simplon-python",
+        "output": "attempt-3_14", "levels": ["simplon"]}, {"name": "test-typecheck-python-python (3.14)", "needs":
         "test-typecheck-python-python", "output": "attempt-3_14", "levels": ["test-typecheck-python"]}, {"name":
         "test-wheel-python (3.14)", "needs": "test-wheel-python", "output": "attempt-3_14", "levels": ["test-wheel"]}]'
       DELIVERY_TEST_NEEDS: ${{ toJSON(needs) }}

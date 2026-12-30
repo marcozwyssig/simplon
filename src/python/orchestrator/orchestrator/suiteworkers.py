@@ -1,4 +1,4 @@
-"""How many processes `test suite` runs its tests in (si#1435): what this machine's cores and memory carry.
+"""How many processes `test simplon` runs its tests in (si#1435): what this machine's cores and memory carry.
 
 Every number is read where a limit of this process shows. A container on an ordinary docker sees its host's `/proc/meminfo`, so
 the cgroup has the word there; an LXC has the word in `/proc/meminfo`, and `max` in its cgroup. The smaller of both is taken.

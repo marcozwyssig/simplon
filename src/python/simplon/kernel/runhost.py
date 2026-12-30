@@ -28,7 +28,7 @@ if TYPE_CHECKING:   # type-only: steps imports steplog, which imports this modul
 class RunHost:
     """The facts a run's layers above the kernel supply. `render` draws a pipeline interactively and
     returns its rc; None means this host draws nothing, so the run is headless and says why. `walk` draws
-    an acceptance walk (`test walk`, si#394) with the prompt its steps answer through; a walk has no
+    an acceptance walk (`test simplon-acceptance`, si#394) with the prompt its steps answer through; a walk has no
     headless fallback, so None there is a refusal, not a headless run."""
 
     log_directory: Callable[[], Path | None]

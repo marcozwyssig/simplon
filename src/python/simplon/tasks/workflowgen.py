@@ -2025,10 +2025,10 @@ def derive(manifest: Manifest, groups: Sequence[str], *, where: str) -> Derived:
 
     `unattended` DECIDES, and the third state is refused rather than guessed. An undeclared leaf is a
     command nobody has ruled on: reading it as false drops a gate from the pipeline and the pipeline is
-    then green for the wrong reason, and reading it as true puts `test walk` on a runner, where it
+    then green for the wrong reason, and reading it as true puts `test simplon-acceptance` on a runner, where it
     refuses for want of a terminal and teaches whoever sees the red cross that a red CI means nothing.
 
-    A SKIPPED LEAF IS NAMED IN THE FILE, not silently absent. `test walk` is missing from a derived
+    A SKIPPED LEAF IS NAMED IN THE FILE, not silently absent. `test simplon-acceptance` is missing from a derived
     pipeline for a reason, and the reason belongs where a reader of the workflow will be standing when
     they wonder about it - which is the generated file, not this docstring.
     """
@@ -2078,7 +2078,7 @@ def require_unattended(spec: Task, command: str, where: str) -> None:
 def _derived_note(group: str, skipped: Sequence[str]) -> str:
     """What the file says about one derived group - including, and especially, what it left out.
 
-    A reader standing in the generated workflow wondering why `test walk` is not there is not going to
+    A reader standing in the generated workflow wondering why `test simplon-acceptance` is not there is not going to
     find the answer in the kernel's source. It goes in the file.
     """
     head = (f"Derived from the `{group}` group of this product's command tree, in the order the manifest "

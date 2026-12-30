@@ -169,7 +169,7 @@ Simplon builds and tests itself with itself:
     ./simplon.sh build wheel
 
 CI runs the same gates, and it spells the first one differently: `test all` is
-an aggregate over `test suite` (the pytest run), `test typecheck-python` (the
+an aggregate over `test simplon` (the pytest run), `test typecheck-python` (the
 type gate, si#163) and `test release-notes` (si#156), and `ci.yml` names those
 three leaves separately, with the notes check LAST rather than second. That is
 not cosmetic. A GitHub job stops at its first failed step, so a release section
@@ -179,7 +179,7 @@ the better shape. Typing `test all` here gets you the suite, the type gate and
 the notes check in one go, and each leaf is still a command of its own when you
 want just that one.
 
-`test suite` runs its tests side by side, in as many processes as the machine has
+`test simplon` runs its tests side by side, in as many processes as the machine has
 free cores and memory for, four at most, and says how many. `SIMPLON_MAX_PARALLEL=1` runs them
 one after another in one process, and a larger number is taken as it is. A file
 stays in one process, and any two files may run at the same moment; what a test

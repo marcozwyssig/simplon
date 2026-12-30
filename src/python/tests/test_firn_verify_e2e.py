@@ -41,7 +41,7 @@ PINS = {"image": FIRN_IMAGE, "cwd": "app", "network": "none"}
 
 
 class _Verify:
-    command_path = "test model-verify"
+    command_path = "test model-output"
 
 
 @pytest.fixture

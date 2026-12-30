@@ -1,4 +1,4 @@
-"""`test suite` runs its tests in several processes (si#1435): how many, which files stay together, and what a dead one means.
+"""`test simplon` runs its tests in several processes (si#1435): how many, which files stay together, and what a dead one means.
 
 The suites below are real pytest runs with this suite's own conftest. AAA; the name states the behaviour under test.
 """
@@ -21,7 +21,7 @@ from simplon.kernel import runhost, steplog  # noqa: E402
 
 @pytest.fixture
 def argv(monkeypatch):
-    """What `test suite` starts, with nothing started: the line and the names it adds to the environment."""
+    """What `test simplon` starts, with nothing started: the line and the names it adds to the environment."""
     calls = []
     monkeypatch.setattr(cli, "run", lambda argv, **how: calls.append((argv, how["env"])) or SimpleNamespace(rc=0))
 
@@ -48,7 +48,7 @@ def _machine(root: Path, *, free_mb: int, cpu: str = "max 100000", memory: "tupl
 
 
 def _suite(where: Path, files: "dict[str, str]", *more: str) -> "tuple[int, str]":
-    """A run of `files` side by side, as `test suite` starts one: (rc, what it said)."""
+    """A run of `files` side by side, as `test simplon` starts one: (rc, what it said)."""
     for name, text in files.items():
         (where / name).write_text(text, encoding="utf-8")
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(Path(conftest.__file__).parent), str(ROOT / "src/python")])}
