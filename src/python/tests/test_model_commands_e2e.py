@@ -18,8 +18,11 @@ _MODEL = """package product.demo
 demo typeOf simplon.manifest.Product {
   ci test {
     run unit {
-      command = simplon.catalogue.test_unit
-      with path { text = "tests" }
+      command = simplon.catalogue.test_suite
+      level = "unit"
+      type = "functional"
+      with paths { texts = "tests" }
+      with requirements { text = "requirements.txt" }
     }
   }
   toolchains { texts = "uv" }

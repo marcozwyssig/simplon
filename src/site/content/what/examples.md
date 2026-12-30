@@ -53,11 +53,11 @@ $ ./myctl.sh test all
 That is the whole suite, and on a real product it is minutes, not seconds. What you usually want next -
 after it goes red - is one test, now.
 
-Suites are declared per level, and a level that declares `args: true` forwards whatever you put after
+Each suite is declared with what it tests, and one that declares `args: true` forwards whatever you put after
 the command straight to pytest:
 
 ```text
-$ ./myctl.sh test system -k test_forwarding_survives_restart
+$ ./myctl.sh test shop-system -k test_forwarding_survives_restart
 ```
 
 Twenty-four minutes becomes about sixty seconds, and that is the entire reason the passthrough exists.

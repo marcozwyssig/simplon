@@ -2,6 +2,8 @@
 
 The model holds every shape a manifest has (`test_deliverymodel.py`). AAA throughout.
 """
+import re
+
 import pytest
 import yaml
 
@@ -27,10 +29,14 @@ def test_a_model_of_the_last_release_is_migrated_and_gives_the_migrated_manifest
     path = _product(tmp_path, OLD_MODEL)
     # act
     rc = migratefirn.migrate(tmp_path)
-    # assert: and what it gives now is what the hand-written YAML of the same product says
-    assert rc == 0 and path.read_text(encoding="utf-8") == modelwords.swap(OLD_MODEL)
-    now = modelstart.generated("shapes", tmp_path)
-    assert yaml.safe_load(now) == yaml.safe_load(SHAPES_OF_THEN)
+    # assert: the new words, and the one level a name says (si#450)
+    text = path.read_text(encoding="utf-8")
+    assert rc == 0 and [line.strip() for line in text.splitlines() if "level =" in line] == ['level = "unit"']
+    assert re.sub(r'\n *level = "unit"', "", text) == modelwords.swap(OLD_MODEL)
+    # and what it gives now is what the hand-written YAML of the same product says, with that level
+    wanted = yaml.safe_load(SHAPES_OF_THEN)
+    wanted["ci"]["test"]["tasks"]["unit"]["level"] = "unit"
+    assert yaml.safe_load(modelstart.generated("shapes", tmp_path)) == wanted
 
 
 def test_a_rewriting_that_says_something_else_writes_nothing(tmp_path, monkeypatch, capsys):

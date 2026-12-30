@@ -115,6 +115,8 @@ MANIFEST = textwrap.dedent("""\
         parent_suite: "Cpp"
       runs:
         - name: "unit"
+          level: unit
+          type: functional
           command: "build unit"
           preamble: "build compile"
           results: "clear"

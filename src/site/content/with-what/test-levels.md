@@ -584,7 +584,7 @@ One suite may declare `args: true`, and that suite's command forwards whatever y
 to pytest:
 
 ```text
-$ ./myctl.sh test system -k test_forwarding_survives_restart
+$ ./myctl.sh test shop-system -k test_forwarding_survives_restart
 ```
 
 That turns a twenty-minute suite into a one-minute answer, and it is the single most useful thing about
@@ -743,7 +743,7 @@ order in which they ran.
 
 **Only this run's results are in it.** A run is one start of the launcher with every step of its plan. `test report`
 typed on its own has no run behind it: it takes what each level left last and gives the time of each. A command
-started with arguments of its own (`test unit --tests X`) may run a part of its tests, so it is left out, as is an
+started with arguments of its own (`test price --tests X`) may run a part of its tests, so it is left out, as is an
 [exploratory run](#exploratory-runs-are-quarantined).
 
 **A report never changes a verdict.** When it cannot be made, the run says so and keeps the exit code of the tests.
