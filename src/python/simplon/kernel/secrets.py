@@ -180,7 +180,14 @@ class _Redacting:
         self.under = under
 
     def write(self, text: str) -> int:
-        self.under.write(redact(text))
+        shown = redact(text)
+        try:
+            self.under.write(shown)
+        except UnicodeEncodeError:
+            # A Windows pipe is cp1252 (si#1458). Nothing was written yet: a text stream encodes first. The stream is
+            # asked for its encoding, because the error calls cp1252 `charmap`.
+            encoding = self.under.encoding
+            self.under.write(shown.encode(encoding, "backslashreplace").decode(encoding))
         return len(text)
 
     def writelines(self, texts: Iterable[str]) -> None:
