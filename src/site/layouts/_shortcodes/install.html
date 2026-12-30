@@ -1,0 +1,15 @@
+{{- /* The one-line installer, a tab for each system, with the command to type next. The lines are data/install.yaml's.
+     The theme shows a copy button only under the mouse; here it always shows, a phone has none, and a long line wraps. */ -}}
+{{- $lines := site.Data.install -}}
+{{- $block := "```text\n%s\n```\n\nThen, for a product named `myctl`:\n\n```text\n%s\n```" -}}
+<style>
+.simplon-install .hextra-code-copy-btn-container { opacity: 1 }
+.simplon-install pre { padding-right: 3.5rem }
+.simplon-install pre code { white-space: pre-wrap; overflow-wrap: anywhere }
+</style>
+<div class="simplon-install">
+{{ partial "shortcodes/tabs" (dict "id" .Ordinal "enableSync" false "tabs" (slice
+  (dict "id" 0 "name" "Linux, macOS" "content" (printf $block $lines.shell "./myctl.sh help"))
+  (dict "id" 1 "name" "Windows (PowerShell)" "content" (printf $block $lines.powershell ".\\myctl.cmd help"))
+)) }}
+</div>

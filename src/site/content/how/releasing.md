@@ -264,7 +264,11 @@ v0.49.0) the deploy listed the run's artifacts one second after the upload and d
 that left behind. Now a red `pages` job is rerun alone: GitHub reruns the failed jobs and the jobs that need
 them, not a job they need that succeeded, so the rerun deploys the one artifact the run already holds. Only
 `pages` carries `pages: write`, `id-token: write` and the `github-pages` environment; `docs` reads the
-checkout and nothing more.
+checkout and the artifacts its commands take, and nothing more.
+
+**simplon's one-line installer goes out with its site** (si#1458). `build docs` writes `install.sh` and `install.ps1` from the wheel the
+`artifacts` job built, the same file `pypi` uploaded, so the version and the checksum in them are the released ones. They and the
+pages are one upload, after PyPI has the wheel; a release that is not the newest moves neither.
 
 A dry run therefore carries the placeholder URL `https://pypi.invalid/dry-run/<wheel>` in the formula, and
 the test is `brew audit --strict` and `brew style` only. Nothing goes to PyPI or the tap. The build (for the

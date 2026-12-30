@@ -23,10 +23,20 @@ aliases:
 <div class="hx:mb-12">
 {{< hextra/hero-subtitle >}}
   The same five verbs on every product, whatever it is written in.
-  Build&nbsp;/&nbsp;test&nbsp;/&nbsp;release&nbsp;/&nbsp;deploy&nbsp;/&nbsp;monitor, declared in one YAML
+  Build&nbsp;/ test&nbsp;/ release&nbsp;/ deploy&nbsp;/ monitor, declared in one YAML
   file and assembled into a command line - so somebody who has worked on the Java product can operate
   the C++ one without being told anything. Not a CI server: yours calls this.
 {{< /hextra/hero-subtitle >}}
+</div>
+
+<div class="hx:mb-8 hx:w-full" style="max-width: 48rem">
+
+In the git repository of your product:
+
+{{< install >}}
+
+<a class="hx:text-primary-600 hx:underline" href="how/getting-started/">Read the script first, or install with pipx or Homebrew</a>
+
 </div>
 
 <div class="hx:mb-6">

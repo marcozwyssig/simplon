@@ -1,0 +1,4 @@
+# The one line that installs simplon (si#1458), in one place: the shortcode `install` shows it on the start page and in
+# "Getting started", and src/python/tests/test_installer.py holds README.md and the two scripts to it.
+shell: "curl -fsSL https://marcozwyssig.github.io/simplon/install.sh | sh"
+powershell: "irm https://marcozwyssig.github.io/simplon/install.ps1 | iex"

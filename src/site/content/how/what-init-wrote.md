@@ -35,12 +35,12 @@ failing further down.
 `--dir` overrides both.
 {{< /callout >}}
 
-## Why `pipx run` for the very first command
+## Why the first command comes from outside
 
 A fresh product has a chicken-and-egg problem: it has no virtual environment, so it has no Simplon to
-write its launcher with. `pipx run simplon init` breaks it once, from outside; installing Simplon into
-any environment and running `simplon init myctl --dir .` inside the product repository does the same
-thing. After that the generated launcher carries itself, and a later `simplon init` refreshes it.
+write its launcher with. [The one-line installer](../getting-started/#1-install) breaks it once, from outside; `pipx run
+simplon init`, or installing Simplon into any environment and running `simplon init myctl --dir .` inside the product
+repository, does the same thing. After that the generated launcher carries itself, and a later `simplon init` refreshes it.
 
 ## Packaging
 
@@ -194,7 +194,8 @@ host's docker socket handed in, so the kernel can still start the toolchain cont
 made of. Which image is a fifth parameter, `LAUNCH_IMAGE_PIN`, pointing at `deploy/image/image.pin` - a
 plain line, because bash has to know the reference before any Python exists to read your manifest with. A
 checkout with no such file, or one whose file carries no reference, has no container route and is told so
-by name.
+by name. `simplon init --image-pin` writes the file with the image of the version it pins, and [the one-line
+installer](../getting-started/#1-install) does so on a machine without Python (si#1458). From then on the two pins move together.
 
 Two things stay yours on that route. The image carries the KERNEL and nothing of any product, so your
 `requirements.txt` is still installed - into `build/container/python`, not into the venv, because the two
