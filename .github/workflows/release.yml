@@ -3160,14 +3160,17 @@ jobs:
   # The website, built by `build docs` (`website: by:`) and uploaded into the run for the `pages` job. It
   # waits for `release` and for `pypi`, the jobs that write a `published` artefact (si#916), so the site
   # never documents a version they have not published, and a job that publishes nothing the site describes
-  # cannot skip it by failing. The upload is the LAST step (si#851): no step after it can turn this job red
-  # with the artifact already made, so a rerun of this job never meets an upload of its own. It reads the
-  # checkout and writes nothing outside the run; the Pages rights are the `pages` job's.
+  # cannot skip it by failing. It waits for `push-image` too, which publishes what a command of this job
+  # reads (si#1458), so the site never names what nobody can fetch. The upload is the LAST step (si#851): no
+  # step after it can turn this job red with the artifact already made, so a rerun of this job never meets
+  # an upload of its own. It reads the checkout and writes nothing outside the run; the Pages rights are the
+  # `pages` job's.
   docs:
     runs-on: ubuntu-latest
     needs:
       - release
       - pypi
+      - push-image
       - artifacts
     if: needs.release.outputs.newest == 'true'
     outputs:

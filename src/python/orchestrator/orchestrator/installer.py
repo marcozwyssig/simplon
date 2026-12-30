@@ -142,7 +142,7 @@ def served_as_built(meta: homebrewformula.WheelMeta, reference: str, digest: str
     """Refuse unless what the installer names is what the world gets. A second whole run of a release builds another wheel,
     while PyPI keeps the first; `release image` writes the tag anew, and the first image stays only under its digest."""
     try:
-        listed = {each.filename: each.sha256 for each in pypi.files("simplon", meta.version)}
+        listed = {each.filename: each.sha256 for each in pypi.files("simplon", meta.version, uploaded=not rehearsal)}
     except pypi.NotListed as missing:
         if not rehearsal:
             raise TaskRefused(f"the installer names a wheel PyPI has to have: {missing}") from missing
@@ -161,6 +161,9 @@ def served_as_built(meta: homebrewformula.WheelMeta, reference: str, digest: str
     if not asked.ok:
         if not asked.err.rstrip().endswith(": not found"):
             raise TaskRefused(f"whether {reference} is there already is not known: {asked.err.strip()}")
+        if not rehearsal:
+            raise TaskRefused(f"the installer names an image that has to be there, and {reference} is not. The website stays as "
+                              f"it is: rerun the job that pushes it, and this one after it")
     elif (there := json.loads(asked.out)["digest"]) != digest:
         raise TaskRefused(f"{reference} is {there} already, and this run built {digest}. The website stays as it is: rerun "
                           f"the failed jobs of the run that published it, or release the next version")

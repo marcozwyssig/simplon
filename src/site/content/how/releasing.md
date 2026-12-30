@@ -251,7 +251,8 @@ run, and the kernel binds them per branch. A real run builds with `--source pypi
 nor `push-image` waits for it: they wait for `pypi`, the job that writes the `published` record. Until
 v0.43.0 the commit ran inside the PyPI job, so a missing App secret (si#574) turned it red after the PyPI
 upload and skipped the site and the image with it. A red `homebrew-tap` job is finished like any other
-failed publish: fix the cause and rerun that job. Its hand-off from `artifacts` and `pypi` is kept for the upload step's
+failed publish: fix the cause and rerun that job. `docs` waits for `push-image` too (si#1458), because the installer on the site
+names that image: a red push leaves the old site up, and its rerun brings the new one. The hand-off of `homebrew-tap` from `artifacts` and `pypi` is kept for the upload step's
 `retention-days` in `release.yml`, 7 days (si#944, si#1382); a rerun after that finds nothing to download, and the way out is the one by hand below. (A product with
 [`handoffs: cache`](../manifest/#handoffs---files-between-jobs-through-the-actions-cache) hands on through the Actions cache instead, where a file
 nobody read for 7 days is removed.)

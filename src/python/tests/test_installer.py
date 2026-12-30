@@ -284,7 +284,8 @@ def product(tmp_path, monkeypatch):
     monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
     world = SimpleNamespace(pypi={"w.whl": "a" * 64}, ghcr=Result(1, "", "Error: example: not found\n"))
 
-    def files(name, version):
+    def files(name, version, uploaded=False):
+        world.patient = uploaded
         if isinstance(world.pypi, Exception):
             raise world.pypi
         return tuple(pypi.File(name, "", sha256, "bdist_wheel") for name, sha256 in world.pypi.items())
@@ -315,6 +316,7 @@ def test_a_release_names_its_image_by_the_digest_the_build_recorded(product):
     # arrange
     product.wheel("1.2.3", "v1.2.3")
     _record(product.root, json.dumps({"index": f"sha256:{'b' * 64}", "platforms": {}}))
+    product.world.ghcr = Result(0, json.dumps({"digest": f"sha256:{'b' * 64}"}), "")
 
     # act
     product.build()
@@ -347,6 +349,7 @@ DIGEST = f"sha256:{'b' * 64}"
     ("1.2.3", True, {"pypi": pypi.PyPIError("no answer")}, "is not known: no answer"),
     ("1.2.3", False, {"ghcr": Result(0, json.dumps({"digest": f"sha256:{'d' * 64}"}), "")}, "is sha256:ddd.* already"),
     ("1.2.3", False, {"ghcr": Result(1, "", "Error: denied\n")}, "is not known: Error: denied"),
+    ("1.2.3", False, {}, "an image that has to be there, and ghcr.io/marcozwyssig/simplon:v1.2.3 is not"),
     ("1.2.4", False, {}, "is not of the release v1.2.3"),
 ])
 def test_a_release_whose_files_are_not_what_the_world_gets_changes_no_installer(product, version, dry_run, world, said):
@@ -364,6 +367,7 @@ def test_a_release_whose_files_are_not_what_the_world_gets_changes_no_installer(
 
 
 @pytest.mark.parametrize("dry_run, world", [
+    (True, {}),
     (True, {"pypi": pypi.NotListed("not there yet")}),
     ("true", {"pypi": pypi.NotListed("not there yet")}),
     (False, {"ghcr": Result(0, json.dumps({"digest": DIGEST}), "")}),
@@ -374,6 +378,7 @@ def test_a_release_whose_files_are_the_worlds_or_a_dry_run_before_them_gets_its_
     vars(product.world).update(world)
     product.build()
     assert (product.root / "install.sh").is_file()
+    assert product.world.patient is (dry_run is False)      # a dry run uploaded nothing to wait for
 
 
 @pytest.mark.parametrize("version", ["1.2.3.post1.dev0+g1", "1.2.3"])

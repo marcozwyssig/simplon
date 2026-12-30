@@ -257,7 +257,7 @@ def _entry(document: Mapping[str, Any], name: str, param: str,
 
 def _from_pypi(meta: WheelMeta) -> tuple[str, str]:
     """PyPI's URL and sha256 for the wheel's own file, which must be the local wheel's sha256."""
-    listed = pypi.files(meta.name, meta.version, index=PYPI_INDEX)
+    listed = pypi.files(meta.name, meta.version, index=PYPI_INDEX, uploaded=True)
     found = [f for f in listed if f.filename == meta.filename]
     if len(found) != 1:
         raise TaskRefused(f"PyPI lists {meta.name} {meta.version} but not as the file {meta.filename} (it lists: "

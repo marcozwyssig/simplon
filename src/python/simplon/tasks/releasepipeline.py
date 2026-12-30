@@ -766,6 +766,10 @@ DOCS_PUBLISHED = ("It waits for `release` and for {jobs}, the jobs that write a 
                   "so the site never documents a version they have not published, and a job that publishes "
                   "nothing the site describes cannot skip it by failing.")
 
+#: si#1458: the docs job's order where a job publishes what a command of the docs job reads.
+DOCS_MADE_FROM = ("It waits for {jobs} too, which publishes what a command of this job reads (si#1458), so the site never names "
+                  "what nobody can fetch.")
+
 PYPI_UPLOAD_NOTE = """si#916: the upload, by Trusted Publishing - an OIDC token, no API token in the repository.
 PyPI's publisher is bound to this file's name and the `{environment}` environment, which is why neither moves.
 On a real run only; the body before it checked the version and the evidence and wrote the record, which
@@ -2851,7 +2855,8 @@ def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.
 
     `docs` runs on the release job's machine and needs `release`, every promotion job (`promoted`) that writes a
     `published` artefact (si#916, Marco 2026-12-08, decision 6: simplon's `pypi`, so the site never documents a
-    version nobody can install), and every job that publishes an artifact the site includes (si#1320,
+    version nobody can install) or that takes an artifact a command of `by:` reads too (si#1458: simplon's `push-image`, whose
+    image the installer on the site names by digest), and every job that publishes an artifact the site includes (si#1320,
     `include_publishers`), a declared one too, or it would fetch what the last release published; F10 retired
     `website: after:`, so those are the only ways to order it. Any other job, derived
     or declared beside the release, cannot skip the site by failing for its own reason (si#638's missing tap secret).
@@ -2872,9 +2877,11 @@ def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.
                 f"workflow '{entry.key}': declares a job '{name}', and `{site.SECTION}: pages: {pages.on}` derives "
                 f"a job named '{name}' - rename yours, or take `pages:` out of `{site.SECTION}:` and keep your own")
     kinds = artifactsection.declared(data)
-    publishing = {_job_key(leaf) for leaf in promotions(manifest, data)
-                  if any(kinds[a].kind == PUBLISHED_KIND for names in leaf.spec.produces.values() for a in names
-                         if a in kinds)}
+    leaves = promotions(manifest, data)
+    publishing = {_job_key(leaf) for leaf in leaves if _writes_published(leaf.spec, kinds)}
+    read = {a for _, leaf in workflowgen._leaves(manifest, workflowgen.Step(command=pages.by), f"'{site.SECTION}: by: {pages.by}'")
+            for names in leaf.consumes.values() for a in names}
+    publishing |= {_job_key(leaf) for leaf in leaves if read & {a for names in leaf.spec.consumes.values() for a in names}}
     publishers = include_publishers(manifest, data, entry, (release, *promoted))
     including = _that_publish(publishers, promoted)
     # Bounded like the release job on the same machine: a docs build that hangs is no verdict.
@@ -2887,6 +2894,10 @@ def _website(manifest: Manifest, data: Mapping[str, object], entry: workflowgen.
                               *_unmoved_steps(data, publishers, condition=_NOT_DRY_RUN)))
     docs = replace(docs, needs_declared=_declared_that_publish(publishers))
     return docs, _pages_job(docs, condition=_NOT_DRY_RUN)
+
+
+def _writes_published(spec: Task, kinds: Mapping[str, artifactsection.Declared]) -> bool:
+    return any(kinds[a].kind == PUBLISHED_KIND for names in spec.produces.values() for a in names if a in kinds)
 
 
 def _docs_job(manifest: Manifest, data: Mapping[str, object], pages: site.Pages, *, runner: workflowschema.Runner,
@@ -3407,7 +3418,7 @@ def _to_job(job: workflowschema.Job, manifest: Manifest, data: Mapping[str, obje
         extras["env"] = job_env
     note = {workflowgen.RELEASE_JOB: unarchived, ARTIFACTS_JOB: ARTIFACTS_NOTE, COMMIT_JOB: COMMIT_JOB_NOTE,
             ACROSS_CELLS_JOB: ACROSS_CELLS_NOTE, cipipeline.REPORT_JOB: REPORT_JOB_NOTE,
-            DOCS_JOB: _docs_note(job) if job.key == DOCS_JOB else "",
+            DOCS_JOB: _docs_note(job, data) if job.key == DOCS_JOB else "",
             PAGES_JOB: PAGES_NOTE if spec is not None else PAGES_NOTE.replace("the release's machine",
                                                                               "the docs job's machine"),
             REFRESH_JOB: "\n".join((REFRESH_NOTE, *((REFRESH_REHEARSED,) if "inputs.dry_run" in job.condition else ()),
@@ -3524,15 +3535,22 @@ def _not_refreshed_step(unmoved: str, *, docs: bool = False, condition: str = ""
                                              'echo "- **website**: $said" >> "$GITHUB_STEP_SUMMARY"\n'})
 
 
-def _docs_note(job: workflowschema.Job) -> str:
+def _docs_note(job: workflowschema.Job, data: Mapping[str, object]) -> str:
     """The docs job's note: the command its one command step runs (`website: by:`) and what it waits for."""
     command = next(step for step in job.step if step.task is not None)
     including = [need.key for need in job.needs[1:] if any(_command_of_step(step) == INCLUDE_PUBLISHER for step in need.step)
                  ] + list(job.needs_declared)
-    jobs = ", ".join(f"`{need.key}`" for need in job.needs[1:] if need.key not in including)
+    kinds = artifactsection.declared(data)
+    others = [need for need in job.needs[1:] if need.key not in including]
+    writing = [need for need in others if any(
+        isinstance(step.task, Task) and _writes_published(step.task, kinds) for step in need.step)]
+    jobs = ", ".join(f"`{need.key}`" for need in writing)
+    made_from = " and ".join(f"`{need.key}`" for need in others if need not in writing)
     # si#995: pages.yml's docs job needs nothing; release.yml's needs `release` at least.
     waits = DOCS_PUSH if not job.needs else DOCS_PUBLISHED.format(jobs=jobs) if jobs else (
-        "It waits for `release`." if including else DOCS_ALONE)
+        "It waits for `release`." if including or made_from else DOCS_ALONE)
+    if made_from:
+        waits += " " + DOCS_MADE_FROM.format(jobs=made_from)
     if including:
         unmoved = [_unmoved_of(step) for step in job.step if step.kernel_step == REFRESH_NOTHING]
         waits += " " + DOCS_INCLUDED.format(

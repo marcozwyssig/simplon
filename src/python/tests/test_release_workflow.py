@@ -176,7 +176,7 @@ def test_simplons_release_yml_is_derived():
     (release,) = [w for w in workflows.assemble(loaded, data, product="simplon", root=ROOT)
                   if w.path == ".github/workflows/release.yml"]
     old = _old_release_jobs()
-    expected_docs = dict(old["docs"], needs=["release", "pypi", "artifacts"], **{"if": releasepipeline.NEWEST_IN_JOB},
+    expected_docs = dict(old["docs"], needs=["release", "pypi", "push-image", "artifacts"], **{"if": releasepipeline.NEWEST_IN_JOB},
                          **{"timeout-minutes": old["release"]["timeout-minutes"]},
                          steps=[s for s in old["docs"]["steps"]
                                 if not str(s.get("uses", "")).startswith("actions/setup-python")])
@@ -297,7 +297,7 @@ def test_a_release_that_changes_no_documentation_still_rebuilds_the_site(workflo
     assert "paths-ignore" not in keys
     # si#862: the site the release rebuilds is the derived `docs` job's, after the release and the wheel, built by
     # the one command and uploaded from the build directory as its last step
-    assert docs["needs"] == ["release", "pypi", "artifacts"]
+    assert docs["needs"] == ["release", "pypi", "push-image", "artifacts"]
     assert THE_ONE_COMMAND in _runs(docs)
     assert docs["steps"][-1] == {"if": UNDER_THE_ANSWER, "uses": workflowgen.UPLOAD_PAGES_ACTION,
                                  "with": {"path": "build/site"}}
@@ -395,7 +395,7 @@ def test_the_site_goes_up_only_after_the_wheel_did(workflow, docs_job):
     # Arrange / Act / Assert: si#916 - the derived job needs `release` and every job that writes a `published`
     # record, which is `pypi` alone (si#638: a red tap or image must not hold the site back). si#1458: and `artifacts`,
     # which built the wheel and the image the installer names
-    assert docs_job["needs"] == ["release", "pypi", "artifacts"]
+    assert docs_job["needs"] == ["release", "pypi", "push-image", "artifacts"]
     assert "pypi" in workflow["jobs"]
 
 

@@ -881,7 +881,7 @@ website:
 `support github workflows` then adds the jobs `docs` and `pages` to release.yml. `docs` runs on the release job's machine, waits
 for `release` and for every derived job that writes an artefact of kind `published` (si#916: give the command
 that publishes what the site documents a `produces: { published: ... }`, so the site never documents a version
-nobody can install), cuts the tag on a dry run or requires the pushed one on a real run, runs `by:`,
+nobody can install) or that publishes an artifact a command of `by:` reads too (si#1458), cuts the tag on a dry run or requires the pushed one on a real run, runs `by:`,
 and uploads `output` as its last step. `pages` deploys that upload in a job of its own on GitHub-hosted
 Ubuntu, with `pages: write` and `id-token: write`, and skips only the deploy on a dry run. The split is
 si#851's: in one job `deploy-pages` listed the artifacts a second after the upload and found none, and
