@@ -38,8 +38,8 @@ artifacts:
            platforms: [linux/amd64] }
 suites:
   runs:
-    - { name: unit, command: unit-tests, results: clear, results_from: tests/allure-results }
-    - { name: integration, command: it-tests, results_from: 'tests/run*1' }
+    - { name: unit, level: unit, type: functional, command: unit-tests, results: clear, results_from: tests/allure-results }
+    - { name: integration, level: integration, type: functional, command: it-tests, results_from: 'tests/run*1' }
 """
 
 #: Large enough that streaming it would be seen, small enough for a unit of the suite.
