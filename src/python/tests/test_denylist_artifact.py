@@ -10,9 +10,11 @@ import gzip
 import io
 import json
 import lzma
+import shutil
 import tarfile
 import zipfile
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 
@@ -210,6 +212,16 @@ def _unlisted(zipped: bytes, last: bool = False) -> bytes:
     return zipped[:first] + kept + bytes(end)
 
 
+def _behind(front: bytes, files: dict[str, bytes]) -> bytes:
+    """A zip whose places count from the start of what stands in front, as `zipapp` writes it."""
+    out = io.BytesIO(front)
+    out.seek(0, io.SEEK_END)
+    with zipfile.ZipFile(out, "a", zipfile.ZIP_DEFLATED) as archive:
+        for name, body in files.items():
+            archive.writestr(name, body)
+    return out.getvalue()
+
+
 _LZMA = lzma.compress(_tar({"a": HELD}), lzma.FORMAT_ALONE)
 FOUND = {
     "two tars one after the other": _tar({"a": CLEAN}) + _tar({"b": gzip.compress(HELD)}),
@@ -226,7 +238,18 @@ FOUND = {
     "two zips": _zip({"a": HELD}) + _zip({"b": CLEAN}),
     "a packed file behind a zip": _zip({"a": CLEAN}) + gzip.compress(HELD),
 }
+FOUND |= {
+    "a zip with 70 KB behind it": b"MZ" + _zip({"a": HELD}) + b"\1" * 70000,
+    "a zip in a program that places its files itself": _behind(b"MZ" * 99, {"a": HELD}),
+    "two zips in a program": b"MZ" + _zip({"a": HELD}) + b"\1" * 70000 + _zip({"b": CLEAN}),
+    "a packed file between two zips": _zip({"a": CLEAN}) + gzip.compress(HELD) + _zip({"b": CLEAN}),
+}
 RED = {
+    "a zip behind a program, cut off": b"MZ" + _zip({"a": HELD, "b": CLEAN})[:-30],
+    "one cut off in front of a whole one": b"MZ" + _zip({"a": HELD})[:-30] + _zip({"b": CLEAN}),
+    "a zip that does not list a file, behind a program": b"MZ" + _unlisted(_zip({"a": HELD, "b": CLEAN})),
+    "a zstd with a frame to skip first": b"\x50\x2a\x4d\x18" + CLEAN,
+    "an old lz4": b"\x02\x21\x4c\x18" + CLEAN,
     "a tar with a damaged header": _damaged(_tar({"a": CLEAN, "b": gzip.compress(HELD), "c": CLEAN}), 512 + 1536),
     "the same in a gzip": gzip.compress(_damaged(_tar({"a": CLEAN, "b": gzip.compress(HELD)}), 512 + 1536)),
     "a tar with bytes behind it": _tar({"a": CLEAN}) + gzip.compress(HELD),
@@ -272,15 +295,59 @@ def test_content_that_cannot_be_reached_is_red(out, capsys, what):
     (b"stub " + WORD.encode() + _zip({"a": HELD}), 4, 2),
     (b"stub " + WORD.encode() + _zip({"a": HELD}, zipfile.ZIP_STORED), 4, 2),
     (b"\x7fELF" + b"PK\x03\x04 PK\x01\x02 PK\x05\x06" + b"\1" * 40 + WORD.encode(), 1, 1),
+    (b"MZ" + _zip({"a": _zip({"b": HELD}, zipfile.ZIP_STORED)}, zipfile.ZIP_STORED) + b"\1", 3, 3),
+    (b"MZ" + _zip({"a": CLEAN}) + b"\x1f\x8b\x08 a program goes on " + WORD.encode(), 1, 3),
+    *((b"MZ" + b"PK\x03\x04" + head + b"\0" * 16 + b"\1\0" + b"\0\0" + name, 0, 1) for head, name in (
+        (b"\x74\0\0\0\x08\0", b"a"), (b"\x14\x61\0\0\x08\0", b"a"), (b"\x14\0\x80\0\x08\0", b"a"), (b"\x14\0\0\0\x50\0", b"a"),
+        (b"\x14\0\0\0\x08\0", b"\1"))),
     (b"BZh is how a sentence may begin, " + WORD.encode(), 1, 1),
     (b"]" + b"\0" * 20 + WORD.encode(), 1, 1),
     (b"\x1f\x8b\x00\x30" + WORD.encode(), 1, 1),
     (b"\x1f\x9d\x00\x20" + WORD.encode(), 1, 1),
-], ids=["padding of a tar", "padding of a gzip", "a stub counts once", "a stub of files not packed counts once", "a program that knows zip", "BZh in a text", "] and zeros", "nearly a gzip", "nearly a .Z"])
+], ids=["padding of a tar", "padding of a gzip", "a stub counts once", "a stub of files not packed counts once", "a program that knows zip", "a zip as it is in a zip", "a program goes on behind its zip",
+        *(f"no header of a zip: {what}" for what in ("version", "system", "flags", "method", "name")), "BZh in a text", "] and zeros", "nearly a gzip", "nearly a .Z"])
 def test_what_only_looks_broken_is_read(out, capsys, body, count, files):
     (out / "tool").write_bytes(body)
     rc, said = _check(capsys, "tool", ceiling=count)
     assert rc == 0 and f"{files} file(s) read" in said, said
+
+
+@pytest.mark.parametrize("program", ["python3", "git", "docker", "gh"])
+def test_a_zip_behind_a_real_program_that_holds_the_marks_of_a_zip_itself(out, capsys, program):
+    # arrange
+    if not (found := shutil.which(program)):
+        pytest.skip(f"no {program} on this machine")
+    front = Path(found).resolve().read_bytes()
+    if not front.startswith(b"\x7fELF") or b"PK\x03\x04" not in front:
+        pytest.skip(f"this {program} is no program with the mark in it")
+
+    # act / assert: alone, with a clean zip, with one that holds the word, with more behind that one, and with half of it
+    for body, ceiling, files, why in [(front, 0, 1, ""), (front + _zip({"a": CLEAN}), 0, 2, ""), (front + _zip({"a": HELD}), 3, 2, ""),
+                                      (front + _zip({"a": HELD}) + b"\1" * 70000, 3, 3, ""),
+                                      (front + _zip({"a": HELD})[:-30], 0, 1, "it holds the beginning of a zip and not its end")]:
+        (out / "tool").write_bytes(body)
+        rc, said = _check(capsys, "tool", ceiling=ceiling)
+        assert rc == (1 if why else 0) and (why or f"{files} file(s) read") in said, said
+
+
+@pytest.mark.parametrize("chunk", [5, 6, 7])
+def test_a_mark_that_a_chunks_end_divides_is_found(out, capsys, monkeypatch, chunk):
+    monkeypatch.setattr(artifactscan, "CHUNK", chunk)
+    (out / "tool").write_bytes(b"MZ" + _zip({"a": HELD}))
+    rc, said = _check(capsys, "tool", ceiling=3)
+    assert rc == 0, said
+
+
+def test_an_artifact_that_is_a_link_is_read_and_a_link_in_it_is_a_name(out, capsys):
+    (out / "built").write_bytes(HELD)
+    (out / "tool").symlink_to("built")
+    rc, said = _check(capsys, "tool", ceiling=3)
+    assert rc == 0, said
+    (out / "tree").mkdir()
+    (out / "tree/a").write_bytes(CLEAN)
+    (out / "tree/link").symlink_to("../built")
+    rc, said = _check(capsys, "tree")
+    assert rc == 0, said
 
 
 def test_a_zip_written_as_a_stream_has_nothing_beside_its_files(out, capsys):

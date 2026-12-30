@@ -19,7 +19,7 @@ LOWER LAYERS COUNT. What a later layer deletes is still shipped, which a look in
 WHAT CANNOT BE OPENED IS SAID, NEVER COUNTED AS CLEAN (`Scan.unread`). A form in `_CLOSED` holds its
 content compressed, or in blocks, in a way this Python has no reader for, and its bytes show no word that is in it. So is a broken or
 encrypted archive, and one nested deeper than `Limits.depth`. What a format compresses by itself (a PDF, a PNG, a program that
-unpacks itself) is read as bytes only, and that is said on the page of the manifest rather than found here.
+unpacks itself), and an archive inside a program that is no zip, is read as bytes only, and that is said on the page of the manifest rather than found here.
 
 A SMALL FILE CAN UNPACK TO ANY SIZE, so the whole scan has limits (`Limits`), and past one it ends without a count.
 """
@@ -58,7 +58,7 @@ _XZ, _BZ2 = b"\xfd7zXZ\x00", b"BZh"
 _Opens = Callable[[IO[bytes]], IO[bytes]]
 _CLOSED = {b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1": "an MSI, or another file of that form", b"MSCF": "a cabinet",
            b"7z\xbc\xaf\x27\x1c": "a 7-Zip file", b"\x28\xb5\x2f\xfd": "a zstd file", b"\xed\xab\xee\xdb": "an RPM package",
-           b"Rar!\x1a\x07": "a RAR file", b"\x04\x22\x4d\x18": "an lz4 file",
+           b"Rar!\x1a\x07": "a RAR file", b"\x04\x22\x4d\x18": "an lz4 file", b"\x02\x21\x4c\x18": "an lz4 file",
            b"LZIP": "an lzip file", b"\x89LZO\x00": "an lzop file", b"xar!": "a xar archive, such as a macOS package",
            b"hsqs": "a squashfs image", b"MSWIM\x00": "a Windows image (WIM)", b"070701": "a cpio archive", b"070702": "a cpio archive",
            b"070707": "a cpio archive", b"KDMV": "a virtual disk (VMDK)", b"QFI\xfb": "a virtual disk (QCOW2)",
@@ -66,8 +66,6 @@ _CLOSED = {b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1": "an MSI, or another file of that
 #: A disk image of macOS says it in its last 512 bytes.
 _DMG_AT, _DMG = 512, b"koly"
 _ZIP_END, _ZIP_LIST, _ZIP64 = b"PK\x05\x06", b"PK\x01\x02", b"PK\x06\x07"
-#: The longest end of a zip: its record and a comment.
-_TAIL = 22 + 0xFFFF
 #: What docker writes around an image. It holds the name the image has on this machine, which is not in the image.
 _AROUND_AN_IMAGE = frozenset({"manifest.json", "index.json", "oci-layout", "repositories"})
 _BROKEN = (tarfile.TarError, zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, NotImplementedError, RuntimeError)
@@ -202,7 +200,7 @@ class Scanner:
 
     def file(self, path: Path, name: str) -> None:
         """A file or a directory on disk. The content of one that is an archive is named as it stands in it."""
-        if path.is_symlink():
+        if name and path.is_symlink():      # the artifact itself may be a link to what was built
             self._name("", f"{name} -> {path.readlink()}", name)
         elif path.is_dir():
             for one in sorted(path.iterdir()):
@@ -241,7 +239,8 @@ class Scanner:
                 self._too_deep(shown)
             elif head.startswith(_ZIP):
                 with _held(whole) as held:
-                    self._zip(layer, path, held, depth, shown)
+                    if not (ends := _zip_ends(held)) or self._zips(layer, path, held, ends, depth, shown, self._look):
+                        raise zipfile.BadZipFile("no end, or a file in front that no list names")
             elif head.startswith(_AR):
                 self._ar(layer, inside, whole, depth)
             elif _is_tar(head):
@@ -265,27 +264,45 @@ class Scanner:
                              f"`limits: {{ gigabytes: ... }}`")
 
     def _bytes_of(self, layer: str, path: str, stream: IO[bytes], depth: int, shown: str) -> None:
-        """A file of no form that is opened. A zip may still stand behind other bytes, as in a program that carries one, and
-        only its end says so: then what is in front of it was read as bytes, and it is opened."""
+        """A file of no form that is opened. Zips may still stand in it, as in a program that carries one, and only the end of
+        each says so. The bytes in front of the first one were read as bytes."""
         before, watch = len(self.scan.hits), _Watch(stream)
-        with watch.kept:
+        with watch.kept as held:
             self.scan.files += 1
             self._read(layer, path or shown, cast(IO[bytes], watch))
             if watch.tail[-_DMG_AT:].startswith(_DMG):
                 self._unopened(shown, "a disk image of macOS")
-            if watch.at is None or not _ends_as_zip(watch.kept):
+            if watch.at is None:
                 return
-            if depth >= self.limits.depth:
+            first, ends = _size(held), _zip_ends(held)
+            if ends and depth >= self.limits.depth:
                 self._too_deep(shown)
-                return
-            at = watch.at
-            self.scan.hits[before:] = [hit for hit in self.scan.hits[before:] if hit.start < at]
-            self._zip(layer, path, watch.kept, depth, shown)
+            elif ends:
+                kept, self.scan.hits[before:] = self.scan.hits[before:], []
+                first = self._zips(layer, path, held, ends, depth, shown, self._bytes_of)
+                self.scan.hits[before:before] = [hit for hit in kept if hit.start < watch.at + first]
+            if any(_heads_a_file(held, at) for at in _marks(held, _ZIP) if at < first):
+                self.scan.unread.append((shown, "it holds the beginning of a zip and not its end"))
 
-    def _zip(self, layer: str, path: str, held: IO[bytes], depth: int, shown: str) -> None:
+    def _zips(self, layer: str, path: str, held: IO[bytes], ends: "Sequence[int]", depth: int, shown: str,
+              behind: "Callable[[str, str, IO[bytes], int, str], None]") -> int:
+        """Every zip in `held`, from the last one on, and with `behind` what follows each. Where the first one begins. In a program
+        a zip is one piece of its data and the next piece belongs to no archive, so that one is read as bytes."""
+        size = _size(held)
+        for end in reversed(ends):
+            if end > size:      # it lies in the zip behind it
+                continue
+            if (rest := _part(held, end, size)) is not None:
+                with rest:
+                    behind(layer, path, rest, depth + 1, shown)
+            size = self._zip(layer, path, cast(IO[bytes], io.BufferedReader(_Window(held, end))), depth, shown)
+        return size
+
+    def _zip(self, layer: str, path: str, held: IO[bytes], depth: int, shown: str) -> int:
         inside = path + "!" if path else ""
         for part in _beside_the_files(held):
-            self._look(layer, path, part, depth + 1, shown)
+            with part:
+                self._look(layer, path, part, depth + 1, shown)
         with zipfile.ZipFile(held) as archive:
             self.scan.opened += 1
             for entry in archive.infolist():
@@ -297,6 +314,7 @@ class Scanner:
                 if not entry.is_dir():
                     with archive.open(entry) as member:
                         self._look(layer, name, member, depth + 1, name)
+            return min((entry.header_offset for entry in archive.infolist()), default=archive.start_dir)
 
     def _ar(self, layer: str, inside: str, stream: IO[bytes], depth: int) -> None:
         """A `.deb`, and a static library. A long name stands in a member of its own, or in front of the content, so it is read."""
@@ -421,37 +439,93 @@ def _size(held: IO[bytes]) -> int:
     return held.seek(0, io.SEEK_END)
 
 
-def _zip_ending(held: IO[bytes]) -> "tuple[int, int] | None":
-    """Where the end record of a zip in `held` begins and where it ends, None for no zip. The four letters of its mark stand
-    in every program that reads zips, so the list of files it points at has to be there."""
-    size = _size(held)
-    start = held.seek(max(0, size - _TAIL))
-    tail = held.read()
-    at = tail.rfind(_ZIP_END)
-    while at >= 0:
-        if len(tail) - at >= 22:
-            listed, comment = struct.unpack("<L4xH", tail[at + 12:at + 22])
-            held.seek(max(0, start + at - 20))
+class _Window(io.RawIOBase):
+    """The first `size` bytes of a file, for a reader that looks for the end of a zip at the end of what it is given."""
+
+    def __init__(self, held: IO[bytes], size: int) -> None:
+        self._held, self._size, self._at = held, size, 0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        self._at = max(0, offset + {io.SEEK_SET: 0, io.SEEK_CUR: self._at, io.SEEK_END: self._size}[whence])
+        return self._at
+
+    def tell(self) -> int:
+        return self._at
+
+    def readinto(self, buffer: "memoryview") -> int:    # type: ignore[override]
+        self._held.seek(self._at)
+        got = self._held.read(max(0, min(len(buffer), self._size - self._at)))
+        self._at += len(got)
+        buffer[:len(got)] = got
+        return len(got)
+
+
+def _marks(held: IO[bytes], mark: bytes) -> list[int]:
+    """Every place `mark` stands at."""
+    found, edge, base = [], b"", 0
+    held.seek(0)
+    while more := held.read(CHUNK):
+        text = edge + more
+        found += [base + match.start() for match in re.finditer(re.escape(mark), text)]
+        edge = text[-(len(mark) - 1):]
+        base += len(text) - len(edge)
+    return found
+
+
+def _zip_ends(held: IO[bytes]) -> list[int]:
+    """Where each zip in `held` ends, wherever that is. The four letters of the mark stand in every program that reads zips, so
+    the list of files it points at has to be there."""
+    size, ends = _size(held), []
+    for at in _marks(held, _ZIP_END):
+        held.seek(at)
+        record = held.read(22)
+        if len(record) == 22:
+            listed, comment = struct.unpack("<L4xH", record[12:])
+            held.seek(max(0, at - 20))
             zip64 = held.read(4) == _ZIP64
-            held.seek(max(0, start + at - listed))
-            if zip64 or (listed and listed <= start + at and held.read(4) == _ZIP_LIST):
-                return start + at, min(start + at + 22 + comment, size)
-        at = tail.rfind(_ZIP_END, 0, at)
-    return None
+            held.seek(max(0, at - listed))
+            if zip64 or (listed and listed <= at and held.read(4) == _ZIP_LIST):
+                ends.append(min(at + 22 + comment, size))
+    return ends
 
 
-def _ends_as_zip(held: IO[bytes]) -> bool:
-    return _zip_ending(held) is not None
+def _heads_a_file(held: IO[bytes], at: int) -> bool:
+    """Whether the header of a file in a zip stands there, and not only its four letters, which are in every program that
+    reads zips: a version and a method there is, no flag that has no meaning, and a name that can be one."""
+    held.seek(at)
+    head = held.read(30)
+    if len(head) < 30:
+        return False
+    version, system, flags, method, named = struct.unpack("<4xBBHH16xH2x", head)
+    name = held.read(min(named, 1024))
+    return version <= 63 and system <= 19 and not flags & 0xD780 and (method <= 20 or 93 <= method <= 99) and bool(name) \
+        and min(name) >= 0x20
+
+
+def _part(held: IO[bytes], first: int, last: int) -> "IO[bytes] | None":
+    """A copy of these bytes, None where there are none or only a few zeros."""
+    held.seek(first)
+    if last <= first or (last - first <= _PEEK and not held.read(last - first).strip(b"\0")):
+        return None
+    held.seek(first)
+    own, stream = _spool(), _Part(held, last - first)
+    while more := stream.read(CHUNK):
+        own.write(more)
+    own.seek(0)
+    return own
 
 
 def _beside_the_files(held: IO[bytes]) -> Iterator[IO[bytes]]:
-    """What a zip holds and does not list: something in front of its first file, such as another zip, a file its list left
-    out, and what follows its end."""
-    ending = _zip_ending(held)
-    size = _size(held)
+    """What a zip holds between its files and does not list, such as a file its list left out."""
     with zipfile.ZipFile(held) as archive:
         entries, listed = sorted(archive.infolist(), key=lambda entry: entry.header_offset), archive.start_dir
-    reached, gaps = 0, []
+    reached, gaps = entries[0].header_offset if entries else listed, []
     for entry in entries:
         if entry.header_offset > reached:
             gaps.append((reached, entry.header_offset))
@@ -471,22 +545,17 @@ def _beside_the_files(held: IO[bytes]) -> Iterator[IO[bytes]]:
         reached = max(reached, end)
     if listed > reached:
         gaps.append((reached, listed))
-    if ending is not None and size > ending[1]:
-        gaps.append((ending[1], size))
     for first, last in gaps:
-        held.seek(first)
-        part = held.read(min(last - first, _PEEK))
-        if part.strip(b"\0") or last - first > _PEEK:
-            held.seek(first)
-            with _held(cast(IO[bytes], io.BufferedReader(_Part(held, last - first)))) as own:
-                own.seek(0)
-                yield own
+        if (part := _part(held, first, last)) is not None:
+            yield part
 
 
 def _closed(head: bytes) -> str:
     """What a form that is not opened is called. The mark of `compress` has two letters, so its third byte has to be one too."""
     if head[:2] == b"\x1f\x9d" and not head[2:3].translate(None, bytes((*range(9, 17), *range(0x89, 0x91)))) and len(head) > 2:
         return "a file of `compress`"
+    if head[1:4] == b"\x2a\x4d\x18" and head[0] >> 4 == 5:      # a frame both formats let a reader skip
+        return "a zstd or lz4 file"
     return "an ISO image" if head[_ISO_AT:] == _ISO else next((what for magic, what in _CLOSED.items() if head.startswith(magic)), "")
 
 

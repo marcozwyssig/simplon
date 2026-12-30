@@ -118,7 +118,8 @@ settings. No manifest of before is read any more. What a person types stays the 
 
 **What a product has to do**, in this order:
 
-1. Set the new pin and run `./<product>.sh help`. It installs the new version, refuses, and prints the line to copy. Without this step the old
+1. Set the new pin and run `./<product>.sh help`, or `./<product>.sh support launchers` if there is a `requirements.lock`, with which `help` installs nothing.
+   It installs the new version, refuses, and prints the line to copy. Without this step the old
    simplon answers, and it says "nothing to migrate".
 2. **A YAML manifest:** run that line, `simplon manifest migrate <product>.yaml`, for the venv or for the container.
    **A firn model:** the line is `simplon manifest migrate`, run in the product's root, and it needs docker. A product on a release before 0.99.0 moves to 0.99.0 first.
