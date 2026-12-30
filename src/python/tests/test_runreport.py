@@ -195,6 +195,85 @@ def test_the_products_own_directory_wins_and_no_test_is_there_twice(product):
     assert _tree(rendered[0])["unit"] == [("adds", "passed")]
 
 
+# --- si#450: every test leaves a result ----------------------------------------------------------------------------
+
+MORE = MANIFEST.replace("      report: {", """      backend: { command: "toolchain:run", level: [component, integration], type: [functional, security], with: { image: "x:1", argv: [any] } }
+      lint: { command: "toolchain:run", level: unit, type: maintainability, with: { image: "x:1", argv: [lint] } }
+      typecheck-python: { command: "test:typecheck-python" }
+      report: {""")
+assert MORE != MANIFEST
+
+
+@pytest.fixture
+def more(product):
+    (product[0] / "demo.yaml").write_text(MORE, encoding="utf-8")
+    context._current = ProductContext("demo", product[0], product[0] / "demo.yaml")
+    return product
+
+
+def _record(root, slug):
+    return json.loads((root / "build/reports/levels" / slug / runreport.RECORD).read_text(encoding="utf-8"))
+
+
+def test_every_test_of_the_manifest_is_expected_under_its_levels_and_types(more):
+    said = {entry.heading: (entry.level, entry.type, entry.counts) for entry in runreport._expected()}
+    assert said == {"system": (("system",), ("functional",), True), "unit": (("unit",), ("functional",), True),
+                    "backend": (("component", "integration"), ("functional", "security"), True),
+                    "lint": (("unit",), ("maintainability",), True),
+                    "typecheck-python": (("unit",), ("maintainability",), False)}
+
+
+def test_a_test_of_two_levels_is_one_result_with_both(more):
+    root, rendered = more
+    _typed(["test", "backend"], lambda: _write(root / "build/test-results/test/TEST-a.xml"))
+    record = _record(root, "test-backend")
+    assert (record["level"], record["type"], record["cases"]) == (["component", "integration"], ["functional", "security"], 1)
+    assert _tree(rendered[0])["backend"] == [("demo.CalcTest.adds", "passed")]
+
+
+@pytest.mark.parametrize("rc, state, status", [(0, "passed", "passed"), (1, "failed", "broken")])
+def test_a_check_that_starts_no_runner_is_a_result_by_itself(more, rc, state, status):
+    root, rendered = more
+    _typed(["test", "typecheck-python"], lambda: _write(root / "build/test-results/test/TEST-a.xml"), rc=rc)
+    # assert: it took nobody's files, and nothing is rendered for it alone
+    record = _record(root, "test-typecheck-python")
+    assert (record["state"], record["cases"], record["searched"]) == (state, 0, False)
+    assert rendered == []
+    # act
+    assert testrun.report_cmd() == 0
+    ((said, shown),) = _tree(rendered[0])["typecheck-python"]
+    assert shown == status and "one check, with no tests to count" in said
+
+
+def test_a_check_that_was_stopped_is_not_shown_as_passed(more):
+    root, rendered = more
+    _handin(root / "build/reports/levels/test-typecheck-python", text="", slug="test-typecheck-python",
+            heading="typecheck-python", state="started", counts=False)
+    assert testrun.report_cmd() == 0
+    assert _tree(rendered[0])["typecheck-python: NO RESULTS"][0][1] == "broken"
+
+
+@pytest.mark.parametrize("beside", [True, False])
+def test_a_linter_does_not_take_the_files_of_the_suite_that_runs_beside_it(more, beside):
+    # arrange: `parallel: true`, and the suite has written its first file
+    root, _ = more
+    unit, lint = (next(e for e in runreport._expected() if e.heading == name) for name in ("unit", "lint"))
+    suite = runreport.begin(unit, cfg=None) if beside else None
+    linter = runreport.begin(lint, cfg=None)
+    _write(root / "build/test-results/test/TEST-a.xml")
+    # act
+    runreport.end(linter, runreport.PASSED, "passed")
+    runreport.end(suite, runreport.PASSED, "passed")
+    # assert: alone, what was written while it ran is its own
+    assert _record(root, "test-lint")["cases"] == (0 if beside else 1)
+    assert not beside or _record(root, "test-unit")["cases"] == 1
+
+
+def test_a_linter_by_itself_makes_no_report(more):
+    _, rendered = more
+    _typed(["test", "lint"])
+    assert rendered == []
+
 # --- the module of a test two modules both have (si#1373) -------------------------------------------------
 
 
