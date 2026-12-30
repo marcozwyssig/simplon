@@ -334,7 +334,31 @@ What is scanned is what `git ls-files` lists, path names and contents as they ar
 submodule by its path name only, which the run says; a symlink by the target it points at, never followed.
 A tracked file it cannot read, or a `git ls-files` that fails, is red, never a count of 0.
 
-What a text match cannot see: content is read as UTF-8, so a needle written in another encoding (UTF-16,
+**A finished artifact is read the same way** (si#1296) when the task consumes it. It then reads that artifact and no tracked
+file, so a product that also checks its sources has one task more:
+
+```yaml
+words:       { command: "test:denylist", with: { needles: &words [["ac", "me"]] } }
+words-image: { command: "test:denylist", with: { needles: *words }, consumes: { artifact: app } }
+```
+
+- **What is read:** every layer of an image on this machine, with its labels, its environment and the commands of its
+  history, or the file or directory at the artifact's `path:`: a binary, a wheel, a jar, a `.vsix`, a `.nupkg`, the
+  release notes. A file a later layer deletes is still shipped, so it counts.
+- **Archives are opened**, also one in another: zip, tar, gzip, bzip2 and xz. A path inside one is written
+  `lib/app.jar!META-INF/NOTICE`, and an `exclude:` entry takes that form or names the whole archive.
+- **What cannot be opened is red**, never a count of 0: an MSI, a cabinet, a 7-Zip or zstd file, a broken or encrypted
+  archive. Check what is in it before it is packed, and name it under `exclude:` with that reason.
+- **The word is looked for in UTF-8 and in UTF-16**, which Windows programs hold their texts in. An `allow` pattern sees
+  the 200 characters on either side of a match.
+- **Its level is `component`**, where a check of the sources is `unit`. Both are `security`.
+- **Foreign software holds words of its own.** An image names the vendors of its packages, and a program with a runtime
+  built in names many more. A path in `exclude:` answers the first; in a binary such a word cannot be told apart. A word of
+  three letters is found in any larger binary by chance, so give one of five letters or more.
+
+What it does not see: text that a format compresses by itself, in a PDF, a picture or a program that unpacks itself.
+
+What a text match in tracked files cannot see: content is read as UTF-8, so a needle written in another encoding (UTF-16,
 Latin-1 with a non-ASCII letter) or another Unicode normal form (NFD, a letter followed by a combining
 accent) is not found in a file that was read. A path name that is not UTF-8 is scanned and opened under its
 own bytes.

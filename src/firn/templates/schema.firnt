@@ -126,6 +126,18 @@ template ArtifactSchema {
     }
     |})
     |
+    |#: si#1296: the (command, input port) pairs -> the level of a test that binds the port, where the command's own is for one
+    |#: that does not.
+    |PORT_LEVEL: dict[tuple[str, str], str] = {
+    for t : `simplon.pipeline.Command` {
+      for p : t.input {
+        if p.level {
+          |    ("${t.key}", "${p.name.replace("_", "-")}"): "${p.level}",
+        }
+      }
+    }
+    |}
+    |
     |#: si#916: each catalogue command -> the token scopes its step needs beyond `contents: read`, as GitHub's
     |#: `permissions:` spells them. A derived promotion job (`releasepipeline`) carries them as its own, and the
     |#: release job the union over the commands it runs (si#984); a command with none is no entry.

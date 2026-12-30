@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 from simplon.manifest import artifactsection, yamlwords
 
 from simplon.model import artifactschema
-from simplon.model.artifactschema import PORTS, Port
+from simplon.model.artifactschema import PORT_LEVEL, PORTS, Port
 from simplon.model.work import AggregateTask, ReleaseTask, Task, TaskBase
 from simplon.kernel.plan import PlanNode, parallel_siblings, schedule_of
 

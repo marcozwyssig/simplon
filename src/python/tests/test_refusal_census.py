@@ -2386,6 +2386,8 @@ CENSUS: dict[tuple[str, str, str], str] = {
     ("githubrelease", "_planned", "is bound to no files"): DIAGNOSIS,
     ("githubrelease", "_planned", "no artifact '{name}'"): DIAGNOSIS,
     ("githubrelease", "_planned", "so no asset was uploaded or deleted"): DIAGNOSIS,
+    ("denylist", "_artifact", "declares none of that name"): DIAGNOSIS,
+    ("denylist", "_artifact", "without a `path:`"): DIAGNOSIS,
     ("imagefile", "file_entry", "which file?"): DIAGNOSIS,
     ("imagefile", "file_entry", "no artifact '{name}'"): DIAGNOSIS,
     ("imagefile", "_platform_of", "declares no `platform:`"): DIAGNOSIS,

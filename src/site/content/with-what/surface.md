@@ -149,9 +149,10 @@ take.
 
 The line that does hold inside `simplon/tasks/` is **named versus unnamed**: a module some catalogue
 coordinate points its body at is reachable, by coordinate first and by import where a composition
-root has reason to. A module in there that **no** coordinate names is innards (`allure`, `automerge`, `binary`, `buildcopy`, `cachehandoff`, `changepr`, `cipipeline`, `dockercontainer`, `firneditor`, `gitops`,
+root has reason to. A module in there that **no** coordinate names is innards (`allure`, `artifactscan`, `automerge`, `binary`, `buildcopy`, `cachehandoff`, `changepr`, `cipipeline`, `dockercontainer`, `firneditor`, `gitops`,
 `handoff`, `homebrewclosure`, `librarycode`, `migratefirn`, `migratelevels`, `migratewords`, `packageserver`, `profiles`, `proxmoxapi`, `pythonlock`, `releasecells`, `releasepipeline`, `runreport`, `surfacediff`, `takeover`, `testoverview`, `unittests` and `uptodate` today), and nothing outside the directory imports any of them, except that the CLI imports `runreport`.
 `runreport` makes the one test report of a run (si#1368); the CLI, `testrun`, `unittests` and `cipipeline` call it.
+`artifactscan` reads every file of a shipped artifact (si#1296); only `denylist` calls it.
 `testoverview` writes the page with the levels in front of it (si#450); only `runreport` calls it.
 `cipipeline` decides what a product's derived CI workflow contains (si#858); only `tasks.workflows`, the body of `support github workflows`, calls it.
 `dockercontainer` is the kernel's `backend: docker` (si#880); only `deploy.drivable_backends` names it.

@@ -127,7 +127,7 @@ template Docs {
     if `simplon.pipeline.Command`[.key.beforeLast(":") == n] {
       |
       for t : `simplon.pipeline.Command`[.key.beforeLast(":") == n].sortBy(.key) {
-        |- `${t.key}`<<for c : `simplon.pipeline.PlacedTask`[.command == t]>>, placed as `${@typed(c)}`<<end>><<if t.level>>, level `${t.level}`<<end>><<if t.type>>, type `${t.type}`<<end>><<if t.static>>, static<<end>>
+        |- `${t.key}`<<for c : `simplon.pipeline.PlacedTask`[.command == t]>>, placed as `${@typed(c)}`<<end>><<if t.level>>, level `${t.level}`<<end>><<for p : t.input>><<if p.level>> (`${p.level}` with its port `${p.name}` bound)<<end>><<end>><<if t.type>>, type `${t.type}`<<end>><<if t.static>>, static<<end>>
       }
     }
   }

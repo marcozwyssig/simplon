@@ -768,6 +768,9 @@ def _resolve_one(spec: dict, where: str, product_commands: dict, catalogue_comma
     for key, side in bound.items():
         if side:
             out[key] = side
+    for port_name in bound["consumes"]:
+        if (ref, port_name) in ports.PORT_LEVEL:      # si#1296: what the bound port makes of the test
+            out.setdefault("level", [ports.PORT_LEVEL[ref, port_name]])
     for key in INHERITED:
         if key not in out and key in template:
             out[key] = template[key]

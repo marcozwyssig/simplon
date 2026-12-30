@@ -5,11 +5,17 @@ vendor, in the case that raised it, firn#1599). A rule for every product is a me
 knowledge: which word, how many occurrences are still tolerated and which paths are exempt are the product's
 DATA, and arrive through `with:`. A product pytest per repository would be the second copy of one check.
 
-WHAT IS SCANNED, in this first version (Marco, 2026-12-15): what `git ls-files` lists - every tracked path NAME
+WHAT IS SCANNED without an `artifact` (Marco, 2026-12-15): what `git ls-files` lists - every tracked path NAME
 and every tracked file's CONTENT as it is in the work tree. A symlink is scanned as the target `os.readlink`
 reads from the work tree (never followed); a submodule (a gitlink) by its path name only, and the run says how
-many it did not enter - its files are another repository's tracked files. Declared artefacts (an image's filesystem, a binary read as `strings` reads
-it, the release notes) are the ticket's second step and not read here.
+many it did not enter - its files are another repository's tracked files.
+
+WITH AN `artifact` (si#1296), bound by `consumes:`, the entry of `artifacts:` it names, and no tracked file: every layer of
+an image on this machine with its labels and environment, or the file or directory at the entry's `path:`, with every
+archive in it opened (`artifactscan`). One task per artifact, so the check stands after the build that makes it. What
+cannot be opened is red and never 0. Such a test looks at a finished package, so its level is `component`, where the one
+over the tracked files is `unit` (the port's `level` in the model). An `allow` pattern gets the text around a match and
+not the whole file.
 
 A NEEDLE NEED NOT BE SPELT. The manifest is itself a tracked file, so a needle written out there would trip the
 check it configures. Each needle is a string or a LIST OF PIECES, joined with nothing: `[["ac", "me"]]` looks
@@ -29,11 +35,11 @@ THE PATTERN RUNS IN A CHILD PROCESS, WITH A LIMIT. A regular expression can back
 waits, `re` takes no time limit, and a run that hangs is neither green nor red. Past `ALLOW_TIMEOUT_S` per
 needle the child is killed and the verdict is red, naming the needle by its number.
 
-HOW IT COUNTS. Each needle's matches are counted without overlap (`aaa` holds `aa` once; with an
+HOW IT COUNTS. In an artifact a word is looked for in UTF-8 and in UTF-16, which Windows programs hold their texts in. Each needle's matches are counted without overlap (`aaa` holds `aa` once; with an
 `allow`, the matches it does not cover are), and the counts of several needles are summed, so a place two needles
 both match counts twice. A path name is counted as well as the content of the file it names.
 
-WHAT IT CANNOT SEE, said rather than discovered. Content is decoded as UTF-8 (a byte that is not UTF-8 is kept
+WHAT IT CANNOT SEE, said rather than discovered. Content of a tracked file is decoded as UTF-8 (a byte that is not UTF-8 is kept
 and matches nothing), so a needle written in another encoding - UTF-16, Latin-1 with a non-ASCII letter - or in
 another Unicode normal form (NFD, a letter followed by its combining accent) is not found in a file that WAS
 read. A path that is not UTF-8 is read and scanned the same way: it is opened under its own bytes, so it is never
@@ -66,8 +72,10 @@ from typing import NamedTuple
 
 from simplon.kernel import log
 from simplon.kernel.run import run
-from simplon.manifest import context
-from simplon.tasks import gitops
+from simplon.adapters import docker
+from simplon.manifest import artifactsection, context
+from simplon.model import artifactschema
+from simplon.tasks import artifactscan, gitops, image
 
 COORDINATE = "test:denylist"
 
@@ -91,6 +99,7 @@ class Needle(NamedTuple):
     """What is looked for, in any case, and the occurrences of it that do not count (case-sensitive), if any."""
     word: re.Pattern[str]
     allow: re.Pattern[str] | None
+    spelt: str = ""      # the word itself, for a search in bytes
 
 
 def _joined(value: object, what: str, when_empty: str) -> str:
@@ -118,11 +127,10 @@ def _needles(needles: Sequence[object] | None) -> list[Needle]:
         if set(entry) - {"needle", "allow"}:
             raise context.TaskRefused(f"{COORDINATE}: needle {number} is a mapping with a key other than `needle` "
                                       f"and `allow`, which nothing reads; write {_FORM}")
-        spelt = entry.get("needle")
-        word = re.compile(re.escape(_joined(spelt, f"needle {number}", "and an empty needle is found everywhere")),
-                          re.IGNORECASE)
+        spelt = _joined(entry.get("needle"), f"needle {number}", "and an empty needle is found everywhere")
+        word = re.compile(re.escape(spelt), re.IGNORECASE)
         if "allow" not in entry:
-            out.append(Needle(word, None))
+            out.append(Needle(word, None, spelt))
             continue
         allowing = entry.get("allow")
         pattern = _joined(allowing, f"the `allow` of needle {number}",
@@ -136,7 +144,7 @@ def _needles(needles: Sequence[object] | None) -> list[Needle]:
                                       f"Python can read"
                                       + ("" if position is None else f" (position {position} of the joined pattern)")
                                       ) from None
-        out.append(Needle(word, allow))
+        out.append(Needle(word, allow, spelt))
     return out
 
 
@@ -249,10 +257,23 @@ def _split(word: re.Pattern[str], allow: re.Pattern[str], text: str) -> tuple[in
     return counts[0], counts[1]
 
 
+def _covered(allow: re.Pattern[str], text: str, at: int, length: int) -> tuple[int, int]:
+    """(counted, allowed) of the ONE match at `at`: (0, 1) where a match of `allow` covers it whole."""
+    match = allow.search(text)
+    while match and match.start() <= at:
+        if match.end() >= at + length:
+            return 0, 1
+        match = allow.search(text, match.start() + 1)
+    return 1, 0
+
+
 def _answer() -> None:
     """The child's side of `_decided`: the question as JSON on stdin, a [counted, allowed] per text on stdout."""
     asked = json.load(sys.stdin)
     word, allow = re.compile(asked["word"], re.IGNORECASE), re.compile(asked["allow"])
+    if "at" in asked:
+        json.dump([_covered(allow, text, *at) for text, at in zip(asked["texts"], asked["at"])], sys.stdout)
+        return
     json.dump([_split(word, allow, text) for text in asked["texts"]], sys.stdout)
 
 
@@ -269,15 +290,16 @@ def _parsed(answer: str, texts: int) -> list[tuple[int, int]] | None:
     return [(counted, allowed) for counted, allowed in pairs]
 
 
-def _decided(number: int, needle: Needle, texts: Sequence[str],
-             patterns: Sequence[re.Pattern[str]]) -> list[tuple[int, int]] | None:
+def _decided(number: int, needle: Needle, texts: Sequence[str], patterns: Sequence[re.Pattern[str]],
+             at: Sequence[tuple[int, int]] | None = None) -> list[tuple[int, int]] | None:
     """(counted, allowed) for each text under the needle's allow pattern, or None after saying why there is no
-    answer. `patterns` is every needle, to mask what the child says."""
+    answer. With `at`, (place, length) for each text, it is about the one match there. `patterns` is every needle, to mask what the child says."""
     if needle.allow is None or not texts:
         return []
     # -P: the product's checkout is the working directory, and a `json.py` in it is not the one meant.
     result = run([sys.executable, "-P", "-c", "from simplon.tasks import denylist; denylist._answer()"],
-                 input_text=json.dumps({"word": needle.word.pattern, "allow": needle.allow.pattern, "texts": texts}),
+                 input_text=json.dumps({"word": needle.word.pattern, "allow": needle.allow.pattern, "texts": texts,
+                                         **({} if at is None else {"at": at})}),
                  timeout=ALLOW_TIMEOUT_S, terminal=False)
     if result.timed_out:
         log.error(f"{COORDINATE}: the `allow` of needle {number} did not finish within {ALLOW_TIMEOUT_S:g} s, so "
@@ -294,20 +316,27 @@ def _decided(number: int, needle: Needle, texts: Sequence[str],
     return pairs
 
 
-def check(needles: Sequence[object] | None = None, ceiling: int = 0, exclude: Sequence[object] | None = None) -> int:
-    """Fail unless the tracked files and paths name the forbidden words exactly `ceiling` times.
+class Subject(NamedTuple):
+    """What was read, in the words of the verdict."""
 
-    The two lists default to None, not `()`: an unpinned parameter becomes a command-line option typed from its
-    default, and a `()` default reached the body as the string '()' (measured on this repository)."""
-    declared = _needles(needles)
-    patterns = [needle.word for needle in declared]
+    counts: dict[str, int]       # what is printed of a place -> how often
+    allowed: int
+    used: set[str]               # the `exclude:` entries that covered something
+    unread: list[str]
+    read: int                    # how many files or paths, 0 for nothing at all
+    said: str                    # the line about it
+    where: str                   # "tracked file(s) and path(s)"
+    undecided: bool
+    left_out: int                # by `exclude:`
+
+
+def _in_checkout(declared: Sequence[Needle], excluded: Mapping[str, str], root: Path,
+                 patterns: Sequence[re.Pattern[str]]) -> Subject | None:
+    """What git tracks, or None after saying why it could not be listed."""
     plain = [needle.word for needle in declared if needle.allow is None]
-    limit = _ceiling(ceiling)
-    excluded = _excluded(exclude)
-    root = context.current().root
     tracked = _tracked(root, patterns)
     if tracked is None:
-        return 1
+        return None
 
     found: dict[str, int] = {}
     unreadable: list[str] = []
@@ -347,36 +376,136 @@ def check(needles: Sequence[object] | None = None, ceiling: int = 0, exclude: Se
             allowed += covered
     found = {path: hits for path, hits in found.items() if hits}
 
-    total = sum(found.values())
-    log.info(f"{COORDINATE}: {scanned} tracked paths scanned for {len(patterns)} needle(s), case-insensitive; "
-             f"{len(tracked) - scanned} excluded by {len(excluded)} `exclude:` entr{'y' if len(excluded) == 1 else 'ies'}"
-             + (f"; {submodules} submodule(s) scanned by path name only" if submodules else "")
-             + (f"; {allowed} occurrence(s) allowed by an `allow` pattern" if len(plain) < len(declared) and not undecided else ""))
+    said = (f"{scanned} tracked paths scanned for {len(patterns)} needle(s), case-insensitive; "
+            f"{len(tracked) - scanned} excluded by {len(excluded)} `exclude:` entr{'y' if len(excluded) == 1 else 'ies'}"
+            + (f"; {submodules} submodule(s) scanned by path name only" if submodules else ""))
+    return Subject(found, allowed, used, unreadable, scanned, said, "tracked file(s) and path(s)", undecided, len(tracked) - scanned)
+
+
+def _artifact(document: Mapping[str, object], name: str, root: Path) -> tuple[str, Path | None]:
+    """(kind, path) of the entry `name`; an image has no path."""
+    source = str(context.current().manifest_path)
+    section = document.get("artifacts")
+    if not isinstance(section, Mapping) or name not in section:
+        raise ValueError(f"{source}: {COORDINATE} is to read the artifact '{name}', and `artifacts:` declares none of that name")
+    entry = artifactsection.entry(section, name, artifactschema.ArtifactEntry, source, COORDINATE, param="artifact")
+    kind = type(entry).KIND
+    if artifactsection.is_a(kind, "image"):
+        return kind, None
+    path = getattr(entry, "path", None)
+    if not path:
+        raise context.TaskRefused(f"{COORDINATE}: the artifact '{name}' is a `{kind}` without a `path:`, so there is nothing on this "
+                                  f"machine to read. The check reads an image, and any artifact with a `path:`")
+    return kind, root / str(path)
+
+
+def _references(name: str) -> list[str]:
+    """What the image `name` is called on this machine, once for each platform it is built for, as `test:image` finds it."""
+    cfg, root = image._declared_for(name, "test:image")
+    ref = image.reference(cfg, image.resolve_tag(cfg, "", image.build_arguments(cfg, root, "").get(image.VERSION_ARG, "")))
+    return [image.platform_reference(ref, each) for each in cfg.platforms] or [ref]
+
+
+def _in_artifact(name: str, declared: Sequence[Needle], excluded: Mapping[str, str], root: Path,
+                 patterns: Sequence[re.Pattern[str]]) -> Subject | None:
+    """What the artifact `name` holds, or None after saying why it could not be read at all."""
+    kind, path = _artifact(context.current().manifest_data(), name, root)
+    references = [] if path else _references(name)
+    used: set[str] = set()
+    left_out = 0
+
+    def skips(inside: str) -> bool:
+        nonlocal left_out
+        covering = _covering(inside, excluded)
+        used.update(covering)
+        left_out += bool(covering)
+        return bool(covering)
+    scanner = artifactscan.Scanner([needle.spelt for needle in declared], skips)
+    scan = scanner.scan
+    if path is not None:
+        if not path.exists():
+            log.error(f"{COORDINATE}: there is no {kind} '{name}' at {_shown(str(path), patterns)}, so nothing was read; build it first")
+            return None
+        scanner.file(path, "")
+    else:
+        docker.ensure_docker()
+        absent = [each for each in references if not image.present_locally(each)]
+        if absent:
+            log.error(f"{COORDINATE}: {_shown(', '.join(absent), patterns)} is not on this machine, so nothing was read; build the image first")
+            return None
+        for each in references:
+            try:
+                with artifactscan.saved(each) as stream:
+                    scanner.image(stream)
+            except artifactscan.SaveFailed as failed:
+                log.error(f"{COORDINATE}: {_shown(f'{each} could not be read, so there is no count: {failed}', patterns)}")
+                return None
+
+    counts: dict[str, int] = {}
+    undecided, allowed = False, 0
+    for number, needle in enumerate(declared):
+        hits = [hit for hit in scan.hits if hit.needle == number]
+        if needle.allow is not None and hits:
+            pairs = _decided(number + 1, needle, [hit.text for hit in hits], patterns, [(hit.at, hit.length) for hit in hits])
+            if pairs is None:
+                undecided = True
+                continue
+            allowed += sum(1 for _ in artifactscan.counted(hit for hit, (_, covered) in zip(hits, pairs) if covered))
+            hits = [hit for hit, (counting, _) in zip(hits, pairs) if counting]
+        for hit in artifactscan.counted(hits):
+            place = f"layer {hit.layer}  {hit.path}" if hit.layer else hit.path
+            counts[place] = counts.get(place, 0) + 1
+    said = (f"{kind} '{name}': {scan.files} file(s)" + (f" in {len(scan.layers)} layer(s)" if references else "")
+            + f" read, {scan.opened} archive(s) opened")
+    return Subject(counts, allowed, used, [f"{_shown(where, patterns)} ({why})" for where, why in scan.unread],
+                   scan.files + len(scan.unread), said, f"place(s) of the {kind} '{name}'", undecided, left_out)
+
+
+def check(needles: Sequence[object] | None = None, ceiling: int = 0, exclude: Sequence[object] | None = None, artifact: str = "") -> int:
+    """Fail unless the tracked files and paths name the forbidden words exactly `ceiling` times; with `artifact`, what that
+    entry of `artifacts:` holds.
+
+    The two lists default to None, not `()`: an unpinned parameter becomes a command-line option typed from its
+    default, and a `()` default reached the body as the string '()' (measured on this repository)."""
+    declared = _needles(needles)
+    patterns = [needle.word for needle in declared]
+    plain = [needle.word for needle in declared if needle.allow is None]
+    limit = _ceiling(ceiling)
+    excluded = _excluded(exclude)
+    root = context.current().root
+    read = _in_artifact(artifact, declared, excluded, root, patterns) if artifact else _in_checkout(declared, excluded, root, patterns)
+    if read is None:
+        return 1
+
+    found, total = read.counts, sum(read.counts.values())
+    log.info(f"{COORDINATE}: {_shown(read.said, patterns)}"
+             + (f"; {read.allowed} occurrence(s) allowed by an `allow` pattern" if len(plain) < len(declared) and not read.undecided else ""))
     # A run with an undecided needle has no count, so it lists none: these would leave that needle out.
-    for path, hits in [] if undecided else sorted(found.items(), key=lambda item: (-item[1], item[0]))[:TOP]:
+    for path, hits in [] if read.undecided else sorted(found.items(), key=lambda item: (-item[1], item[0]))[:TOP]:
         log.info(f"  {hits:>7}  {_shown(path, patterns)}")
-    if len(found) > TOP and not undecided:
+    if len(found) > TOP and not read.undecided:
         log.info(f"  ... and {len(found) - TOP} more file(s) with {sum(sorted(found.values())[:-TOP])} occurrence(s)")
 
-    red = undecided
-    if unreadable:
+    red = read.undecided
+    if read.unread:
         red = True
-        log.error(f"{COORDINATE}: {len(unreadable)} tracked file(s) could not be read, so there is no count: "
-                  + "; ".join(unreadable[:TOP]) + (f"; and {len(unreadable) - TOP} more" if len(unreadable) > TOP else ""))
-    unused = sorted(set(excluded) - used)
+        log.error(f"{COORDINATE}: {len(read.unread)} {'file(s) of the artifact' if artifact else 'tracked file(s)'} could not be read, so there is no count: "
+                  + "; ".join(read.unread[:TOP]) + (f"; and {len(read.unread) - TOP} more" if len(read.unread) > TOP else "")
+                  + ("" if not artifact else ". Check what is in them before they are packed, and name them under `exclude:` with that reason"))
+    unused = sorted(set(excluded) - read.used)
     if unused:
         red = True
         log.error(f"{COORDINATE}: `exclude:` names {', '.join(_shown(e, patterns) for e in unused)}, which no "
-                  f"tracked path is under; an exemption for nothing still reads as a decision - remove the entry")
-    if not scanned:
+                  f"{'path in the artifact' if artifact else 'tracked path'} is under; an exemption for nothing still reads as a decision - remove the entry")
+    if not read.read:
         red = True
-        log.error(f"{COORDINATE}: the `exclude:` entries cover all {len(tracked)} tracked paths, so nothing was "
-                  f"scanned and 0 would not be a count; narrow the exclusions")
+        log.error(f"{COORDINATE}: " + (f"the `exclude:` entries cover all {read.left_out} {'paths in it' if artifact else 'tracked paths'}" if excluded else "there is no file in it") + ", so nothing was "
+                  f"scanned and 0 would not be a count" + ("; narrow the exclusions" if excluded else ""))
     if red:
         return 1
     if total > limit:
-        log.error(f"{COORDINATE}: {total} occurrence(s) of the forbidden words in {len(found)} tracked file(s) and "
-                  f"path(s), above the ceiling of {limit}; the files with the most are listed above")
+        log.error(f"{COORDINATE}: {total} occurrence(s) of the forbidden words in {len(found)} {_shown(read.where, patterns)}, "
+                  f"above the ceiling of {limit}; the files with the most are listed above")
         return 1
     if total < limit:
         log.error(f"{COORDINATE}: {total} occurrence(s), below the ceiling of {limit}: lower the ceiling to {total}, "

@@ -188,6 +188,7 @@ MODULES: dict[str, tuple[str, ...]] = {
     "tasks.asset": ("assets",),
     "tasks.githubrelease": ("artifacts",),
     "tasks.homebrewformula": ("artifacts",),
+    "tasks.denylist": ("artifacts",),
     "tasks.imagefile": ("artifacts",),
     "tasks.homebrewtap": ("artifacts",),
     "tasks.homebrewbinary": ("artifacts",),   # si#1268: its `binary`, `release-assets`, formula and result entries

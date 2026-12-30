@@ -838,6 +838,9 @@ tasks_code typeOf ComponentCode {
   module m_tasks_artifact typeOf Module {
     path = "tasks.artifact"
   }
+  module m_tasks_artifactscan typeOf Module {
+    path = "tasks.artifactscan"
+  }
   module m_tasks_asset typeOf Module {
     path = "tasks.asset"
   }

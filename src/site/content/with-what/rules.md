@@ -71,9 +71,12 @@ an argument.
 
 | kind | today | what it costs a product |
 | --- | --- | --- |
-| diagnosis | 760 | nothing - the declaration had no working meaning |
+| diagnosis | 762 | nothing - the declaration had no working meaning |
 | expression rule | 111 | something it could otherwise have said |
-| **all load-time refusals** | **871** | |
+| **all load-time refusals** | **873** | |
+
+si#1296 added two diagnoses: `test:denylist` over an artifact that `artifacts:` does not declare, and over one that has nothing on this
+machine to read.
 
 si#450 added two diagnoses and one expression rule around `level:` and `type:`, what a test looks at and for what. The
 expression rule: **every test says both**, since a report leaves out what it cannot place. The same refusal names a word that

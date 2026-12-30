@@ -164,6 +164,12 @@ Port typeOf firn.core.Class extends simplon.pipeline.Keyed {
     range = firn.core.BooleanLiteral
     subjectCardinality = 0..1
   }
+  // si#1296: an INPUT port that changes what a test looks at, and so its level: `test:denylist` reads the sources, or the
+  // finished artifact bound here. A task that says a `level` itself keeps it.
+  property level typeOf firn.core.Attribute {
+    range = firn.core.StringLiteral
+    subjectCardinality = 0..1
+  }
 }
 
 // A command's `key` is its coordinate, and a command without one is firn's E004 (si#400 part 4, decision 4): two

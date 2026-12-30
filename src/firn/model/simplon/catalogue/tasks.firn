@@ -495,12 +495,15 @@ test_kernel_pins typeOf simplon.pipeline.Command {
 // A needle may carry an `allow` pattern (Marco, 2026-12-22): identifiers that hold the word stay, the word in
 // prose does not. The pattern is case-sensitive although the needle is not.
 //
+// si#1296: with an artifact on its port it reads that one instead, an image or a file or directory, with every archive in
+// it opened: one reader for every kind, since it goes by the content. One task per artifact, as with `test:image`.
+//
 // DECLARED, NOT PLACED: without a needle there is nothing to look for, so a product opts in.
 test_denylist typeOf simplon.pipeline.Command {
   key = "test:denylist"
   body = "simplon.tasks.denylist:check"
-  help = "Check that no tracked file or path names a forbidden word"
-  details = "Scans the path names and contents git ls-files lists, case-insensitive. Red above the ceiling, red below it, red on a file it could not read."
+  help = "Check that no tracked or shipped file has a forbidden word"
+  details = "Scans the path names and contents git ls-files lists, or with consumes: { artifact: ... } every layer, file and archive of that artifact, case-insensitive. Red above the ceiling, red below it, red on a file it could not read."
   unattended = true
   level = "unit"
   type = "security"
@@ -516,7 +519,16 @@ test_denylist typeOf simplon.pipeline.Command {
   }
   params p_exclude typeOf simplon.pipeline.CommandParam {
     key = "exclude"
-    help = "paths left out, a list of { path, reason }; a path is a file or a directory, and one under which nothing is tracked is red"
+    help = "paths left out, a list of { path, reason }; a path is a file or a directory, and one under which nothing is found is red"
+  }
+  params p_artifact typeOf simplon.pipeline.CommandParam {
+    key = "artifact"
+    help = "the artifact to read instead of the tracked files (normally bound with `consumes:`)"
+  }
+  input artifact typeOf simplon.pipeline.Port {
+    accepts = simplon.vocabulary.Artifact
+    param = "artifact"
+    level = "component"
   }
 }
 

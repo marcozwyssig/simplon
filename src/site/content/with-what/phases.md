@@ -237,7 +237,8 @@ occurrences still tolerated while a cleanup runs in phases (`ceiling`, default 0
 each with its reason, are the command's `with:` values; a word can be given in pieces, so the manifest that
 names it does not trip the check, and can carry an `allow` pattern for the identifiers that may keep it. Its verdict is an equality: above the ceiling is red and names the files
 with the most, below it is red and says what to lower it to, and a tracked file it could not read is red,
-never a count of 0. The form is in [The manifest](../../how/manifest/#pinning-values-with-with).
+never a count of 0. With `consumes: { artifact: <name> }` it reads that image, file or directory instead, with every layer and
+every archive in it (si#1296). The form is in [The manifest](../../how/manifest/#pinning-values-with-with).
 
 `test:plantuml` (si#1328) renders every PlantUML diagram and names each one that does not render, with its
 file, its line and PlantUML's message. A diagram with a syntax error otherwise turns into an error picture in
