@@ -359,30 +359,6 @@ def level_of(name: str) -> str:
     return head if head in LEVELS else ""
 
 
-def warn_off_the_norm(name: str, where: str) -> str:
-    """Say so when a gate's name is not a normed level, and hand back what was said.
-
-    A WARNING AND NOT A REFUSAL, decided before it was built. Two manifests this family can reach declare
-    a gate this set does not carry - `delivery` and `artefact` - and a norm that breaks an existing
-    manifest on upgrade is not shippable. The product is told; the run goes on.
-
-    The message names the SET rather than a guess at what was meant. A "did you mean" over four words is
-    a spelling correction pretending to be a taxonomy, and the two real cases are not misspellings of
-    anything: `artefact` tests a built OVA and `delivery` tests a pipeline, and only those products can
-    say which level that is.
-
-    It returns the text so the page quoting it can be pinned against the code that raises it rather than
-    against somebody's memory of it (si#136's rule, and the half si#196 had to repair by hand on that
-    very page).
-    """
-    said = (f"{where}: gate '{name}' is not one of the test levels ({', '.join(LEVELS)}). A level says "
-            f"what a failure MEANS; a suite of one is that level, a '-' and a name of your own "
-            f"('acceptance-ui'). Nothing is refused here - rename it, or say on the ticket why this "
-            f"product needs a level the platform does not carry")
-    log.warn(said)
-    return said
-
-
 def _gate(body: object, where: str) -> Gate:
     """One validated gate entry. Every rule names the offending key, and the exactly-one-kind lock is
     checked here so a half-declared level fails at load time rather than as a confusing empty pytest run.
@@ -396,8 +372,6 @@ def _gate(body: object, where: str) -> Gate:
     if not isinstance(body, Mapping):
         raise ValueError(f"{where}: each gate must be a mapping")
     name = _str(body, "name", where, required=True)
-    if not level_of(name):
-        warn_off_the_norm(name, where)
     where = f"{where} ('{name}')"
     suite, impl = _str(body, "suite", where), _str(body, "impl", where)
     command = _str(body, "command", where)

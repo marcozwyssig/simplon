@@ -7,9 +7,7 @@ a level goes - which the page itself did, teaching `ui` as a level for months be
 to check it against.
 
 WHAT IS ASSERTED, and the split matters. The SET is asserted against the code, not against a memory of
-it. The WARNING is asserted by generating it and looking for it on the page, which is si#136's rule - the
-half si#196 had to repair by hand on this very page - so a reworded message cannot leave a stale quote
-behind.
+it.
 
 WHAT IS NOT ASSERTED: that a product's suites live where the taxonomy says they do. That is measured and
 reported on si#283 rather than checked, because this kernel's own `unit` gate runs pytest under `tests/`
@@ -55,7 +53,7 @@ def test_there_are_four_levels_and_the_page_names_the_same_four():
 ])
 def test_a_suite_of_a_level_is_that_level(name, level):
     """THE RULE WITHOUT WHICH THE NORM BREAKS EVERY REAL CONSUMER. netctl runs two acceptance suites and
-    two unit runners; a set without the suffix rule would warn on all four."""
+    two unit runners; a set without the suffix rule would know none of the four."""
     assert testrun.level_of(name) == level
 
 
@@ -66,54 +64,16 @@ def test_a_name_that_is_not_a_level_claims_none(name):
     assert testrun.level_of(name) == ""
 
 
-# --- the warning ----------------------------------------------------------------------------------------
+# --- a name off the set -------------------------------------------------------------------------------
 
 
-def test_a_gate_off_the_norm_is_warned_about_and_not_refused(capsys):
-    """A NORM THAT BREAKS AN EXISTING MANIFEST ON UPGRADE IS NOT SHIPPABLE, and two manifests this family
-    can reach declare a gate this set does not carry. So the product is told and the run goes on - the
-    gate parses, and what comes back is a Gate."""
-    gate = testrun._gate({"name": "delivery", "suite": "deploy/tests", "junit": "delivery.xml"},
-                         "suites.gates[1]")
+@pytest.mark.parametrize("name", ["delivery", "acceptance-ui"])
+def test_a_gate_is_read_in_silence_whatever_its_name_says(name, capsys):
+    """si#1427: `suites:` is read many times in one command, and the warning that stood here was 55 of 93 lines of one."""
+    gate = testrun._gate({"name": name, "suite": "deploy/tests", "junit": "x.xml"}, "suites.gates[1]")
+    said = capsys.readouterr()
 
-    assert gate.name == "delivery"
-    assert "not one of the test levels" in capsys.readouterr().out
-
-
-def test_the_warning_names_the_set_and_does_not_guess_at_what_was_meant():
-    """A "did you mean" over four words is a spelling correction pretending to be a taxonomy. The two
-    real cases are not misspellings of anything: `artefact` tests a built OVA, `delivery` tests a
-    pipeline, and only those products can say which level that is."""
-    said = testrun.warn_off_the_norm("artefact", "suites.gates[2]")
-
-    for level in testrun.LEVELS:
-        assert level in said
-    assert "did you mean" not in said.lower()
-    assert "artefact" in said
-
-
-def test_a_normed_gate_is_not_warned_about(capsys):
-    gate = testrun._gate({"name": "acceptance-ui", "suite": "test/acceptance", "junit": "ui.xml"},
-                         "suites.gates[0]")
-
-    assert gate.name == "acceptance-ui"
-    assert "not one of the test levels" not in capsys.readouterr().out
-
-
-def test_the_page_quotes_the_warning_the_kernel_actually_raises():
-    """si#136's rule, and the half si#196 had to repair by hand ON THIS PAGE. The quote is generated and
-    then looked for, so rewording the message turns this red instead of leaving a stale block quote that
-    reads exactly like a real one."""
-    said = testrun.warn_off_the_norm("delivery", "suites.gates[1]")
-    quoted = said.split(": ", 1)[1]
-
-    # The page carries it as a block quote, so the `>` markers come off before the comparison - they are
-    # Markdown's, not the message's.
-    page = " ".join(line.lstrip("> ") for line in _text().splitlines())
-    page = " ".join(page.split())
-
-    assert " ".join(quoted.split()) in page, (
-        f"the page must quote the warning as the kernel raises it; it now says:\n{quoted}")
+    assert gate.name == name and said.out + said.err == ""
 
 
 # --- si#290: what a gate assures, read back against the code ------------------------------------------

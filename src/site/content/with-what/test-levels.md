@@ -102,17 +102,8 @@ else. `mypy.ini` says it now.
 under one. The level says what a failure MEANS, the suffix says which runner produced it, and a norm
 without the suffix rule would break every product that has more than one.
 
-**A gate whose name is not one of the four gets a warning, never a refusal.** A norm that broke an
-existing manifest on upgrade would not be shippable, and two manifests in this family declare a name this
-set does not carry. What the kernel says:
-
-> gate 'delivery' is not one of the test levels (unit, integration, system, acceptance). A level says
-> what a failure MEANS; a suite of one is that level, a '-' and a name of your own ('acceptance-ui').
-> Nothing is refused here - rename it, or say on the ticket why this product needs a level the platform
-> does not carry
-
-It names the set and does **not** guess at what was meant. A "did you mean" over four words is a spelling
-correction pretending to be a taxonomy, and the real cases are not misspellings of anything.
+**A gate may have a name that is no level**, `kernel-pins` or `names` for instance: it says what is tested, and
+nothing is wrong with it.
 
 ### What was measured before the set was written
 
@@ -130,7 +121,7 @@ Over all eight manifests this family can reach, every gate declared today:
 Both of the last two facts are deliberate. A taxonomy that is only the union of what exists is a report,
 and a report cannot tell a product that `ui` is not a level; a set that carries a name nobody uses yet is
 a set rather than a census. `artefact` tests a built OVA and `delivery` tests a pipeline - only those
-products can say which level that is, which is why the warning asks rather than renames.
+products can say which level that is.
 
 **The same measurement dissolved a question this page had left open.** It used to name `component` and
 `boot` among netctl's levels. They are not levels, because they are not gates: netctl's manifest declares
