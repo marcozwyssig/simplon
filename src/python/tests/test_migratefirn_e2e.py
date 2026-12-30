@@ -105,6 +105,20 @@ def test_a_model_in_the_new_words_has_its_coordinates_moved(tmp_path, capsys):
     assert migratefirn.migrate(tmp_path) == 0 and "nothing to migrate" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("name", sorted(modelwords.NAMES))
+def test_a_model_with_one_name_that_moved_among_new_ones_is_migrated(name, tmp_path, capsys):
+    """What a release that moved the others left: the metamodel it was written against has their new names (si#450)."""
+    # arrange
+    new = _export(MOVED).text
+    path = _product(tmp_path, new.replace(f"simplon.catalogue.{modelwords.NAMES[name]}\n", f"simplon.catalogue.{name}\n"))
+    assert path.read_text(encoding="utf-8") != new
+    # act
+    rc = migratefirn.migrate(tmp_path)
+    # assert
+    assert rc == 0, capsys.readouterr().err
+    assert path.read_text(encoding="utf-8") == new
+
+
 def test_a_task_in_a_group_its_new_name_does_not_allow_is_named_by_the_migration_of_a_model(tmp_path, capsys):
     # arrange: the census as a leaf of the tests
     elsewhere = MOVED.replace("support:\n", "  test:\n").replace("  tasks:\n    census", "    tasks:\n      census")

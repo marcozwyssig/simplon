@@ -97,12 +97,20 @@ def old_kernel() -> KernelFiles:
         return KernelFiles({name: packed.read(name) for name in sorted(packed.namelist())}, OUTPUT)
 
 
+def _old_names(model: Mapping[str, bytes]) -> set[str]:
+    """The names that moved which the model still says as a command."""
+    return {found[2] for content in model.values()
+            for found in _MOVED.finditer(code(content.decode("utf-8", errors="replace")))}
+
+
 def kernel_before(model: Mapping[str, bytes]) -> KernelFiles:
     """The kernel's files a model was written against: `old_kernel`, or, for one in the new words whose coordinates alone
-    are old, today's with those commands called as they were. No release had that, so nothing is frozen."""
+    are old, today's with those commands called as they were. Those the model says and no other: a release that moved
+    some of them left a model that says the new names of these."""
     if any(swap(text, coordinates=False) != text for text in (one.decode("utf-8") for one in model.values())):
         return old_kernel()
-    back = {new.encode(): old.encode() for old, new in (NAMES | COORDINATES).items()}
+    said = _old_names(model)
+    back = {new.encode(): old.encode() for table in (NAMES, COORDINATES) for old, new in table.items() if _name(old) in said}
     called = re.compile(rb"(?<![\w:-])(?:" + b"|".join(back) + rb")(?![\w-])")
     today = kernel_files()
     return today._replace(files={path: called.sub(lambda found: back[found[0]], text) if "/catalogue/" in path else text
