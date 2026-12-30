@@ -43,13 +43,14 @@ class Value(NamedTuple):
 
 
 class Question(NamedTuple):
-    """`values` to choose from, or a text when there are none."""
+    """`values` to choose from, or a text when there are none. `default` is the value a dialog suggests; it never answers for a person."""
 
     name: str
     label: str
     values: tuple[Value, ...] = ()
     longest: int | None = None
     without: tuple[str, ...] = ()
+    default: str | None = None
 
 
 class Need(NamedTuple):
@@ -180,7 +181,7 @@ def _combination(value: object, where: str) -> Combination:
 
 
 def _question(value: object, where: str) -> Question:
-    body = _object(value, where, ("name", "label"), ("text", "values"))
+    body = _object(value, where, ("name", "label"), ("text", "values", "default"))
     name, label = _matching(body["name"], f"{where}.name", _NAME), _text(body["label"], f"{where}.label")
     if ("text" in body) == ("values" in body):
         _broken(where, "it has to have one of `text` and `values`")
@@ -194,7 +195,12 @@ def _question(value: object, where: str) -> Question:
         if not values:
             _broken(f"{where}.values", "there is none")
         _distinct((each.name for each in values), f"{where}.values")
-        return Question(name, label, tuple(values))
+        default = next((each.name for each in values if each.name == body.get("default")), None)
+        if "default" in body and default is None:
+            _broken(f"{where}.default", f"{body['default']!r} is none of {', '.join(each.name for each in values)}")
+        return Question(name, label, tuple(values), default=default)
+    if "default" in body:
+        _broken(f"{where}.default", "it goes with `values`")
     rule = _object(body["text"], f"{where}.text", (), ("longest", "without"))
     longest = rule.get("longest")
     if "longest" in rule and (type(longest) is not int or longest < 1):
@@ -333,7 +339,8 @@ def shown(choices: Choices) -> str:
         lines.append(f"combination={each.name}: {each.label}")
         for question in each.questions:
             lines.append(f"  {question.name}: {question.label}" + ("" if question.values else f", a text{_rule(question)}"))
-            lines += [f"    {question.name}={value.name}: {value.label}" for value in question.values]
+            lines += [f"    {question.name}={value.name}: {value.label}{' (the default)' if value.name == question.default else ''}"
+                      for value in question.values]
         lines.append("  owner: the GitHub account of the repository, a text")
         if each.replaceable:
             lines.append(f"  --replace takes {', '.join(each.replaceable)}")

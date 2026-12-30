@@ -40,6 +40,7 @@ def test_the_choices_are_read_whole():
     title, login = web.questions
     assert (title.longest, title.without, title.values) == (60, ("{", "}"), ())
     assert [each.write for each in login.values] == ["starter.Entra", "starter.GitLab"]
+    assert (title.default, login.default) == (None, "gitlab")
     assert web.needs[0].env == "LIBRARY_TOKEN" and web.needs[0].artifacts == ("library",)
 
 
@@ -50,7 +51,9 @@ def test_the_choices_are_read_whole():
     (lambda d: d.pop("seam"), "at seam: it is None"),
     (lambda d: d.update(colour="red"), "at the file: this simplon does not know 'colour' in the form 1"),
     (lambda d: d["combinations"][0].update(hint="x"), r"at combinations\[0\]: this simplon does not know 'hint'"),
-    (lambda d: d["combinations"][0]["questions"][0].update(default="x"), r"questions\[0\]: this simplon does not know 'default'"),
+    (lambda d: d["combinations"][0]["questions"][0].update(default="x"), r"questions\[0\].default: it goes with `values`"),
+    (lambda d: d["combinations"][0]["questions"][1].update(default="okta"), r"questions\[1\].default: 'okta' is none of entra, gitlab"),
+    (lambda d: d["combinations"][0]["questions"][1].update(default=None), r"questions\[1\].default: None is none of entra, gitlab"),
     (lambda d: d["combinations"][0]["questions"][0]["text"].update(shortest=1), r"questions\[0\].text: this simplon does not know"),
     (lambda d: d["combinations"][0]["questions"][1]["values"][0].update(x=1), r"values\[0\]: this simplon does not know 'x'"),
     (lambda d: d["combinations"][0]["needs"][0].update(host="x"), r"needs\[0\]: this simplon does not know 'host'"),
@@ -186,6 +189,6 @@ def test_the_questions_are_shown_as_a_person_types_the_answers():
         "  title: Title people read, a text of at most 60 characters and without '{' '}'",
         "  login: How people sign in",
         "    login=entra: Office 365 (Entra)",
-        "    login=gitlab: GitLab groups",
+        "    login=gitlab: GitLab groups (the default)",
         "  owner: the GitHub account of the repository, a text",
         "  --replace takes libraryVersion, librarySha256"]
