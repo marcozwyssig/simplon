@@ -15,7 +15,7 @@ In the git repository of the product, which may be empty:
 {{< install >}}
 
 The line sets up the repository as `simplon init` does and ends with the command to type next. It needs git, and Python
-3.11 or newer or docker. It asks nothing, needs no administrator and changes nothing outside the repository, except that on a machine without Python simplon's image stays in docker. What is missing on
+3.11 or newer or docker. Without `--ask` it asks nothing, and it needs no administrator and changes nothing outside the repository, except that on a machine without Python simplon's image stays in docker. What is missing on
 the machine it names, with the way to get it, and installs none of it. A repository that is a simplon product already is left as it is.
 
 **A name, or another option of `simplon init`**, goes at the end:
@@ -27,6 +27,19 @@ curl -fsSL https://marcozwyssig.github.io/simplon/install.sh | sh -s -- myctl --
 ```text
 & ([scriptblock]::Create((irm https://marcozwyssig.github.io/simplon/install.ps1))) myctl --dir .
 ```
+
+**To be asked**, put `--ask` there. The questions then come from the terminal, though the script comes through the pipe:
+
+```sh
+curl -fsSL https://marcozwyssig.github.io/simplon/install.sh | sh -s -- --ask
+```
+
+```text
+& ([scriptblock]::Create((irm https://marcozwyssig.github.io/simplon/install.ps1))) --ask
+```
+
+What there is to ask is in [An application instead of an empty product](#an-application-instead-of-an-empty-product). Without a terminal, in CI for
+example, `--ask` is refused and nothing is written.
 
 ### Read the script first
 
@@ -57,7 +70,7 @@ A script that arrived only in part does nothing.
 **The launcher of the new product** installs simplon by version at first. `./myctl.sh support launchers` writes the
 [lock](../what-init-wrote/#the-python-packages-by-checksum), and from then on it, too, goes by checksum. Commit it with the rest.
 
-**Tested** with Python on Linux, macOS and Windows, there with PowerShell 5.1 and 7, and with docker on Linux.
+**Tested** with Python on Linux, macOS and Windows, there with PowerShell 5.1 and 7, and with docker on Linux. Answering questions with `--ask` is tested on Linux, in sh and in PowerShell 7.
 
 **Behind a proxy** it goes the way pip and docker go: `HTTPS_PROXY`, `PIP_INDEX_URL`, and docker's own settings.
 `DELIVERY_ROUTE=container` or `DELIVERY_ROUTE=venv` in front chooses between docker and Python, as it does for the launcher.
@@ -92,6 +105,8 @@ directory when there is no remote yet.
 `--dir` overrides both.
 {{< /callout >}}
 
+With `--start`, or where `init` asks, the folder must be the root of a git repository or lie outside of one: a folder further down in a repository is refused.
+
 ## 3. What landed
 
     myctl.sh                                               the entry point (bash)
@@ -116,6 +131,28 @@ product from it; a body of your own is a module you add when you need one ([Grow
 it](../what-init-wrote/#growing-it)). The orchestrator block is a parameter rather than a decree - a product that owns its repository root writes
 `simplon init myctl --dir . --orch-dir orchestrator` instead, and [What `init`
 wrote](../what-init-wrote/#the-orchestrator-block-is-a-parameter) says what moves with it.
+
+### An application instead of an empty product
+
+`simplon init <name> --start <image>` makes a whole application: an image holds the questions and makes the files, and simplon adds the launchers, runs the
+commands that finish the product, and stages the result in git without a commit. It needs git, docker, and Python 3.11 or newer.
+
+**simplon names no such image yet**, so a plain `simplon init` makes the empty product and asks nothing. With an image of your own:
+
+    simplon init myctl --start registry.example/starter:1
+
+At a terminal it asks what no option answers, shows the answers and asks before it makes anything. Enter takes what stands in brackets, and Ctrl-C leaves the
+folder as it was. Elsewhere the options answer, and a missing answer is named:
+
+    simplon init --start registry.example/starter:1 --questions
+    simplon init myctl --start registry.example/starter:1 --answer title="My product"
+
+The last lines of a run hold the command that makes the same product again. A folder with a file of the same name, or with a product already, is refused before the
+image is loaded.
+
+**What simplon holds itself to.** The questions and the files come from the image. It runs without network, without access to your files and without privileges. Before
+anything reaches your folder, simplon checks what came out. Your folder is changed once, at the end, or not at all. Finishing the product runs commands the new
+product declares, on your machine, as its launcher will do later. So use `--start` with an image of somebody you trust.
 
 ## 4. Run it
 

@@ -23,6 +23,24 @@ repository](https://github.com/marcozwyssig/simplon/issues). The 0.4.0 section
 predates that rule: it describes its release in prose and names no numbers, and
 it is the one section held only to existing.
 
+## 0.102.0
+
+This is M5.4. A product that exists has to do nothing but set the pin.
+
+**`simplon init` can make an application** (si#1461). `simplon init <name> --start <image>` takes the questions and the files from an image, adds the launchers, runs the
+commands that finish the product, and stages the result in git without a commit. At a terminal it asks; elsewhere `--answer`, `--answers`, `--replace` and `--package`
+answer, and `--questions` prints what there is to ask. Your folder is changed once, at the end, or not at all. simplon names no image of its own yet: a plain
+`simplon init` makes the empty product as before and asks nothing. The image runs without network and without access to your files, but the commands of the new product
+run on your machine: take an image of somebody you trust ([how](../../how/getting-started/#an-application-instead-of-an-empty-product)).
+
+**The one-line installer takes `--ask` and `--start`** (si#1461). With `--ask` it reads the answers from the terminal, though the script comes through the pipe. Without it
+the line asks nothing, as before. Both need Python 3.11 or newer on the machine. Answering at a terminal is tested on Linux.
+
+**`CLAUDE.md` gets the rules for milestones, tickets and releases** (si#1463). They stand in the central part, so the next `support claude md` of a product with the `claude`
+toolchain shows a difference there. Commit it; a product's own rules in its own region still win.
+
+**simplon's own runner is asked for by the project's name** (si#1468). A product has nothing to do.
+
 ## 0.101.0
 
 This is M5.3.

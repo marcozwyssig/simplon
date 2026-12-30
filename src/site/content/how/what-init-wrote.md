@@ -35,6 +35,8 @@ failing further down.
 `--dir` overrides both.
 {{< /callout >}}
 
+With `--start`, or where `init` asks, the folder must be the root of a git repository or lie outside of one: a folder further down in a repository is refused.
+
 ## Why the first command comes from outside
 
 A fresh product has a chicken-and-egg problem: it has no virtual environment, so it has no Simplon to
