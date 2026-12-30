@@ -14,11 +14,11 @@ from simplon.manifest.context import ProductContext
 from simplon.tasks import firngen, firnprojects
 
 CTX = types.SimpleNamespace(command_path="p test projects")
-FIRN, BUILDER = "ghcr.io/marcozwyssig/firn:v0.30.0", "ghcr.io/marcozwyssig/firn-builder:v0.28.1"
+FIRN, BUILDER = "ghcr.io/marcozwyssig/firn:v0.32.0", "ghcr.io/marcozwyssig/firn-builder:v0.28.1"
 BOTH = pytest.mark.parametrize("task", [firnprojects.build, firnprojects.check])
 
 
-#: firn's last line of `gen` (measured on v0.28.1 and v0.30.0); the other steps' logs are read for warnings only.
+#: firn's last line of `gen` (measured on v0.28.1, v0.30.0 and v0.32.0); the other steps' logs are read for warnings only.
 CLEAN = ("1 output file: 1 written, 0 unchanged, 0 up to date; 0 deleted, 0 kept; 0 not overwritten, 0 not written, "
          "0 not deleted; 1 template run\n")
 

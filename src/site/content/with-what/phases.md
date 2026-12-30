@@ -340,12 +340,12 @@ command runs firn's steps in each:
 ci:
   build:
     tasks:
-      projects: { command: "build:model-projects", with: { image: "ghcr.io/marcozwyssig/firn:v0.30.0", steps: [gen] } }
+      projects: { command: "build:model-projects", with: { image: "ghcr.io/marcozwyssig/firn:v0.32.0", steps: [gen] } }
   test:
     tasks:
       projects:
         command: "test:model-projects"
-        with: { image: "ghcr.io/marcozwyssig/firn:v0.30.0", steps: [validate, verify, fmt] }
+        with: { image: "ghcr.io/marcozwyssig/firn:v0.32.0", steps: [validate, verify, fmt] }
 ```
 
 - It is `firn projects run`: dependencies first, independent projects at once (`jobs`), and one verdict per project with

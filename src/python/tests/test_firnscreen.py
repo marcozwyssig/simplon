@@ -1,6 +1,6 @@
 """si#1418: what firn says about a library outside the product's root is counted, and its text is in no log.
 
-The reports are firn's own shapes (measured on v0.30.0: a diagnostic's block, the places it is also about, the count at
+The reports are firn's own shapes (measured on v0.30.0 and v0.32.0: a diagnostic's block, the places it is also about, the count at
 the end, the JSON of `validate`, `gen` and `decorate`), with an invented library. SECRET stands wherever firn quotes one.
 """
 import json

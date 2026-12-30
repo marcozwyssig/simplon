@@ -218,7 +218,7 @@ simplon typeOf Product {
 Writes the catalogue (kinds, groups, commands), the artifact schema, one class per catalogue command and the kinds page. Model first: change the .firn model or template, run this, then write the code and manifest that read the new generated names - every command, this one too, loads the manifest first."""
       command = build_model
       with image typeOf Value {
-        text = "ghcr.io/marcozwyssig/firn:v0.30.0"
+        text = "ghcr.io/marcozwyssig/firn:v0.32.0"
       }
       with network typeOf Value {
         text = "none"
@@ -276,7 +276,7 @@ Run it when `test architecture` misses a filter or a pipe, then `build architect
         artifact = simplon.m2-library
       }
       with image typeOf Value {
-        text = "ghcr.io/marcozwyssig/firn:v0.30.0"
+        text = "ghcr.io/marcozwyssig/firn:v0.32.0"
       }
     }
     run maven-pack typeOf Task {
@@ -383,7 +383,7 @@ Run it when `test architecture` misses a filter or a pipe, then `build architect
     run model-output typeOf Task {
       command = test_model_verify
       with image typeOf Value {
-        text = "ghcr.io/marcozwyssig/firn:v0.30.0"
+        text = "ghcr.io/marcozwyssig/firn:v0.32.0"
       }
       with network typeOf Value {
         text = "none"
@@ -581,7 +581,7 @@ The pytest suite, the type gate, the firn outputs against their models, the stal
     run model typeOf Task {
       command = test_model
       with image typeOf Value {
-        text = "ghcr.io/marcozwyssig/firn:v0.30.0"
+        text = "ghcr.io/marcozwyssig/firn:v0.32.0"
       }
       with network typeOf Value {
         text = "none"
@@ -593,7 +593,7 @@ The pytest suite, the type gate, the firn outputs against their models, the stal
     run manifest-model typeOf Task {
       command = test_manifest_model
       with image typeOf Value {
-        text = "ghcr.io/marcozwyssig/firn:v0.30.0"
+        text = "ghcr.io/marcozwyssig/firn:v0.32.0"
       }
     }
   }

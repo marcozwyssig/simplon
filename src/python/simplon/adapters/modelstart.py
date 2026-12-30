@@ -72,7 +72,7 @@ _SCRIPT = (f'mkdir /tmp/w && cd /tmp/w && base64 -d | tar x || exit {_NOT_UNPACK
 _OFFLINE = re.compile(r"no such host|connection refused|network is unreachable|no route to host|i/o timeout|"
                       r"TLS handshake timeout|context deadline exceeded|Client\.Timeout|"
                       r"[Tt]emporary failure in name resolution|server misbehaving")
-#: What `firn gen` says when nothing is wrong, measured with v0.27.1 and v0.30.0: its count of the files it wrote.
+#: What `firn gen` says when nothing is wrong, measured with v0.27.1, v0.30.0 and v0.32.0: its count of the files it wrote.
 _TALLY = re.compile(r"^\d+ output files?: .*$", re.MULTILINE)
 _NO_SUCH_TAG = re.compile(r": not found\s*$|manifest unknown", re.MULTILINE)
 

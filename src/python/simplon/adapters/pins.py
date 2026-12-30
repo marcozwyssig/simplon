@@ -52,7 +52,7 @@ IMAGES: Mapping[str, str] = {
     "busybox": "busybox:1.37.0-musl@sha256:5cec3fc171c87218698e85a52af7087de727372aae264a787b8112901a5b0092",
     "curl": "curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c",
     "fedora": "fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5",
-    "firn": "ghcr.io/marcozwyssig/firn:v0.30.0",
+    "firn": "ghcr.io/marcozwyssig/firn:v0.32.0",
     "mermaid": "minlag/mermaid-cli:11.17.0@sha256:a6fb0574dded4086888b5e38476899c9aff8963196f689f11a0f8fceee588ce1",
     "nexus": "sonatype/nexus3:3.99.2@sha256:a42004464801b1d873efade58fc8b9a974bd2855362b0fd034eed9102a92c94b",
     "portainer": "portainer/portainer-ce:2.45.0",

@@ -193,7 +193,7 @@ VERIFY_CODES: dict[int, str] = {
 
 
 #: The count `firn verify` ends its text report with, on stderr: "1 output file: 0 differ, ...", "336 output files: ..."
-#: (measured on v0.27.1, v0.28.1, v0.29.0 and v0.30.0, which write it alike; a count over a thousand is not grouped).
+#: (measured on v0.27.1, v0.28.1, v0.29.0, v0.30.0 and v0.32.0, which write it alike; a count over a thousand is not grouped).
 _COMPARED = re.compile(r"^(\d+) output files?: ", re.M)
 
 
@@ -221,7 +221,7 @@ def verify(ctx: typer.Context, image: str = "", cwd: str | None = None, network:
         log.error(f"{where}: `expect_output: true` declares that this project generates, and firn's count of the "
                   "output files it compared cannot be read from its report above, so it cannot be told whether "
                   "anything was compared. Pin a firn whose `verify` ends with the line `<n> output files: ...` on "
-                  "stderr (v0.27.1 to v0.30.0 do), or raise the kernel if firn changed that line "
+                  "stderr (v0.27.1 to v0.32.0 do), or raise the kernel if firn changed that line "
                   "(simplon's verdict, rc 1: firn said 0)")
         return 1
     if int(counts[0]) == 0:
@@ -727,7 +727,7 @@ def _started(where: str, image: str, argv: list[str], cwd: str | None, network: 
     return result
 
 
-#: The count `firn gen` ends its text report with (measured on v0.28.1 and v0.30.0, which write it alike).
+#: The count `firn gen` ends its text report with (measured on v0.28.1, v0.30.0 and v0.32.0, which write it alike).
 _GENERATED = re.compile(r"^(\d+) output files?: .*?(\d+) kept; .*?(\d+) templates? run$", re.M)
 
 
