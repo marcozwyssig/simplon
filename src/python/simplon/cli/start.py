@@ -10,7 +10,11 @@ Whatever ends the run before that, a Ctrl-C too, leaves the person's folder as i
 next run names.
 
 THE ORDER OF `command`: what costs nothing and can refuse comes first (the options, the target), then docker and the image, the
-answers, the access to what the product stands on, and only then the run and the slow commands.
+answers, the access to what the product stands on, and only then the run and the slow commands. At a terminal the access comes before
+the first question, so that nobody answers in vain.
+
+AT A TERMINAL IT ASKS for what no option answers (`startdialog`), and only there. When every answer is given it asks nothing, so the
+line it prints for "the same again" runs by itself.
 
 THE COMMANDS RUN IN A CLEAN ENVIRONMENT (`environment`), since a library's gate calls this from a launcher, whose variables would
 answer for the wrong product.
@@ -32,11 +36,11 @@ import yaml
 
 import simplon
 from simplon.adapters import docker, github, githubpackages, modelstart, startimage
-from simplon.cli import bootstrap
+from simplon.cli import bootstrap, startdialog
 from simplon.kernel import secrets
 from simplon.kernel.run import PYTHON_PATHS, run
 from simplon.manifest import catalogue, context, load, startchoices
-from simplon.manifest.startchoices import Need, StartRefused
+from simplon.manifest.startchoices import Combination, Need, StartRefused
 from simplon.tasks import fetchfile, gitops
 from simplon.tasks.hostnative import FOREIGN
 
@@ -59,8 +63,16 @@ _THE_CALLERS = (*PYTHON_PATHS, "VIRTUAL_ENV", "SIMPLON_PLUGIN_STEP", *FOREIGN)
 _SHOWN = 30
 
 
-#: The names `--start` will take for an image simplon itself names by its digest. None is there yet.
-_NAMED = ("cleon-firn",)
+class Application(NamedTuple):
+    """What `--start <name>` and the first question offer: `image` is the one simplon names, by its digest, "" as long as there is none."""
+
+    name: str
+    label: str
+    image: str
+
+
+#: NAMING THE IMAGE HERE IS ALL IT TAKES for a plain `simplon init` at a terminal to offer it.
+APPLICATION = Application("cleon-firn", "an application made with cleon-firn (private: needs access to its image)", "")
 
 
 class Options(NamedTuple):
@@ -77,6 +89,23 @@ class Options(NamedTuple):
 class Made(NamedTuple):
     files: list[str]
     commands: frozenset[str]
+
+
+def chosen(product: str, target: Path, *, asked: bool) -> str | None:
+    """What a `simplon init` without `--start` makes: the name of the application, or None for the empty product. `asked` is `--ask`,
+    which wants an answer when there is nothing to ask. KeyboardInterrupt when the person stops."""
+    if not APPLICATION.image:
+        if asked:
+            print("simplon init: there is nothing to ask, since this simplon names no application yet: it makes the empty product. "
+                  "--start <image> --ask asks what an image asks", file=sys.stderr)
+        return None
+    if not startdialog.at_a_terminal():
+        return None
+    try:
+        refuse_a_product(product, target)
+    except StartRefused:
+        return None                 # the scaffold says what is in its way
+    return APPLICATION.name if startdialog.is_an_application(APPLICATION.label) else None
 
 
 def questions(image: str) -> int:
@@ -96,11 +125,17 @@ def command(product: str, target: Path, options: Options) -> int:
     except (StartRefused, OSError) as refused:
         _ended(str(refused), getattr(refused, "__notes__", []))
         return 2
-    except KeyboardInterrupt as stopped:
-        *left, where = getattr(stopped, "__notes__", []) or ["the start"]
-        _ended(f"stopped at: {where}", left)
-        return 130
+    except KeyboardInterrupt as stop:
+        return stopped(stop)
     return 0
+
+
+def stopped(stop: KeyboardInterrupt) -> int:
+    """The last note names what was going on, those before it what could not be taken back."""
+    *left, where = getattr(stop, "__notes__", []) or ["the start"]
+    print(file=sys.stderr)                      # the line the ^C stands in
+    _ended(f"stopped at: {where}", left)
+    return 130
 
 
 def _ended(why: str, left: list[str]) -> None:
@@ -119,28 +154,67 @@ def _start(product: str, target: Path, options: Options) -> None:
     choices = _asked(options.image)
     if newer := startchoices.held_against(choices, bootstrap.released_pin(simplon.__version__)):
         print(f"simplon: {newer}", file=sys.stderr)
-    answers = startchoices.answered(choices, product=product, image=options.image, given=given, replaced=replaced)
+    variables = None
+    if startdialog.at_a_terminal():
+        given, variables = _dialog(product, target, choices, given, replaced, packages)
+    answers = startchoices.answered(choices, product=product, image=_image(options.image), given=given, replaced=replaced)
     if replaced:
         print(f"simplon: this combination was not tried: {', '.join(f'{name} = {value}' for name, value in replaced.items())}",
               file=sys.stderr)
-    variables = access(answers.combination.needs, packages)
-    made = make(product, target, startimage.product(options.image, answers.firn, product), finish=answers.combination.finish,
+    if variables is None:
+        variables = access(answers.combination.needs, packages)
+    made = make(product, target, startimage.product(_image(options.image), answers.firn, product), finish=answers.combination.finish,
                 packages=packages, variables=variables)
     print(_told(product, target, options, answers.given, variables, made))
 
 
-def _asked(image: str) -> startchoices.Choices:
-    """The choices of `image`, which is loaded when it is not here."""
-    if image in _NAMED:
-        raise StartRefused(f"this simplon does not know which image of {image} to take: give one, --start <registry>/<repository>:<version>")
+def _dialog(product: str, target: Path, choices: startchoices.Choices, given: dict[str, str], replaced: Mapping[str, str],
+            packages: Mapping[str, Path]) -> tuple[dict[str, str], dict[str, str] | None]:
+    """`given` with what a person answers beside it, and the variables of `access` when it was asked."""
+    asked = "combination" not in given and len(choices.combinations) > 1
+    if asked:
+        given = {**given, "combination": startdialog.combination(choices)}
+    combination: Combination | None = startchoices.combination_of(choices, given)
+    if combination is None or startchoices.faults(combination, given, replaced):
+        return given, None          # an option is wrong: `answered` says it, and nobody is asked before
+    ahead = startchoices.missing(combination, given)
+    if not ahead and not asked:
+        return given, None
+    variables = access(combination.needs, packages)
+    words = " ".join(word.capitalize() for word in product.split("-"))
+    given = {**given, **startdialog.answers(ahead, {"": words, "owner": _owner_of(target)})}
+    if not startdialog.is_wanted(combination, given):
+        raise StartRefused("not made, as you say")
+    return given, variables
+
+
+def _owner_of(target: Path) -> str:
+    """The GitHub account the repository around `target` belongs to, "" when it does not say."""
+    around = next(place for place in [target, *target.parents] if place.is_dir())
+    origin = gitops.git(around, "remote", "get-url", "origin", without=FOREIGN)
+    found = github.locate(origin.out) if origin.ok else None
+    return found[0].split("/")[0] if found else ""
+
+
+def _image(start: str) -> str:
+    """What `--start` names, as docker knows it."""
+    return APPLICATION.image if start == APPLICATION.name else start
+
+
+def _asked(start: str) -> startchoices.Choices:
+    """The choices of the image `start` names, which is loaded when it is not here."""
+    image = _image(start)
+    if not image and start:
+        raise StartRefused(f"this simplon does not know which image of {start} to take: give one, --start <registry>/<repository>:<version>")
     if image.startswith("-"):
         raise StartRefused(f"--start: {image} is no image")
     try:
         docker.pinned_image(image, "--start", hint="name one version, <registry>/<repository>:<version>")
     except ValueError as moving:
         raise StartRefused(str(moving)) from None
-    print(f"simplon: {image} is not an image simplon names. What it makes runs commands on this machine: take one of somebody you trust",
-          file=sys.stderr)
+    if start != APPLICATION.name:
+        print(f"simplon: {image} is not an image simplon names. What it makes runs commands on this machine: take one of somebody you trust",
+              file=sys.stderr)
     startimage.get_ready(image)
     return startchoices.read(startimage.choices(image))
 

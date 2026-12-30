@@ -21,6 +21,7 @@ import pytest
 
 import simplon
 import starterimage
+import typed
 from conftest import docker_is_usable
 from simplon.cli import bootstrap
 from simplon.tasks import homebrewformula
@@ -135,6 +136,32 @@ def test_a_product_is_made_committed_and_runs(here):
     assert here.run(["git", "merge-base", "main", "HEAD"], here.target).stdout == here.run(["git", "rev-parse", "main"], here.target).stdout
     ran = mine.run(["./ledger.sh", "build", "note"], here.target)
     assert ran.returncode == 0, ran.stdout + ran.stderr
+
+
+def test_a_person_at_a_terminal_answers_and_gets_the_same_product(here):
+    # arrange
+    here.args = [each for at, each in enumerate(here.args) if "--answer" not in (each, here.args[at - 1])]
+    argv = [sys.executable, "-m", "simplon.cli.bootstrap", "init", "ledger", *here.args]
+
+    # act
+    rc, said = typed.at_a_terminal(argv, here.folder, here.env, [
+        ("Title people read [Ledger]: ", "S\u00fcd"), ("Choose [2]: ", ""), ("GitHub account of the repository: ", "a b"),
+        ("GitHub account of the repository: ", "acme"), ("Make it? [Y/n] ", "")])
+
+    # assert
+    assert rc == 0, said
+    assert "'a b' is no account on GitHub" in said and "title = S\u00fcd, login = gitlab, owner = acme" in said
+    assert (here.target / "src/text/title.txt").read_text(encoding="utf-8") == "S\u00fcd\n" and "Made 'ledger' under" in said
+
+
+def test_a_ctrl_c_at_a_question_leaves_nothing(here):
+    # act
+    rc, said = typed.at_a_terminal([sys.executable, "-m", "simplon.cli.bootstrap", "init", "ledger", *here.args[:2], *here.args[8:]],
+                                   here.folder, here.env, [("Title people read [Ledger]: ", None)])
+
+    # assert
+    assert rc == 130 and "stopped at: the question 'Title people read [Ledger]'" in said, said
+    assert [path.name for path in here.folder.iterdir()] == ["library.whl"]
 
 
 @pytest.mark.parametrize("name, more, says", [

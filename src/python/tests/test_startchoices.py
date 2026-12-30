@@ -104,9 +104,9 @@ def test_every_missing_answer_is_named_at_once_with_its_values():
 
     # assert: a text has its rule, and no default is taken for an answer
     assert str(refused.value).splitlines() == [
-        "owner is missing: the GitHub account of the repository, a text",
         "title is missing: Title people read, a text of at most 60 characters and without '{' '}'",
-        "login is missing: How people sign in, one of entra (Office 365 (Entra)), gitlab (GitLab groups)"]
+        "login is missing: How people sign in, one of entra (Office 365 (Entra)), gitlab (GitLab groups)",
+        "owner is missing: GitHub account of the repository, a text"]
 
 
 def test_the_combination_is_asked_for_only_where_there_are_two():
@@ -190,5 +190,5 @@ def test_the_questions_are_shown_as_a_person_types_the_answers():
         "  login: How people sign in",
         "    login=entra: Office 365 (Entra)",
         "    login=gitlab: GitLab groups (the default)",
-        "  owner: the GitHub account of the repository, a text",
+        "  owner: GitHub account of the repository, a text",
         "  --replace takes libraryVersion, librarySha256"]

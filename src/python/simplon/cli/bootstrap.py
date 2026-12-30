@@ -958,6 +958,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--answer", action="append", default=[], metavar="NAME=VALUE",
                         help="with --start: the answer to one of its questions; repeat it")
     parser.add_argument("--answers", default=None, metavar="FILE", help="with --start: answers from a file, one NAME=VALUE a line")
+    parser.add_argument("--ask", action="store_true",
+                        help=("be sure to be asked: refused where there is no terminal. At a terminal the questions come without it; the "
+                              "one-line installer asks only with it"))
     parser.add_argument("--questions", action="store_true", help="with --start: print its questions and their values, and end")
     parser.add_argument("--replace", action="append", default=[], metavar="NAME=VALUE",
                         help="with --start: another version than the one its maintainers tried, for a trial")
@@ -966,17 +969,24 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.image_pin and (args.launchers_only or args.estate is not None):
         parser.error("--image-pin goes with writing a product, not with --launchers-only or --estate")
+    from simplon.cli import start, startdialog       # `start` takes the scaffold from here
+    empty = [option for option, given in (("--force", args.force), ("--orch-dir", args.orch_dir is not None),
+                                          ("--launchers-only", args.launchers_only), ("--estate", args.estate is not None),
+                                          ("--image-pin", args.image_pin)) if given]
+    if args.ask and empty:
+        parser.error(f"not with --ask, since there is nothing to ask: {', '.join(empty)}")
+    if args.ask and not startdialog.at_a_terminal():
+        print("simplon init: --ask needs a terminal to ask at, and there is none here. Nothing was written. Without one, the answers are "
+              "options: --start <image> --questions lists them", file=sys.stderr)
+        return 2
     if args.start is None:
         if beside := [option for option, given in (("--answer", args.answer), ("--answers", args.answers is not None),
                                                    ("--questions", args.questions), ("--replace", args.replace),
                                                    ("--package", args.package)) if given]:
             parser.error(f"only with --start: {', '.join(beside)}")
     else:
-        if beside := [option for option, given in (("--force", args.force), ("--orch-dir", args.orch_dir is not None),
-                                                   ("--launchers-only", args.launchers_only), ("--estate", args.estate is not None),
-                                                   ("--image-pin", args.image_pin)) if given]:
-            parser.error(f"not with --start, which makes a whole new product: {', '.join(beside)}")
-        from simplon.cli import start       # it takes the scaffold from here
+        if empty:
+            parser.error(f"not with --start, which makes a whole new product: {', '.join(empty)}")
         if args.questions:
             return start.questions(args.start)
     if args.estate is not None:
@@ -1010,6 +1020,12 @@ def main(argv: list[str] | None = None) -> int:
                   f"rather than in a subdirectory (pass --dir to change that)", file=sys.stderr)
         else:
             print(f"simplon init: writing it to {target}, as --dir asks", file=sys.stderr)
+    # An option for the empty product is the answer to the question what it shall be.
+    if args.start is None and not empty:
+        try:
+            args.start = start.chosen(product, target, asked=args.ask)
+        except KeyboardInterrupt as stop:
+            return start.stopped(stop)
     if args.start is not None:
         return start.command(product, target, start.Options(args.start, args.directory, tuple(args.answer), args.answers,
                                                             tuple(args.replace), tuple(args.package)))

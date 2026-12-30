@@ -53,6 +53,10 @@ class Question(NamedTuple):
     default: str | None = None
 
 
+#: What every combination asks, after its own.
+OWNER = Question("owner", "GitHub account of the repository")
+
+
 class Need(NamedTuple):
     env: str
     repository: str
@@ -255,46 +259,39 @@ def answered(choices: Choices, *, product: str, image: str, given: Mapping[str, 
     """The answers as firn reads them. Everything that is wrong or missing is said at once, and nothing is guessed."""
     chosen = combination_of(choices, given)
     if chosen is None:
-        wrong = _offered("combination", choices.combinations, given)
         # What else is asked depends on it.
-        raise StartRefused("\n".join([wrong, *([] if "owner" in given else [_owner_missing()])]))
-    questions = {each.name: each for each in chosen.questions}
-    wrong_ones = [f"there is no question {name!r}; asked are {', '.join([*questions, *ASKED])}" for name in given
-                  if name not in questions and name not in ASKED]
-    if "owner" not in given:
-        wrong_ones.append(_owner_missing())
-    elif not _OWNER.fullmatch(given["owner"]):
-        wrong_ones.append(f"owner: {given['owner']!r} is no account on GitHub: letters, digits and hyphens")
-    written = {"product": quoted(product), "owner": quoted(given.get("owner", "")), "image": quoted(image),
-               "combination": quoted(chosen.name)}
+        raise StartRefused("\n".join([_offered("combination", choices.combinations, given),
+                                      *([] if "owner" in given else [_absent(OWNER)])]))
+    if wrong := [*faults(chosen, given, replaced), *(_absent(each) for each in missing(chosen, given))]:
+        raise StartRefused("\n".join(wrong))
+    written = {"product": quoted(product), "owner": quoted(given["owner"]), "image": quoted(image), "combination": quoted(chosen.name)}
     for question in chosen.questions:
-        said = given.get(question.name)
-        if question.values:
-            value = next((each for each in question.values if each.name == said), None)
-            if value is None:
-                wrong_ones.append(_offered(question.name, question.values, given, question.label))
-            else:
-                written[question.name] = value.write
-        elif said is None:
-            wrong_ones.append(f"{question.name} is missing: {question.label}, a text{_rule(question)}")
-        elif fault := _fault(question, said):
-            wrong_ones.append(f"{question.name}: {said!r} {fault}")
-        else:
-            written[question.name] = quoted(said)
-    for name, said in replaced.items():
-        if name not in chosen.replaceable:
-            wrong_ones.append(f"--replace {name}: nothing would read it; {chosen.name} lets "
-                              f"{', '.join(chosen.replaceable) or 'nothing'} be replaced")
-        elif not said.strip() or unshown(said):
-            wrong_ones.append(f"--replace {name}: {said!r} is empty or holds a control character")
-        else:
-            written[name] = quoted(said)
-    if wrong_ones:
-        raise StartRefused("\n".join(wrong_ones))
+        said = given[question.name]
+        written[question.name] = next((each.write for each in question.values if each.name == said), quoted(said))
+    written |= {name: quoted(said) for name, said in replaced.items()}
     body = "".join(f"  {name} = {value}\n" for name, value in written.items())
-    order = [*(["combination"] if len(choices.combinations) > 1 else []), *questions, "owner"]
+    order = [*(["combination"] if len(choices.combinations) > 1 else []), *(each.name for each in chosen.questions), "owner"]
     return Answers(chosen, {name: chosen.name if name == "combination" else given[name] for name in order},
                    f"package answers\n\nAnswers typeOf {choices.type} {{\n{body}}}\n")
+
+
+def missing(chosen: Combination, given: Mapping[str, str]) -> list[Question]:
+    """The questions `given` does not answer, in the order they are asked."""
+    return [each for each in (*chosen.questions, OWNER) if each.name not in given]
+
+
+def faults(chosen: Combination, given: Mapping[str, str], replaced: Mapping[str, str]) -> list[str]:
+    """What is wrong with what a person has said, one sentence each."""
+    questions = {each.name: each for each in (*chosen.questions, OWNER)}
+    found = [f"there is no question {name!r}; asked are {', '.join([*questions, 'combination'])}" for name in given
+             if name not in questions and name != "combination"]
+    found += [f"{name}: {given[name]!r} {why}" for name, question in questions.items() if name in given and (why := fault(question, given[name]))]
+    for name, said in replaced.items():
+        if name not in chosen.replaceable:
+            found.append(f"--replace {name}: nothing would read it; {chosen.name} lets {', '.join(chosen.replaceable) or 'nothing'} be replaced")
+        elif not said.strip() or unshown(said):
+            found.append(f"--replace {name}: {said!r} is empty or holds a control character")
+    return found
 
 
 def quoted(text: str) -> str:
@@ -303,15 +300,20 @@ def quoted(text: str) -> str:
     return f'"{escaped}"'
 
 
-def _owner_missing() -> str:
-    return "owner is missing: the GitHub account of the repository, a text"
+def _absent(question: Question) -> str:
+    if question.values:
+        return _offered(question.name, question.values, {}, question.label)
+    return f"{question.name} is missing: {question.label}, a text{_rule(question)}"
 
 
 def _offered(name: str, values: Iterable[Value | Combination], given: Mapping[str, str], label: str = "") -> str:
-    offered = ", ".join(f"{each.name} ({each.label})" for each in values)
     if name in given:
-        return f"{name}: {given[name]!r} is none of {offered}"
-    return f"{name} is missing{f': {label}' if label else ''}, one of {offered}"
+        return f"{name}: {given[name]!r} is none of {_named(values)}"
+    return f"{name} is missing{f': {label}' if label else ''}, one of {_named(values)}"
+
+
+def _named(values: Iterable[Value | Combination]) -> str:
+    return ", ".join(f"{each.name} ({each.label})" for each in values)
 
 
 def _rule(question: Question) -> str:
@@ -321,8 +323,12 @@ def _rule(question: Question) -> str:
     return f" {' and '.join(said)}" if said else ""
 
 
-def _fault(question: Question, said: str) -> str:
-    """What is wrong with a text, "" when nothing is. A control character is refused whatever the question says."""
+def fault(question: Question, said: str) -> str:
+    """What is wrong with an answer, "" when nothing is. A control character is refused whatever the question says."""
+    if question.values:
+        return "" if any(each.name == said for each in question.values) else f"is none of {_named(question.values)}"
+    if question is OWNER:
+        return "" if _OWNER.fullmatch(said) else "is no account on GitHub: letters, digits and hyphens"
     if not said.strip():
         return "is empty"
     if unshown(said):
@@ -341,7 +347,7 @@ def shown(choices: Choices) -> str:
             lines.append(f"  {question.name}: {question.label}" + ("" if question.values else f", a text{_rule(question)}"))
             lines += [f"    {question.name}={value.name}: {value.label}{' (the default)' if value.name == question.default else ''}"
                       for value in question.values]
-        lines.append("  owner: the GitHub account of the repository, a text")
+        lines.append(f"  {OWNER.name}: {OWNER.label}, a text")
         if each.replaceable:
             lines.append(f"  --replace takes {', '.join(each.replaceable)}")
     return "\n".join(lines)
