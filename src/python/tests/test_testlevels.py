@@ -118,6 +118,9 @@ def test_a_product_on_a_firn_model_is_told_in_its_form():
     level = f'level = "{" | ".join(testlevels.LEVELS)}"'
     assert [line.strip() for line in refused.value.said(model=True).splitlines()[1:]] == [
         "ci test: `run a`".removeprefix("ci "), level, "suites: `runs lone`", level, f'type = "{" | ".join(testlevels.TYPES)}"']
+    # several levels, too, as each form writes them
+    assert 'or several (`level = "unit", "component"`)' in refused.value.said(model=True)
+    assert "or several (`level: [unit, component]`)" in str(refused.value)
 
 
 @pytest.mark.parametrize("name", ["unit", "system-security", "acceptance-ui"])

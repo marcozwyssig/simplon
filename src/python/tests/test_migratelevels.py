@@ -177,6 +177,14 @@ def test_a_task_whose_place_in_the_model_is_not_certain_is_left_alone(name, file
     assert migratelevels.in_model(given, {_place("tasks", name): {"level": "system"}}) == given
 
 
+@pytest.mark.parametrize("model, several", [(False, "(`level: [unit, component]`)"), (True, '(`level = "unit", "component"`)')])
+def test_what_a_person_has_to_write_is_said_in_the_form_of_the_product(model, several):
+    text = _doc("own: { command: own }")
+    said, _ = migratelevels.wanted(text)
+    (check,) = migratelevels.told(said, text, model=model).open
+    assert f"leave the right word of each, or several {several}. `level` is" in check
+
+
 def test_an_addition_the_new_manifest_does_not_have_is_not_said_to_be_written():
     text = _doc("system: { command: own }")
     said, _ = migratelevels.wanted(text)

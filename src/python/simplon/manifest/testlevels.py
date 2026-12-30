@@ -244,10 +244,12 @@ def lines(places: Sequence[Place], text: str = "", *, model: bool = False) -> st
     return "\n".join(out)
 
 
-HOW = (f"Write these lines there and leave the right word of each, or several as a list. `{LEVEL}` is what the test looks at: unit "
-       f"(one building block of the code), component (one component), integration (parts that work together), system (the "
-       f"whole product), acceptance (the whole product as its customer sees it). `{TYPE}` is `functional`, or the quality it "
-       f"looks for. A task that tests nothing belongs in another group than `test`.")
+def how(*, model: bool = False) -> str:
+    several = f'{LEVEL} = "unit", "component"' if model else f"{LEVEL}: [unit, component]"
+    return (f"Write these lines there and leave the right word of each, or several (`{several}`). `{LEVEL}` is what the test looks at: unit "
+            f"(one building block of the code), component (one component), integration (parts that work together), system (the "
+            f"whole product), acceptance (the whole product as its customer sees it). `{TYPE}` is `functional`, or the quality it "
+            f"looks for. A task that tests nothing belongs in another group than `test`.")
 
 
 class Untold(ValueError):
@@ -258,7 +260,7 @@ class Untold(ValueError):
         super().__init__(self.said())
 
     def said(self, *, model: bool = False) -> str:
-        return f"{self.summary} {HOW}\n{lines(self.places, self.text, model=model)}"
+        return f"{self.summary} {how(model=model)}\n{lines(self.places, self.text, model=model)}"
 
 
 def untold(tasks: Mapping[str, Mapping[str, TaskBase]], data: Mapping[str, object],

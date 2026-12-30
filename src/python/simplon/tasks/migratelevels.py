@@ -181,7 +181,7 @@ def told(said: Additions, manifest: str, *, model: bool = False) -> Told:
     system = 'level = "system"' if model else "level: system"
     default = [f"`{place.name}`" for place in _by_default(data)]
     return Told(manifest, moved, tuple(
-        [f"{len(places)} test(s) do not say their level or their type, and the manifest is refused until they do. {testlevels.HOW}\n"
+        [f"{len(places)} test(s) do not say their level or their type, and the manifest is refused until they do. {testlevels.how(model=model)}\n"
          f"{testlevels.lines(places, manifest, model=model)}"] if places else ()),
         f"{len(default)} task(s) look at one package, image or file, which is a `component` unless the task says otherwise: "
         f"{', '.join(default)}. Write `{system}` on one that is the whole product" if default else "")

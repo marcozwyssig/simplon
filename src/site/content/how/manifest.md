@@ -99,9 +99,10 @@ The `command:` of a suite, of a workflow step and `logs_command:` are the words 
 message names the command that migrates it. The old and the new words are the same ones at other places, so without the
 line an old file could be read as another manifest. A firn model has no such line: the template writes it.
 
-**After a new pin, first run `./<product>.sh help`.** It installs the new version, refuses the manifest and prints the line to
-copy, `simplon manifest migrate`, for the venv and for the container. Run before that, the venv still holds the old simplon,
-which finds nothing to migrate and ends with 0. The migration rewrites a manifest in place, and it works on one
+**After a new pin, first run `./<product>.sh support launchers`.** It installs the new version, refuses the manifest and prints the
+line to copy, `simplon manifest migrate`, for the venv and for the container. Run before that, the venv still holds the old
+simplon, which finds nothing to migrate and ends with 0. With a `requirements.lock` it is the only command that runs until the
+lock is written again, which it does itself once the manifest is accepted. The migration rewrites a manifest in place, and it works on one
 that is refused:
 
 - **YAML**: the words and names of these tables, the new line and the levels change, and nothing else: comments, order, quotes and line endings stay. An

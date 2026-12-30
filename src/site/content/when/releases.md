@@ -33,16 +33,17 @@ Every workflow run that simplon derives then ends with one report over all its t
 
 **What a product has to do**, in this order:
 
-1. Set the new pin and run `./<product>.sh help`. It installs the new version, refuses the manifest if there is something to do, and prints the line to
-   copy. Without this step the old simplon answers, and it finds nothing to migrate.
+1. Set the new pin and run `./<product>.sh support launchers`. It installs the new version, refuses the manifest if there is something to do, and prints the
+   line to copy. Without this step the old simplon answers, and it finds nothing to migrate. If it refuses nothing, go on with step 5.
+   **With a `requirements.lock`** every other command, `help` too, is red until step 5: the lock still names the old version.
 2. Run that line. It works for a YAML manifest in the venv or the container, from 0.100.0 and from any release before. **A firn model** needs docker, and one of
    a release before 0.99.0 moves to 0.99.0 first.
-3. **Write the levels and types it lists**, before anything else: until then every command is refused, with the same list. Each line is there
+3. **Write the levels and types it lists**, before anything else: until then every command is refused. Each line is there
    to paste, with the words to choose from. The migration writes the level only where the name of a test said it (`system`, `acceptance-ui`).
    ([What each word means](../../with-what/test-levels/#level-and-type).)
 4. **Look at the tasks it names as `component`.** A check of one package, image or file is that by default. Where the package is the whole product, write
    `level: system`.
-5. Run `support launchers`, and what your repository has of these: `support tasks generate` if it holds a generated CLI module, `support github workflows` if
+5. Run `support launchers` again: it writes the launchers and `requirements.lock`, and from then on every command runs. Then what your repository has of these: `support tasks generate` if it holds a generated CLI module, `support github workflows` if
    simplon writes its workflows, `support completion` if the file is committed. Commit everything.
 
 Do not write `level:` or `type:` before the new pin is set: 0.100.0 ignores both without a word.
