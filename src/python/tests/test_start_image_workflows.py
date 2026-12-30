@@ -198,8 +198,8 @@ _OWN_MATRIX = PRODUCT.replace("typed: { runs-on: ubuntu-latest,", "typed: { runs
 
 
 _CACHED = _DERIVED_CELLS + "handoffs: cache\n"
-#: A gate on a runner kind that is a platform cell, which the release calls or runs too.
-_TWO = _WINDOWS.replace("other: { runs-on: ubuntu-latest, steps: [{ run: \"echo nothing of the product\" }]",
+#: Two jobs that take the manifest, each under a condition of its own.
+_TWO = _WINDOWS.replace("typed: { runs-on: windows-latest,", "typed: { runs-on: windows-latest, if: \"github.ref != 'x'\",").replace("other: { runs-on: ubuntu-latest, steps: [{ run: \"echo nothing of the product\" }]",
                         "other: { runs-on: macos-latest, if: \"github.ref == 'refs/heads/main'\", steps: [{ command: build site }]")
 
 
@@ -289,6 +289,24 @@ def test_a_release_job_on_macos_takes_the_manifest_of_the_commit_it_checks_out(t
                    if str(step.get("uses", "")).startswith("actions/checkout@")]
     assert checked_out == ["${{ needs.commit.outputs.commit }}"] * 2
     assert maker["needs"] == "commit" and job["needs"] == ["commit", "delivery-model"]
+    # what every command of these jobs is read from is made in a workspace no other job left something in
+    assert workflowgen.EMPTY_NAME in [step.get("name") for step in maker["steps"]]
+
+
+def test_a_nightly_on_macos_the_release_calls_may_read_the_image_and_hands_on_under_its_own_name(tmp_path):
+    """A called workflow cannot raise its caller's scopes, and its artifacts are the calling run's (si#1167)."""
+    # arrange
+    product = PRODUCT.replace("ci: { cadence: nightly }", "ci: { cadence: nightly, runner: github-macos-arm64 }").replace(
+        "typed: { runs-on: ubuntu-latest", "typed: { runs-on: macos-latest")
+
+    # act
+    docs = {key: yaml.safe_load(text) for key, text in _texts(product, START, tmp_path).items()}
+    sent = [step["with"]["name"] for doc in docs.values() for step in doc["jobs"].get("delivery-model", {}).get("steps", ())
+            if str(step.get("uses", "")).startswith("actions/upload-artifact@")]
+
+    # assert
+    assert docs["release"]["jobs"]["ci-test-nightly"]["permissions"]["packages"] == "read"
+    assert sorted(sent) == ["simplon-delivery-model-ci-test-nightly", "simplon-delivery-model-own"]
 
 
 def test_a_product_on_yaml_has_no_such_job(tmp_path):
