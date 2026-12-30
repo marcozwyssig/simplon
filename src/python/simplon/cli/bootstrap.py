@@ -67,6 +67,7 @@ Design / scope (best-effort MINIMAL slice; netctl#651 strand 4 is under-specifie
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from dataclasses import dataclass
@@ -651,6 +652,14 @@ def apply_ignore_block(path: Path, block: str) -> bool:
     return True
 
 
+def image_pin(kernel_version: str) -> str:
+    """`deploy/image/image.pin` for a scaffolded product (si#1458): the published image of the kernel `requirements.txt`
+    pins, so a machine with docker and no Python has the container route from the first run."""
+    return ("# The kernel image the launchers run on a machine without Python. Bump it together with the simplon pin in\n"
+            "# requirements.txt: the container route refuses two versions.\n"
+            f"{context.KERNEL_REPOSITORY}:v{released_pin(kernel_version)}\n")
+
+
 def model_of(name: str, target: Path) -> Path | None:
     """The firn model that is the manifest of the product `name` at `target`, or None (si#1346). A product with a
     model AND a YAML is refused, as every start refuses it."""
@@ -672,7 +681,7 @@ def _beside_a_model(files: dict[str, str], product: str, target: Path, orch_dir:
 
 
 def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAULT_ORCH_DIR,
-          templated: bool = True) -> list[Path]:
+          templated: bool = True, with_image_pin: bool = False) -> list[Path]:
     """Render the skeleton and write it under ``target``, returning the written paths (sorted). Creates parent
     dirs; sets the shim executable (0o755). Refuses to overwrite an existing file unless ``force`` - a fresh
     scaffold must never silently clobber a hand-edited manifest or shim - raising FileExistsError listing the
@@ -690,6 +699,8 @@ def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAU
     files = render(product, orch_dir=orch_dir, templated=templated, env_pass=starter_env_pass(product))
     if modelled:
         _beside_a_model(files, product, target, orch_dir)
+    if with_image_pin:
+        files[context.LAUNCHERS_IMAGE_PIN] = image_pin(simplon.__version__)
     # Taken OUT of the clobber rule and out of the write loop both, because it is the one rendered path
     # the product may already own - see `apply_ignore_block`. Leaving it in would mean a scaffold into
     # any existing repository refuses everything over a file the scaffold is not entitled to anyway.
@@ -699,8 +710,8 @@ def write(name: str, target: Path, *, force: bool = False, orch_dir: str = DEFAU
     existing = sorted(rel for rel in files if (target / rel).exists())
     if existing and not force:
         raise FileExistsError(
-            f"simplon.cli.bootstrap: refusing to overwrite existing files under {target}: {existing}; "
-            f"pass force=True (--force) to write the missing ones next to them")
+            f"simplon init: refusing to overwrite, nothing was written. These files are already under {target}: "
+            f"{', '.join(existing)}. Move them aside, or let --force write only the missing ones next to them")
     # si#506: `--force` once re-rendered all of them, a grown product's manifest and cli.py included, and
     # reported success. A file that differs from what the scaffold would write is the product's now.
     differ = [rel for rel in existing
@@ -734,6 +745,7 @@ def next_steps(name: str, target: Path, *, orch_dir: str = DEFAULT_ORCH_DIR) -> 
     block = validate_orch_dir(orch_dir)
     model = model_of(product, target)
     manifest = f"{product}.yaml" if model is None else model.relative_to(target).as_posix()
+    command = f".\\{product}.cmd" if os.name == "nt" else f"./{product}.sh"
     fill_in = (f"fill in {manifest} with your real commands, under `ci:` / `cd:` / `support:`" if model is None else
                f"your manifest is the firn model {manifest}, so no {product}.yaml was written")
     return "\n".join([
@@ -743,9 +755,10 @@ def next_steps(name: str, target: Path, *, orch_dir: str = DEFAULT_ORCH_DIR) -> 
         f"  1. cd {target}",
         "  2. git init  (if this is a fresh repo)",
         f"  3. {fill_in}",
-        f"  4. run the CLI:  ./{product}.sh help",
-        f"  5. grow it: add commands in {manifest}, and a body of your own as a function in a module under",
+        f"  4. grow it: add commands in {manifest}, and a body of your own as a function in a module under",
         f"       {block}/",
+        "",
+        f"Type next:  {command} help",
     ])
 
 
@@ -895,12 +908,17 @@ def main(argv: list[str] | None = None) -> int:
                         help=("re-render ONLY <product>.sh and <product>.cmd, for a new kernel release, and "
                               "touch nothing else (si#407). Overwrites them without --force, so a hand edit "
                               "to a launcher is lost. The block dir is read from the existing <product>.sh"))
+    parser.add_argument("--image-pin", dest="image_pin", action="store_true",
+                        help=(f"also write {context.LAUNCHERS_IMAGE_PIN}, which names the published kernel image of this version: the "
+                              "launchers then run in docker where there is no Python"))
     parser.add_argument("--estate", nargs="?", const="", default=None, metavar="LIBRARY",
                         help=("write what an operator's repository holds instead of a product: <product>.sh, which "
                               "runs the product's published library, and estate.yaml with LIBRARY "
                               "(<registry>/<repository>) in it. An estate.yaml that is there stays as it is, and then "
                               "LIBRARY is left out"))
     args = parser.parse_args(argv)
+    if args.image_pin and (args.launchers_only or args.estate is not None):
+        parser.error("--image-pin goes with writing a product, not with --launchers-only or --estate")
     if args.estate is not None:
         return _init_estate(args.product, Path(args.directory or "."), args.estate)
 
@@ -952,7 +970,7 @@ def main(argv: list[str] | None = None) -> int:
     # it there. A scaffolder that touches a file the product maintains has to say which of those it did.
     had_ignore = (target / GITIGNORE).exists()
     try:
-        written = write(product, target, force=args.force, orch_dir=orch_dir)
+        written = write(product, target, force=args.force, orch_dir=orch_dir, with_image_pin=args.image_pin)
     except (FileExistsError, ValueError) as exc:
         # ValueError as well as FileExistsError, and it is not a formality: `write` -> `render` ->
         # `released_pin` raises one when this kernel's version cannot be reduced to something a
@@ -964,6 +982,10 @@ def main(argv: list[str] | None = None) -> int:
         # Nothing half-written survives either: `write` calls `render` before its first mkdir, so the
         # target directory does not exist when this is reached.
         print(str(exc), file=sys.stderr)
+        return 2
+    except OSError as exc:
+        # A tree nobody may write to, or on the container route a --dir outside the mounted repository (si#1458).
+        print(f"simplon init: cannot write the skeleton under {target}: {exc}", file=sys.stderr)
         return 2
 
     if not had_ignore:
