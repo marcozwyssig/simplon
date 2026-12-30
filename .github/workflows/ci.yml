@@ -42,6 +42,9 @@ jobs:
   # after all the others (the report) runs last and always.
   #
   # Left out:
+  # `build install-lock` - it is the `by:` of a `generated:` entry, which `test generated`
+  #   (`test:generated`) regenerates and compares with the committed tree itself; run before it in
+  #   the same job, it would leave that gate comparing the regenerated tree with itself (si#886)
   # `build homebrew-formula` - needs a tagged commit: the formula refuses a wheel with a local
   #   version (si#543), measured on ghr-8 in PR #890; the release checks the formula
   # `build model` - it is the `by:` of a `generated:` entry, which `test generated`
@@ -414,9 +417,15 @@ jobs:
         if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
           == 'success' && steps.prepare_disk.outcome == 'success' }}
         run: exec ./simplon.sh build acceptance
+      - id: leaf_build_installer
+        if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
+          == 'success' && steps.prepare_disk.outcome == 'success' && steps.leaf_build_wheel.outcome == 'success'
+          }}
+        run: exec ./simplon.sh build installer
       - if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome
           == 'success' && steps.prepare_disk.outcome == 'success' && steps.leaf_build_reference.outcome == 'success'
-          && steps.leaf_build_acceptance.outcome == 'success' }}
+          && steps.leaf_build_acceptance.outcome == 'success' && steps.leaf_build_installer.outcome == 'success'
+          }}
         run: exec ./simplon.sh build site
       - id: leaf_build_image
         if: ${{ !cancelled() && steps.prepare_registry.outcome == 'success' && steps.prepare_docker.outcome

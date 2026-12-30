@@ -1,0 +1,239 @@
+"""The one-line installer (si#1458) on machines that have next to nothing: a wheel of this tree on a server on this machine, the
+script loaded from there by the line the website shows, in containers of Debian, Alpine and Microsoft's PowerShell. What simplon
+needs comes from PyPI. AAA throughout.
+
+NOT PROVEN HERE: Windows, Windows PowerShell 5.1 and macOS. Nothing here runs them."""
+from __future__ import annotations
+
+import http.server
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import uuid
+from functools import partial
+from pathlib import Path
+
+import pytest
+
+from conftest import docker_is_usable
+from simplon.cli import bootstrap
+from simplon.manifest import context
+from simplon.tasks import homebrewformula
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "src" / "python" / "orchestrator"))
+from orchestrator import installer  # noqa: E402 - the product's own module, only reachable from here
+
+pytestmark = pytest.mark.skipif(not docker_is_usable(), reason="no docker answers here")
+
+RUN = f"si1458-{uuid.uuid4().hex[:8]}"
+APT = "RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends git curl ca-certificates"
+MACHINES = {
+    "debian-python": f"FROM debian:13-slim\n{APT} python3 zsh >/dev/null\n",
+    "debian-nothing": f"FROM debian:13-slim\n{APT} >/dev/null\n",
+    "alpine-python": "FROM alpine:3.22\nRUN apk add -q git curl bash python3\n",
+    "alpine-docker": "FROM docker:29-cli\nRUN apk add -q git curl bash\n",
+    "powershell": f"FROM mcr.microsoft.com/powershell:7.5-debian-12\n{APT} python3-venv >/dev/null\n",
+}
+
+
+class Served:
+    """What the server gives out: a directory, which a test may add to."""
+
+    def __init__(self, directory: Path, url: str) -> None:
+        self.directory, self.url = directory, url
+
+
+class _Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):  # noqa: A002 - the base class's name for it
+        pass
+
+
+@pytest.fixture(scope="module")
+def images():
+    """Builds a machine once, when the first test asks for it."""
+    built: dict[str, str] = {}
+
+    def image(name: str, dockerfile: str = "", directory: "Path | None" = None) -> str:
+        if name not in built:
+            tag = f"{RUN}-{name}"
+            subprocess.run(["docker", "build", "-q", "-t", tag, "-f", "-", str(directory or Path(__file__).parent / "generated")],
+                           input=dockerfile or MACHINES[name], text=True, check=True, capture_output=True, timeout=600)
+            built[name] = tag
+        return built[name]
+    yield image
+    if built:
+        subprocess.run(["docker", "rmi", "-f", *built.values()], capture_output=True, timeout=120)
+
+
+@pytest.fixture(scope="module")
+def served(tmp_path_factory, images):
+    site = tmp_path_factory.mktemp("site")
+    index = site / "simple" / "simplon"
+    index.mkdir(parents=True)
+    source = tmp_path_factory.mktemp("source") / "simplon"
+    # A clone of what is here, so that a build leaves nothing in the checkout and takes what is not committed yet, too.
+    subprocess.run(["git", "clone", "-q", "--no-hardlinks", str(ROOT), str(source)], check=True, timeout=120)
+    shutil.copytree(ROOT / "src" / "python" / "simplon", source / "src/python/simplon", dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("__pycache__", "_version.py"))
+    for name in ("pyproject.toml", "setup.py"):
+        shutil.copy2(ROOT / name, source / name)
+    subprocess.run([sys.executable, "-m", "build", "--wheel", "--outdir", str(index), str(source)], check=True,
+                   capture_output=True, timeout=600)
+    wheel = homebrewformula.wheel_meta(homebrewformula.the_wheel(index))
+    # The published image of the last release, with this tree's simplon in it: the release builds the real one.
+    released = f"{context.KERNEL_REPOSITORY}:v{bootstrap.released_pin(wheel.version)}"
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), partial(_Quiet, directory=str(site)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}/"
+
+    def write(prefix: str = "", **other: str) -> None:
+        for script in ("install.sh", "install.ps1"):
+            text = installer.render(script, **{"version": wheel.version, "sha256": wheel.sha256, "url": url,
+                                               "image": f"{RUN}-kernel", **other})
+            (site / f"{prefix}{script}").write_text(text, encoding="ascii")
+    write()
+    write("wrong-", sha256="0" * 64)
+    found = Served(site, url)
+    found.kernel = lambda: images("kernel", f"FROM {released}\nUSER root\nCOPY *.whl /tmp/w/\n"
+                                            "RUN pip install -q --no-deps --force-reinstall --root-user-action=ignore /tmp/w/*.whl\n",
+                                  index)
+    yield found
+    server.shutdown()
+
+
+@pytest.fixture
+def on(images, served):
+    """Runs one command line on one machine, without a terminal; LINE is what the website shows."""
+    def run(machine: str, command: str, *docker: str, script: str = "install.sh") -> "subprocess.CompletedProcess[str]":
+        shell = ["pwsh", "-NoProfile", "-NonInteractive", "-c"] if machine == "powershell" else ["sh", "-c"]
+        return subprocess.run(
+            ["docker", "run", "--rm", "--init", "--network", "host", "-e", f"PIP_INDEX_URL={served.url}simple/",
+             "-e", "PIP_EXTRA_INDEX_URL=https://pypi.org/simple/", "-e", f"LINE=curl -fsSL {served.url}{script}",
+             "-e", f"URL={served.url}", "-e", "LANG=C.UTF-8", *docker, images(machine), *shell, command],
+            capture_output=True, text=True, timeout=600)
+    return run
+
+
+# A repository with a space and an umlaut in its path, whose remote names the product, and the check that nothing stayed.
+NEW = 'mkdir "/my wörk" && cd "/my wörk" && git init -q && git remote add origin https://example.invalid/myctl.git'
+LEFT = '[ -z "$(ls -A /tmp)" ] && [ ! -e ~/.cache ] && echo nothing left'
+
+
+@pytest.mark.parametrize("machine, shell", [("debian-python", "sh"), ("debian-python", "zsh"), ("alpine-python", "sh")])
+def test_with_python_alone_the_line_sets_up_a_product_whose_launcher_runs(on, machine, shell):
+    done = on(machine, f'{NEW} && $LINE | {shell}; echo "rc=$?"; {LEFT}; git status --short; ./myctl.sh help')
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Type next:  ./myctl.sh help\nrc=0\n" in done.stdout
+    assert "\nnothing left\n" in done.stdout
+    assert "?? myctl.sh" in done.stdout and "deploy/" not in done.stdout
+    assert "Usage: ./myctl.sh [OPTIONS] COMMAND" in done.stdout
+
+
+def test_with_docker_alone_the_line_sets_up_a_product_whose_launcher_runs(on, served, tmp_path):
+    # arrange: the daemon is this machine's, so the repository has to stand at one path here and there
+    served.kernel()
+    repo = tmp_path / "my wörk"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    socket = os.stat("/var/run/docker.sock").st_gid
+    here = ["-v", "/var/run/docker.sock:/var/run/docker.sock", "-v", f"{tmp_path}:{tmp_path}", "-w", str(repo),
+            "--user", f"{os.getuid()}:{os.getgid()}", "--group-add", str(socket), "-e", "HOME=/tmp",
+            "-e", "DELIVERY_DIST_CACHE=off", "-e", f"DELIVERY_DIR_CACHE={tmp_path}/caches"]
+
+    # act
+    outside = on("alpine-docker", "$LINE | sh -s -- myctl --dir /elsewhere", *here)
+    done = on("alpine-docker", '$LINE | sh -s -- myctl --dir . ; echo "rc=$?"; ./myctl.sh help', *here)
+
+    # assert: what would have been written in the container only is refused, and not reported as done
+    assert outside.returncode == 1 and "cannot write the skeleton under /elsewhere" in outside.stderr
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "python3 is not on PATH, so simplon" in done.stderr
+    assert f"Scaffolded 'myctl' under {repo}" in done.stdout and "Type next:  ./myctl.sh help\nrc=0\n" in done.stdout
+    assert (repo / "deploy/image/image.pin").is_file() and (repo / "myctl.sh").stat().st_uid == os.getuid()
+    assert "Usage: ./myctl.sh [OPTIONS] COMMAND" in done.stdout
+
+
+def test_an_image_that_is_not_there_yet_is_said_and_nothing_is_written(on, served, tmp_path):
+    # arrange
+    text = (served.directory / "install.sh").read_text(encoding="ascii")
+    (served.directory / "early.sh").write_text(text.replace(f"{RUN}-kernel", "127.0.0.1:9/simplon:v0"), encoding="ascii")
+    here = ["-v", "/var/run/docker.sock:/var/run/docker.sock"]
+
+    # act
+    done = on("alpine-docker", f'{NEW} && $LINE | sh; echo "rc=$?"; ls -A', *here, script="early.sh")
+
+    # assert
+    assert done.stdout == "rc=1\n.git\n"
+    assert "simplon is being released right now" in done.stderr
+
+
+def test_with_neither_it_names_both(on):
+    done = on("debian-nothing", f'{NEW} && $LINE | sh; echo "rc=$?"; ls -A')
+
+    assert done.stdout == "rc=1\n.git\n"
+    assert "python3 is not on PATH" in done.stderr and "docker is not on PATH" in done.stderr
+
+
+def test_another_checksum_installs_nothing(on):
+    done = on("debian-python", f'{NEW} && $LINE | sh; echo "rc=$?"; ls -A; ls -A /tmp', script="wrong-install.sh")
+
+    assert done.stdout == "rc=1\n.git\n"
+    assert "DO NOT MATCH THE HASHES" in done.stderr and "Nothing was written." in done.stderr
+
+
+def test_a_file_in_the_way_stops_it_and_stays(on):
+    done = on("alpine-python", f'{NEW} && echo mine > myctl.yaml && $LINE | sh; echo "rc=$?"; ls -A; cat myctl.yaml')
+
+    assert done.stdout == "rc=1\n.git\nmyctl.yaml\nmine\n"
+    assert "nothing was written" in done.stderr and "myctl.yaml" in done.stderr
+
+
+@pytest.mark.parametrize("signal, rc", [("INT", 130), ("TERM", 143)])
+def test_a_run_that_is_stopped_leaves_nothing(on, signal, rc):
+    # act: as the terminal does it, to the whole process group of the script
+    done = on("debian-python", f"{NEW} && $LINE > /install.sh && exec bash -c '"
+              "set -m; sh /install.sh & p=$!; until ls /tmp/*/venv/bin/python >/dev/null 2>&1; do sleep 0.05; done; "
+              f"kill -{signal} -$p; wait $p; echo rc=$?; ls -A; ls -A /tmp'")
+
+    assert done.stdout == f"rc={rc}\n.git\n", done.stderr
+
+
+def test_powershell_sets_up_a_product_whose_launcher_runs(on):
+    done = on("powershell", "mkdir '/my wörk' | Out-Null; cd '/my wörk'; git init -q; "
+              "& ([scriptblock]::Create((irm $env:URL/install.ps1))) myctl --dir .; \"left: $(@(Get-ChildItem /tmp -Filter simplon-*).Count)\"; ./myctl.sh help")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Type next:  ./myctl.sh help" in done.stdout and "left: 0\n" in done.stdout
+    assert "Usage: ./myctl.sh [OPTIONS] COMMAND" in done.stdout
+
+
+def test_powershell_fails_for_a_caller_and_leaves_the_shell_open(on):
+    done = on("powershell", "mkdir /myctl | Out-Null; cd /myctl; git init -q; "
+              "try { irm $env:URL/wrong-install.ps1 | iex } catch { \"caught: $_\" }; 'still here'; (Get-ChildItem -Force).Name; cd /; "
+              "irm $env:URL/install.ps1 | iex; 'not reached'")
+
+    assert "caught: simplon: simplon " in done.stdout and "was not installed" in done.stdout
+    assert "still here\n.git\n" in done.stdout and "is not in a git repository. Nothing was written." in done.stdout
+    assert done.returncode == 1 and "not reached" not in done.stdout
+
+
+def test_a_powershell_script_that_arrived_only_in_part_does_nothing(on, served):
+    # arrange: every length near the end, where a cut could leave a call, and a sample of the rest
+    text = (served.directory / "install.ps1").read_text(encoding="ascii")
+    whole = len(text.rstrip("\n"))
+    lengths = [*range(0, whole - 60, 397), *range(whole - 60, whole)]
+
+    # act: git is the first thing the script starts, and here it leaves a mark
+    done = on("powershell", "function git { 'STARTED' | Out-Host; $global:LASTEXITCODE = 1 }; $all = irm $env:URL/install.ps1; "
+              f"foreach ($n in {','.join(map(str, lengths))}) {{ try {{ $all.Substring(0, $n) | iex }} catch {{ }} }}; 'whole'; "
+              "try { $all | iex } catch { \"caught: $_\" }", "-w", "/")
+
+    # assert
+    before, _, after = done.stdout.partition("whole\n")
+    assert "simplon:" not in before and "STARTED" not in before, before
+    assert "caught: simplon: " in after

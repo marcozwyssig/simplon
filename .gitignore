@@ -29,6 +29,8 @@ src/site/content/with-what/commands.md
 # The acceptance document, written the same way by `build:acceptance-page` (si#204) and gitignored for the
 # same reason: the .feature files are the source, this page is the output.
 src/site/content/with-what/acceptance.md
+src/site/static/install.sh
+src/site/static/install.ps1
 
 # Hugo's own working files inside the site directory. `resources/` is its asset cache and `public/` the
 # destination it uses when nothing passes --destination (a bare `hugo` run in src/site/, which is what

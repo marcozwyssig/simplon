@@ -209,6 +209,12 @@ Simplon typeOf NamedSoftwareArc42Document {
     pipes $xfbc8cd4a5f1a4fc2997eb0feabc83bc4 typeOf ArtifactPipe {
       artifact = product.simplon.simplon.kernel-release
     }
+    pipes $xe860806e38514389b4f92279c64deb13 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.install-sh
+    }
+    pipes $x2c5efe3e774c462caf2db901847406d7 typeOf ArtifactPipe {
+      artifact = product.simplon.simplon.install-ps1
+    }
     filters $x8c6d96601fa340fdac5e0b394404bcad typeOf TaskFilter {
       task = product.simplon.simplon.build.site
     }
@@ -265,6 +271,9 @@ Simplon typeOf NamedSoftwareArc42Document {
     }
     filters $xd1fd7af7c2294fe395566a481e06678c typeOf TaskFilter {
       task = product.simplon.simplon.release.notes
+    }
+    filters $x5b6d1541fe58433a9ab3535927368e2b typeOf TaskFilter {
+      task = product.simplon.simplon.build.installer
     }
     isEnabled = true
     runtimePattern = PipesAndFilters

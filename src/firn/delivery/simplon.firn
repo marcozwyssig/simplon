@@ -56,10 +56,28 @@ simplon typeOf Product {
         text = "Acceptance scenarios"
       }
     }
+    // The one-line installer (si#1458): install.sh and install.ps1 with the version and the checksum of the wheel in `dist`,
+    // written beside the site's static files. In the release that is the wheel PyPI got: the derived `docs` job takes it over.
+    run installer typeOf Task {
+      command = simplon.installer
+      input wheel typeOf Binding {
+        artifact = dist
+      }
+      output shell typeOf Binding {
+        artifact = install-sh
+      }
+      output powershell typeOf Binding {
+        artifact = install-ps1
+      }
+    }
+    // The packages simplon needs to run, out of the orchestrator's lock; the wheel carries it and the installer goes by it.
+    run install-lock typeOf Task {
+      command = simplon.install-lock
+    }
     run site typeOf Task {
       command = build_site
       input pages typeOf Binding {
-        artifact = command-reference, acceptance-page
+        artifact = command-reference, acceptance-page, install-sh, install-ps1
       }
     }
     // The kernel's own container image (si#200). simplon has carried `build:image` and `release:image`
@@ -126,8 +144,10 @@ simplon typeOf Product {
     // own verdict is still worth seeing - the site simply renders without that one page - and the
     // aggregate takes the worst rc either way, so nothing is hidden by letting the second step run.
     plan docs typeOf AggregateTask {
-      help = "Write the command reference, then build the site from it"
-      depends_on = reference, acceptance, site
+      help = """Write the command reference and the installer, then build the site from them
+
+The installer names the wheel in dist/, so in a checkout `build wheel` comes first."""
+      depends_on = reference, acceptance, build.installer, site
     }
     // The Homebrew formula (si#537), rendered by the kernel from the wheel in `dist` (si#536). Its URL and
     // sha256 are not here: `source` says where they come from, PyPI on a real run and the local wheel on a
@@ -883,6 +903,12 @@ Run it logged in to gh as the owner of the repositories. The table is written to
   artifacts acceptance-page typeOf File {
     path = "src/site/content/with-what/acceptance.md"
   }
+  artifacts install-sh typeOf File {
+    path = "src/site/static/install.sh"
+  }
+  artifacts install-ps1 typeOf File {
+    path = "src/site/static/install.ps1"
+  }
   artifacts dist typeOf Directory {
     path = "dist"
   }
@@ -922,6 +948,10 @@ Run it logged in to gh as the owner of the repositories. The table is written to
     entry python-lock typeOf GeneratedEntry {
       path = "src/python/orchestrator/requirements.lock"
       by = "support launchers"
+    }
+    entry install-lock typeOf GeneratedEntry {
+      path = "src/python/simplon/install.lock"
+      by = "build install-lock"
     }
     entry ci-workflow typeOf GeneratedEntry {
       path = ".github/workflows/ci.yml"
@@ -1162,6 +1192,28 @@ Run it logged in to gh as the owner of the repositories. The table is written to
       accepts = Directory
     }
     help = "Build the wheel"
+    unattended = true
+  }
+  commands installer typeOf ProductCommand {
+    body = "orchestrator.installer:build"
+    input wheel typeOf Port {
+      accepts = Directory
+      param = "wheel"
+    }
+    output shell typeOf Port {
+      accepts = File
+      param = "shell"
+    }
+    output powershell typeOf Port {
+      accepts = File
+      param = "powershell"
+    }
+    help = "Write the website's one-line installer for the wheel in dist/"
+    unattended = true
+  }
+  commands install-lock typeOf ProductCommand {
+    body = "orchestrator.installer:build_lock"
+    help = "Write the packages simplon needs to run, with their checksums, into the package"
     unattended = true
   }
   // NAMED `suite` since si#156, and the rename is the whole mechanism of that ticket. This body is the
